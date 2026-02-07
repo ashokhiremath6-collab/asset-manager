@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,25 +36,6 @@ export default function Opportunities() {
   const [expandedCompany, setExpandedCompany] = useState<string | null>(null);
   const [financialsSortKey, setFinancialsSortKey] = useState<string>("marketCap");
   const [financialsSortDir, setFinancialsSortDir] = useState<"asc" | "desc">("desc");
-  const [checkedIndicators, setCheckedIndicators] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    if (activeThemeId) {
-      try {
-        const saved = localStorage.getItem(`indicators-${activeThemeId}`);
-        setCheckedIndicators(saved ? JSON.parse(saved) : {});
-      } catch { setCheckedIndicators({}); }
-    }
-  }, [activeThemeId]);
-
-  const toggleIndicator = useCallback((index: number) => {
-    if (!activeThemeId) return;
-    setCheckedIndicators(prev => {
-      const next = { ...prev, [index]: !prev[index] };
-      localStorage.setItem(`indicators-${activeThemeId}`, JSON.stringify(next));
-      return next;
-    });
-  }, [activeThemeId]);
 
   const { data: sectors } = useQuery({
     queryKey: ["sectors"],
@@ -198,17 +179,17 @@ export default function Opportunities() {
               </Card>
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">Indicators to Track</CardTitle>
+                  <CardTitle className="text-base">Sector Snapshot</CardTitle>
+                  <CardDescription>Aggregated from {(financials || []).length} companies with data</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-2">
-                    {(activeTheme.indicatorsJson || []).map((ind: string, i: number) => (
-                      <div key={i} className={`flex items-start gap-2 p-2 rounded border transition-colors ${checkedIndicators[i] ? "border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-border"}`}>
-                        <input type="checkbox" className="mt-1 accent-emerald-600" checked={!!checkedIndicators[i]} onChange={() => toggleIndicator(i)} />
-                        <span className={`text-sm ${checkedIndicators[i] ? "line-through text-muted-foreground" : ""}`}>{ind}</span>
-                      </div>
-                    ))}
-                  </div>
+                  {loadingFinancials ? (
+                    <div className="space-y-3">{[1,2,3,4].map(i => <Skeleton key={i} className="h-8" />)}</div>
+                  ) : !financials || financials.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">Loading sector data...</p>
+                  ) : (
+                    <SectorSnapshot financials={financials} />
+                  )}
                 </CardContent>
               </Card>
             </div>
@@ -406,6 +387,57 @@ export default function Opportunities() {
             </Card>
           </TabsContent>
         </Tabs>
+      )}
+    </div>
+  );
+}
+
+function SectorSnapshot({ financials }: { financials: any[] }) {
+  const vals = (key: string, mult = 1) => financials.map(f => f[key]).filter((v: any) => v != null && !isNaN(v)).map((v: number) => v * mult);
+  const median = (arr: number[]) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const avg = (arr: number[]) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null;
+  const range = (arr: number[]) => arr.length ? { min: Math.min(...arr), max: Math.max(...arr) } : null;
+
+  const pe = vals("trailingPE");
+  const roce = vals("roce", 100);
+  const roe = vals("roe", 100);
+  const opm = vals("operatingMargin", 100);
+  const revGr = vals("revenueGrowth", 100);
+  const de = vals("debtToEquity");
+  const mcap = vals("marketCap").map(v => v / 1e7);
+  const divYld = vals("dividendYield", 100);
+
+  const metrics = [
+    { label: "Median P/E", value: median(pe), fmt: (v: number) => v.toFixed(1) + "x", color: (v: number) => v < 20 ? "text-emerald-600" : v < 35 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROCE", value: avg(roce), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROE", value: avg(roe), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg OPM", value: avg(opm), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 8 ? "text-amber-600" : "text-red-600" },
+    { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 5 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg D/E", value: avg(de), fmt: (v: number) => v.toFixed(2), color: (v: number) => v < 0.5 ? "text-emerald-600" : v < 1 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg Div Yield", value: avg(divYld), fmt: (v: number) => v.toFixed(2) + "%", color: () => "" },
+    { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(1) + "L Cr" : v.toFixed(0) + " Cr", color: () => "" },
+  ];
+
+  const peRange = range(pe);
+  const roceRange = range(roce);
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        {metrics.map(m => (
+          <div key={m.label} className="p-2 rounded bg-muted/40 border border-border">
+            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{m.label}</p>
+            <p className={`text-sm font-mono font-semibold ${m.value != null ? m.color(m.value) : ""}`}>
+              {m.value != null ? m.fmt(m.value) : "—"}
+            </p>
+          </div>
+        ))}
+      </div>
+      {peRange && (
+        <div className="text-[11px] text-muted-foreground px-1">
+          P/E range: <span className="font-mono">{peRange.min.toFixed(1)}x</span> – <span className="font-mono">{peRange.max.toFixed(1)}x</span>
+          {roceRange && <> &nbsp;|&nbsp; ROCE range: <span className="font-mono">{roceRange.min.toFixed(1)}%</span> – <span className="font-mono">{roceRange.max.toFixed(1)}%</span></>}
+        </div>
       )}
     </div>
   );
