@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean }) {
@@ -254,10 +254,9 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: news, isLoading: newsLoading } = useQuery({
+  const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; industry: any[] }>({
     queryKey: ["news", company.id],
     queryFn: () => api.getCompanyNews(company.id),
-    enabled: !!company.ticker,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -618,47 +617,101 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         </TabsContent>
 
         <TabsContent value="news" className="mt-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Latest News</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {!company.ticker ? (
-                <p className="text-sm text-muted-foreground text-center py-4">Add a ticker to fetch news.</p>
-              ) : newsLoading ? (
-                <div className="space-y-3">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16" />)}</div>
-              ) : (news || []).length === 0 ? (
-                <p className="text-sm text-muted-foreground text-center py-4">No recent news found.</p>
-              ) : (
-                <div className="space-y-2">
-                  {(news || []).map((n: any, i: number) => (
-                    <a
-                      key={i}
-                      href={n.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-start gap-3 p-3 rounded-lg border border-border hover:bg-muted/50 transition-colors"
-                      data-testid={`link-news-${i}`}
-                    >
-                      <Newspaper className="size-4 text-muted-foreground mt-0.5 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium leading-snug line-clamp-2">{n.title}</p>
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="text-[10px] text-muted-foreground">{n.source}</span>
-                          {n.publishedAt && (
-                            <span className="text-[10px] text-muted-foreground">
-                              {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <ExternalLink className="size-3.5 text-muted-foreground shrink-0 mt-1" />
-                    </a>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          {newsLoading ? (
+            <div className="space-y-3">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16" />)}</div>
+          ) : !newsData ? (
+            <p className="text-sm text-muted-foreground text-center py-8">Loading news...</p>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <Building2 className="size-4 text-blue-500" />
+                    Company News
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground">
+                    News and updates about {company.name.replace(/\b(Ltd\.?|Limited)\b/gi, "").trim()}
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  {(newsData?.company || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No company-specific news found.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(newsData?.company || []).map((n: any, i: number) => (
+                        <a
+                          key={i}
+                          href={n.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                          data-testid={`link-company-news-${i}`}
+                        >
+                          <Newspaper className="size-3.5 text-blue-500 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium leading-snug line-clamp-2">{n.title}</p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[10px] text-muted-foreground font-medium">{n.source}</span>
+                              {n.publishedAt && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ExternalLink className="size-3 text-muted-foreground shrink-0 mt-1" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <Globe className="size-4 text-amber-500" />
+                    Industry & Policy
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground">
+                    {company.sector ? `${company.sector} sector` : "Industry"} trends, policy and regulatory developments
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  {(newsData?.industry || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No industry news found.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(newsData?.industry || []).map((n: any, i: number) => (
+                        <a
+                          key={i}
+                          href={n.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                          data-testid={`link-industry-news-${i}`}
+                        >
+                          <Landmark className="size-3.5 text-amber-500 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium leading-snug line-clamp-2">{n.title}</p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[10px] text-muted-foreground font-medium">{n.source}</span>
+                              {n.publishedAt && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ExternalLink className="size-3 text-muted-foreground shrink-0 mt-1" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="thesis" className="mt-4">

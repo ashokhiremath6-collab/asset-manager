@@ -1,4 +1,5 @@
 import YahooFinance from "yahoo-finance2";
+import { parseStringPromise } from "xml2js";
 const yahooFinance = new YahooFinance();
 
 export interface StockMetrics {
@@ -28,6 +29,7 @@ export interface NewsItem {
   url: string;
   publishedAt: string;
   thumbnail?: string;
+  category?: "company" | "industry" | "policy";
 }
 
 function toYahooTicker(ticker: string): string {
@@ -141,6 +143,113 @@ export async function getStockNews(ticker: string, count: number = 10): Promise<
     console.error(`[financial-data] Error fetching news for ${yahooTicker}:`, err.message);
     return [];
   }
+}
+
+async function fetchGoogleNewsRSS(query: string, maxItems: number = 10): Promise<NewsItem[]> {
+  try {
+    const encoded = encodeURIComponent(query);
+    const url = `https://news.google.com/rss/search?q=${encoded}&hl=en-IN&gl=IN&ceid=IN:en`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EquityDesk/1.0)" },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!resp.ok) return [];
+    const xml = await resp.text();
+    const parsed = await parseStringPromise(xml, { explicitArray: false });
+    const items = parsed?.rss?.channel?.item;
+    if (!items) return [];
+    const arr = Array.isArray(items) ? items : [items];
+    return arr.slice(0, maxItems).map((item: any) => ({
+      title: (item.title || "").replace(/ - [^-]+$/, ""),
+      source: item.source?._ || item.source || "",
+      url: item.link || "",
+      publishedAt: item.pubDate ? new Date(item.pubDate).toISOString() : "",
+    }));
+  } catch (err: any) {
+    console.error(`[google-news] Error fetching RSS for "${query}":`, err.message);
+    return [];
+  }
+}
+
+const SECTOR_INDUSTRY_KEYWORDS: Record<string, string[]> = {
+  "Manufacturing": ["manufacturing sector India", "industrial production India"],
+  "Chemicals": ["specialty chemicals India", "agrochemicals India", "chemical industry India policy"],
+  "Agrochemicals": ["agrochemicals India", "crop protection India", "pesticide policy India"],
+  "Pharmaceuticals": ["pharma industry India", "drug regulation India"],
+  "Banking": ["banking sector India RBI", "NBFC India regulation"],
+  "Financial Services": ["financial services India", "NBFC India", "RBI policy"],
+  "IT": ["IT sector India", "technology industry India"],
+  "Technology": ["IT sector India", "technology India"],
+  "Auto": ["automobile sector India", "EV policy India"],
+  "Automobile": ["automobile sector India", "auto components India"],
+  "Infrastructure": ["infrastructure India", "construction sector India"],
+  "Real Estate": ["real estate India", "RERA India"],
+  "FMCG": ["FMCG sector India", "consumer goods India"],
+  "Consumer": ["consumer goods India", "FMCG India"],
+  "Energy": ["energy sector India", "power sector India policy"],
+  "Oil & Gas": ["oil gas India", "petroleum policy India"],
+  "Metals": ["metals mining India", "steel sector India"],
+  "Textiles": ["textile industry India", "textile export India"],
+  "Healthcare": ["healthcare India", "medical devices India"],
+  "Cement": ["cement sector India", "building materials India"],
+  "Telecom": ["telecom India", "TRAI policy India"],
+};
+
+function getIndustrySearchTerms(sector: string | null | undefined): string[] {
+  if (!sector) return ["Indian stock market policy"];
+  for (const [key, terms] of Object.entries(SECTOR_INDUSTRY_KEYWORDS)) {
+    if (sector.toLowerCase().includes(key.toLowerCase()) || key.toLowerCase().includes(sector.toLowerCase())) {
+      return terms;
+    }
+  }
+  return [`${sector} sector India`, `${sector} industry India policy`];
+}
+
+export async function getCompanyNews(
+  companyName: string,
+  ticker: string | null,
+  sector: string | null,
+  maxPerCategory: number = 8
+): Promise<{ company: NewsItem[]; industry: NewsItem[] }> {
+  const cleanName = companyName.replace(/\b(Ltd\.?|Limited|Pvt\.?|Private|Inc\.?)\b/gi, "").trim();
+
+  const companyQueries = [
+    `"${cleanName}" stock`,
+    ticker ? `${ticker} NSE share` : null,
+  ].filter(Boolean) as string[];
+
+  const industryTerms = getIndustrySearchTerms(sector);
+
+  const companyPromises = companyQueries.map(q => fetchGoogleNewsRSS(q, maxPerCategory));
+  const industryPromises = industryTerms.slice(0, 2).map(q => fetchGoogleNewsRSS(q, maxPerCategory));
+
+  const [companyResults, industryResults] = await Promise.all([
+    Promise.all(companyPromises),
+    Promise.all(industryPromises),
+  ]);
+
+  const seen = new Set<string>();
+  const dedupe = (items: NewsItem[]): NewsItem[] => {
+    return items.filter(item => {
+      const key = item.title.toLowerCase().slice(0, 60);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  const companyNews = dedupe(
+    companyResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+  ).slice(0, maxPerCategory).map(n => ({ ...n, category: "company" as const }));
+
+  const industryNews = dedupe(
+    industryResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+  ).slice(0, maxPerCategory).map(n => ({ ...n, category: "industry" as const }));
+
+  return { company: companyNews, industry: industryNews };
 }
 
 export async function getMultipleStockMetrics(

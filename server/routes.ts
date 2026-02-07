@@ -4,7 +4,7 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
-import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
 import { getScreenerTickerMap } from "./seed-entities";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -404,11 +404,11 @@ export async function registerRoutes(
   app.get("/api/companies/:id/news", async (req: Request, res: Response) => {
     try {
       const company = await storage.getCompany(param(req, "id"));
-      if (!company?.ticker) {
-        res.json([]);
+      if (!company) {
+        res.json({ company: [], industry: [] });
         return;
       }
-      const news = await getStockNews(company.ticker, 15);
+      const news = await getCompanyNews(company.name, company.ticker, company.sector);
       res.json(news);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
