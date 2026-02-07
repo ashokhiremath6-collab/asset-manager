@@ -4,7 +4,7 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
-import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData } from "./financial-data";
+import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
 import { getScreenerTickerMap } from "./seed-entities";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -430,6 +430,23 @@ export async function registerRoutes(
       }
       const data = await getScreenerData(screenerTicker);
       res.json(data);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/companies/:id/screener-peers", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company?.ticker) {
+        res.json([]);
+        return;
+      }
+      const screenerMap = getScreenerTickerMap();
+      const screenerTicker = screenerMap[company.ticker] || company.ticker;
+      const peers = await getScreenerPeers(screenerTicker);
+      const filtered = peers.filter(p => p.screenerTicker.toUpperCase() !== screenerTicker.toUpperCase());
+      res.json(filtered);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

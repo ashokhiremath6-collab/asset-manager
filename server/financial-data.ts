@@ -285,6 +285,76 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
   }
 }
 
+export interface ScreenerPeer {
+  name: string;
+  screenerTicker: string;
+  cmp: number | null;
+  pe: number | null;
+  marketCap: number | null;
+  divYield: number | null;
+  npQtr: number | null;
+  qtrProfitVar: number | null;
+  salesQtr: number | null;
+  qtrSalesVar: number | null;
+  roce: number | null;
+}
+
+export async function getScreenerPeers(screenerTicker: string): Promise<ScreenerPeer[]> {
+  try {
+    await new Promise(r => setTimeout(r, Math.random() * 300 + 100));
+    const pageRes = await fetch(`https://www.screener.in/company/${screenerTicker}/consolidated/`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+      redirect: 'follow',
+    });
+    if (!pageRes.ok) return [];
+    const pageHtml = await pageRes.text();
+
+    const whMatch = pageHtml.match(/data-warehouse-id[="'\s]+(\d+)/);
+    if (!whMatch) return [];
+    const warehouseId = whMatch[1];
+
+    const peersRes = await fetch(`https://www.screener.in/api/company/${warehouseId}/peers/`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!peersRes.ok) return [];
+    const html = await peersRes.text();
+
+    const rows = html.match(/<tr data-row-company-id="\d+">[\s\S]*?<\/tr>/g);
+    if (!rows) return [];
+
+    return rows.map((row) => {
+      const nameMatch = row.match(/<a[^>]*href="\/company\/([^/]+)\/?[^"]*"[^>]*>([^<]+)<\/a>/);
+      const ticker = nameMatch?.[1] || '';
+      const name = nameMatch?.[2]?.trim() || '';
+      const tds = row.match(/<td[^>]*>([\s\S]*?)<\/td>/g) || [];
+      const vals = tds.map(td => {
+        const text = td.replace(/<[^>]+>/g, '').trim();
+        const num = parseFloat(text.replace(/,/g, ''));
+        return isNaN(num) ? null : num;
+      });
+      return {
+        name,
+        screenerTicker: ticker,
+        cmp: vals[2] ?? null,
+        pe: vals[3] ?? null,
+        marketCap: vals[4] ?? null,
+        divYield: vals[5] ?? null,
+        npQtr: vals[6] ?? null,
+        qtrProfitVar: vals[7] ?? null,
+        salesQtr: vals[8] ?? null,
+        qtrSalesVar: vals[9] ?? null,
+        roce: vals[10] ?? null,
+      };
+    }).filter(p => p.name && p.screenerTicker);
+  } catch (err: any) {
+    console.error(`[screener] Error fetching peers for ${screenerTicker}:`, err.message);
+    return [];
+  }
+}
+
 const SECTOR_PE_MAP: Record<string, number> = {
   "Banking": 16.26,
   "PSU Banking": 8.88,

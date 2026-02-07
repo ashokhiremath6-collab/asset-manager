@@ -361,6 +361,28 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
+  const [loadingScreenerPeers, setLoadingScreenerPeers] = useState(false);
+  const loadScreenerPeers = async () => {
+    setLoadingScreenerPeers(true);
+    try {
+      const peers = await api.getScreenerPeers(company.id);
+      const existingTickers = new Set((peersList || []).map((p: any) => p.peerTicker?.toUpperCase()));
+      let added = 0;
+      for (const p of peers) {
+        if (existingTickers.has(p.screenerTicker?.toUpperCase())) continue;
+        await api.addPeer(company.id, { peerName: p.name, peerTicker: p.screenerTicker });
+        added++;
+      }
+      queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
+      queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
+      toast({ title: `Loaded ${added} peers from Screener.in` });
+    } catch (err: any) {
+      toast({ title: "Error loading peers", description: err.message, variant: "destructive" });
+    } finally {
+      setLoadingScreenerPeers(false);
+    }
+  };
+
   const [showDecisionForm, setShowDecisionForm] = useState(false);
   const [decisionType, setDecisionType] = useState("Watch");
   const [decisionRationale, setDecisionRationale] = useState("");
@@ -507,8 +529,18 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         <TabsContent value="peers" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Peer Set</CardTitle>
-              <CardDescription>Add peers to compare fundamentals side-by-side</CardDescription>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-base">Peer Set</CardTitle>
+                  <CardDescription>Add peers to compare fundamentals side-by-side</CardDescription>
+                </div>
+                {company.ticker && (
+                  <Button size="sm" variant="outline" onClick={loadScreenerPeers} disabled={loadingScreenerPeers} data-testid="button-load-screener-peers">
+                    <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loadingScreenerPeers ? "animate-spin" : ""}`} />
+                    {loadingScreenerPeers ? "Loading..." : "Load from Screener"}
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex gap-2">
