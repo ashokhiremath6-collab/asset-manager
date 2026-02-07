@@ -57,7 +57,7 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
 
     if (matchCount >= 3) {
       headerRowIndex = i;
-      headers = row.map((h: any) => (h != null ? String(h) : ""));
+      headers = Array.from({ length: row.length }, (_, idx) => row[idx] != null ? String(row[idx]) : "");
       break;
     }
   }
@@ -69,24 +69,24 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
   // Column mapping
   const colMap = {
     holdingText: 0,
-    allocation: headers.findIndex((h) => h.includes("Allocation")),
-    quantity: headers.findIndex((h) => h.includes("Quantity")),
-    lotSize: headers.findIndex((h) => h.includes("Lot size")),
+    allocation: headers.findIndex((h) => h && h.includes("Allocation")),
+    quantity: headers.findIndex((h) => h && h.includes("Quantity")),
+    lotSize: headers.findIndex((h) => h && h.includes("Lot size")),
     avgCost: headers.findIndex(
-      (h) => h.includes("Average") && h.includes("Cost")
+      (h) => h && h.includes("Average") && h.includes("Cost")
     ),
-    marketPrice: headers.findIndex((h) => h.startsWith("Market Price on")),
+    marketPrice: headers.findIndex((h) => h && h.startsWith("Market Price on")),
     purchaseValue: headers.findIndex(
-      (h) => h.includes("Purchase") && h.includes("Value")
+      (h) => h && h.includes("Purchase") && h.includes("Value")
     ),
     currentValue: headers.findIndex(
-      (h) => h.startsWith("Value") && h.includes("on")
+      (h) => h && h.startsWith("Value") && h.includes("on")
     ),
     unrealizedGainVal: headers.findIndex(
-      (h) => h.includes("Un-realized") && h.includes("INR")
+      (h) => h && h.includes("Un-realized") && h.includes("INR")
     ),
     unrealizedGainPct: headers.findIndex(
-      (h) => h.includes("Un-realized") && h.includes("%")
+      (h) => h && h.includes("Un-realized") && h.includes("%")
     ),
   };
 
