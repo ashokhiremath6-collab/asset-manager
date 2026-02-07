@@ -540,6 +540,31 @@ export const SECTOR_TEMPLATES: Record<string, SectorTemplate> = {
   },
 };
 
+export const AVAILABLE_SECTORS = [
+  { key: "defence", label: "Defence & Aerospace" },
+  { key: "chemicals", label: "Chemicals & Specialty Chemicals" },
+  { key: "renewable_energy", label: "Renewable Energy" },
+  { key: "solar", label: "Solar Energy" },
+  { key: "green_hydrogen", label: "Green Hydrogen" },
+  { key: "ev", label: "Electric Vehicles (EV)" },
+  { key: "banking", label: "Banking & Financial Services" },
+  { key: "it", label: "IT & Software Services" },
+  { key: "pharma", label: "Pharma & Biotech" },
+  { key: "infra", label: "Infrastructure & Construction" },
+  { key: "auto", label: "Automobiles & Auto Components" },
+  { key: "fmcg", label: "FMCG & Consumer Goods" },
+  { key: "metals", label: "Metals & Mining" },
+  { key: "realestate", label: "Real Estate & Housing" },
+  { key: "telecom", label: "Telecom & 5G" },
+  { key: "semiconductor", label: "Semiconductors & Electronics" },
+  { key: "textiles", label: "Textiles & Apparel" },
+  { key: "power", label: "Power & Utilities" },
+  { key: "cement", label: "Cement & Building Materials" },
+  { key: "insurance", label: "Insurance" },
+  { key: "logistics", label: "Logistics & Shipping" },
+  { key: "water", label: "Water & Sanitation" },
+];
+
 export function getThemeTemplate(query: string): SectorTemplate | null {
   const q = query.toLowerCase().trim();
 

@@ -103,7 +103,8 @@ export const api = {
   // Themes
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),
-  generateTheme: (data: { query: string; geography: string }) =>
+  getSectors: () => fetchAPI("/sectors"),
+  generateTheme: (data: { query?: string; sectorKey?: string; geography: string }) =>
     fetchAPI("/themes/generate", { method: "POST", body: JSON.stringify(data) }),
   getThemeFinancials: (themeId: string) => fetchAPI(`/themes/${themeId}/financials`),
 

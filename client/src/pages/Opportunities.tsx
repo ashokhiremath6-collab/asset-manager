@@ -4,13 +4,12 @@ import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Telescope, Loader2, ExternalLink, ChevronDown, ChevronUp, Plus, Eye, BarChart3, ArrowUpDown } from "lucide-react";
+import { Telescope, Loader2, ExternalLink, ChevronDown, ChevronUp, Eye, BarChart3, ArrowUpDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function fmtNum(val: number | null | undefined, opts?: { decimals?: number; pct?: boolean; prefix?: string }) {
@@ -31,12 +30,17 @@ function colorVal(val: number | null | undefined, good: number, ok: number) {
 export default function Opportunities() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [query, setQuery] = useState("");
+  const [selectedSector, setSelectedSector] = useState("");
   const [geography, setGeography] = useState("India");
   const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
   const [expandedCompany, setExpandedCompany] = useState<string | null>(null);
   const [financialsSortKey, setFinancialsSortKey] = useState<string>("marketCap");
   const [financialsSortDir, setFinancialsSortDir] = useState<"asc" | "desc">("desc");
+
+  const { data: sectors } = useQuery({
+    queryKey: ["sectors"],
+    queryFn: api.getSectors,
+  });
 
   const { data: themes } = useQuery({
     queryKey: ["themes"],
@@ -57,10 +61,11 @@ export default function Opportunities() {
   });
 
   const generateMut = useMutation({
-    mutationFn: (data: { query: string; geography: string }) => api.generateTheme(data),
+    mutationFn: (data: { query?: string; sectorKey?: string; geography: string }) => api.generateTheme(data),
     onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["themes"] });
       setActiveThemeId(result.id);
+      setSelectedSector("");
       toast({ title: "Theme generated successfully" });
     },
     onError: (err: any) => {
@@ -77,8 +82,8 @@ export default function Opportunities() {
   });
 
   const handleGenerate = () => {
-    if (!query.trim()) return;
-    generateMut.mutate({ query, geography });
+    if (!selectedSector) return;
+    generateMut.mutate({ sectorKey: selectedSector, geography });
   };
 
   const getScoreColor = (score: number) => {
@@ -95,14 +100,19 @@ export default function Opportunities() {
       </div>
 
       <div className="flex flex-wrap gap-3 items-end">
-        <div className="flex-1 min-w-[300px]">
-          <Input
-            placeholder="Enter a theme (e.g. 'Defence Sector', 'Green Hydrogen', 'EV Supply Chain')"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleGenerate()}
-            data-testid="input-theme-query"
-          />
+        <div className="flex-1 min-w-[280px]">
+          <Select value={selectedSector} onValueChange={setSelectedSector}>
+            <SelectTrigger data-testid="select-sector">
+              <SelectValue placeholder="Select a sector to explore..." />
+            </SelectTrigger>
+            <SelectContent>
+              {(sectors || []).map((s: any) => (
+                <SelectItem key={s.key} value={s.key} data-testid={`select-sector-${s.key}`}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <Select value={geography} onValueChange={setGeography}>
           <SelectTrigger className="w-[140px]" data-testid="select-geography">
@@ -114,12 +124,10 @@ export default function Opportunities() {
             <SelectItem value="Global">Global</SelectItem>
           </SelectContent>
         </Select>
-        <Button onClick={handleGenerate} disabled={generateMut.isPending || !query.trim()} data-testid="button-generate-theme">
+        <Button onClick={handleGenerate} disabled={generateMut.isPending || !selectedSector} data-testid="button-generate-theme">
           {generateMut.isPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Generating...</> : <><Telescope className="mr-2 h-4 w-4" /> Generate Brief</>}
         </Button>
       </div>
-
-      {/* Theme badge removed - using real sector data */}
 
       {/* Previous Themes */}
       {(themes || []).length > 0 && (

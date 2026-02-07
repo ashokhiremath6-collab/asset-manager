@@ -6,7 +6,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
 import { getScreenerTickerMap } from "./seed-entities";
-import { getThemeTemplate } from "./sector-templates";
+import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -496,22 +496,31 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Available Sectors ─────────────────────────────
+  app.get("/api/sectors", (_req: Request, res: Response) => {
+    res.json(AVAILABLE_SECTORS);
+  });
+
   // ─── Theme Generation with Sector Templates ─────────────────────────
 
   app.post("/api/themes/generate", async (req: Request, res: Response) => {
-    const { query, geography } = req.body;
-    if (!query) { res.status(400).json({ message: "Query required" }); return; }
+    const { query, sectorKey, geography } = req.body;
+    if (!query && !sectorKey) { res.status(400).json({ message: "Query or sector required" }); return; }
 
-    const template = getThemeTemplate(query);
+    const template = sectorKey ? (SECTOR_TEMPLATES[sectorKey] || null) : getThemeTemplate(query);
+    const sectorLabel = sectorKey
+      ? (AVAILABLE_SECTORS.find(s => s.key === sectorKey)?.label || sectorKey)
+      : query;
+
     if (!template) {
-      res.status(400).json({ message: `No sector data available for "${query}". Try: defence, chemicals, renewable energy, solar, green hydrogen, EV, banking, IT, pharma, infrastructure, auto, FMCG, metals, real estate, telecom, semiconductor, textiles, power, cement, insurance, logistics, water` });
+      res.status(400).json({ message: `No sector data available for "${query || sectorKey}". Try selecting from the available sectors list.` });
       return;
     }
 
     const theme = await storage.createTheme({
-      name: query,
+      name: sectorLabel,
       geography: geography || "India",
-      keywordsJson: query.split(" "),
+      keywordsJson: (query || sectorLabel).split(" "),
       industryBrief: template.brief,
       risksText: template.risks,
       indicatorsJson: template.indicators,
