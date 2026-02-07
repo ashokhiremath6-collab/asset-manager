@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -165,7 +166,7 @@ export default function Portfolio() {
             <SelectContent>
               <SelectItem value="all">All Entities</SelectItem>
               {(entities || []).map((e: any) => (
-                <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -210,7 +211,7 @@ export default function Portfolio() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <span className="text-xs text-muted-foreground">{entity?.name || "—"}</span>
+                          <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Area, AreaChart, ResponsiveContainer, XAxis, YAxis, Tooltip, Cell, PieChart, Pie } from "recharts";
@@ -56,7 +57,7 @@ export default function Dashboard() {
   }
 
   const entityData = Object.entries(data.entityBreakdown || {}).map(([name, value], i) => ({
-    name,
+    name: entityShortName(name),
     value: value as number,
     fill: ENTITY_COLORS[i % ENTITY_COLORS.length],
   }));
