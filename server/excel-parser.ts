@@ -114,7 +114,9 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     if (!holdingText || typeof holdingText !== "string") continue;
 
     // Parse holding text
-    // Find parenthesized group with at least 2 colons (entity block)
+    // Try multiple patterns for entity block:
+    // Pattern 1: Parenthesized (Entity:Account:Currency)
+    // Pattern 2: Newline-separated Entity\nAccount\nCurrency or Entity:Account:Currency on new line
     const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
     const matches: RegExpExecArray[] = [];
     let m: RegExpExecArray | null;
@@ -141,7 +143,30 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
         needsReview = true;
       }
     } else {
-      needsReview = true;
+      // Try newline-separated format: "Company Name\nEntity:Account:Currency"
+      const lines = holdingText.split(/\n/);
+      if (lines.length >= 2) {
+        const lastLine = lines[lines.length - 1].trim();
+        const colonParts = lastLine.split(":");
+        if (colonParts.length >= 3) {
+          entityName = colonParts[0].trim();
+          accountId = colonParts[1].trim();
+          currency = colonParts[2].trim();
+          companyName = lines.slice(0, -1).join(" ").trim();
+        } else if (colonParts.length === 2) {
+          // Maybe entity:account on one line, check second-to-last for more
+          entityName = colonParts[0].trim();
+          accountId = colonParts[1].trim();
+          companyName = lines.slice(0, -1).join(" ").trim();
+          needsReview = true;
+        } else {
+          needsReview = true;
+          console.log("[excel-parser] No entity pattern found:", JSON.stringify(holdingText));
+        }
+      } else {
+        needsReview = true;
+        console.log("[excel-parser] Single line, no entity:", JSON.stringify(holdingText));
+      }
     }
 
     companyName = companyName.replace(/\n/g, " ").trim();

@@ -27,7 +27,7 @@ async function resolveEntityId(entityName: string): Promise<{ entityId: string |
   );
   if (aliasMatch) return { entityId: aliasMatch.entityId, needsReview: false };
 
-  // Fuzzy: check if entity name is contained in canonical name
+  // Fuzzy: check if entity name is contained in canonical name (substring)
   const fuzzy = allEntities.find(
     (e) =>
       e.name.toLowerCase().includes(entityName.toLowerCase()) ||
@@ -35,7 +35,22 @@ async function resolveEntityId(entityName: string): Promise<{ entityId: string |
   );
   if (fuzzy) return { entityId: fuzzy.id, needsReview: false };
 
-  return { entityId: null, needsReview: true };
+  // Word-overlap fuzzy: check if majority of words overlap
+  const inputWords = entityName.toLowerCase().split(/\s+/);
+  let bestMatch: { entity: typeof allEntities[0]; score: number } | null = null;
+  for (const e of allEntities) {
+    const entityWords = e.name.toLowerCase().split(/\s+/);
+    const overlap = inputWords.filter((w) => entityWords.includes(w)).length;
+    const score = overlap / Math.max(inputWords.length, entityWords.length);
+    if (score >= 0.5 && (!bestMatch || score > bestMatch.score)) {
+      bestMatch = { entity: e, score };
+    }
+  }
+  if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
+
+  // No match found — auto-create the entity so data isn't lost
+  const newEntity = await storage.createEntity({ name: entityName });
+  return { entityId: newEntity.id, needsReview: false };
 }
 
 export async function registerRoutes(
