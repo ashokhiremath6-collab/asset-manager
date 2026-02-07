@@ -56,3 +56,6 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-07: Added Screener.in consolidated→standalone fallback for ROCE when consolidated page has empty values
 - 2026-02-07: Added batch concurrency control (5 at a time) for bulk metrics to prevent Screener.in rate limiting
 - 2026-02-07: Achieved 26/26 companies with ROCE and ROE data (Screener fills gaps for Siemens, Electrotherm, Fino, GMR, South Indian Bank)
+- 2026-02-07: Added Screener.in peer auto-population with "Load from Screener" button in Peers tab
+- 2026-02-07: Replaced generic Yahoo Finance news with Google News RSS for contextual company-specific and industry/policy news
+- 2026-02-07: News tab now shows two-column layout: Company News (company-specific) + Industry & Policy (sector trends, regulatory developments)
