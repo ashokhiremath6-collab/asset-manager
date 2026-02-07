@@ -1,8 +1,18 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  text,
+  varchar,
+  integer,
+  real,
+  boolean,
+  timestamp,
+  jsonb,
+} from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// ─── Users ──────────────────────────────────────────────
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   username: text("username").notNull().unique(),
@@ -13,6 +23,212 @@ export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
 });
-
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
+
+// ─── Entities (Canonical owners) ────────────────────────
+export const entities = pgTable("entities", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull().unique(),
+});
+
+export const entityAliases = pgTable("entity_aliases", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  alias: text("alias").notNull(),
+});
+
+export const insertEntitySchema = createInsertSchema(entities).omit({ id: true });
+export const insertEntityAliasSchema = createInsertSchema(entityAliases).omit({ id: true });
+export type Entity = typeof entities.$inferSelect;
+export type EntityAlias = typeof entityAliases.$inferSelect;
+export type InsertEntity = z.infer<typeof insertEntitySchema>;
+export type InsertEntityAlias = z.infer<typeof insertEntityAliasSchema>;
+
+// ─── Snapshots ──────────────────────────────────────────
+export const snapshots = pgTable("snapshots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  asOfDate: text("as_of_date").notNull(),
+  sourceName: text("source_name"),
+  totalValue: real("total_value"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSnapshotSchema = createInsertSchema(snapshots).omit({ id: true, createdAt: true });
+export type Snapshot = typeof snapshots.$inferSelect;
+export type InsertSnapshot = z.infer<typeof insertSnapshotSchema>;
+
+// ─── Equity Holdings Snapshot ───────────────────────────
+export const equityHoldings = pgTable("equity_holdings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  snapshotId: varchar("snapshot_id").notNull().references(() => snapshots.id),
+  entityId: varchar("entity_id").references(() => entities.id),
+  companyName: text("company_name").notNull(),
+  ticker: text("ticker"),
+  exchange: text("exchange"),
+  market: text("market"),
+  currency: text("currency"),
+  accountId: text("account_id"),
+  quantity: real("quantity").notNull(),
+  lotSize: real("lot_size"),
+  avgCost: real("avg_cost"),
+  allocationPct: real("allocation_pct"),
+  purchaseValue: real("purchase_value"),
+  marketPrice: real("market_price"),
+  currentValue: real("current_value"),
+  gainValue: real("gain_value"),
+  gainPct: real("gain_pct"),
+  needsReview: boolean("needs_review").default(false).notNull(),
+  rawHoldingText: text("raw_holding_text"),
+  rawRowJson: jsonb("raw_row_json"),
+});
+
+export const insertEquityHoldingSchema = createInsertSchema(equityHoldings).omit({ id: true });
+export type EquityHolding = typeof equityHoldings.$inferSelect;
+export type InsertEquityHolding = z.infer<typeof insertEquityHoldingSchema>;
+
+// ─── Companies ──────────────────────────────────────────
+export const companies = pgTable("companies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  ticker: text("ticker"),
+  exchange: text("exchange"),
+  market: text("market"),
+  currency: text("currency"),
+  sector: text("sector"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertCompanySchema = createInsertSchema(companies).omit({ id: true, createdAt: true });
+export type Company = typeof companies.$inferSelect;
+export type InsertCompany = z.infer<typeof insertCompanySchema>;
+
+// ─── Notes / Thesis ─────────────────────────────────────
+export const notes = pgTable("notes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  thesis: text("thesis"),
+  bullCase: text("bull_case"),
+  bearCase: text("bear_case"),
+  risksJson: jsonb("risks_json").$type<string[]>(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertNoteSchema = createInsertSchema(notes).omit({ id: true, updatedAt: true });
+export type Note = typeof notes.$inferSelect;
+export type InsertNote = z.infer<typeof insertNoteSchema>;
+
+// ─── Catalysts ──────────────────────────────────────────
+export const catalysts = pgTable("catalysts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  date: text("date"),
+  description: text("description").notNull(),
+  expectedImpact: text("expected_impact"),
+  confidence: integer("confidence"),
+  status: text("status").notNull().default("Pending"),
+});
+
+export const insertCatalystSchema = createInsertSchema(catalysts).omit({ id: true });
+export type Catalyst = typeof catalysts.$inferSelect;
+export type InsertCatalyst = z.infer<typeof insertCatalystSchema>;
+
+// ─── Triggers ───────────────────────────────────────────
+export const triggers = pgTable("triggers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  conditionText: text("condition_text").notNull(),
+  rationale: text("rationale"),
+  triggerType: text("trigger_type").notNull().default("Review"),
+  reviewDate: text("review_date"),
+});
+
+export const insertTriggerSchema = createInsertSchema(triggers).omit({ id: true });
+export type Trigger = typeof triggers.$inferSelect;
+export type InsertTrigger = z.infer<typeof insertTriggerSchema>;
+
+// ─── Decisions ──────────────────────────────────────────
+export const decisions = pgTable("decisions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").references(() => companies.id),
+  companyName: text("company_name"),
+  decisionType: text("decision_type").notNull(),
+  rationale: text("rationale").notNull(),
+  confidence: integer("confidence").notNull(),
+  sizing: text("sizing"),
+  whatWouldMakeMeWrong: text("what_would_make_me_wrong"),
+  reviewDate: text("review_date"),
+  outcomeNotes: text("outcome_notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertDecisionSchema = createInsertSchema(decisions).omit({ id: true, createdAt: true });
+export type Decision = typeof decisions.$inferSelect;
+export type InsertDecision = z.infer<typeof insertDecisionSchema>;
+
+// ─── Watchlist ──────────────────────────────────────────
+export const watchlist = pgTable("watchlist", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").references(() => companies.id),
+  companyName: text("company_name").notNull(),
+  ticker: text("ticker"),
+  exchange: text("exchange"),
+  market: text("market"),
+  tags: jsonb("tags").$type<string[]>(),
+  entryCondition: text("entry_condition"),
+  alertKeywords: jsonb("alert_keywords").$type<string[]>(),
+  reminderDate: text("reminder_date"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertWatchlistSchema = createInsertSchema(watchlist).omit({ id: true, createdAt: true });
+export type WatchlistItem = typeof watchlist.$inferSelect;
+export type InsertWatchlistItem = z.infer<typeof insertWatchlistSchema>;
+
+// ─── Themes / Opportunities ────────────────────────────
+export const themes = pgTable("themes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  geography: text("geography").notNull().default("India"),
+  keywordsJson: jsonb("keywords_json").$type<string[]>(),
+  industryBrief: text("industry_brief"),
+  risksText: text("risks_text"),
+  indicatorsJson: jsonb("indicators_json").$type<string[]>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertThemeSchema = createInsertSchema(themes).omit({ id: true, createdAt: true, updatedAt: true });
+export type Theme = typeof themes.$inferSelect;
+export type InsertTheme = z.infer<typeof insertThemeSchema>;
+
+export const themeCompanies = pgTable("theme_companies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  themeId: varchar("theme_id").notNull().references(() => themes.id),
+  companyName: text("company_name").notNull(),
+  ticker: text("ticker"),
+  relevanceScore: integer("relevance_score"),
+  rationale: text("rationale"),
+  qualityScore: integer("quality_score"),
+  growthScore: integer("growth_score"),
+  valuationScore: integer("valuation_score"),
+  evidenceJson: jsonb("evidence_json").$type<string[]>(),
+});
+
+export const insertThemeCompanySchema = createInsertSchema(themeCompanies).omit({ id: true });
+export type ThemeCompany = typeof themeCompanies.$inferSelect;
+export type InsertThemeCompany = z.infer<typeof insertThemeCompanySchema>;
+
+export const themeSources = pgTable("theme_sources", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  themeId: varchar("theme_id").notNull().references(() => themes.id),
+  title: text("title").notNull(),
+  source: text("source"),
+  url: text("url"),
+  publishedAt: text("published_at"),
+  snippet: text("snippet"),
+});
+
+export const insertThemeSourceSchema = createInsertSchema(themeSources).omit({ id: true });
+export type ThemeSource = typeof themeSources.$inferSelect;
+export type InsertThemeSource = z.infer<typeof insertThemeSourceSchema>;

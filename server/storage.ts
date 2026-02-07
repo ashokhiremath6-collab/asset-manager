@@ -1,38 +1,284 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import { eq, desc, and, ilike, sql } from "drizzle-orm";
+import {
+  users, type User, type InsertUser,
+  entities, entityAliases, type Entity, type EntityAlias, type InsertEntity, type InsertEntityAlias,
+  snapshots, type Snapshot, type InsertSnapshot,
+  equityHoldings, type EquityHolding, type InsertEquityHolding,
+  companies, type Company, type InsertCompany,
+  notes, type Note, type InsertNote,
+  catalysts, type Catalyst, type InsertCatalyst,
+  triggers, type Trigger, type InsertTrigger,
+  decisions, type Decision, type InsertDecision,
+  watchlist, type WatchlistItem, type InsertWatchlistItem,
+  themes, type Theme, type InsertTheme,
+  themeCompanies, type ThemeCompany, type InsertThemeCompany,
+  themeSources, type ThemeSource, type InsertThemeSource,
+} from "@shared/schema";
 
 export interface IStorage {
+  // Users
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  // Entities
+  getEntities(): Promise<Entity[]>;
+  createEntity(entity: InsertEntity): Promise<Entity>;
+  getEntityAliases(): Promise<EntityAlias[]>;
+  createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
+  deleteEntityAlias(id: string): Promise<void>;
+  // Snapshots
+  getSnapshots(): Promise<Snapshot[]>;
+  getSnapshot(id: string): Promise<Snapshot | undefined>;
+  createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
+  deleteSnapshot(id: string): Promise<void>;
+  // Holdings
+  getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
+  createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
+  createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
+  updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined>;
+  // Companies
+  getCompanies(): Promise<Company[]>;
+  getCompany(id: string): Promise<Company | undefined>;
+  searchCompanies(query: string): Promise<Company[]>;
+  createCompany(company: InsertCompany): Promise<Company>;
+  updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined>;
+  // Notes
+  getNotesByCompany(companyId: string): Promise<Note | undefined>;
+  upsertNote(note: InsertNote): Promise<Note>;
+  // Catalysts
+  getCatalystsByCompany(companyId: string): Promise<Catalyst[]>;
+  createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst>;
+  updateCatalyst(id: string, data: Partial<InsertCatalyst>): Promise<Catalyst | undefined>;
+  deleteCatalyst(id: string): Promise<void>;
+  // Triggers
+  getTriggersByCompany(companyId: string): Promise<Trigger[]>;
+  createTrigger(trigger: InsertTrigger): Promise<Trigger>;
+  updateTrigger(id: string, data: Partial<InsertTrigger>): Promise<Trigger | undefined>;
+  deleteTrigger(id: string): Promise<void>;
+  // Decisions
+  getDecisions(): Promise<Decision[]>;
+  getDecisionsByCompany(companyId: string): Promise<Decision[]>;
+  createDecision(decision: InsertDecision): Promise<Decision>;
+  updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined>;
+  // Watchlist
+  getWatchlist(): Promise<WatchlistItem[]>;
+  addToWatchlist(item: InsertWatchlistItem): Promise<WatchlistItem>;
+  updateWatchlistItem(id: string, data: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined>;
+  removeFromWatchlist(id: string): Promise<void>;
+  // Themes
+  getThemes(): Promise<Theme[]>;
+  getTheme(id: string): Promise<Theme | undefined>;
+  createTheme(theme: InsertTheme): Promise<Theme>;
+  updateTheme(id: string, data: Partial<InsertTheme>): Promise<Theme | undefined>;
+  getThemeCompanies(themeId: string): Promise<ThemeCompany[]>;
+  createThemeCompany(tc: InsertThemeCompany): Promise<ThemeCompany>;
+  getThemeSources(themeId: string): Promise<ThemeSource[]>;
+  createThemeSource(ts: InsertThemeSource): Promise<ThemeSource>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
+  // ─── Users ──────────────────────────────────────────
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
   }
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user;
+  }
+  async createUser(user: InsertUser): Promise<User> {
+    const [created] = await db.insert(users).values(user).returning();
+    return created;
+  }
+
+  // ─── Entities ───────────────────────────────────────
+  async getEntities(): Promise<Entity[]> {
+    return db.select().from(entities);
+  }
+  async createEntity(entity: InsertEntity): Promise<Entity> {
+    const [created] = await db.insert(entities).values(entity).returning();
+    return created;
+  }
+  async getEntityAliases(): Promise<EntityAlias[]> {
+    return db.select().from(entityAliases);
+  }
+  async createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias> {
+    const [created] = await db.insert(entityAliases).values(alias).returning();
+    return created;
+  }
+  async deleteEntityAlias(id: string): Promise<void> {
+    await db.delete(entityAliases).where(eq(entityAliases.id, id));
+  }
+
+  // ─── Snapshots ──────────────────────────────────────
+  async getSnapshots(): Promise<Snapshot[]> {
+    return db.select().from(snapshots).orderBy(desc(snapshots.createdAt));
+  }
+  async getSnapshot(id: string): Promise<Snapshot | undefined> {
+    const [snap] = await db.select().from(snapshots).where(eq(snapshots.id, id));
+    return snap;
+  }
+  async createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot> {
+    const [created] = await db.insert(snapshots).values(snapshot).returning();
+    return created;
+  }
+  async deleteSnapshot(id: string): Promise<void> {
+    await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, id));
+    await db.delete(snapshots).where(eq(snapshots.id, id));
+  }
+
+  // ─── Holdings ───────────────────────────────────────
+  async getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]> {
+    return db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+  }
+  async createHolding(holding: InsertEquityHolding): Promise<EquityHolding> {
+    const [created] = await db.insert(equityHoldings).values(holding).returning();
+    return created;
+  }
+  async createHoldings(holdingsData: InsertEquityHolding[]): Promise<EquityHolding[]> {
+    if (holdingsData.length === 0) return [];
+    return db.insert(equityHoldings).values(holdingsData).returning();
+  }
+  async updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined> {
+    const [updated] = await db.update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
+    return updated;
+  }
+
+  // ─── Companies ──────────────────────────────────────
+  async getCompanies(): Promise<Company[]> {
+    return db.select().from(companies).orderBy(companies.name);
+  }
+  async getCompany(id: string): Promise<Company | undefined> {
+    const [company] = await db.select().from(companies).where(eq(companies.id, id));
+    return company;
+  }
+  async searchCompanies(query: string): Promise<Company[]> {
+    return db.select().from(companies)
+      .where(ilike(companies.name, `%${query}%`))
+      .limit(20);
+  }
+  async createCompany(company: InsertCompany): Promise<Company> {
+    const [created] = await db.insert(companies).values(company).returning();
+    return created;
+  }
+  async updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined> {
+    const [updated] = await db.update(companies).set(data).where(eq(companies.id, id)).returning();
+    return updated;
+  }
+
+  // ─── Notes ──────────────────────────────────────────
+  async getNotesByCompany(companyId: string): Promise<Note | undefined> {
+    const [note] = await db.select().from(notes).where(eq(notes.companyId, companyId));
+    return note;
+  }
+  async upsertNote(note: InsertNote): Promise<Note> {
+    const existing = await this.getNotesByCompany(note.companyId);
+    if (existing) {
+      const [updated] = await db.update(notes)
+        .set({ ...note, updatedAt: new Date() })
+        .where(eq(notes.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(notes).values(note).returning();
+    return created;
+  }
+
+  // ─── Catalysts ──────────────────────────────────────
+  async getCatalystsByCompany(companyId: string): Promise<Catalyst[]> {
+    return db.select().from(catalysts).where(eq(catalysts.companyId, companyId));
+  }
+  async createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst> {
+    const [created] = await db.insert(catalysts).values(catalyst).returning();
+    return created;
+  }
+  async updateCatalyst(id: string, data: Partial<InsertCatalyst>): Promise<Catalyst | undefined> {
+    const [updated] = await db.update(catalysts).set(data).where(eq(catalysts.id, id)).returning();
+    return updated;
+  }
+  async deleteCatalyst(id: string): Promise<void> {
+    await db.delete(catalysts).where(eq(catalysts.id, id));
+  }
+
+  // ─── Triggers ───────────────────────────────────────
+  async getTriggersByCompany(companyId: string): Promise<Trigger[]> {
+    return db.select().from(triggers).where(eq(triggers.companyId, companyId));
+  }
+  async createTrigger(trigger: InsertTrigger): Promise<Trigger> {
+    const [created] = await db.insert(triggers).values(trigger).returning();
+    return created;
+  }
+  async updateTrigger(id: string, data: Partial<InsertTrigger>): Promise<Trigger | undefined> {
+    const [updated] = await db.update(triggers).set(data).where(eq(triggers.id, id)).returning();
+    return updated;
+  }
+  async deleteTrigger(id: string): Promise<void> {
+    await db.delete(triggers).where(eq(triggers.id, id));
+  }
+
+  // ─── Decisions ──────────────────────────────────────
+  async getDecisions(): Promise<Decision[]> {
+    return db.select().from(decisions).orderBy(desc(decisions.createdAt));
+  }
+  async getDecisionsByCompany(companyId: string): Promise<Decision[]> {
+    return db.select().from(decisions).where(eq(decisions.companyId, companyId)).orderBy(desc(decisions.createdAt));
+  }
+  async createDecision(decision: InsertDecision): Promise<Decision> {
+    const [created] = await db.insert(decisions).values(decision).returning();
+    return created;
+  }
+  async updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined> {
+    const [updated] = await db.update(decisions).set(data).where(eq(decisions.id, id)).returning();
+    return updated;
+  }
+
+  // ─── Watchlist ──────────────────────────────────────
+  async getWatchlist(): Promise<WatchlistItem[]> {
+    return db.select().from(watchlist).orderBy(desc(watchlist.createdAt));
+  }
+  async addToWatchlist(item: InsertWatchlistItem): Promise<WatchlistItem> {
+    const [created] = await db.insert(watchlist).values(item).returning();
+    return created;
+  }
+  async updateWatchlistItem(id: string, data: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined> {
+    const [updated] = await db.update(watchlist).set(data).where(eq(watchlist.id, id)).returning();
+    return updated;
+  }
+  async removeFromWatchlist(id: string): Promise<void> {
+    await db.delete(watchlist).where(eq(watchlist.id, id));
+  }
+
+  // ─── Themes ─────────────────────────────────────────
+  async getThemes(): Promise<Theme[]> {
+    return db.select().from(themes).orderBy(desc(themes.createdAt));
+  }
+  async getTheme(id: string): Promise<Theme | undefined> {
+    const [theme] = await db.select().from(themes).where(eq(themes.id, id));
+    return theme;
+  }
+  async createTheme(theme: InsertTheme): Promise<Theme> {
+    const [created] = await db.insert(themes).values(theme).returning();
+    return created;
+  }
+  async updateTheme(id: string, data: Partial<InsertTheme>): Promise<Theme | undefined> {
+    const [updated] = await db.update(themes).set({ ...data, updatedAt: new Date() }).where(eq(themes.id, id)).returning();
+    return updated;
+  }
+  async getThemeCompanies(themeId: string): Promise<ThemeCompany[]> {
+    return db.select().from(themeCompanies).where(eq(themeCompanies.themeId, themeId));
+  }
+  async createThemeCompany(tc: InsertThemeCompany): Promise<ThemeCompany> {
+    const [created] = await db.insert(themeCompanies).values(tc).returning();
+    return created;
+  }
+  async getThemeSources(themeId: string): Promise<ThemeSource[]> {
+    return db.select().from(themeSources).where(eq(themeSources.themeId, themeId));
+  }
+  async createThemeSource(ts: InsertThemeSource): Promise<ThemeSource> {
+    const [created] = await db.insert(themeSources).values(ts).returning();
+    return created;
+  }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

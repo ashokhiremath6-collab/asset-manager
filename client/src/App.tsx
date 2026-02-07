@@ -4,13 +4,25 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
+import Dashboard from "@/pages/Dashboard";
+import Portfolio from "@/pages/Portfolio";
+import Research from "@/pages/Research";
+import Opportunities from "@/pages/Opportunities";
+import Watchlist from "@/pages/Watchlist";
+import Journal from "@/pages/Journal";
+import Settings from "@/pages/Settings";
+import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
   return (
     <Switch>
-      {/* Add pages below */}
-      {/* <Route path="/" component={Home}/> */}
-      {/* Fallback to 404 */}
+      <Route path="/" component={() => <SidebarLayout><Dashboard /></SidebarLayout>} />
+      <Route path="/portfolio" component={Portfolio} />
+      <Route path="/research" component={Research} />
+      <Route path="/opportunities" component={Opportunities} />
+      <Route path="/watchlist" component={Watchlist} />
+      <Route path="/journal" component={Journal} />
+      <Route path="/settings" component={Settings} />
       <Route component={NotFound} />
     </Switch>
   );
