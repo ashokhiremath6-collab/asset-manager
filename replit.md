@@ -40,6 +40,11 @@ Professional equity portfolio management application for serious investors. Supp
 - Yahoo Finance data cached with 5-minute staleTime
 
 ## Recent Changes
+- 2026-02-07: Fixed 4 wrong Yahoo Finance tickers (BOROSIL→BOROLTD, DRAGEYE→526783.BO, EIKOEQ→540204.BO, FAZETHREE→FAZE3Q)
+- 2026-02-07: Added sectoral PE mapping (SECTOR_PE_MAP) with NSE sector index PE ratios for valuation comparison
+- 2026-02-07: Added Sect. P/E column to Research valuation table with color-coded stock vs sector PE comparison
+- 2026-02-07: Renamed toNseTicker→toYahooTicker to support both .NS and .BO suffixed tickers
+- 2026-02-07: Added Screener.in scraping utility (getScreenerData) for future use
 - 2026-02-07: Rebuilt Research page with comprehensive CompanyDossier component (6 tabs: Metrics, Peers, News, Notes, Catalysts, Journal)
 - 2026-02-07: Added financial data API routes (metrics, news, peers, peer-comps)
 - 2026-02-07: Replaced mock search with Yahoo Finance live search
