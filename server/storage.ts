@@ -7,6 +7,7 @@ import {
   equityHoldings, type EquityHolding, type InsertEquityHolding,
   companies, type Company, type InsertCompany,
   notes, type Note, type InsertNote,
+  peers, type Peer, type InsertPeer,
   catalysts, type Catalyst, type InsertCatalyst,
   triggers, type Trigger, type InsertTrigger,
   decisions, type Decision, type InsertDecision,
@@ -46,6 +47,10 @@ export interface IStorage {
   // Notes
   getNotesByCompany(companyId: string): Promise<Note | undefined>;
   upsertNote(note: InsertNote): Promise<Note>;
+  // Peers
+  getPeersByCompany(companyId: string): Promise<Peer[]>;
+  createPeer(peer: InsertPeer): Promise<Peer>;
+  deletePeer(id: string): Promise<void>;
   // Catalysts
   getCatalystsByCompany(companyId: string): Promise<Catalyst[]>;
   createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst>;
@@ -183,6 +188,18 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(notes).values(note).returning();
     return created;
+  }
+
+  // ─── Peers ────────────────────────────────────────────
+  async getPeersByCompany(companyId: string): Promise<Peer[]> {
+    return db.select().from(peers).where(eq(peers.companyId, companyId));
+  }
+  async createPeer(peer: InsertPeer): Promise<Peer> {
+    const [created] = await db.insert(peers).values(peer).returning();
+    return created;
+  }
+  async deletePeer(id: string): Promise<void> {
+    await db.delete(peers).where(eq(peers.id, id));
   }
 
   // ─── Catalysts ──────────────────────────────────────

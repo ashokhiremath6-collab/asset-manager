@@ -109,6 +109,7 @@ export const notes = pgTable("notes", {
   companyId: varchar("company_id").notNull().references(() => companies.id),
   thesis: text("thesis"),
   bullCase: text("bull_case"),
+  baseCase: text("base_case"),
   bearCase: text("bear_case"),
   risksJson: jsonb("risks_json").$type<string[]>(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -117,6 +118,18 @@ export const notes = pgTable("notes", {
 export const insertNoteSchema = createInsertSchema(notes).omit({ id: true, updatedAt: true });
 export type Note = typeof notes.$inferSelect;
 export type InsertNote = z.infer<typeof insertNoteSchema>;
+
+// ─── Peers ─────────────────────────────────────────────
+export const peers = pgTable("peers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  peerName: text("peer_name").notNull(),
+  peerTicker: text("peer_ticker"),
+});
+
+export const insertPeerSchema = createInsertSchema(peers).omit({ id: true });
+export type Peer = typeof peers.$inferSelect;
+export type InsertPeer = z.infer<typeof insertPeerSchema>;
 
 // ─── Catalysts ──────────────────────────────────────────
 export const catalysts = pgTable("catalysts", {

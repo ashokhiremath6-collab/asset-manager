@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,8 +9,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft } from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+
+function formatNum(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number }) {
+  if (val === null || val === undefined) return "—";
+  if (opts?.pct) return `${(val * 100).toFixed(opts.decimals ?? 1)}%`;
+  if (opts?.crore && Math.abs(val) >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
+  if (opts?.crore && Math.abs(val) >= 100000) return `₹${(val / 100000).toFixed(2)} L`;
+  if (opts?.crore) return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  return val.toFixed(opts?.decimals ?? 2);
+}
 
 export default function Research() {
   const { toast } = useToast();
@@ -44,7 +55,7 @@ export default function Research() {
   const handleSelectResult = async (result: any) => {
     try {
       const existing = (companies || []).find(
-        (c: any) => c.ticker === result.ticker && c.exchange === result.exchange
+        (c: any) => c.ticker === result.ticker
       );
       if (existing) {
         setSelectedCompany(existing);
@@ -59,6 +70,8 @@ export default function Research() {
         queryClient.invalidateQueries({ queryKey: ["companies"] });
         setSelectedCompany(created);
       }
+      setSearchResults([]);
+      setSearchQuery("");
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     }
@@ -112,9 +125,6 @@ export default function Research() {
         </Button>
       </div>
 
-      <Badge variant="outline" className="text-xs font-mono">Demo Data — Connect API keys for live search</Badge>
-
-      {/* Search Results */}
       {searchResults.length > 0 && (
         <Card>
           <CardHeader>
@@ -144,7 +154,6 @@ export default function Research() {
         </Card>
       )}
 
-      {/* Existing Companies */}
       {(companies || []).length > 0 && (
         <Card>
           <CardHeader>
@@ -172,7 +181,6 @@ export default function Research() {
         </Card>
       )}
 
-      {/* Manual Add Dialog */}
       <Dialog open={showManualAdd} onOpenChange={setShowManualAdd}>
         <DialogContent>
           <DialogHeader>
@@ -180,7 +188,7 @@ export default function Research() {
           </DialogHeader>
           <div className="space-y-4">
             <Input placeholder="Company name" value={manualName} onChange={(e) => setManualName(e.target.value)} data-testid="input-manual-name" />
-            <Input placeholder="Ticker (optional)" value={manualTicker} onChange={(e) => setManualTicker(e.target.value)} data-testid="input-manual-ticker" />
+            <Input placeholder="NSE Ticker (e.g. RELIANCE)" value={manualTicker} onChange={(e) => setManualTicker(e.target.value)} data-testid="input-manual-ticker" />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowManualAdd(false)}>Cancel</Button>
@@ -192,12 +200,34 @@ export default function Research() {
   );
 }
 
-// ─── Company Dossier ──────────────────────────────────────
+function MetricRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between py-1.5 border-b border-border/50 last:border-0">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-sm font-mono font-medium">{value}</span>
+    </div>
+  );
+}
+
 function CompanyDossier({ company, onBack }: { company: any; onBack: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: notes } = useQuery({
+  const { data: metrics, isLoading: metricsLoading } = useQuery({
+    queryKey: ["metrics", company.id],
+    queryFn: () => api.getCompanyMetrics(company.id),
+    enabled: !!company.ticker,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: news, isLoading: newsLoading } = useQuery({
+    queryKey: ["news", company.id],
+    queryFn: () => api.getCompanyNews(company.id),
+    enabled: !!company.ticker,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: notesData } = useQuery({
     queryKey: ["notes", company.id],
     queryFn: () => api.getCompanyNotes(company.id),
   });
@@ -207,7 +237,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     queryFn: () => api.getCompanyCatalysts(company.id),
   });
 
-  const { data: triggers } = useQuery({
+  const { data: triggersList } = useQuery({
     queryKey: ["triggers", company.id],
     queryFn: () => api.getCompanyTriggers(company.id),
   });
@@ -217,10 +247,31 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     queryFn: () => api.getCompanyDecisions(company.id),
   });
 
-  // Thesis state
-  const [thesis, setThesis] = useState(notes?.thesis || "");
-  const [bullCase, setBullCase] = useState(notes?.bullCase || "");
-  const [bearCase, setBearCase] = useState(notes?.bearCase || "");
+  const { data: peersList } = useQuery({
+    queryKey: ["peers", company.id],
+    queryFn: () => api.getCompanyPeers(company.id),
+  });
+
+  const { data: peerComps, isLoading: compsLoading } = useQuery({
+    queryKey: ["peer-comps", company.id],
+    queryFn: () => api.getPeerComps(company.id),
+    enabled: !!company.ticker,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const [thesis, setThesis] = useState("");
+  const [bullCase, setBullCase] = useState("");
+  const [baseCase, setBaseCase] = useState("");
+  const [bearCase, setBearCase] = useState("");
+
+  useEffect(() => {
+    if (notesData) {
+      setThesis(notesData.thesis || "");
+      setBullCase(notesData.bullCase || "");
+      setBaseCase(notesData.baseCase || "");
+      setBearCase(notesData.bearCase || "");
+    }
+  }, [notesData]);
 
   const saveNotesMut = useMutation({
     mutationFn: (data: any) => api.upsertCompanyNotes(company.id, data),
@@ -230,7 +281,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
-  // Catalyst form
   const [newCatalyst, setNewCatalyst] = useState("");
   const addCatalystMut = useMutation({
     mutationFn: (data: any) => api.createCatalyst(company.id, data),
@@ -240,7 +290,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
-  // Trigger form
   const [newTrigger, setNewTrigger] = useState("");
   const [newTriggerType, setNewTriggerType] = useState("Review");
   const addTriggerMut = useMutation({
@@ -251,7 +300,26 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
-  // Decision form
+  const [newPeerName, setNewPeerName] = useState("");
+  const [newPeerTicker, setNewPeerTicker] = useState("");
+  const addPeerMut = useMutation({
+    mutationFn: (data: any) => api.addPeer(company.id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
+      queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
+      setNewPeerName("");
+      setNewPeerTicker("");
+    },
+  });
+
+  const deletePeerMut = useMutation({
+    mutationFn: (id: string) => api.deletePeer(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
+      queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
+    },
+  });
+
   const [showDecisionForm, setShowDecisionForm] = useState(false);
   const [decisionType, setDecisionType] = useState("Watch");
   const [decisionRationale, setDecisionRationale] = useState("");
@@ -269,6 +337,8 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
+  const hasMetrics = metrics && !metrics.error;
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="flex items-center gap-4">
@@ -280,7 +350,11 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           <div className="flex items-center gap-2 mt-1">
             {company.ticker && <Badge variant="outline" className="font-mono text-xs">{company.ticker}</Badge>}
             {company.exchange && <span className="text-xs text-muted-foreground">{company.exchange}</span>}
-            {company.sector && <Badge variant="secondary" className="text-xs">{company.sector}</Badge>}
+            {hasMetrics && metrics.currentPrice && (
+              <span className="font-mono text-sm font-semibold ml-2">
+                ₹{metrics.currentPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+              </span>
+            )}
           </div>
         </div>
         <Button size="sm" onClick={() => setShowDecisionForm(true)} data-testid="button-new-decision">
@@ -288,44 +362,194 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         </Button>
       </div>
 
-      <Tabs defaultValue="overview" className="w-full">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="overview"><Building2 className="size-3.5 mr-1.5" />Overview</TabsTrigger>
-          <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Thesis</TabsTrigger>
+      <Tabs defaultValue="metrics" className="w-full">
+        <TabsList className="grid w-full grid-cols-6">
+          <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
+          <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
+          <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
+          <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
-          <TabsTrigger value="triggers"><TrendingUp className="size-3.5 mr-1.5" />Triggers</TabsTrigger>
           <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
         </TabsList>
 
-        {/* Overview Tab */}
-        <TabsContent value="overview" className="mt-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Company Information</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex justify-between"><span className="text-sm text-muted-foreground">Name</span><span className="text-sm font-medium">{company.name}</span></div>
-                <div className="flex justify-between"><span className="text-sm text-muted-foreground">Ticker</span><span className="text-sm font-mono">{company.ticker || "—"}</span></div>
-                <div className="flex justify-between"><span className="text-sm text-muted-foreground">Exchange</span><span className="text-sm">{company.exchange || "—"}</span></div>
-                <div className="flex justify-between"><span className="text-sm text-muted-foreground">Market</span><span className="text-sm">{company.market || "—"}</span></div>
-                <div className="flex justify-between"><span className="text-sm text-muted-foreground">Sector</span><span className="text-sm">{company.sector || "—"}</span></div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Metrics</CardTitle>
-                <CardDescription>Connect API keys to get live fundamentals</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Badge variant="outline" className="text-xs font-mono">Demo Data</Badge>
-                <p className="text-sm text-muted-foreground mt-4">Fundamental data will appear here when market data providers are connected.</p>
-              </CardContent>
-            </Card>
-          </div>
+        {/* Metrics Tab */}
+        <TabsContent value="metrics" className="mt-4">
+          {!company.ticker ? (
+            <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">Add a ticker to this company to fetch live metrics.</CardContent></Card>
+          ) : metricsLoading ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              {[1,2,3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-40" /></CardContent></Card>)}
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-3">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Valuation</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MetricRow label="Market Cap" value={formatNum(metrics?.marketCap, { crore: true })} />
+                  <MetricRow label="Trailing P/E" value={formatNum(metrics?.trailingPE, { decimals: 1 })} />
+                  <MetricRow label="Forward P/E" value={formatNum(metrics?.forwardPE, { decimals: 1 })} />
+                  <MetricRow label="EV/EBITDA" value={formatNum(metrics?.evToEbitda, { decimals: 1 })} />
+                  <MetricRow label="P/B" value={formatNum(metrics?.priceToBook, { decimals: 2 })} />
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Profitability & Growth</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MetricRow label="ROE" value={formatNum(metrics?.roe, { pct: true })} />
+                  <MetricRow label="Operating Margin" value={formatNum(metrics?.operatingMargin, { pct: true })} />
+                  <MetricRow label="Net Margin" value={formatNum(metrics?.netMargin, { pct: true })} />
+                  <MetricRow label="EPS Growth (QoQ)" value={formatNum(metrics?.epsGrowth, { pct: true })} />
+                  <MetricRow label="Revenue Growth" value={formatNum(metrics?.revenueGrowth, { pct: true })} />
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Price & Risk</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MetricRow label="Current Price" value={metrics?.currentPrice ? `₹${metrics.currentPrice.toLocaleString("en-IN")}` : "—"} />
+                  <MetricRow label="52W High" value={metrics?.fiftyTwoWeekHigh ? `₹${metrics.fiftyTwoWeekHigh.toLocaleString("en-IN")}` : "—"} />
+                  <MetricRow label="52W Low" value={metrics?.fiftyTwoWeekLow ? `₹${metrics.fiftyTwoWeekLow.toLocaleString("en-IN")}` : "—"} />
+                  <MetricRow label="Beta" value={formatNum(metrics?.beta, { decimals: 2 })} />
+                  <MetricRow label="Dividend Yield" value={formatNum(metrics?.dividendYield, { pct: true })} />
+                  <MetricRow label="D/E Ratio" value={formatNum(metrics?.debtToEquity, { decimals: 1 })} />
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </TabsContent>
 
-        {/* Thesis Tab */}
+        {/* Peers Tab */}
+        <TabsContent value="peers" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Peer Set</CardTitle>
+              <CardDescription>Add peers to compare fundamentals side-by-side</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2">
+                <Input value={newPeerName} onChange={(e) => setNewPeerName(e.target.value)} placeholder="Peer company name" className="flex-1" data-testid="input-peer-name" />
+                <Input value={newPeerTicker} onChange={(e) => setNewPeerTicker(e.target.value)} placeholder="NSE Ticker" className="w-40" data-testid="input-peer-ticker" />
+                <Button size="sm" onClick={() => addPeerMut.mutate({ peerName: newPeerName, peerTicker: newPeerTicker })} disabled={!newPeerName.trim()} data-testid="button-add-peer">
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
+              {(peersList || []).length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {(peersList || []).map((p: any) => (
+                    <Badge key={p.id} variant="secondary" className="gap-1 pr-1">
+                      {p.peerName} {p.peerTicker && <span className="font-mono text-[10px] opacity-70">({p.peerTicker})</span>}
+                      <button onClick={() => deletePeerMut.mutate(p.id)} className="ml-1 hover:text-destructive"><X className="size-3" /></button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Comps Table */}
+          {company.ticker && (peersList || []).length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Comps Table</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {compsLoading ? (
+                  <Skeleton className="h-40" />
+                ) : (peerComps || []).length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Company</TableHead>
+                          <TableHead className="text-right">Mkt Cap</TableHead>
+                          <TableHead className="text-right">Tr. P/E</TableHead>
+                          <TableHead className="text-right">Fwd P/E</TableHead>
+                          <TableHead className="text-right">EV/EBITDA</TableHead>
+                          <TableHead className="text-right">P/B</TableHead>
+                          <TableHead className="text-right">ROE</TableHead>
+                          <TableHead className="text-right">Net Margin</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(peerComps || []).map((p: any) => (
+                          <TableRow key={p.ticker} className={p.isSubject ? "bg-primary/5 font-semibold" : ""}>
+                            <TableCell>
+                              <div>
+                                <span className="text-sm">{p.name}</span>
+                                <span className="text-[10px] font-mono text-muted-foreground ml-1.5">{p.ticker}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.marketCap, { crore: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.trailingPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.forwardPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.evToEbitda, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.priceToBook, { decimals: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.roe, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{formatNum(p.netMargin, { pct: true })}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground text-center py-4">Add peers with tickers to see comps.</p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* News Tab */}
+        <TabsContent value="news" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Latest News</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!company.ticker ? (
+                <p className="text-sm text-muted-foreground text-center py-4">Add a ticker to fetch news.</p>
+              ) : newsLoading ? (
+                <div className="space-y-3">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16" />)}</div>
+              ) : (news || []).length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-4">No recent news found.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(news || []).map((n: any, i: number) => (
+                    <a
+                      key={i}
+                      href={n.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-start gap-3 p-3 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                      data-testid={`link-news-${i}`}
+                    >
+                      <Newspaper className="size-4 text-muted-foreground mt-0.5 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium leading-snug line-clamp-2">{n.title}</p>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="text-[10px] text-muted-foreground">{n.source}</span>
+                          {n.publishedAt && (
+                            <span className="text-[10px] text-muted-foreground">
+                              {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <ExternalLink className="size-3.5 text-muted-foreground shrink-0 mt-1" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Notes/Thesis Tab */}
         <TabsContent value="thesis" className="mt-4">
           <Card>
             <CardHeader>
@@ -336,25 +560,29 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                 <label className="text-sm font-medium mb-1.5 block">Main Thesis</label>
                 <Textarea value={thesis} onChange={(e) => setThesis(e.target.value)} placeholder="Why this company? What's the core insight?" rows={3} data-testid="textarea-thesis" />
               </div>
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className="grid gap-4 md:grid-cols-3">
                 <div>
                   <label className="text-sm font-medium mb-1.5 block text-emerald-600">Bull Case</label>
                   <Textarea value={bullCase} onChange={(e) => setBullCase(e.target.value)} placeholder="Best case scenario..." rows={3} data-testid="textarea-bull-case" />
+                </div>
+                <div>
+                  <label className="text-sm font-medium mb-1.5 block text-amber-600">Base Case</label>
+                  <Textarea value={baseCase} onChange={(e) => setBaseCase(e.target.value)} placeholder="Most likely outcome..." rows={3} data-testid="textarea-base-case" />
                 </div>
                 <div>
                   <label className="text-sm font-medium mb-1.5 block text-red-600">Bear Case</label>
                   <Textarea value={bearCase} onChange={(e) => setBearCase(e.target.value)} placeholder="What could go wrong..." rows={3} data-testid="textarea-bear-case" />
                 </div>
               </div>
-              <Button onClick={() => saveNotesMut.mutate({ thesis, bullCase, bearCase })} disabled={saveNotesMut.isPending} data-testid="button-save-thesis">
+              <Button onClick={() => saveNotesMut.mutate({ thesis, bullCase, baseCase, bearCase })} disabled={saveNotesMut.isPending} data-testid="button-save-thesis">
                 Save Notes
               </Button>
             </CardContent>
           </Card>
         </TabsContent>
 
-        {/* Catalysts Tab */}
-        <TabsContent value="catalysts" className="mt-4">
+        {/* Catalysts & Triggers Tab */}
+        <TabsContent value="catalysts" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Catalysts</CardTitle>
@@ -381,10 +609,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
-
-        {/* Triggers Tab */}
-        <TabsContent value="triggers" className="mt-4">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Triggers</CardTitle>
@@ -407,13 +631,13 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                 </Button>
               </div>
               <div className="space-y-2">
-                {(triggers || []).map((t: any) => (
+                {(triggersList || []).map((t: any) => (
                   <div key={t.id} className="flex items-center justify-between p-3 rounded-lg border border-border">
                     <p className="text-sm">{t.conditionText}</p>
                     <Badge variant="outline" className="text-xs">{t.triggerType}</Badge>
                   </div>
                 ))}
-                {(triggers || []).length === 0 && <p className="text-sm text-muted-foreground text-center py-4">No triggers added yet.</p>}
+                {(triggersList || []).length === 0 && <p className="text-sm text-muted-foreground text-center py-4">No triggers added yet.</p>}
               </div>
             </CardContent>
           </Card>
@@ -506,15 +730,19 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowDecisionForm(false)}>Cancel</Button>
-            <Button onClick={() => addDecisionMut.mutate({
-              companyId: company.id,
-              companyName: company.name,
-              decisionType,
-              rationale: decisionRationale,
-              confidence: parseInt(decisionConfidence),
-              sizing: decisionSizing,
-              whatWouldMakeMeWrong: decisionWrong || null,
-            })} disabled={!decisionRationale.trim()} data-testid="button-save-decision">
+            <Button
+              onClick={() => addDecisionMut.mutate({
+                companyId: company.id,
+                companyName: company.name,
+                decisionType,
+                rationale: decisionRationale,
+                confidence: parseInt(decisionConfidence),
+                sizing: decisionSizing,
+                whatWouldMakeMeWrong: decisionWrong || null,
+              })}
+              disabled={!decisionRationale.trim() || addDecisionMut.isPending}
+              data-testid="button-save-decision"
+            >
               Save Decision
             </Button>
           </DialogFooter>

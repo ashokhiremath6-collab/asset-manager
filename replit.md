@@ -1,0 +1,47 @@
+# Equity Decision Desk
+
+## Overview
+Professional equity portfolio management application for serious investors. Supports Excel import, entity mapping, investment research with live financial data (Yahoo Finance), company dossiers, decision journal, theme-based opportunity exploration, and watchlist management.
+
+## Architecture
+- **Frontend**: React + Vite + TypeScript + Tailwind + shadcn/ui
+- **Backend**: Express.js + TypeScript
+- **Database**: PostgreSQL with Drizzle ORM
+- **Financial Data**: yahoo-finance2 (live metrics, news, search)
+- **State Management**: TanStack Query (react-query)
+
+## Key Features
+- **Portfolio Dashboard**: Import Excel holdings, entity breakdown, top positions, movers
+- **Entity System**: Canonical entities (Cellular Family Trust, Cosmos Family Trust, Cabernet Trading and Advisors LLP, Astec Crop Care Pvt Ltd) with fuzzy matching aliases
+- **Research/Dossier**: 6-tab company analysis (Metrics, Peers, News, Notes/Thesis, Catalysts, Journal)
+- **Live Financial Data**: Yahoo Finance integration for metrics (P/E, ROE, margins, etc.), news, security search
+- **Peer Comparisons**: Add peers with tickers, side-by-side comps table with fetched fundamentals
+- **Decision Journal**: Track decisions (Watch/Initiate/Add/Trim/Exit) with confidence, sizing, pre-mortem
+- **Themes**: Explore investment themes with geography, companies, sources
+- **Watchlist**: Track companies with entry conditions, tags, alerts
+
+## File Structure
+- `shared/schema.ts` — Drizzle ORM schema (all tables)
+- `server/routes.ts` — API routes
+- `server/storage.ts` — Database operations (IStorage interface)
+- `server/financial-data.ts` — Yahoo Finance integration
+- `server/excel-parser.ts` — Excel file parsing with entity resolution
+- `server/seed-entities.ts` — Canonical entity seeding
+- `client/src/pages/` — React pages (Dashboard, Portfolio, Research, Decisions, Watchlist, Themes)
+- `client/src/lib/api.ts` — Frontend API client
+- `client/src/lib/entity-utils.ts` — Entity short-name display mappings
+
+## User Preferences
+- Professional financial aesthetic with data density and clarity
+- Inter/JetBrains Mono fonts
+- Dark sidebar navigation
+- NSE tickers use .NS suffix for Yahoo Finance (e.g., RELIANCE.NS)
+- Entity short names: Cellular, Cosmos, Cabernet, Astec Crop Care
+- Yahoo Finance data cached with 5-minute staleTime
+
+## Recent Changes
+- 2026-02-07: Rebuilt Research page with comprehensive CompanyDossier component (6 tabs: Metrics, Peers, News, Notes, Catalysts, Journal)
+- 2026-02-07: Added financial data API routes (metrics, news, peers, peer-comps)
+- 2026-02-07: Replaced mock search with Yahoo Finance live search
+- 2026-02-07: Added peers CRUD (create, list, delete) with comps table
+- 2026-02-07: Fixed Excel import sparse array handling and entity matching

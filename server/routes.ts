@@ -4,6 +4,7 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities } from "./seed-entities";
+import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance } from "./financial-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -349,31 +350,88 @@ export async function registerRoutes(
     res.json(created);
   });
 
-  // ─── Mock Search (when no external API keys) ───────
+  // ─── Security Search (Yahoo Finance) ────────────────
   app.get("/api/search/securities", async (req: Request, res: Response) => {
-    const q = (req.query.q as string || "").toLowerCase();
-    const MOCK_SECURITIES = [
-      { name: "Reliance Industries", ticker: "RELIANCE", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "HDFC Bank", ticker: "HDFCBANK", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Infosys Ltd", ticker: "INFY", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Tata Motors Ltd", ticker: "TATAMOTORS", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Asian Paints Ltd", ticker: "ASIANPAINT", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Bajaj Finance Ltd", ticker: "BAJFINANCE", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Hindustan Aeronautics Ltd", ticker: "HAL", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Bharat Electronics Ltd", ticker: "BEL", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Data Patterns India Ltd", ticker: "DATAPATTNS", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "MTAR Technologies Ltd", ticker: "MTARTECH", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Mazagon Dock Shipbuilders", ticker: "MAZDOCK", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Cochin Shipyard Ltd", ticker: "COCHINSHIP", exchange: "NSE", market: "India", currency: "INR" },
-      { name: "Apple Inc", ticker: "AAPL", exchange: "NASDAQ", market: "US", currency: "USD" },
-      { name: "Microsoft Corp", ticker: "MSFT", exchange: "NASDAQ", market: "US", currency: "USD" },
-      { name: "Alphabet Inc", ticker: "GOOGL", exchange: "NASDAQ", market: "US", currency: "USD" },
-      { name: "Tesla Inc", ticker: "TSLA", exchange: "NASDAQ", market: "US", currency: "USD" },
-    ];
-    const results = MOCK_SECURITIES.filter(
-      (s) => s.name.toLowerCase().includes(q) || s.ticker.toLowerCase().includes(q)
-    );
-    res.json(results);
+    const q = (req.query.q as string || "");
+    if (!q.trim()) { res.json([]); return; }
+    try {
+      const results = await searchYahooFinance(q);
+      res.json(results);
+    } catch (err: any) {
+      console.error("[search] Error:", err.message);
+      res.json([]);
+    }
+  });
+
+  // ─── Financial Data ─────────────────────────────────
+  app.get("/api/companies/:id/metrics", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company?.ticker) {
+        res.json({ error: "No ticker configured for this company" });
+        return;
+      }
+      const metrics = await getStockMetrics(company.ticker);
+      res.json(metrics);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/companies/:id/news", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company?.ticker) {
+        res.json([]);
+        return;
+      }
+      const news = await getStockNews(company.ticker, 15);
+      res.json(news);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ─── Peers ──────────────────────────────────────────
+  app.get("/api/companies/:id/peers", async (req: Request, res: Response) => {
+    const peersList = await storage.getPeersByCompany(param(req, "id"));
+    res.json(peersList);
+  });
+
+  app.post("/api/companies/:id/peers", async (req: Request, res: Response) => {
+    const { peerName, peerTicker } = req.body;
+    if (!peerName) { res.status(400).json({ message: "peerName required" }); return; }
+    const created = await storage.createPeer({ companyId: param(req, "id"), peerName, peerTicker: peerTicker || null });
+    res.json(created);
+  });
+
+  app.delete("/api/peers/:id", async (req: Request, res: Response) => {
+    await storage.deletePeer(param(req, "id"));
+    res.json({ ok: true });
+  });
+
+  // ─── Peer Comps Table (fetch metrics for all peers) ─
+  app.get("/api/companies/:id/peer-comps", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      const peersList = await storage.getPeersByCompany(param(req, "id"));
+      const tickers: string[] = [];
+      if (company?.ticker) tickers.push(company.ticker);
+      for (const p of peersList) {
+        if (p.peerTicker) tickers.push(p.peerTicker);
+      }
+      if (tickers.length === 0) { res.json([]); return; }
+      const metricsMap = await getMultipleStockMetrics(tickers);
+      const result = tickers.map((t) => ({
+        ticker: t,
+        name: t === company?.ticker ? company.name : peersList.find(p => p.peerTicker === t)?.peerName || t,
+        isSubject: t === company?.ticker,
+        ...metricsMap[t],
+      }));
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   // ─── Mock Theme Generation ─────────────────────────

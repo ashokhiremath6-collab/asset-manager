@@ -106,6 +106,16 @@ export const api = {
   generateTheme: (data: { query: string; geography: string }) =>
     fetchAPI("/themes/generate", { method: "POST", body: JSON.stringify(data) }),
 
+  // Financial Data
+  getCompanyMetrics: (companyId: string) => fetchAPI(`/companies/${companyId}/metrics`),
+  getCompanyNews: (companyId: string) => fetchAPI(`/companies/${companyId}/news`),
+  getCompanyPeers: (companyId: string) => fetchAPI(`/companies/${companyId}/peers`),
+  addPeer: (companyId: string, data: { peerName: string; peerTicker?: string }) =>
+    fetchAPI(`/companies/${companyId}/peers`, { method: "POST", body: JSON.stringify(data) }),
+  deletePeer: (id: string) =>
+    fetchAPI(`/peers/${id}`, { method: "DELETE" }),
+  getPeerComps: (companyId: string) => fetchAPI(`/companies/${companyId}/peer-comps`),
+
   // Security Search
   searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
 };
