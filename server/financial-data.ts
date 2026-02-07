@@ -54,23 +54,45 @@ export async function getStockMetrics(ticker: string): Promise<StockMetrics> {
     const fd = quoteSummary.financialData || {};
     const pr = quoteSummary.price || {};
 
+    let roe: number | null = (fd as any).returnOnEquity || null;
+    let roce: number | null = null;
+
+    const totalRevenue = (fd as any).totalRevenue;
+    const totalDebt = (fd as any).totalDebt;
+    const debtToEquity = (fd as any).debtToEquity;
+    const operatingMargins = (fd as any).operatingMargins;
+    const profitMargins = (fd as any).profitMargins;
+
+    if (totalRevenue && totalDebt && debtToEquity && debtToEquity > 0) {
+      const equity = totalDebt / (debtToEquity / 100);
+      const capitalEmployed = equity + totalDebt;
+      if (operatingMargins != null && capitalEmployed > 0) {
+        const ebit = totalRevenue * operatingMargins;
+        roce = ebit / capitalEmployed;
+      }
+      if (!roe && profitMargins != null && equity > 0) {
+        const netIncome = totalRevenue * profitMargins;
+        roe = netIncome / equity;
+      }
+    }
+
     return {
       marketCap: (pr as any).marketCap || (sd as any).marketCap || null,
       trailingPE: (sd as any).trailingPE || null,
       forwardPE: (sd as any).forwardPE || (ks as any).forwardPE || null,
       evToEbitda: (ks as any).enterpriseToEbitda || null,
       priceToBook: (sd as any).priceToBook || (ks as any).priceToBook || null,
-      roe: (fd as any).returnOnEquity || null,
-      roce: null,
-      operatingMargin: (fd as any).operatingMargins || null,
-      netMargin: (fd as any).profitMargins || null,
+      roe,
+      roce,
+      operatingMargin: operatingMargins || null,
+      netMargin: profitMargins || null,
       epsGrowth: (ks as any).earningsQuarterlyGrowth || null,
       currentPrice: (fd as any).currentPrice || (pr as any).regularMarketPrice || null,
       fiftyTwoWeekHigh: (sd as any).fiftyTwoWeekHigh || null,
       fiftyTwoWeekLow: (sd as any).fiftyTwoWeekLow || null,
       dividendYield: (sd as any).dividendYield || null,
       beta: (sd as any).beta || (ks as any).beta || null,
-      debtToEquity: (fd as any).debtToEquity || null,
+      debtToEquity: debtToEquity || null,
       revenueGrowth: (fd as any).revenueGrowth || null,
       currency: (pr as any).currency || (sd as any).currency || null,
     };

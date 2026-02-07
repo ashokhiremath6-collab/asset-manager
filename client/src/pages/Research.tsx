@@ -36,7 +36,7 @@ function fmtPrice(val: number | null | undefined) {
   return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 }
 
-type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "netMargin" | "revenueGrowth" | "sector";
+type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "roce" | "netMargin" | "revenueGrowth" | "sector";
 
 export default function Research() {
   const { toast } = useToast();
@@ -165,6 +165,7 @@ export default function Research() {
                     <SortHeader k="evToEbitda" className="text-right min-w-[75px]">EV/EBITDA</SortHeader>
                     <SortHeader k="priceToBook" className="text-right min-w-[50px]">P/B</SortHeader>
                     <SortHeader k="roe" className="text-right min-w-[55px]">ROE</SortHeader>
+                    <SortHeader k="roce" className="text-right min-w-[55px]">ROCE</SortHeader>
                     <SortHeader k="netMargin" className="text-right min-w-[70px]">Net Margin</SortHeader>
                     <SortHeader k="revenueGrowth" className="text-right min-w-[70px]">Rev Growth</SortHeader>
                     <TableHead className="w-8"></TableHead>
@@ -201,6 +202,9 @@ export default function Research() {
                         <TableCell className={`text-right font-mono text-xs ${m.roe > 0.15 ? "text-emerald-600" : m.roe < 0.05 ? "text-red-500" : ""}`}>
                           {fmt(m.roe, { pct: true })}
                         </TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${m.roce > 0.15 ? "text-emerald-600" : m.roce < 0.05 ? "text-red-500" : ""}`}>
+                          {fmt(m.roce, { pct: true })}
+                        </TableCell>
                         <TableCell className={`text-right font-mono text-xs ${m.netMargin > 0.15 ? "text-emerald-600" : m.netMargin < 0 ? "text-red-500" : ""}`}>
                           {fmt(m.netMargin, { pct: true })}
                         </TableCell>
@@ -215,7 +219,7 @@ export default function Research() {
                   })}
                   {filtered.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={13} className="text-center text-muted-foreground py-12 text-sm">
+                      <TableCell colSpan={14} className="text-center text-muted-foreground py-12 text-sm">
                         No companies found.
                       </TableCell>
                     </TableRow>
@@ -431,6 +435,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                 </CardHeader>
                 <CardContent>
                   <MetricRow label="ROE" value={fmt(m.roe, { pct: true })} />
+                  <MetricRow label="ROCE" value={fmt(m.roce, { pct: true })} />
                   <MetricRow label="Operating Margin" value={fmt(m.operatingMargin, { pct: true })} />
                   <MetricRow label="Net Margin" value={fmt(m.netMargin, { pct: true })} />
                   <MetricRow label="EPS Growth (QoQ)" value={fmt(m.epsGrowth, { pct: true })} />
@@ -501,6 +506,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                           <TableHead className="text-right">EV/EBITDA</TableHead>
                           <TableHead className="text-right">P/B</TableHead>
                           <TableHead className="text-right">ROE</TableHead>
+                          <TableHead className="text-right">ROCE</TableHead>
                           <TableHead className="text-right">Net Margin</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -519,6 +525,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                             <TableCell className="text-right font-mono text-xs">{fmt(p.evToEbitda, { decimals: 1 })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.priceToBook, { decimals: 2 })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.roe, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.roce, { pct: true })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.netMargin, { pct: true })}</TableCell>
                           </TableRow>
                         ))}
