@@ -217,7 +217,8 @@ export async function registerRoutes(
       const withTickers = allCompanies.filter((c: any) => c.ticker);
       const tickers = withTickers.map((c: any) => c.ticker!);
       if (tickers.length === 0) { res.json([]); return; }
-      const metricsMap = await getMultipleStockMetrics(tickers);
+      const screenerMap = getScreenerTickerMap();
+      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap);
       const result = withTickers.map((c: any) => ({
         ...c,
         metrics: metricsMap[c.ticker!] || null,
@@ -391,7 +392,9 @@ export async function registerRoutes(
         res.json({ error: "No ticker configured for this company" });
         return;
       }
-      const metrics = await getStockMetrics(company.ticker);
+      const screenerMap = getScreenerTickerMap();
+      const screenerTicker = screenerMap[company.ticker] || undefined;
+      const metrics = await getStockMetrics(company.ticker, screenerTicker);
       res.json(metrics);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -407,6 +410,26 @@ export async function registerRoutes(
       }
       const news = await getStockNews(company.ticker, 15);
       res.json(news);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get("/api/companies/:id/screener", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company?.ticker) {
+        res.json({ pros: [], cons: [] });
+        return;
+      }
+      const screenerMap = getScreenerTickerMap();
+      const screenerTicker = screenerMap[company.ticker];
+      if (!screenerTicker) {
+        res.json({ pros: [], cons: [] });
+        return;
+      }
+      const data = await getScreenerData(screenerTicker);
+      res.json(data);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -441,7 +464,8 @@ export async function registerRoutes(
         if (p.peerTicker) tickers.push(p.peerTicker);
       }
       if (tickers.length === 0) { res.json([]); return; }
-      const metricsMap = await getMultipleStockMetrics(tickers);
+      const screenerMap = getScreenerTickerMap();
+      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap);
       const result = tickers.map((t) => ({
         ticker: t,
         name: t === company?.ticker ? company.name : peersList.find(p => p.peerTicker === t)?.peerName || t,

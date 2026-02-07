@@ -293,6 +293,13 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     staleTime: 5 * 60 * 1000,
   });
 
+  const { data: screenerData } = useQuery({
+    queryKey: ["screener", company.id],
+    queryFn: () => api.getScreenerData(company.id),
+    enabled: !!company.ticker,
+    staleTime: 30 * 60 * 1000,
+  });
+
   const [thesis, setThesis] = useState("");
   const [bullCase, setBullCase] = useState("");
   const [baseCase, setBaseCase] = useState("");
@@ -455,6 +462,44 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <MetricRow label="D/E Ratio" value={fmt(m.debtToEquity, { decimals: 1 })} />
                 </CardContent>
               </Card>
+            </div>
+          )}
+          {screenerData && (screenerData.pros?.length > 0 || screenerData.cons?.length > 0) && (
+            <div className="grid gap-4 md:grid-cols-2 mt-4">
+              {screenerData.pros?.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-emerald-600">Strengths</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-1.5">
+                      {screenerData.pros.map((p: string, i: number) => (
+                        <li key={i} className="text-xs text-muted-foreground flex items-start gap-2">
+                          <span className="text-emerald-500 mt-0.5">+</span>
+                          <span>{p}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
+              {screenerData.cons?.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-red-500">Risks</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-1.5">
+                      {screenerData.cons.map((c: string, i: number) => (
+                        <li key={i} className="text-xs text-muted-foreground flex items-start gap-2">
+                          <span className="text-red-400 mt-0.5">−</span>
+                          <span>{c}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              )}
             </div>
           )}
         </TabsContent>

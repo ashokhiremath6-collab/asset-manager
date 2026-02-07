@@ -116,6 +116,7 @@ export const api = {
   deletePeer: (id: string) =>
     fetchAPI(`/peers/${id}`, { method: "DELETE" }),
   getPeerComps: (companyId: string) => fetchAPI(`/companies/${companyId}/peer-comps`),
+  getScreenerData: (companyId: string) => fetchAPI(`/companies/${companyId}/screener`),
 
   // Security Search
   searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),

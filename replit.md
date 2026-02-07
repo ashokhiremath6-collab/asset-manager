@@ -7,7 +7,7 @@ Professional equity portfolio management application for serious investors. Supp
 - **Frontend**: React + Vite + TypeScript + Tailwind + shadcn/ui
 - **Backend**: Express.js + TypeScript
 - **Database**: PostgreSQL with Drizzle ORM
-- **Financial Data**: yahoo-finance2 (live metrics, news, search)
+- **Financial Data**: yahoo-finance2 (live metrics, news, search) + Screener.in (supplementary Indian stock data)
 - **State Management**: TanStack Query (react-query)
 
 ## Key Features
@@ -50,3 +50,9 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-07: Replaced mock search with Yahoo Finance live search
 - 2026-02-07: Added peers CRUD (create, list, delete) with comps table
 - 2026-02-07: Fixed Excel import sparse array handling and entity matching
+- 2026-02-07: Fixed BSE ticker formats (DRAGARWQ.BO, EIKO.BO) for full valuation data
+- 2026-02-07: Added ROCE calculation (EBIT/Capital Employed) from Yahoo Finance financials
+- 2026-02-07: Integrated Screener.in as supplementary data source (fills ROCE/ROE/P/E gaps for Indian small-caps)
+- 2026-02-07: Added Screener.in consolidated→standalone fallback for ROCE when consolidated page has empty values
+- 2026-02-07: Added batch concurrency control (5 at a time) for bulk metrics to prevent Screener.in rate limiting
+- 2026-02-07: Achieved 26/26 companies with ROCE and ROE data (Screener fills gaps for Siemens, Electrotherm, Fino, GMR, South Indian Bank)

@@ -37,75 +37,91 @@ function toYahooTicker(ticker: string): string {
   return `${t}.NS`;
 }
 
-export async function getStockMetrics(ticker: string): Promise<StockMetrics> {
+export async function getStockMetrics(ticker: string, screenerTicker?: string): Promise<StockMetrics> {
   const yahooTicker = toYahooTicker(ticker);
-  try {
-    const quoteSummary: any = await yahooFinance.quoteSummary(yahooTicker, {
-      modules: [
-        "summaryDetail",
-        "defaultKeyStatistics",
-        "financialData",
-        "price",
-      ],
-    });
 
-    const sd = quoteSummary.summaryDetail || {};
-    const ks = quoteSummary.defaultKeyStatistics || {};
-    const fd = quoteSummary.financialData || {};
-    const pr = quoteSummary.price || {};
-
-    let roe: number | null = (fd as any).returnOnEquity || null;
-    let roce: number | null = null;
-
-    const totalRevenue = (fd as any).totalRevenue;
-    const totalDebt = (fd as any).totalDebt;
-    const debtToEquity = (fd as any).debtToEquity;
-    const operatingMargins = (fd as any).operatingMargins;
-    const profitMargins = (fd as any).profitMargins;
-
-    if (totalRevenue && totalDebt && debtToEquity && debtToEquity > 0) {
-      const equity = totalDebt / (debtToEquity / 100);
-      const capitalEmployed = equity + totalDebt;
-      if (operatingMargins != null && capitalEmployed > 0) {
-        const ebit = totalRevenue * operatingMargins;
-        roce = ebit / capitalEmployed;
+  const [yahooData, screenerData] = await Promise.all([
+    (async () => {
+      try {
+        return await yahooFinance.quoteSummary(yahooTicker, {
+          modules: ["summaryDetail", "defaultKeyStatistics", "financialData", "price"],
+        });
+      } catch (err: any) {
+        console.error(`[financial-data] Yahoo error for ${yahooTicker}:`, err.message);
+        return null;
       }
-      if (!roe && profitMargins != null && equity > 0) {
-        const netIncome = totalRevenue * profitMargins;
-        roe = netIncome / equity;
-      }
+    })(),
+    screenerTicker ? getScreenerData(screenerTicker) : Promise.resolve(null),
+  ]);
+
+  const sd = (yahooData as any)?.summaryDetail || {};
+  const ks = (yahooData as any)?.defaultKeyStatistics || {};
+  const fd = (yahooData as any)?.financialData || {};
+  const pr = (yahooData as any)?.price || {};
+
+  let roe: number | null = (fd as any).returnOnEquity || null;
+  let roce: number | null = null;
+
+  const totalRevenue = (fd as any).totalRevenue;
+  const totalDebt = (fd as any).totalDebt;
+  const debtToEquity = (fd as any).debtToEquity;
+  const operatingMargins = (fd as any).operatingMargins;
+  const profitMargins = (fd as any).profitMargins;
+
+  if (totalRevenue && totalDebt && debtToEquity && debtToEquity > 0) {
+    const equity = totalDebt / (debtToEquity / 100);
+    const capitalEmployed = equity + totalDebt;
+    if (operatingMargins != null && capitalEmployed > 0) {
+      const ebit = totalRevenue * operatingMargins;
+      roce = ebit / capitalEmployed;
     }
-
-    return {
-      marketCap: (pr as any).marketCap || (sd as any).marketCap || null,
-      trailingPE: (sd as any).trailingPE || null,
-      forwardPE: (sd as any).forwardPE || (ks as any).forwardPE || null,
-      evToEbitda: (ks as any).enterpriseToEbitda || null,
-      priceToBook: (sd as any).priceToBook || (ks as any).priceToBook || null,
-      roe,
-      roce,
-      operatingMargin: operatingMargins || null,
-      netMargin: profitMargins || null,
-      epsGrowth: (ks as any).earningsQuarterlyGrowth || null,
-      currentPrice: (fd as any).currentPrice || (pr as any).regularMarketPrice || null,
-      fiftyTwoWeekHigh: (sd as any).fiftyTwoWeekHigh || null,
-      fiftyTwoWeekLow: (sd as any).fiftyTwoWeekLow || null,
-      dividendYield: (sd as any).dividendYield || null,
-      beta: (sd as any).beta || (ks as any).beta || null,
-      debtToEquity: debtToEquity || null,
-      revenueGrowth: (fd as any).revenueGrowth || null,
-      currency: (pr as any).currency || (sd as any).currency || null,
-    };
-  } catch (err: any) {
-    console.error(`[financial-data] Error fetching metrics for ${yahooTicker}:`, err.message);
-    return {
-      marketCap: null, trailingPE: null, forwardPE: null, evToEbitda: null,
-      priceToBook: null, roe: null, roce: null, operatingMargin: null,
-      netMargin: null, epsGrowth: null, currentPrice: null,
-      fiftyTwoWeekHigh: null, fiftyTwoWeekLow: null, dividendYield: null,
-      beta: null, debtToEquity: null, revenueGrowth: null, currency: null,
-    };
+    if (!roe && profitMargins != null && equity > 0) {
+      const netIncome = totalRevenue * profitMargins;
+      roe = netIncome / equity;
+    }
   }
+
+  if (screenerData) {
+    if (!roce && screenerData.roce != null) roce = screenerData.roce / 100;
+    if (!roe && screenerData.roe != null) roe = screenerData.roe / 100;
+  }
+
+  const metrics: StockMetrics = {
+    marketCap: (pr as any).marketCap || (sd as any).marketCap || null,
+    trailingPE: (sd as any).trailingPE || null,
+    forwardPE: (sd as any).forwardPE || (ks as any).forwardPE || null,
+    evToEbitda: (ks as any).enterpriseToEbitda || null,
+    priceToBook: (sd as any).priceToBook || (ks as any).priceToBook || null,
+    roe,
+    roce,
+    operatingMargin: operatingMargins || null,
+    netMargin: profitMargins || null,
+    epsGrowth: (ks as any).earningsQuarterlyGrowth || null,
+    currentPrice: (fd as any).currentPrice || (pr as any).regularMarketPrice || null,
+    fiftyTwoWeekHigh: (sd as any).fiftyTwoWeekHigh || null,
+    fiftyTwoWeekLow: (sd as any).fiftyTwoWeekLow || null,
+    dividendYield: (sd as any).dividendYield || null,
+    beta: (sd as any).beta || (ks as any).beta || null,
+    debtToEquity: debtToEquity || null,
+    revenueGrowth: (fd as any).revenueGrowth || null,
+    currency: (pr as any).currency || (sd as any).currency || null,
+  };
+
+  if (screenerData) {
+    if (!metrics.trailingPE && screenerData.stockPE) metrics.trailingPE = screenerData.stockPE;
+    if (!metrics.priceToBook && screenerData.bookValue && screenerData.currentPrice) {
+      metrics.priceToBook = screenerData.currentPrice / screenerData.bookValue;
+    }
+    if (!metrics.dividendYield && screenerData.dividendYield != null) {
+      metrics.dividendYield = screenerData.dividendYield / 100;
+    }
+    if (!metrics.currentPrice && screenerData.currentPrice) metrics.currentPrice = screenerData.currentPrice;
+    if (!metrics.fiftyTwoWeekHigh && screenerData.high) metrics.fiftyTwoWeekHigh = screenerData.high;
+    if (!metrics.fiftyTwoWeekLow && screenerData.low) metrics.fiftyTwoWeekLow = screenerData.low;
+    if (!metrics.marketCap && screenerData.marketCap) metrics.marketCap = screenerData.marketCap * 1e7;
+  }
+
+  return metrics;
 }
 
 export async function getStockNews(ticker: string, count: number = 10): Promise<NewsItem[]> {
@@ -127,12 +143,20 @@ export async function getStockNews(ticker: string, count: number = 10): Promise<
   }
 }
 
-export async function getMultipleStockMetrics(tickers: string[]): Promise<Record<string, StockMetrics>> {
+export async function getMultipleStockMetrics(
+  tickers: string[],
+  screenerTickerMap?: Record<string, string>
+): Promise<Record<string, StockMetrics>> {
   const results: Record<string, StockMetrics> = {};
-  const promises = tickers.map(async (ticker) => {
-    results[ticker] = await getStockMetrics(ticker);
-  });
-  await Promise.all(promises);
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
+    const batch = tickers.slice(i, i + BATCH_SIZE);
+    const promises = batch.map(async (ticker) => {
+      const screenerTicker = screenerTickerMap?.[ticker];
+      results[ticker] = await getStockMetrics(ticker, screenerTicker);
+    });
+    await Promise.all(promises);
+  }
   return results;
 }
 
@@ -149,16 +173,42 @@ export interface ScreenerData {
   currentPrice: number | null;
   high: number | null;
   low: number | null;
+  pros: string[];
+  cons: string[];
 }
 
 const screenerCache: Record<string, { data: ScreenerData; ts: number }> = {};
 const SCREENER_CACHE_TTL = 30 * 60 * 1000;
 
-function parseScreenerValue(text: string): number | null {
-  if (!text) return null;
-  const cleaned = text.replace(/[₹,%\s]/g, '').replace(/,/g, '');
-  const num = parseFloat(cleaned);
+function extractRatioValue(html: string, label: string): number | null {
+  const escapedLabel = label.replace(/[\/]/g, '\\/');
+  const regex = new RegExp(escapedLabel + '[\\s\\S]*?<span class="number">([\\d,.]+)<\\/span>', 'i');
+  const match = html.match(regex);
+  if (!match) return null;
+  const num = parseFloat(match[1].replace(/,/g, ''));
   return isNaN(num) ? null : num;
+}
+
+function extractHighLow(html: string): { high: number | null; low: number | null } {
+  const match = html.match(/High \/ Low[\s\S]*?<span class="number">([\d,.]+)<\/span>\s*\/\s*<span class="number">([\d,.]+)<\/span>/);
+  if (!match) return { high: null, low: null };
+  return {
+    high: parseFloat(match[1].replace(/,/g, '')) || null,
+    low: parseFloat(match[2].replace(/,/g, '')) || null,
+  };
+}
+
+function extractListItems(html: string, sectionClass: string): string[] {
+  const sectionRegex = new RegExp(`<div class="${sectionClass}"[^>]*>[\\s\\S]*?<ul>([\\s\\S]*?)<\\/ul>`, 'i');
+  const sectionMatch = html.match(sectionRegex);
+  if (!sectionMatch) return [];
+  const liRegex = /<li>([^<]+)<\/li>/g;
+  const items: string[] = [];
+  let m;
+  while ((m = liRegex.exec(sectionMatch[1])) !== null) {
+    items.push(m[1].trim());
+  }
+  return items;
 }
 
 export async function getScreenerData(screenerTicker: string): Promise<ScreenerData> {
@@ -170,45 +220,61 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
   const emptyResult: ScreenerData = {
     stockPE: null, sectorPE: null, sectorName: null, roce: null, roe: null,
     marketCap: null, bookValue: null, dividendYield: null, faceValue: null,
-    currentPrice: null, high: null, low: null,
+    currentPrice: null, high: null, low: null, pros: [], cons: [],
   };
 
   try {
-    const url = `https://www.screener.in/company/${screenerTicker}/`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EquityDesk/1.0)' }
-    });
-    if (!res.ok) return emptyResult;
-    const html = await res.text();
+    const fetchPage = async (url: string): Promise<string> => {
+      await new Promise(r => setTimeout(r, Math.random() * 500 + 200));
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+        redirect: 'follow',
+      });
+      return res.ok ? await res.text() : '';
+    };
 
-    const peMatch = html.match(/Stock P\/E[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
-    const roceMatch = html.match(/ROCE[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
-    const roeMatch = html.match(/ROE[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
-    const mcapMatch = html.match(/Market Cap[^<]*<[^>]*>[^₹]*₹[^<]*<[^>]*>\s*([\d,]+)/);
-    const bvMatch = html.match(/Book Value[^<]*<[^>]*>[^₹]*₹[^<]*<[^>]*>\s*([\d,.]+)/);
-    const divMatch = html.match(/Dividend Yield[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
+    let html = await fetchPage(`https://www.screener.in/company/${screenerTicker}/consolidated/`);
+    if (!html || !html.includes('id="top-ratios"')) {
+      html = await fetchPage(`https://www.screener.in/company/${screenerTicker}/`);
+    } else {
+      const testRoce = extractRatioValue(html.substring(html.indexOf('id="top-ratios"'), html.indexOf('id="top-ratios"') + 4000), 'ROCE');
+      if (!testRoce) {
+        const standaloneHtml = await fetchPage(`https://www.screener.in/company/${screenerTicker}/`);
+        if (standaloneHtml && extractRatioValue(standaloneHtml.substring(standaloneHtml.indexOf('id="top-ratios"'), standaloneHtml.indexOf('id="top-ratios"') + 4000), 'ROCE')) {
+          html = standaloneHtml;
+        }
+      }
+    }
+    if (!html) return emptyResult;
 
-    const sectorMatch = html.match(/<a[^>]*href="\/market\/[^"]*"[^>]*>([^<]+)<\/a>/g);
+    const ratiosIdx = html.indexOf('id="top-ratios"');
+    const ratiosSection = ratiosIdx > -1 ? html.substring(ratiosIdx, ratiosIdx + 4000) : html;
+
+    const { high, low } = extractHighLow(ratiosSection);
+
+    const sectorLinks = html.match(/<a[^>]*href="\/market\/[^"]*"[^>]*>([^<]+)<\/a>/g);
     let sectorName: string | null = null;
-    if (sectorMatch && sectorMatch.length > 1) {
-      const lastSector = sectorMatch[sectorMatch.length - 1];
-      const nameMatch = lastSector.match(/>([^<]+)</);
+    if (sectorLinks && sectorLinks.length > 0) {
+      const lastLink = sectorLinks[sectorLinks.length - 1];
+      const nameMatch = lastLink.match(/>([^<]+)</);
       if (nameMatch) sectorName = nameMatch[1].trim();
     }
 
     const data: ScreenerData = {
-      stockPE: peMatch ? parseFloat(peMatch[1]) : null,
+      stockPE: extractRatioValue(ratiosSection, 'Stock P/E'),
       sectorPE: null,
       sectorName,
-      roce: roceMatch ? parseFloat(roceMatch[1]) : null,
-      roe: roeMatch ? parseFloat(roeMatch[1]) : null,
-      marketCap: mcapMatch ? parseFloat(mcapMatch[1].replace(/,/g, '')) : null,
-      bookValue: bvMatch ? parseFloat(bvMatch[1].replace(/,/g, '')) : null,
-      dividendYield: divMatch ? parseFloat(divMatch[1]) : null,
-      faceValue: null,
-      currentPrice: null,
-      high: null,
-      low: null,
+      roce: extractRatioValue(ratiosSection, 'ROCE'),
+      roe: extractRatioValue(ratiosSection, 'ROE'),
+      marketCap: extractRatioValue(ratiosSection, 'Market Cap'),
+      bookValue: extractRatioValue(ratiosSection, 'Book Value'),
+      dividendYield: extractRatioValue(ratiosSection, 'Dividend Yield'),
+      faceValue: extractRatioValue(ratiosSection, 'Face Value'),
+      currentPrice: extractRatioValue(ratiosSection, 'Current Price'),
+      high,
+      low,
+      pros: extractListItems(html, 'pros'),
+      cons: extractListItems(html, 'cons'),
     };
 
     screenerCache[screenerTicker] = { data, ts: Date.now() };
