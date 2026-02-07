@@ -4,7 +4,8 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
-import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance } from "./financial-data";
+import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData } from "./financial-data";
+import { getScreenerTickerMap } from "./seed-entities";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -220,6 +221,7 @@ export async function registerRoutes(
       const result = withTickers.map((c: any) => ({
         ...c,
         metrics: metricsMap[c.ticker!] || null,
+        sectorPE: getSectorPE(c.sector),
       }));
       res.json(result);
     } catch (err: any) {

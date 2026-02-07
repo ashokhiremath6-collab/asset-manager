@@ -36,7 +36,7 @@ function fmtPrice(val: number | null | undefined) {
   return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 }
 
-type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "netMargin" | "revenueGrowth" | "sector";
+type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "netMargin" | "revenueGrowth" | "sector";
 
 export default function Research() {
   const { toast } = useToast();
@@ -55,7 +55,7 @@ export default function Research() {
   });
 
   const companies = bulkData || [];
-  const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort();
+  const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort() as string[];
 
   const filtered = companies
     .filter((c: any) => {
@@ -71,6 +71,7 @@ export default function Research() {
       if (sortKey === "name") { va = a.name; vb = b.name; }
       else if (sortKey === "price") { va = a.metrics?.currentPrice; vb = b.metrics?.currentPrice; }
       else if (sortKey === "sector") { va = a.sector || ""; vb = b.sector || ""; }
+      else if (sortKey === "sectorPE") { va = a.sectorPE; vb = b.sectorPE; }
       else { va = a.metrics?.[sortKey]; vb = b.metrics?.[sortKey]; }
       if (va === null || va === undefined) return 1;
       if (vb === null || vb === undefined) return -1;
@@ -159,6 +160,7 @@ export default function Research() {
                     <SortHeader k="price" className="text-right min-w-[80px]">Price</SortHeader>
                     <SortHeader k="marketCap" className="text-right min-w-[90px]">Mkt Cap</SortHeader>
                     <SortHeader k="trailingPE" className="text-right min-w-[60px]">Tr. P/E</SortHeader>
+                    <SortHeader k="sectorPE" className="text-right min-w-[60px]">Sect. P/E</SortHeader>
                     <SortHeader k="forwardPE" className="text-right min-w-[60px]">Fwd P/E</SortHeader>
                     <SortHeader k="evToEbitda" className="text-right min-w-[75px]">EV/EBITDA</SortHeader>
                     <SortHeader k="priceToBook" className="text-right min-w-[50px]">P/B</SortHeader>
@@ -190,6 +192,9 @@ export default function Research() {
                         <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice)}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${c.sectorPE && m.trailingPE ? (m.trailingPE < c.sectorPE ? "text-emerald-600" : m.trailingPE > c.sectorPE * 1.5 ? "text-red-500" : "text-amber-600") : ""}`}>
+                          {c.sectorPE ? fmt(c.sectorPE, { decimals: 1 }) : "—"}
+                        </TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.forwardPE, { decimals: 1 })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.evToEbitda, { decimals: 1 })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.priceToBook, { decimals: 2 })}</TableCell>
@@ -210,7 +215,7 @@ export default function Research() {
                   })}
                   {filtered.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={12} className="text-center text-muted-foreground py-12 text-sm">
+                      <TableCell colSpan={13} className="text-center text-muted-foreground py-12 text-sm">
                         No companies found.
                       </TableCell>
                     </TableRow>

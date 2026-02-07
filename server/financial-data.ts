@@ -30,7 +30,7 @@ export interface NewsItem {
   thumbnail?: string;
 }
 
-function toNseTicker(ticker: string): string {
+function toYahooTicker(ticker: string): string {
   if (!ticker) return ticker;
   const t = ticker.trim().toUpperCase();
   if (t.endsWith(".NS") || t.endsWith(".BO")) return t;
@@ -38,9 +38,9 @@ function toNseTicker(ticker: string): string {
 }
 
 export async function getStockMetrics(ticker: string): Promise<StockMetrics> {
-  const nseTicker = toNseTicker(ticker);
+  const yahooTicker = toYahooTicker(ticker);
   try {
-    const quoteSummary: any = await yahooFinance.quoteSummary(nseTicker, {
+    const quoteSummary: any = await yahooFinance.quoteSummary(yahooTicker, {
       modules: [
         "summaryDetail",
         "defaultKeyStatistics",
@@ -75,7 +75,7 @@ export async function getStockMetrics(ticker: string): Promise<StockMetrics> {
       currency: (pr as any).currency || (sd as any).currency || null,
     };
   } catch (err: any) {
-    console.error(`[financial-data] Error fetching metrics for ${nseTicker}:`, err.message);
+    console.error(`[financial-data] Error fetching metrics for ${yahooTicker}:`, err.message);
     return {
       marketCap: null, trailingPE: null, forwardPE: null, evToEbitda: null,
       priceToBook: null, roe: null, roce: null, operatingMargin: null,
@@ -87,9 +87,9 @@ export async function getStockMetrics(ticker: string): Promise<StockMetrics> {
 }
 
 export async function getStockNews(ticker: string, count: number = 10): Promise<NewsItem[]> {
-  const nseTicker = toNseTicker(ticker);
+  const yahooTicker = toYahooTicker(ticker);
   try {
-    const result: any = await yahooFinance.search(nseTicker, { newsCount: count, quotesCount: 0 });
+    const result: any = await yahooFinance.search(yahooTicker, { newsCount: count, quotesCount: 0 });
     return (result.news || []).map((n: any) => ({
       title: n.title || "",
       source: n.publisher || "",
@@ -100,7 +100,7 @@ export async function getStockNews(ticker: string, count: number = 10): Promise<
       thumbnail: n.thumbnail?.resolutions?.[0]?.url || undefined,
     }));
   } catch (err: any) {
-    console.error(`[financial-data] Error fetching news for ${nseTicker}:`, err.message);
+    console.error(`[financial-data] Error fetching news for ${yahooTicker}:`, err.message);
     return [];
   }
 }
@@ -112,6 +112,118 @@ export async function getMultipleStockMetrics(tickers: string[]): Promise<Record
   });
   await Promise.all(promises);
   return results;
+}
+
+export interface ScreenerData {
+  stockPE: number | null;
+  sectorPE: number | null;
+  sectorName: string | null;
+  roce: number | null;
+  roe: number | null;
+  marketCap: number | null;
+  bookValue: number | null;
+  dividendYield: number | null;
+  faceValue: number | null;
+  currentPrice: number | null;
+  high: number | null;
+  low: number | null;
+}
+
+const screenerCache: Record<string, { data: ScreenerData; ts: number }> = {};
+const SCREENER_CACHE_TTL = 30 * 60 * 1000;
+
+function parseScreenerValue(text: string): number | null {
+  if (!text) return null;
+  const cleaned = text.replace(/[₹,%\s]/g, '').replace(/,/g, '');
+  const num = parseFloat(cleaned);
+  return isNaN(num) ? null : num;
+}
+
+export async function getScreenerData(screenerTicker: string): Promise<ScreenerData> {
+  const cached = screenerCache[screenerTicker];
+  if (cached && Date.now() - cached.ts < SCREENER_CACHE_TTL) {
+    return cached.data;
+  }
+
+  const emptyResult: ScreenerData = {
+    stockPE: null, sectorPE: null, sectorName: null, roce: null, roe: null,
+    marketCap: null, bookValue: null, dividendYield: null, faceValue: null,
+    currentPrice: null, high: null, low: null,
+  };
+
+  try {
+    const url = `https://www.screener.in/company/${screenerTicker}/`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EquityDesk/1.0)' }
+    });
+    if (!res.ok) return emptyResult;
+    const html = await res.text();
+
+    const peMatch = html.match(/Stock P\/E[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
+    const roceMatch = html.match(/ROCE[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
+    const roeMatch = html.match(/ROE[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
+    const mcapMatch = html.match(/Market Cap[^<]*<[^>]*>[^₹]*₹[^<]*<[^>]*>\s*([\d,]+)/);
+    const bvMatch = html.match(/Book Value[^<]*<[^>]*>[^₹]*₹[^<]*<[^>]*>\s*([\d,.]+)/);
+    const divMatch = html.match(/Dividend Yield[^<]*<[^>]*>[^<]*<[^>]*>\s*([\d.]+)/);
+
+    const sectorMatch = html.match(/<a[^>]*href="\/market\/[^"]*"[^>]*>([^<]+)<\/a>/g);
+    let sectorName: string | null = null;
+    if (sectorMatch && sectorMatch.length > 1) {
+      const lastSector = sectorMatch[sectorMatch.length - 1];
+      const nameMatch = lastSector.match(/>([^<]+)</);
+      if (nameMatch) sectorName = nameMatch[1].trim();
+    }
+
+    const data: ScreenerData = {
+      stockPE: peMatch ? parseFloat(peMatch[1]) : null,
+      sectorPE: null,
+      sectorName,
+      roce: roceMatch ? parseFloat(roceMatch[1]) : null,
+      roe: roeMatch ? parseFloat(roeMatch[1]) : null,
+      marketCap: mcapMatch ? parseFloat(mcapMatch[1].replace(/,/g, '')) : null,
+      bookValue: bvMatch ? parseFloat(bvMatch[1].replace(/,/g, '')) : null,
+      dividendYield: divMatch ? parseFloat(divMatch[1]) : null,
+      faceValue: null,
+      currentPrice: null,
+      high: null,
+      low: null,
+    };
+
+    screenerCache[screenerTicker] = { data, ts: Date.now() };
+    return data;
+  } catch (err: any) {
+    console.error(`[screener] Error fetching ${screenerTicker}:`, err.message);
+    return emptyResult;
+  }
+}
+
+const SECTOR_PE_MAP: Record<string, number> = {
+  "Banking": 16.26,
+  "PSU Banking": 8.88,
+  "Financial Services": 18.5,
+  "Fintech": 18.5,
+  "IT": 25.30,
+  "Realty": 37.27,
+  "Auto": 29.57,
+  "Pharmaceuticals": 33.21,
+  "Healthcare": 33.21,
+  "FMCG": 37.24,
+  "Consumer Goods": 37.24,
+  "Hotels": 37.24,
+  "Infrastructure": 21.67,
+  "Construction": 21.67,
+  "Capital Goods": 40.0,
+  "Manufacturing": 40.0,
+  "Chemicals": 33.21,
+  "Media": 25.0,
+  "Textiles": 25.0,
+  "Building Materials": 30.0,
+  "Sugar / Engineering": 25.0,
+};
+
+export function getSectorPE(sector: string | null): number | null {
+  if (!sector) return null;
+  return SECTOR_PE_MAP[sector] || null;
 }
 
 export async function searchYahooFinance(query: string): Promise<Array<{ name: string; ticker: string; exchange: string; market: string; currency: string }>> {
