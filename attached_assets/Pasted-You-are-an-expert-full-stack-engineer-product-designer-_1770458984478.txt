@@ -1,0 +1,315 @@
+You are an expert full-stack engineer + product designer. Build a secure web app called “Equity Decision Desk” that helps me make better investment decisions for EQUITIES (Indian + international listed stocks). This is a research + decision workflow tool, NOT a portfolio accounting system and NOT financial advice. Never promise “outsized returns” or give direct buy/sell instructions. Provide structured information, scenarios, risks, and sources/links with timestamps; I decide.
+
+SCOPE NOW (EQUITIES ONLY)
+- Equities only. Do NOT implement mutual funds/ETFs/PMS yet. We will add later after I share their data formats.
+- Core capabilities:
+  1) Import my equity register from Excel/CSV as portfolio “snapshots”
+  2) Portfolio-aware research: company dossier with metrics + news links + my thesis/risks/catalysts/triggers
+  3) Decision Journal: structured decision entries and review reminders
+  4) Opportunity Explorer: query a sector/theme (e.g., “defence sector”) and get an industry brief + a sourced shortlist of relevant companies with an explainable scoring model
+
+TECH STACK (MVP)
+- Next.js (App Router) + TypeScript + Tailwind
+- Prisma + SQLite (stores snapshots + research/workflow + themes)
+- Charts: Recharts
+- Server routes for all external calls (hide keys)
+- Auth: simple password login (single-user ok)
+- Must run fully with no external keys using Mock providers (show “Demo Data” badge).
+
+TOP NAV
+- Dashboard
+- Portfolio Snapshots
+- Research
+- Opportunity Explorer
+- Watchlist
+- Decision Journal
+- Settings
+
+========================================================
+A) INPUT: MY EQUITY REGISTER EXCEL FORMAT (CRITICAL)
+========================================================
+I will upload an .xlsx report exported from my existing system.
+Characteristics:
+- The worksheet has some blank rows at top.
+- Header row is not row 1. Headers include:
+  “Allocation %”, “Quantity”, “Lot size”, “Average Cost”,
+  “Market Price on <DATE>”, “Valuation Date”, “Purchase Value”,
+  “Value on <DATE>”, “Un-realized Gain/Loss in INR”, “Un-realized Gain/Loss %”
+- The first column header is blank and may appear as “Unnamed: 0”.
+- The first column contains BOTH:
+  A) category/subtotal rows (skip)
+  B) actual holding rows with pattern:
+     "<Company Name>\n(<Entity>:<AccountId>:<Currency>)"
+- IMPORTANT EDGE CASE: company names can contain parentheses like “(India)”
+  (e.g., “Electrotherm (India) Ltd.”).
+  Therefore when extracting the entity block, choose the parentheses group that contains at least two “:” separators, not the first parentheses in the string.
+
+CANONICAL ENTITIES (AUTHORITATIVE)
+These are the only canonical entities:
+1) Ashok Hiremath
+2) Chitra Hiremath
+3) Cellular Trust
+4) Cosmos Family Trust
+5) Astec Crop Care Pvt Ltd
+Implement entity_aliases so variations can be mapped. If unmapped, mark needs_review=true (do NOT silently create new entities).
+
+========================================================
+B) SNAPSHOT IMPORT ENGINE (EQUITIES)
+========================================================
+Import UX:
+- Upload .xlsx or .csv
+- Auto-detect header row by scanning rows until a row contains at least 3 of:
+  “Allocation %”, “Quantity”, “Average”, “Cost”, “Purchase”, “Value”, “Un-realized”
+- Parse subsequent rows using that row as headers.
+- Preview -> confirm import.
+- Save as a Snapshot.
+- Infer snapshot as_of_date from “Market Price on <DATE>” column header if present; else ask user for date.
+
+Column normalization rules (robust to date changes):
+- holding_text = first column (blank header / “Unnamed: 0”)
+- allocation_pct = column containing “Allocation”
+- quantity = “Quantity”
+- lot_size = column containing “Lot size”
+- avg_cost = column containing “Average” and “Cost”
+- market_price = column starting with “Market Price on”
+- purchase_value = column containing “Purchase” and “Value”
+- current_value = column that starts with “Value” and contains “on”
+- unrealized_gain_value = column containing “Un-realized” and “INR”
+- unrealized_gain_pct = column containing “Un-realized” and “%”
+- valuation_date = “Valuation Date” (optional)
+
+Row classification:
+- Import row as a HOLDING only if Quantity is numeric and > 0.
+- Skip subtotal/category rows where Quantity is blank or not numeric.
+
+Parse holding_text:
+- company_name = text before the entity parentheses group (trim newlines/spaces)
+- entity block = parentheses group containing at least two ":" separators
+- Split entity block by ":" => [entity_name, account_id, currency]
+- Map entity_name via alias table to canonical entity
+- If parsing fails -> needs_review=true + store raw_holding_text.
+
+Derived calculations:
+- gain_value = current_value - purchase_value (when both exist)
+- gain_pct = gain_value / purchase_value * 100 (when purchase_value > 0)
+Store values from Excel if present; compute only when needed.
+
+========================================================
+C) PORTFOLIO UI (FROM SNAPSHOTS)
+========================================================
+Portfolio Snapshots page:
+- List snapshots with date; select snapshot.
+- Holdings table columns:
+  Company, Entity, Quantity, Avg Cost, Market Price, Purchase Value, Current Value,
+  Gain (₹), Gain (%), Allocation (%)
+- Filters: Entity (canonical), Search, Gain%, Needs review.
+- Row drawer:
+  - Notes: thesis/risks/tags
+  - “Open Company Dossier”
+  - “Add to Watchlist”
+- Needs Review queue:
+  - fix entity mapping, fix parsing issues, add missing ticker
+
+Dashboard:
+- show latest snapshot summary (total value if available from import, top positions, biggest movers by gain %, concentration by entity)
+- show upcoming review reminders
+- show latest news across watchlist + held companies
+- show “Themes to watch” (from Opportunity Explorer)
+
+========================================================
+D) RESEARCH (SEARCH NEW COMPANY OR HELD COMPANY)
+========================================================
+Research page:
+- Search input: company name or ticker
+- Market selector: Auto / India / US / Global
+- Results list from provider.searchSecurities(query, market?)
+- On select:
+  - Create/reuse Company record
+  - Open Company Dossier
+Also allow manual add (name+ticker) if search provider absent.
+
+Matching to holdings:
+- If company matches a holding (by ticker+market OR normalized name), show portfolio context in dossier.
+
+========================================================
+E) COMPANY DOSSIER (DECISION WORKSPACE)
+========================================================
+Company page tabs:
+1) Overview
+- identity: name, ticker, exchange, market, currency, sector (if available)
+- portfolio context (if held in selected snapshot): allocation %, current value, gain %, entity exposure
+- editable overrides: ticker, exchange, market override, sector override
+2) Metrics
+- fundamentals with provider + as_of timestamp:
+  market cap, PE (trail/fwd), PB, EV/EBITDA, ROE/ROCE, margins, growth (if available)
+- cache 12h
+3) News
+- list links only: title, source, published time, URL
+- dedupe by URL; cache 1h
+4) Thesis & Risks
+- thesis text
+- bull/base/bear notes
+- risks list with severity
+5) Catalysts & Triggers
+- catalysts list: date, description, expected impact, confidence, status
+- triggers: “conditions that would make me add/trim/exit/review”
+6) Decision Journal
+- create entries: Watch / Initiate / Add / Trim / Exit / Hold-review
+- fields:
+  rationale, confidence (1–5), sizing intent (small/medium/large),
+  “what would make me wrong?”, review date (30/90/180 days), outcome notes later
+- show timeline per company
+
+========================================================
+F) WATCHLIST + ALERTS (MVP)
+========================================================
+- Watchlist add/remove companies
+- Tags + entry conditions
+- Alerts:
+  - Manual reminders by date
+  - Optional news keyword alerts on watchlist companies
+    (e.g., “fraud”, “downgrade”, “guidance”, “SEBI”, “SEC”)
+- Alerts shown on Dashboard
+
+========================================================
+G) OPPORTUNITY EXPLORER (SECTOR/THEME QUERY)
+========================================================
+Goal: If I query a theme like “defence sector” (India), the app returns:
+1) Industry brief with drivers, tailwinds/headwinds, risks, and indicators to track WITH SOURCES
+2) A sourced shortlist of relevant companies with explainable scoring (NOT recommendations)
+
+IMPORTANT SAFETY
+- Never claim “poised to do well” as fact. Use neutral language:
+  “potential beneficiaries”, “commonly cited players”, “screened candidates”.
+- Each major claim must cite a stored URL or be labeled “hypothesis to verify”.
+- Always show source published dates and links.
+
+UI
+- Opportunity Explorer page:
+  - Query input (theme)
+  - Geography: India / US / Global
+  - Button: Generate Brief + Shortlist
+  - Output sections:
+    A) Industry Brief (with [1],[2] citations)
+    B) Indicators to track (editable checklist)
+    C) Shortlist (ranked, explainable)
+    D) Risks / what breaks the thesis
+    E) Save Theme (persist)
+
+Theme pipeline:
+1) Create/normalize Theme record (name, geography, keywords).
+2) Retrieve 10–20 sources via OpportunityProvider.searchThemeSources(theme, geography, recencyDays=90).
+   Store in theme_sources (dedupe by URL).
+3) Generate Industry Brief referencing those sources.
+4) Build company universe:
+   - Companies in my holdings/watchlist + candidates from OpportunityProvider.suggestThemeCompanies()
+   - For each company, store evidence URLs explaining relevance.
+5) Score & rank (transparent + editable weights; handle missing data):
+   Default factors:
+   - Exposure confidence (from evidence)
+   - Quality (ROE/ROCE, margins, leverage if available)
+   - Growth (if available)
+   - Valuation (PE/EV/EBITDA if available)
+   - Momentum optional (if available)
+   Show per-company score breakdown + “insufficient data” warnings.
+
+Shortlist table:
+- Company, Relevance/Exposure, Quality, Growth, Valuation, Overall score, Evidence links
+Row expand:
+- Why relevant (bullets + evidence)
+- Key risks
+- What to verify checklist
+Buttons:
+- Add to Watchlist
+- Create Decision Entry
+- Open Company Dossier
+
+========================================================
+H) PROVIDERS (PLUGGABLE; MUST RUN WITHOUT KEYS)
+========================================================
+Create provider interfaces + mock fallback:
+
+EquityProvider:
+- searchSecurities(query, market?) -> [{name,ticker,exchange,market,currency}]
+- getQuote(security)
+- getFundamentals(security) -> metrics
+- getNews(securityOrQuery) -> [{title,source,publishedAt,url}]
+
+OpportunityProvider:
+- searchThemeSources(themeQuery, geography, recencyDays) -> sources {title,source,url,publishedAt,snippet}
+- suggestThemeCompanies(themeQuery, geography) -> candidates {name,ticker?,exchange?,market?}
+
+Must include:
+- MockEquityProvider + MockOpportunityProvider (no keys)
+Optional real providers behind env vars:
+- MARKET_DATA_PROVIDER_KEY
+- NEWS_PROVIDER_KEY
+- WEB_SEARCH_PROVIDER_KEY (for theme sources)
+Cache:
+- fundamentals 12h
+- news 1h
+- theme sources 24h
+Always store provider + raw_json; show as_of timestamps.
+
+========================================================
+I) DATABASE (Prisma)
+========================================================
+Entities:
+- entities(id, name)
+- entity_aliases(id, entity_id, alias)
+
+Snapshots:
+- snapshots(id, as_of_date, source_name, created_at)
+- equity_holdings_snapshot(
+    id, snapshot_id, entity_id, company_name, ticker?, exchange?, market?, currency?,
+    account_id?, quantity, lot_size?, avg_cost?, allocation_pct?,
+    purchase_value?, market_price?, current_value?, gain_value?, gain_pct?,
+    needs_review boolean, raw_holding_text, raw_row_json
+  )
+
+Companies + research:
+- companies(id, name, ticker?, exchange?, market?, currency?, sector?, created_at)
+- company_links(id, company_id, holding_row_id)
+
+Metrics/news:
+- equity_metrics(id, company_id, as_of, metrics_json, provider, raw_json)
+- news_items(id, company_id, published_at, title, source, url, provider, raw_json)
+- provider_cache(id, key, payload_json, provider, expires_at)
+
+Notes/workflow:
+- notes(id, company_id, thesis, bull_case, bear_case, risks_json, updated_at)
+- catalysts(id, company_id, date?, description, expected_impact?, confidence?, status)
+- triggers(id, company_id, condition_text, rationale, review_date?)
+- decisions(id, company_id, decision_type, rationale, confidence, sizing,
+            what_would_make_me_wrong, review_date?, created_at, outcome_notes?)
+
+Themes/opportunities:
+- themes(id, name, geography, keywords_json, created_at, updated_at)
+- theme_sources(id, theme_id, title, source, url, published_at, snippet, provider, raw_json)
+- theme_briefs(id, theme_id, as_of, brief_markdown, indicators_json, risks_json, provider)
+- theme_company_map(id, theme_id, company_id, exposure_confidence, evidence_urls_json)
+- theme_scores(id, theme_id, company_id, as_of, score, score_breakdown_json)
+
+========================================================
+J) SETTINGS + CLEANUP
+========================================================
+Settings page:
+- Provider status (keys present?), Demo Data badge, cache clear
+- Entity alias manager (seed with canonical entities)
+- Needs Review queue:
+  - Fix entity mapping
+  - Fix parsing problems
+  - Add missing tickers/exchange/market
+
+========================================================
+DELIVERABLES
+========================================================
+- Working Replit project that runs without external keys (mock mode)
+- Seed/demo data
+- README:
+  - APP_PASSWORD setup
+  - how to import the equity Excel
+  - how holdings are detected vs skipped
+  - how entity parsing works including (India) parentheses edge case
+  - how Opportunity Explorer sources and shortlists are generated
+  - how to add real providers later
