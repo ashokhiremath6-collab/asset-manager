@@ -9,8 +9,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Telescope, Loader2, ExternalLink, ChevronDown, ChevronUp, Plus, Eye } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Telescope, Loader2, ExternalLink, ChevronDown, ChevronUp, Plus, Eye, BarChart3, ArrowUpDown } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+
+function fmtNum(val: number | null | undefined, opts?: { decimals?: number; pct?: boolean; prefix?: string }) {
+  if (val === null || val === undefined || isNaN(val)) return "—";
+  const d = opts?.decimals ?? 1;
+  const formatted = val.toFixed(d);
+  return `${opts?.prefix || ""}${formatted}${opts?.pct ? "%" : ""}`;
+}
+
+function colorVal(val: number | null | undefined, good: number, ok: number) {
+  if (val === null || val === undefined || isNaN(val)) return "";
+  if (val >= good) return "text-emerald-600 dark:text-emerald-400";
+  if (val >= ok) return "text-amber-600 dark:text-amber-400";
+  if (val < 0) return "text-red-600 dark:text-red-400";
+  return "";
+}
 
 export default function Opportunities() {
   const { toast } = useToast();
@@ -19,6 +35,8 @@ export default function Opportunities() {
   const [geography, setGeography] = useState("India");
   const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
   const [expandedCompany, setExpandedCompany] = useState<string | null>(null);
+  const [financialsSortKey, setFinancialsSortKey] = useState<string>("marketCap");
+  const [financialsSortDir, setFinancialsSortDir] = useState<"asc" | "desc">("desc");
 
   const { data: themes } = useQuery({
     queryKey: ["themes"],
@@ -29,6 +47,13 @@ export default function Opportunities() {
     queryKey: ["theme", activeThemeId],
     queryFn: () => api.getTheme(activeThemeId!),
     enabled: !!activeThemeId,
+  });
+
+  const { data: financials, isLoading: loadingFinancials } = useQuery({
+    queryKey: ["theme-financials", activeThemeId],
+    queryFn: () => api.getThemeFinancials(activeThemeId!),
+    enabled: !!activeThemeId,
+    staleTime: 5 * 60 * 1000,
   });
 
   const generateMut = useMutation({
@@ -94,7 +119,7 @@ export default function Opportunities() {
         </Button>
       </div>
 
-      <Badge variant="outline" className="text-xs font-mono">Demo Data — Connect API keys for real analysis</Badge>
+      {/* Theme badge removed - using real sector data */}
 
       {/* Previous Themes */}
       {(themes || []).length > 0 && (
@@ -126,6 +151,7 @@ export default function Opportunities() {
           <TabsList>
             <TabsTrigger value="brief">Industry Brief</TabsTrigger>
             <TabsTrigger value="shortlist">Shortlist ({(activeTheme.companies || []).length})</TabsTrigger>
+            <TabsTrigger value="financials"><BarChart3 className="size-3.5 mr-1" />Financials</TabsTrigger>
             <TabsTrigger value="sources">Sources ({(activeTheme.sources || []).length})</TabsTrigger>
             <TabsTrigger value="risks">Risks</TabsTrigger>
           </TabsList>
@@ -224,6 +250,88 @@ export default function Opportunities() {
                       })}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="financials">
+            <Card>
+              <CardContent className="p-0">
+                {loadingFinancials ? (
+                  <div className="p-6 space-y-3">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-10" />)}</div>
+                ) : !financials || financials.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-8">No financial data available for companies without tickers.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="w-[40px]">#</TableHead>
+                          <TableHead className="sticky left-0 bg-background z-10">Company</TableHead>
+                          {[
+                            { key: "currentPrice", label: "CMP" },
+                            { key: "marketCap", label: "MCap (Cr)" },
+                            { key: "trailingPE", label: "P/E" },
+                            { key: "priceToBook", label: "P/B" },
+                            { key: "evToEbitda", label: "EV/EBITDA" },
+                            { key: "roce", label: "ROCE %" },
+                            { key: "roe", label: "ROE %" },
+                            { key: "operatingMargin", label: "OPM %" },
+                            { key: "netMargin", label: "NPM %" },
+                            { key: "revenueGrowth", label: "Rev Gr %" },
+                            { key: "epsGrowth", label: "EPS Gr %" },
+                            { key: "debtToEquity", label: "D/E" },
+                            { key: "dividendYield", label: "Div Yld %" },
+                          ].map(col => (
+                            <TableHead
+                              key={col.key}
+                              className="text-right cursor-pointer hover:bg-muted/50 whitespace-nowrap text-xs"
+                              onClick={() => {
+                                if (financialsSortKey === col.key) setFinancialsSortDir(d => d === "asc" ? "desc" : "asc");
+                                else { setFinancialsSortKey(col.key); setFinancialsSortDir("desc"); }
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-0.5">
+                                {col.label}
+                                {financialsSortKey === col.key && <ArrowUpDown className="size-3" />}
+                              </span>
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...financials]
+                          .sort((a: any, b: any) => {
+                            const av = a[financialsSortKey] ?? -Infinity;
+                            const bv = b[financialsSortKey] ?? -Infinity;
+                            return financialsSortDir === "desc" ? bv - av : av - bv;
+                          })
+                          .map((f: any, i: number) => (
+                            <TableRow key={f.ticker} data-testid={`row-financial-${f.ticker}`}>
+                              <TableCell className="font-mono text-muted-foreground text-xs">{i + 1}</TableCell>
+                              <TableCell className="sticky left-0 bg-background z-10">
+                                <p className="text-xs font-medium leading-tight">{f.companyName}</p>
+                                <span className="text-[10px] font-mono text-muted-foreground">{f.ticker}</span>
+                              </TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.currentPrice, { prefix: "₹" })}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.marketCap ? f.marketCap / 1e7 : null, { decimals: 0 })}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.trailingPE)}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.priceToBook)}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.evToEbitda)}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roce ? f.roce * 100 : null, 15, 10)}`}>{fmtNum(f.roce ? f.roce * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roe ? f.roe * 100 : null, 15, 10)}`}>{fmtNum(f.roe ? f.roe * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.operatingMargin ? f.operatingMargin * 100 : null, 15, 8)}`}>{fmtNum(f.operatingMargin ? f.operatingMargin * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.netMargin ? f.netMargin * 100 : null, 10, 5)}`}>{fmtNum(f.netMargin ? f.netMargin * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.revenueGrowth ? f.revenueGrowth * 100 : null, 15, 5)}`}>{fmtNum(f.revenueGrowth ? f.revenueGrowth * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.epsGrowth ? f.epsGrowth * 100 : null, 15, 0)}`}>{fmtNum(f.epsGrowth ? f.epsGrowth * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.debtToEquity)}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.dividendYield != null ? f.dividendYield * 100 : null, { pct: true })}</TableCell>
+                            </TableRow>
+                          ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
