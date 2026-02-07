@@ -123,19 +123,21 @@ export default function Opportunities() {
 
       {/* Previous Themes */}
       {(themes || []).length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {(themes || []).map((t: any) => (
-            <Button
-              key={t.id}
-              variant={activeThemeId === t.id ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveThemeId(t.id)}
-              data-testid={`button-theme-${t.id}`}
-            >
-              {t.name}
-              <Badge variant="secondary" className="ml-2 text-xs">{t.geography}</Badge>
-            </Button>
-          ))}
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-medium text-muted-foreground whitespace-nowrap">Saved Themes</span>
+          <Select value={activeThemeId || ""} onValueChange={(val) => setActiveThemeId(val || null)}>
+            <SelectTrigger className="w-[300px]" data-testid="select-theme">
+              <SelectValue placeholder="Select a theme..." />
+            </SelectTrigger>
+            <SelectContent>
+              {(themes || []).map((t: any) => (
+                <SelectItem key={t.id} value={t.id} data-testid={`select-theme-${t.id}`}>
+                  <span className="capitalize">{t.name}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">({t.geography})</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       )}
 
