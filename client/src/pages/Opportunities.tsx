@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +36,25 @@ export default function Opportunities() {
   const [expandedCompany, setExpandedCompany] = useState<string | null>(null);
   const [financialsSortKey, setFinancialsSortKey] = useState<string>("marketCap");
   const [financialsSortDir, setFinancialsSortDir] = useState<"asc" | "desc">("desc");
+  const [checkedIndicators, setCheckedIndicators] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (activeThemeId) {
+      try {
+        const saved = localStorage.getItem(`indicators-${activeThemeId}`);
+        setCheckedIndicators(saved ? JSON.parse(saved) : {});
+      } catch { setCheckedIndicators({}); }
+    }
+  }, [activeThemeId]);
+
+  const toggleIndicator = useCallback((index: number) => {
+    if (!activeThemeId) return;
+    setCheckedIndicators(prev => {
+      const next = { ...prev, [index]: !prev[index] };
+      localStorage.setItem(`indicators-${activeThemeId}`, JSON.stringify(next));
+      return next;
+    });
+  }, [activeThemeId]);
 
   const { data: sectors } = useQuery({
     queryKey: ["sectors"],
@@ -184,9 +203,9 @@ export default function Opportunities() {
                 <CardContent>
                   <div className="space-y-2">
                     {(activeTheme.indicatorsJson || []).map((ind: string, i: number) => (
-                      <div key={i} className="flex items-start gap-2 p-2 rounded border border-border">
-                        <input type="checkbox" className="mt-1" />
-                        <span className="text-sm">{ind}</span>
+                      <div key={i} className={`flex items-start gap-2 p-2 rounded border transition-colors ${checkedIndicators[i] ? "border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/30" : "border-border"}`}>
+                        <input type="checkbox" className="mt-1 accent-emerald-600" checked={!!checkedIndicators[i]} onChange={() => toggleIndicator(i)} />
+                        <span className={`text-sm ${checkedIndicators[i] ? "line-through text-muted-foreground" : ""}`}>{ind}</span>
                       </div>
                     ))}
                   </div>
