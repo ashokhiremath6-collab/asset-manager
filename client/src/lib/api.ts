@@ -107,6 +107,7 @@ export const api = {
     fetchAPI("/themes/generate", { method: "POST", body: JSON.stringify(data) }),
 
   // Financial Data
+  getBulkMetrics: () => fetchAPI("/companies/bulk-metrics"),
   getCompanyMetrics: (companyId: string) => fetchAPI(`/companies/${companyId}/metrics`),
   getCompanyNews: (companyId: string) => fetchAPI(`/companies/${companyId}/news`),
   getCompanyPeers: (companyId: string) => fetchAPI(`/companies/${companyId}/peers`),

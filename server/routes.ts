@@ -3,7 +3,7 @@ import { type Server } from "http";
 import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
-import { seedEntities } from "./seed-entities";
+import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
 import { getStockMetrics, getStockNews, getMultipleStockMetrics, searchYahooFinance } from "./financial-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -58,8 +58,8 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // Seed canonical entities on startup
   await seedEntities();
+  await seedCompaniesFromHoldings();
 
   // ─── Entities ───────────────────────────────────────
   app.get("/api/entities", async (_req: Request, res: Response) => {
@@ -207,6 +207,24 @@ export async function registerRoutes(
     } else {
       const data = await storage.getCompanies();
       res.json(data);
+    }
+  });
+
+  app.get("/api/companies/bulk-metrics", async (_req: Request, res: Response) => {
+    try {
+      const allCompanies = await storage.getCompanies();
+      const withTickers = allCompanies.filter((c: any) => c.ticker);
+      const tickers = withTickers.map((c: any) => c.ticker!);
+      if (tickers.length === 0) { res.json([]); return; }
+      const metricsMap = await getMultipleStockMetrics(tickers);
+      const result = withTickers.map((c: any) => ({
+        ...c,
+        metrics: metricsMap[c.ticker!] || null,
+      }));
+      res.json(result);
+    } catch (err: any) {
+      console.error("[bulk-metrics] Error:", err.message);
+      res.status(500).json({ error: err.message });
     }
   });
 

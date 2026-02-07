@@ -11,191 +11,216 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3 } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
-function formatNum(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number }) {
-  if (val === null || val === undefined) return "—";
+function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean }) {
+  if (val === null || val === undefined || isNaN(val)) return "—";
   if (opts?.pct) return `${(val * 100).toFixed(opts.decimals ?? 1)}%`;
-  if (opts?.crore && Math.abs(val) >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
-  if (opts?.crore && Math.abs(val) >= 100000) return `₹${(val / 100000).toFixed(2)} L`;
-  if (opts?.crore) return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  if (opts?.crore) {
+    if (Math.abs(val) >= 1e12) return `₹${(val / 1e12).toFixed(1)}T`;
+    if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
+    if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(1)} L`;
+    return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  }
+  if (opts?.compact) {
+    if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(1)}B`;
+    if (Math.abs(val) >= 1e6) return `${(val / 1e6).toFixed(1)}M`;
+    if (Math.abs(val) >= 1e3) return `${(val / 1e3).toFixed(1)}K`;
+  }
   return val.toFixed(opts?.decimals ?? 2);
 }
+
+function fmtPrice(val: number | null | undefined) {
+  if (val === null || val === undefined) return "—";
+  return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
+
+type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "netMargin" | "revenueGrowth" | "sector";
 
 export default function Research() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<any[]>([]);
-  const [searching, setSearching] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState<any>(null);
-  const [showManualAdd, setShowManualAdd] = useState(false);
-  const [manualName, setManualName] = useState("");
-  const [manualTicker, setManualTicker] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [filterSector, setFilterSector] = useState<string>("all");
+  const [searchFilter, setSearchFilter] = useState("");
 
-  const { data: companies } = useQuery({
-    queryKey: ["companies"],
-    queryFn: api.getCompanies,
+  const { data: bulkData, isLoading, isError, refetch } = useQuery({
+    queryKey: ["bulk-metrics"],
+    queryFn: api.getBulkMetrics,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
-  const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
-    setSearching(true);
-    try {
-      const results = await api.searchSecurities(searchQuery);
-      setSearchResults(results);
-    } catch (err) {
-      toast({ title: "Search failed", variant: "destructive" });
-    } finally {
-      setSearching(false);
-    }
-  };
+  const companies = bulkData || [];
+  const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort();
 
-  const handleSelectResult = async (result: any) => {
-    try {
-      const existing = (companies || []).find(
-        (c: any) => c.ticker === result.ticker
-      );
-      if (existing) {
-        setSelectedCompany(existing);
-      } else {
-        const created = await api.createCompany({
-          name: result.name,
-          ticker: result.ticker,
-          exchange: result.exchange,
-          market: result.market,
-          currency: result.currency,
-        });
-        queryClient.invalidateQueries({ queryKey: ["companies"] });
-        setSelectedCompany(created);
+  const filtered = companies
+    .filter((c: any) => {
+      if (filterSector !== "all" && c.sector !== filterSector) return false;
+      if (searchFilter) {
+        const q = searchFilter.toLowerCase();
+        return c.name.toLowerCase().includes(q) || (c.ticker || "").toLowerCase().includes(q);
       }
-      setSearchResults([]);
-      setSearchQuery("");
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    }
+      return true;
+    })
+    .sort((a: any, b: any) => {
+      let va: any, vb: any;
+      if (sortKey === "name") { va = a.name; vb = b.name; }
+      else if (sortKey === "price") { va = a.metrics?.currentPrice; vb = b.metrics?.currentPrice; }
+      else if (sortKey === "sector") { va = a.sector || ""; vb = b.sector || ""; }
+      else { va = a.metrics?.[sortKey]; vb = b.metrics?.[sortKey]; }
+      if (va === null || va === undefined) return 1;
+      if (vb === null || vb === undefined) return -1;
+      if (typeof va === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
+      return sortDir === "asc" ? va - vb : vb - va;
+    });
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(key); setSortDir(key === "name" ? "asc" : "desc"); }
   };
 
-  const handleManualAdd = async () => {
-    if (!manualName.trim()) return;
-    try {
-      const created = await api.createCompany({
-        name: manualName,
-        ticker: manualTicker || null,
-      });
-      queryClient.invalidateQueries({ queryKey: ["companies"] });
-      setSelectedCompany(created);
-      setShowManualAdd(false);
-      setManualName("");
-      setManualTicker("");
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    }
-  };
+  const SortHeader = ({ k, children, className }: { k: SortKey; children: React.ReactNode; className?: string }) => (
+    <TableHead className={`cursor-pointer select-none hover:bg-muted/30 transition-colors ${className || ""}`} onClick={() => toggleSort(k)}>
+      <div className="flex items-center gap-1">
+        {children}
+        {sortKey === k && <ArrowUpDown className="size-3 opacity-60" />}
+      </div>
+    </TableHead>
+  );
 
   if (selectedCompany) {
     return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <div>
-        <h2 className="text-3xl font-bold tracking-tight" data-testid="text-research-title">Research</h2>
-        <p className="text-muted-foreground">Search for companies and build your investment thesis.</p>
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
+          <p className="text-sm text-muted-foreground">Live financial metrics for all portfolio companies</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} data-testid="button-refresh-metrics">
+          <RefreshCw className={`size-3.5 mr-1.5 ${isLoading ? "animate-spin" : ""}`} /> Refresh
+        </Button>
       </div>
 
-      <div className="flex gap-3 max-w-2xl">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="flex gap-3 items-center">
+        <div className="relative flex-1 max-w-xs">
+          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
-            placeholder="Search company name or ticker..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-            className="pl-10"
-            data-testid="input-search-company"
+            placeholder="Filter by name or ticker..."
+            value={searchFilter}
+            onChange={(e) => setSearchFilter(e.target.value)}
+            className="pl-8 h-9 text-sm"
+            data-testid="input-filter-company"
           />
         </div>
-        <Button onClick={handleSearch} disabled={searching} data-testid="button-search">
-          {searching ? "Searching..." : "Search"}
-        </Button>
-        <Button variant="outline" onClick={() => setShowManualAdd(true)} data-testid="button-manual-add">
-          <Plus className="mr-1 h-4 w-4" /> Manual
-        </Button>
+        <Select value={filterSector} onValueChange={setFilterSector}>
+          <SelectTrigger className="w-[180px] h-9 text-sm" data-testid="select-sector-filter">
+            <SelectValue placeholder="All Sectors" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Sectors</SelectItem>
+            {sectors.map((s: string) => (
+              <SelectItem key={s} value={s}>{s}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Badge variant="secondary" className="text-xs">{filtered.length} companies</Badge>
       </div>
 
-      {searchResults.length > 0 && (
+      {isLoading ? (
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Search Results</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {searchResults.map((r: any, i: number) => (
-                <button
-                  key={i}
-                  onClick={() => handleSelectResult(r)}
-                  className="w-full flex items-center justify-between p-3 rounded-lg hover:bg-muted/50 transition-colors text-left border border-border"
-                  data-testid={`button-result-${i}`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Building2 className="size-5 text-muted-foreground" />
-                    <div>
-                      <p className="font-medium text-sm">{r.name}</p>
-                      <p className="text-xs text-muted-foreground">{r.exchange} • {r.market}</p>
-                    </div>
-                  </div>
-                  <Badge variant="outline" className="font-mono text-xs">{r.ticker}</Badge>
-                </button>
-              ))}
+          <CardContent className="p-6">
+            <div className="space-y-3">
+              {[1,2,3,4,5,6,7,8].map(i => <Skeleton key={i} className="h-10 w-full" />)}
+            </div>
+          </CardContent>
+        </Card>
+      ) : isError ? (
+        <Card>
+          <CardContent className="py-12 text-center text-muted-foreground">
+            Failed to load metrics. Click Refresh to try again.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <SortHeader k="name" className="min-w-[180px] sticky left-0 bg-muted/30 z-10">Company</SortHeader>
+                    <SortHeader k="sector" className="min-w-[100px]">Sector</SortHeader>
+                    <SortHeader k="price" className="text-right min-w-[80px]">Price</SortHeader>
+                    <SortHeader k="marketCap" className="text-right min-w-[90px]">Mkt Cap</SortHeader>
+                    <SortHeader k="trailingPE" className="text-right min-w-[60px]">Tr. P/E</SortHeader>
+                    <SortHeader k="forwardPE" className="text-right min-w-[60px]">Fwd P/E</SortHeader>
+                    <SortHeader k="evToEbitda" className="text-right min-w-[75px]">EV/EBITDA</SortHeader>
+                    <SortHeader k="priceToBook" className="text-right min-w-[50px]">P/B</SortHeader>
+                    <SortHeader k="roe" className="text-right min-w-[55px]">ROE</SortHeader>
+                    <SortHeader k="netMargin" className="text-right min-w-[70px]">Net Margin</SortHeader>
+                    <SortHeader k="revenueGrowth" className="text-right min-w-[70px]">Rev Growth</SortHeader>
+                    <TableHead className="w-8"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((c: any) => {
+                    const m = c.metrics || {};
+                    return (
+                      <TableRow
+                        key={c.id}
+                        className="cursor-pointer hover:bg-muted/40 transition-colors"
+                        onClick={() => setSelectedCompany(c)}
+                        data-testid={`row-company-${c.id}`}
+                      >
+                        <TableCell className="sticky left-0 bg-background z-10">
+                          <div>
+                            <span className="text-sm font-medium">{c.name}</span>
+                            <span className="text-[10px] font-mono text-muted-foreground ml-1.5">{c.ticker}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="text-[10px] font-normal">{c.sector || "—"}</Badge>
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice)}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.forwardPE, { decimals: 1 })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.evToEbitda, { decimals: 1 })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.priceToBook, { decimals: 2 })}</TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${m.roe > 0.15 ? "text-emerald-600" : m.roe < 0.05 ? "text-red-500" : ""}`}>
+                          {fmt(m.roe, { pct: true })}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${m.netMargin > 0.15 ? "text-emerald-600" : m.netMargin < 0 ? "text-red-500" : ""}`}>
+                          {fmt(m.netMargin, { pct: true })}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-xs ${m.revenueGrowth > 0.1 ? "text-emerald-600" : m.revenueGrowth < 0 ? "text-red-500" : ""}`}>
+                          {fmt(m.revenueGrowth, { pct: true })}
+                        </TableCell>
+                        <TableCell>
+                          <ChevronRight className="size-3.5 text-muted-foreground" />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {filtered.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={12} className="text-center text-muted-foreground py-12 text-sm">
+                        No companies found.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
             </div>
           </CardContent>
         </Card>
       )}
-
-      {(companies || []).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Your Companies</CardTitle>
-            <CardDescription>Companies you've researched</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {(companies || []).map((c: any) => (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedCompany(c)}
-                  className="p-3 rounded-lg border border-border hover:bg-muted/50 transition-colors text-left"
-                  data-testid={`button-company-${c.id}`}
-                >
-                  <p className="font-medium text-sm">{c.name}</p>
-                  <div className="flex items-center gap-2 mt-1">
-                    {c.ticker && <Badge variant="outline" className="text-xs font-mono">{c.ticker}</Badge>}
-                    {c.sector && <span className="text-xs text-muted-foreground">{c.sector}</span>}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <Dialog open={showManualAdd} onOpenChange={setShowManualAdd}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add Company Manually</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <Input placeholder="Company name" value={manualName} onChange={(e) => setManualName(e.target.value)} data-testid="input-manual-name" />
-            <Input placeholder="NSE Ticker (e.g. RELIANCE)" value={manualTicker} onChange={(e) => setManualTicker(e.target.value)} data-testid="input-manual-ticker" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowManualAdd(false)}>Cancel</Button>
-            <Button onClick={handleManualAdd} data-testid="button-save-manual">Save</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -337,7 +362,8 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
-  const hasMetrics = metrics && !metrics.error;
+  const m = company.metrics || metrics || {};
+  const hasMetrics = m && m.currentPrice;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -350,9 +376,10 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           <div className="flex items-center gap-2 mt-1">
             {company.ticker && <Badge variant="outline" className="font-mono text-xs">{company.ticker}</Badge>}
             {company.exchange && <span className="text-xs text-muted-foreground">{company.exchange}</span>}
-            {hasMetrics && metrics.currentPrice && (
+            {company.sector && <Badge variant="secondary" className="text-xs">{company.sector}</Badge>}
+            {hasMetrics && (
               <span className="font-mono text-sm font-semibold ml-2">
-                ₹{metrics.currentPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                {fmtPrice(m.currentPrice)}
               </span>
             )}
           </div>
@@ -372,11 +399,10 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
         </TabsList>
 
-        {/* Metrics Tab */}
         <TabsContent value="metrics" className="mt-4">
           {!company.ticker ? (
             <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">Add a ticker to this company to fetch live metrics.</CardContent></Card>
-          ) : metricsLoading ? (
+          ) : metricsLoading && !company.metrics ? (
             <div className="grid gap-4 md:grid-cols-3">
               {[1,2,3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-40" /></CardContent></Card>)}
             </div>
@@ -387,11 +413,11 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardTitle className="text-sm font-medium text-muted-foreground">Valuation</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MetricRow label="Market Cap" value={formatNum(metrics?.marketCap, { crore: true })} />
-                  <MetricRow label="Trailing P/E" value={formatNum(metrics?.trailingPE, { decimals: 1 })} />
-                  <MetricRow label="Forward P/E" value={formatNum(metrics?.forwardPE, { decimals: 1 })} />
-                  <MetricRow label="EV/EBITDA" value={formatNum(metrics?.evToEbitda, { decimals: 1 })} />
-                  <MetricRow label="P/B" value={formatNum(metrics?.priceToBook, { decimals: 2 })} />
+                  <MetricRow label="Market Cap" value={fmt(m.marketCap, { crore: true })} />
+                  <MetricRow label="Trailing P/E" value={fmt(m.trailingPE, { decimals: 1 })} />
+                  <MetricRow label="Forward P/E" value={fmt(m.forwardPE, { decimals: 1 })} />
+                  <MetricRow label="EV/EBITDA" value={fmt(m.evToEbitda, { decimals: 1 })} />
+                  <MetricRow label="P/B" value={fmt(m.priceToBook, { decimals: 2 })} />
                 </CardContent>
               </Card>
               <Card>
@@ -399,11 +425,11 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardTitle className="text-sm font-medium text-muted-foreground">Profitability & Growth</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MetricRow label="ROE" value={formatNum(metrics?.roe, { pct: true })} />
-                  <MetricRow label="Operating Margin" value={formatNum(metrics?.operatingMargin, { pct: true })} />
-                  <MetricRow label="Net Margin" value={formatNum(metrics?.netMargin, { pct: true })} />
-                  <MetricRow label="EPS Growth (QoQ)" value={formatNum(metrics?.epsGrowth, { pct: true })} />
-                  <MetricRow label="Revenue Growth" value={formatNum(metrics?.revenueGrowth, { pct: true })} />
+                  <MetricRow label="ROE" value={fmt(m.roe, { pct: true })} />
+                  <MetricRow label="Operating Margin" value={fmt(m.operatingMargin, { pct: true })} />
+                  <MetricRow label="Net Margin" value={fmt(m.netMargin, { pct: true })} />
+                  <MetricRow label="EPS Growth (QoQ)" value={fmt(m.epsGrowth, { pct: true })} />
+                  <MetricRow label="Revenue Growth" value={fmt(m.revenueGrowth, { pct: true })} />
                 </CardContent>
               </Card>
               <Card>
@@ -411,19 +437,18 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardTitle className="text-sm font-medium text-muted-foreground">Price & Risk</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MetricRow label="Current Price" value={metrics?.currentPrice ? `₹${metrics.currentPrice.toLocaleString("en-IN")}` : "—"} />
-                  <MetricRow label="52W High" value={metrics?.fiftyTwoWeekHigh ? `₹${metrics.fiftyTwoWeekHigh.toLocaleString("en-IN")}` : "—"} />
-                  <MetricRow label="52W Low" value={metrics?.fiftyTwoWeekLow ? `₹${metrics.fiftyTwoWeekLow.toLocaleString("en-IN")}` : "—"} />
-                  <MetricRow label="Beta" value={formatNum(metrics?.beta, { decimals: 2 })} />
-                  <MetricRow label="Dividend Yield" value={formatNum(metrics?.dividendYield, { pct: true })} />
-                  <MetricRow label="D/E Ratio" value={formatNum(metrics?.debtToEquity, { decimals: 1 })} />
+                  <MetricRow label="Current Price" value={fmtPrice(m.currentPrice)} />
+                  <MetricRow label="52W High" value={fmtPrice(m.fiftyTwoWeekHigh)} />
+                  <MetricRow label="52W Low" value={fmtPrice(m.fiftyTwoWeekLow)} />
+                  <MetricRow label="Beta" value={fmt(m.beta, { decimals: 2 })} />
+                  <MetricRow label="Dividend Yield" value={fmt(m.dividendYield, { pct: true })} />
+                  <MetricRow label="D/E Ratio" value={fmt(m.debtToEquity, { decimals: 1 })} />
                 </CardContent>
               </Card>
             </div>
           )}
         </TabsContent>
 
-        {/* Peers Tab */}
         <TabsContent value="peers" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
@@ -451,7 +476,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
             </CardContent>
           </Card>
 
-          {/* Comps Table */}
           {company.ticker && (peersList || []).length > 0 && (
             <Card>
               <CardHeader>
@@ -484,13 +508,13 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                                 <span className="text-[10px] font-mono text-muted-foreground ml-1.5">{p.ticker}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.marketCap, { crore: true })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.trailingPE, { decimals: 1 })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.forwardPE, { decimals: 1 })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.evToEbitda, { decimals: 1 })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.priceToBook, { decimals: 2 })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.roe, { pct: true })}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{formatNum(p.netMargin, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.marketCap, { crore: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.trailingPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.forwardPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.evToEbitda, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.priceToBook, { decimals: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.roe, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.netMargin, { pct: true })}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -504,7 +528,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           )}
         </TabsContent>
 
-        {/* News Tab */}
         <TabsContent value="news" className="mt-4">
           <Card>
             <CardHeader>
@@ -549,7 +572,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           </Card>
         </TabsContent>
 
-        {/* Notes/Thesis Tab */}
         <TabsContent value="thesis" className="mt-4">
           <Card>
             <CardHeader>
@@ -581,7 +603,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           </Card>
         </TabsContent>
 
-        {/* Catalysts & Triggers Tab */}
         <TabsContent value="catalysts" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
@@ -643,7 +664,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
           </Card>
         </TabsContent>
 
-        {/* Journal Tab */}
         <TabsContent value="journal" className="mt-4">
           <Card>
             <CardHeader>
@@ -677,7 +697,6 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         </TabsContent>
       </Tabs>
 
-      {/* Decision Entry Dialog */}
       <Dialog open={showDecisionForm} onOpenChange={setShowDecisionForm}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
