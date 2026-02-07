@@ -1,0 +1,111 @@
+import { queryClient } from "./queryClient";
+
+const API_BASE = "/api";
+
+async function fetchAPI(path: string, options?: RequestInit) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message || "API Error");
+  }
+  return res.json();
+}
+
+export const api = {
+  // Dashboard
+  getDashboard: () => fetchAPI("/dashboard"),
+
+  // Entities
+  getEntities: () => fetchAPI("/entities"),
+  getEntityAliases: () => fetchAPI("/entity-aliases"),
+  createEntityAlias: (data: { entityId: string; alias: string }) =>
+    fetchAPI("/entity-aliases", { method: "POST", body: JSON.stringify(data) }),
+  deleteEntityAlias: (id: string) =>
+    fetchAPI(`/entity-aliases/${id}`, { method: "DELETE" }),
+
+  // Snapshots
+  getSnapshots: () => fetchAPI("/snapshots"),
+  getSnapshot: (id: string) => fetchAPI(`/snapshots/${id}`),
+  getSnapshotHoldings: (id: string) => fetchAPI(`/snapshots/${id}/holdings`),
+  deleteSnapshot: (id: string) =>
+    fetchAPI(`/snapshots/${id}`, { method: "DELETE" }),
+
+  uploadSnapshot: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/snapshots/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
+
+  confirmSnapshot: (data: any) =>
+    fetchAPI("/snapshots/confirm", { method: "POST", body: JSON.stringify(data) }),
+
+  updateHolding: (id: string, data: any) =>
+    fetchAPI(`/holdings/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  // Companies
+  getCompanies: () => fetchAPI("/companies"),
+  searchCompanies: (q: string) => fetchAPI(`/companies?q=${encodeURIComponent(q)}`),
+  getCompany: (id: string) => fetchAPI(`/companies/${id}`),
+  createCompany: (data: any) =>
+    fetchAPI("/companies", { method: "POST", body: JSON.stringify(data) }),
+  updateCompany: (id: string, data: any) =>
+    fetchAPI(`/companies/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  // Notes
+  getCompanyNotes: (companyId: string) => fetchAPI(`/companies/${companyId}/notes`),
+  upsertCompanyNotes: (companyId: string, data: any) =>
+    fetchAPI(`/companies/${companyId}/notes`, { method: "POST", body: JSON.stringify(data) }),
+
+  // Catalysts
+  getCompanyCatalysts: (companyId: string) => fetchAPI(`/companies/${companyId}/catalysts`),
+  createCatalyst: (companyId: string, data: any) =>
+    fetchAPI(`/companies/${companyId}/catalysts`, { method: "POST", body: JSON.stringify(data) }),
+  updateCatalyst: (id: string, data: any) =>
+    fetchAPI(`/catalysts/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteCatalyst: (id: string) =>
+    fetchAPI(`/catalysts/${id}`, { method: "DELETE" }),
+
+  // Triggers
+  getCompanyTriggers: (companyId: string) => fetchAPI(`/companies/${companyId}/triggers`),
+  createTrigger: (companyId: string, data: any) =>
+    fetchAPI(`/companies/${companyId}/triggers`, { method: "POST", body: JSON.stringify(data) }),
+  deleteTrigger: (id: string) =>
+    fetchAPI(`/triggers/${id}`, { method: "DELETE" }),
+
+  // Decisions
+  getDecisions: () => fetchAPI("/decisions"),
+  getCompanyDecisions: (companyId: string) => fetchAPI(`/companies/${companyId}/decisions`),
+  createDecision: (data: any) =>
+    fetchAPI("/decisions", { method: "POST", body: JSON.stringify(data) }),
+  updateDecision: (id: string, data: any) =>
+    fetchAPI(`/decisions/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  // Watchlist
+  getWatchlist: () => fetchAPI("/watchlist"),
+  addToWatchlist: (data: any) =>
+    fetchAPI("/watchlist", { method: "POST", body: JSON.stringify(data) }),
+  updateWatchlistItem: (id: string, data: any) =>
+    fetchAPI(`/watchlist/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  removeFromWatchlist: (id: string) =>
+    fetchAPI(`/watchlist/${id}`, { method: "DELETE" }),
+
+  // Themes
+  getThemes: () => fetchAPI("/themes"),
+  getTheme: (id: string) => fetchAPI(`/themes/${id}`),
+  generateTheme: (data: { query: string; geography: string }) =>
+    fetchAPI("/themes/generate", { method: "POST", body: JSON.stringify(data) }),
+
+  // Security Search
+  searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
+};

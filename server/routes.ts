@@ -4,11 +4,13 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities } from "./seed-entities";
-import { db } from "./db";
-import { entities, entityAliases } from "@shared/schema";
-import { eq } from "drizzle-orm";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+function param(req: Request, name: string): string {
+  const val = req.params[name];
+  return Array.isArray(val) ? val[0] : val;
+}
 
 async function resolveEntityId(entityName: string): Promise<{ entityId: string | null; needsReview: boolean }> {
   if (!entityName) return { entityId: null, needsReview: true };
@@ -65,7 +67,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/entity-aliases/:id", async (req: Request, res: Response) => {
-    await storage.deleteEntityAlias(req.params.id);
+    await storage.deleteEntityAlias(param(req, "id"));
     res.json({ ok: true });
   });
 
@@ -160,23 +162,23 @@ export async function registerRoutes(
   });
 
   app.get("/api/snapshots/:id", async (req: Request, res: Response) => {
-    const snap = await storage.getSnapshot(req.params.id);
+    const snap = await storage.getSnapshot(param(req, "id"));
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
     res.json(snap);
   });
 
   app.get("/api/snapshots/:id/holdings", async (req: Request, res: Response) => {
-    const holdings = await storage.getHoldingsBySnapshot(req.params.id);
+    const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
     res.json(holdings);
   });
 
   app.delete("/api/snapshots/:id", async (req: Request, res: Response) => {
-    await storage.deleteSnapshot(req.params.id);
+    await storage.deleteSnapshot(param(req, "id"));
     res.json({ ok: true });
   });
 
   app.patch("/api/holdings/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateHolding(req.params.id, req.body);
+    const updated = await storage.updateHolding(param(req, "id"), req.body);
     res.json(updated);
   });
 
@@ -193,7 +195,7 @@ export async function registerRoutes(
   });
 
   app.get("/api/companies/:id", async (req: Request, res: Response) => {
-    const company = await storage.getCompany(req.params.id);
+    const company = await storage.getCompany(param(req, "id"));
     if (!company) { res.status(404).json({ message: "Company not found" }); return; }
     res.json(company);
   });
@@ -204,60 +206,60 @@ export async function registerRoutes(
   });
 
   app.patch("/api/companies/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateCompany(req.params.id, req.body);
+    const updated = await storage.updateCompany(param(req, "id"), req.body);
     res.json(updated);
   });
 
   // ─── Notes ──────────────────────────────────────────
   app.get("/api/companies/:id/notes", async (req: Request, res: Response) => {
-    const note = await storage.getNotesByCompany(req.params.id);
+    const note = await storage.getNotesByCompany(param(req, "id"));
     res.json(note || null);
   });
 
   app.post("/api/companies/:id/notes", async (req: Request, res: Response) => {
-    const note = await storage.upsertNote({ ...req.body, companyId: req.params.id });
+    const note = await storage.upsertNote({ ...req.body, companyId: param(req, "id") });
     res.json(note);
   });
 
   // ─── Catalysts ──────────────────────────────────────
   app.get("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
-    const data = await storage.getCatalystsByCompany(req.params.id);
+    const data = await storage.getCatalystsByCompany(param(req, "id"));
     res.json(data);
   });
 
   app.post("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
-    const created = await storage.createCatalyst({ ...req.body, companyId: req.params.id });
+    const created = await storage.createCatalyst({ ...req.body, companyId: param(req, "id") });
     res.json(created);
   });
 
   app.patch("/api/catalysts/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateCatalyst(req.params.id, req.body);
+    const updated = await storage.updateCatalyst(param(req, "id"), req.body);
     res.json(updated);
   });
 
   app.delete("/api/catalysts/:id", async (req: Request, res: Response) => {
-    await storage.deleteCatalyst(req.params.id);
+    await storage.deleteCatalyst(param(req, "id"));
     res.json({ ok: true });
   });
 
   // ─── Triggers ───────────────────────────────────────
   app.get("/api/companies/:id/triggers", async (req: Request, res: Response) => {
-    const data = await storage.getTriggersByCompany(req.params.id);
+    const data = await storage.getTriggersByCompany(param(req, "id"));
     res.json(data);
   });
 
   app.post("/api/companies/:id/triggers", async (req: Request, res: Response) => {
-    const created = await storage.createTrigger({ ...req.body, companyId: req.params.id });
+    const created = await storage.createTrigger({ ...req.body, companyId: param(req, "id") });
     res.json(created);
   });
 
   app.patch("/api/triggers/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateTrigger(req.params.id, req.body);
+    const updated = await storage.updateTrigger(param(req, "id"), req.body);
     res.json(updated);
   });
 
   app.delete("/api/triggers/:id", async (req: Request, res: Response) => {
-    await storage.deleteTrigger(req.params.id);
+    await storage.deleteTrigger(param(req, "id"));
     res.json({ ok: true });
   });
 
@@ -268,7 +270,7 @@ export async function registerRoutes(
   });
 
   app.get("/api/companies/:id/decisions", async (req: Request, res: Response) => {
-    const data = await storage.getDecisionsByCompany(req.params.id);
+    const data = await storage.getDecisionsByCompany(param(req, "id"));
     res.json(data);
   });
 
@@ -278,7 +280,7 @@ export async function registerRoutes(
   });
 
   app.patch("/api/decisions/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateDecision(req.params.id, req.body);
+    const updated = await storage.updateDecision(param(req, "id"), req.body);
     res.json(updated);
   });
 
@@ -294,12 +296,12 @@ export async function registerRoutes(
   });
 
   app.patch("/api/watchlist/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateWatchlistItem(req.params.id, req.body);
+    const updated = await storage.updateWatchlistItem(param(req, "id"), req.body);
     res.json(updated);
   });
 
   app.delete("/api/watchlist/:id", async (req: Request, res: Response) => {
-    await storage.removeFromWatchlist(req.params.id);
+    await storage.removeFromWatchlist(param(req, "id"));
     res.json({ ok: true });
   });
 
@@ -310,7 +312,7 @@ export async function registerRoutes(
   });
 
   app.get("/api/themes/:id", async (req: Request, res: Response) => {
-    const theme = await storage.getTheme(req.params.id);
+    const theme = await storage.getTheme(param(req, "id"));
     if (!theme) { res.status(404).json({ message: "Theme not found" }); return; }
     const themeCompanies = await storage.getThemeCompanies(theme.id);
     const sources = await storage.getThemeSources(theme.id);
@@ -323,12 +325,12 @@ export async function registerRoutes(
   });
 
   app.post("/api/themes/:id/companies", async (req: Request, res: Response) => {
-    const created = await storage.createThemeCompany({ ...req.body, themeId: req.params.id });
+    const created = await storage.createThemeCompany({ ...req.body, themeId: param(req, "id") });
     res.json(created);
   });
 
   app.post("/api/themes/:id/sources", async (req: Request, res: Response) => {
-    const created = await storage.createThemeSource({ ...req.body, themeId: req.params.id });
+    const created = await storage.createThemeSource({ ...req.body, themeId: param(req, "id") });
     res.json(created);
   });
 

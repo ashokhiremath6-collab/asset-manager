@@ -1,21 +1,285 @@
-import { SidebarLayout } from "@/components/layout/SidebarLayout";
-import { Input } from "@/components/ui/input";
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Progress } from "@/components/ui/progress";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Telescope, Loader2, ExternalLink, ChevronDown, ChevronUp, Plus, Eye } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Opportunities() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [query, setQuery] = useState("");
+  const [geography, setGeography] = useState("India");
+  const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
+  const [expandedCompany, setExpandedCompany] = useState<string | null>(null);
+
+  const { data: themes } = useQuery({
+    queryKey: ["themes"],
+    queryFn: api.getThemes,
+  });
+
+  const { data: activeTheme, isLoading: loadingTheme } = useQuery({
+    queryKey: ["theme", activeThemeId],
+    queryFn: () => api.getTheme(activeThemeId!),
+    enabled: !!activeThemeId,
+  });
+
+  const generateMut = useMutation({
+    mutationFn: (data: { query: string; geography: string }) => api.generateTheme(data),
+    onSuccess: (result: any) => {
+      queryClient.invalidateQueries({ queryKey: ["themes"] });
+      setActiveThemeId(result.id);
+      toast({ title: "Theme generated successfully" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Generation failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const addToWatchlistMut = useMutation({
+    mutationFn: (data: any) => api.addToWatchlist(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      toast({ title: "Added to watchlist" });
+    },
+  });
+
+  const handleGenerate = () => {
+    if (!query.trim()) return;
+    generateMut.mutate({ query, geography });
+  };
+
+  const getScoreColor = (score: number) => {
+    if (score >= 80) return "text-emerald-600 dark:text-emerald-400";
+    if (score >= 60) return "text-amber-600 dark:text-amber-400";
+    return "text-red-600 dark:text-red-400";
+  };
+
   return (
-    <SidebarLayout>
-      <div className="space-y-6">
-        <div>
-          <h2 className="text-3xl font-bold tracking-tight">Opportunity Explorer</h2>
-          <p className="text-muted-foreground">Discover investment themes and screen for relevant companies.</p>
-        </div>
-        
-        <div className="flex gap-4 max-w-2xl">
-          <Input placeholder="Enter a theme (e.g. 'Defence Sector', 'Green Hydrogen')" />
-          <Button>Generate Brief</Button>
-        </div>
+    <div className="space-y-6 animate-in fade-in duration-300">
+      <div>
+        <h2 className="text-3xl font-bold tracking-tight" data-testid="text-opportunities-title">Opportunity Explorer</h2>
+        <p className="text-muted-foreground">Discover investment themes and screen for relevant companies.</p>
       </div>
-    </SidebarLayout>
+
+      <div className="flex flex-wrap gap-3 items-end">
+        <div className="flex-1 min-w-[300px]">
+          <Input
+            placeholder="Enter a theme (e.g. 'Defence Sector', 'Green Hydrogen', 'EV Supply Chain')"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleGenerate()}
+            data-testid="input-theme-query"
+          />
+        </div>
+        <Select value={geography} onValueChange={setGeography}>
+          <SelectTrigger className="w-[140px]" data-testid="select-geography">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="India">India</SelectItem>
+            <SelectItem value="US">US</SelectItem>
+            <SelectItem value="Global">Global</SelectItem>
+          </SelectContent>
+        </Select>
+        <Button onClick={handleGenerate} disabled={generateMut.isPending || !query.trim()} data-testid="button-generate-theme">
+          {generateMut.isPending ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Generating...</> : <><Telescope className="mr-2 h-4 w-4" /> Generate Brief</>}
+        </Button>
+      </div>
+
+      <Badge variant="outline" className="text-xs font-mono">Demo Data — Connect API keys for real analysis</Badge>
+
+      {/* Previous Themes */}
+      {(themes || []).length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {(themes || []).map((t: any) => (
+            <Button
+              key={t.id}
+              variant={activeThemeId === t.id ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveThemeId(t.id)}
+              data-testid={`button-theme-${t.id}`}
+            >
+              {t.name}
+              <Badge variant="secondary" className="ml-2 text-xs">{t.geography}</Badge>
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {/* Theme Details */}
+      {loadingTheme && (
+        <div className="flex items-center justify-center py-20">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      )}
+
+      {activeTheme && !loadingTheme && (
+        <Tabs defaultValue="brief" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="brief">Industry Brief</TabsTrigger>
+            <TabsTrigger value="shortlist">Shortlist ({(activeTheme.companies || []).length})</TabsTrigger>
+            <TabsTrigger value="sources">Sources ({(activeTheme.sources || []).length})</TabsTrigger>
+            <TabsTrigger value="risks">Risks</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="brief">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Industry Brief</CardTitle>
+                  <CardDescription>{activeTheme.name} — {activeTheme.geography}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{activeTheme.industryBrief}</p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Indicators to Track</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {(activeTheme.indicatorsJson || []).map((ind: string, i: number) => (
+                      <div key={i} className="flex items-start gap-2 p-2 rounded border border-border">
+                        <input type="checkbox" className="mt-1" />
+                        <span className="text-sm">{ind}</span>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="shortlist">
+            <Card>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[40px]">#</TableHead>
+                      <TableHead>Company</TableHead>
+                      <TableHead className="text-center">Relevance</TableHead>
+                      <TableHead className="text-center">Quality</TableHead>
+                      <TableHead className="text-center">Growth</TableHead>
+                      <TableHead className="text-center">Valuation</TableHead>
+                      <TableHead className="text-center">Overall</TableHead>
+                      <TableHead className="w-[100px]">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(activeTheme.companies || [])
+                      .sort((a: any, b: any) => (b.relevanceScore || 0) - (a.relevanceScore || 0))
+                      .map((c: any, i: number) => {
+                        const overall = Math.round(
+                          ((c.relevanceScore || 0) * 0.3 +
+                            (c.qualityScore || 0) * 10 * 0.25 +
+                            (c.growthScore || 0) * 10 * 0.25 +
+                            (c.valuationScore || 0) * 10 * 0.2)
+                        );
+                        return (
+                          <TableRow key={c.id} className="group cursor-pointer" onClick={() => setExpandedCompany(expandedCompany === c.id ? null : c.id)} data-testid={`row-theme-company-${c.id}`}>
+                            <TableCell className="font-mono text-muted-foreground">{i + 1}</TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <div>
+                                  <p className="font-medium text-sm">{c.companyName}</p>
+                                  {c.ticker && <span className="text-xs font-mono text-muted-foreground">{c.ticker}</span>}
+                                </div>
+                                {expandedCompany === c.id ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5 opacity-0 group-hover:opacity-100" />}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={`font-mono text-sm font-medium ${getScoreColor(c.relevanceScore || 0)}`}>{c.relevanceScore || "—"}</span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <ScoreBar value={c.qualityScore} />
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <ScoreBar value={c.growthScore} />
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <ScoreBar value={c.valuationScore} />
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={`font-mono text-sm font-bold ${getScoreColor(overall)}`}>{overall}</span>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => addToWatchlistMut.mutate({ companyName: c.companyName, ticker: c.ticker })} data-testid={`button-watchlist-${c.id}`}>
+                                  <Eye className="size-3.5" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="sources">
+            <Card>
+              <CardContent className="pt-6">
+                <div className="space-y-3">
+                  {(activeTheme.sources || []).map((s: any, i: number) => (
+                    <div key={s.id || i} className="flex items-start gap-3 p-3 rounded-lg border border-border">
+                      <span className="text-xs font-mono text-muted-foreground mt-0.5">[{i + 1}]</span>
+                      <div className="flex-1">
+                        <p className="text-sm font-medium">{s.title}</p>
+                        <p className="text-xs text-muted-foreground mt-1">{s.snippet}</p>
+                        <div className="flex items-center gap-3 mt-2">
+                          <span className="text-xs font-medium text-muted-foreground">{s.source}</span>
+                          <span className="text-xs text-muted-foreground">{s.publishedAt}</span>
+                          {s.url && (
+                            <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-xs text-primary flex items-center gap-1">
+                              Open <ExternalLink className="size-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {(activeTheme.sources || []).length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-4">No sources available.</p>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="risks">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Risks & What Breaks the Thesis</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm leading-relaxed whitespace-pre-wrap">{activeTheme.risksText || "No risks documented yet."}</p>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  );
+}
+
+function ScoreBar({ value }: { value: number | null | undefined }) {
+  if (value === null || value === undefined) return <span className="text-xs text-muted-foreground">—</span>;
+  return (
+    <div className="flex items-center gap-1.5 justify-center">
+      <Progress value={value * 10} className="h-1.5 w-12" />
+      <span className="text-xs font-mono text-muted-foreground">{value}/10</span>
+    </div>
   );
 }

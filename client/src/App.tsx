@@ -15,16 +15,18 @@ import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
   return (
-    <Switch>
-      <Route path="/" component={() => <SidebarLayout><Dashboard /></SidebarLayout>} />
-      <Route path="/portfolio" component={Portfolio} />
-      <Route path="/research" component={Research} />
-      <Route path="/opportunities" component={Opportunities} />
-      <Route path="/watchlist" component={Watchlist} />
-      <Route path="/journal" component={Journal} />
-      <Route path="/settings" component={Settings} />
-      <Route component={NotFound} />
-    </Switch>
+    <SidebarLayout>
+      <Switch>
+        <Route path="/" component={Dashboard} />
+        <Route path="/portfolio" component={Portfolio} />
+        <Route path="/research" component={Research} />
+        <Route path="/opportunities" component={Opportunities} />
+        <Route path="/watchlist" component={Watchlist} />
+        <Route path="/journal" component={Journal} />
+        <Route path="/settings" component={Settings} />
+        <Route component={NotFound} />
+      </Switch>
+    </SidebarLayout>
   );
 }
 

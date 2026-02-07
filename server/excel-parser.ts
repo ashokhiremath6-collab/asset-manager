@@ -116,7 +116,11 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     // Parse holding text
     // Find parenthesized group with at least 2 colons (entity block)
     const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
-    const matches = [...holdingText.matchAll(entityRegex)];
+    const matches: RegExpExecArray[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = entityRegex.exec(holdingText)) !== null) {
+      matches.push(m);
+    }
 
     let companyName = holdingText;
     let entityName = "";
