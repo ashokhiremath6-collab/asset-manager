@@ -2,6 +2,30 @@ import { db } from "./db";
 import { entities, entityAliases, companies, equityHoldings, portfolios, snapshots } from "@shared/schema";
 import { eq, sql, isNull } from "drizzle-orm";
 
+const ELN_PATTERNS = [
+  /\beln\b/i,
+  /equity\s*linked\s*note/i,
+  /structured\s*note/i,
+  /structured\s*product/i,
+  /\bdebenture\b/i,
+  /\bncd\b/i,
+  /\bbond\b/i,
+];
+
+export function isELN(companyName: string): boolean {
+  return ELN_PATTERNS.some(p => p.test(companyName));
+}
+
+export function isNonResearchable(companyName: string): boolean {
+  const name = companyName.trim().toLowerCase();
+  return (
+    name === "cash" ||
+    /^cash\b/.test(name) ||
+    /\bliquid\b/i.test(name) ||
+    isELN(companyName)
+  );
+}
+
 const CANONICAL_ENTITIES = [
   { name: "Ashok Hiremath", aliases: ["Ashok", "A Hiremath", "Ashok H"], pan: "AAAPH4452K" },
   { name: "Chitra Hiremath", aliases: ["Chitra", "C Hiremath", "Chitra H"], pan: "AATPH0942D" },
@@ -117,8 +141,16 @@ export async function seedCompaniesFromHoldings() {
     .selectDistinct({ companyName: equityHoldings.companyName })
     .from(equityHoldings);
 
+  let seeded = 0;
+  let skippedELN = 0;
   for (const row of holdingNames) {
     const name = row.companyName;
+
+    if (isNonResearchable(name)) {
+      skippedELN++;
+      continue;
+    }
+
     const mapping = TICKER_MAP[name];
     const existing = await db.select().from(companies).where(eq(companies.name, name));
 
@@ -131,6 +163,7 @@ export async function seedCompaniesFromHoldings() {
         }).where(eq(companies.name, name));
         console.log(`[seed] Updated ticker for ${name}: ${existing[0].ticker} -> ${mapping.ticker}`);
       }
+      seeded++;
       continue;
     }
 
@@ -143,8 +176,10 @@ export async function seedCompaniesFromHoldings() {
       market: mapping ? "India" : null,
       currency: "INR",
     });
+    seeded++;
   }
-  console.log(`[seed] Seeded/updated ${holdingNames.length} companies from holdings`);
+  if (skippedELN > 0) console.log(`[seed] Skipped ${skippedELN} non-researchable entries (ELN/Cash/Liquid)`);
+  console.log(`[seed] Seeded/updated ${seeded} companies from holdings`);
 }
 
 export async function seedDefaultPortfolios() {

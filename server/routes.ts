@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
-import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
+import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -375,6 +375,7 @@ export async function registerRoutes(
       }
       const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number; totalQuantity: number }>();
       for (const h of holdings) {
+        if (isNonResearchable(h.companyName)) continue;
         const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
         const key = (resolvedTicker || h.companyName).toUpperCase();
         const existing = uniqueStocks.get(key);
@@ -391,7 +392,7 @@ export async function registerRoutes(
         }
       }
 
-      const stockList = Array.from(uniqueStocks.values()).filter(s => !/^cash(\s|$)/i.test(s.companyName.trim()));
+      const stockList = Array.from(uniqueStocks.values());
 
       const BATCH_SIZE = 5;
       const unresolvedStocks = stockList.filter(s => !s.ticker);
@@ -470,10 +471,10 @@ export async function registerRoutes(
     const q = req.query.q as string;
     if (q) {
       const results = await storage.searchCompanies(q);
-      res.json(results);
+      res.json(results.filter((c: any) => !isNonResearchable(c.name)));
     } else {
       const data = await storage.getCompanies();
-      res.json(data);
+      res.json(data.filter((c: any) => !isNonResearchable(c.name)));
     }
   });
 
@@ -529,6 +530,7 @@ export async function registerRoutes(
         const seen = new Set<string>();
         const companyIds: string[] = [];
         for (const h of holdings) {
+          if (isNonResearchable(h.companyName)) continue;
           const company = resolveCompany(h.companyName, h.ticker);
           if (company && !seen.has(company.id)) {
             seen.add(company.id);
@@ -556,7 +558,9 @@ export async function registerRoutes(
     try {
       let allCompanies = await storage.getCompanies();
 
-      const noTicker = allCompanies.filter((c: any) => !c.ticker && c.name.toLowerCase() !== "cash" && !/liquid/i.test(c.name));
+      allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name));
+
+      const noTicker = allCompanies.filter((c: any) => !c.ticker);
       if (noTicker.length > 0) {
         const tickerMap = getCompanyTickerMap();
         const BATCH = 5;
@@ -619,7 +623,7 @@ export async function registerRoutes(
   app.post("/api/companies/auto-resolve-tickers", async (_req: Request, res: Response) => {
     try {
       const allCompanies = await storage.getCompanies();
-      const noTicker = allCompanies.filter((c: any) => !c.ticker && c.name.toLowerCase() !== "cash");
+      const noTicker = allCompanies.filter((c: any) => !c.ticker && !isNonResearchable(c.name));
       const results: { name: string; ticker: string | null }[] = [];
       const BATCH_SIZE = 3;
       for (let i = 0; i < noTicker.length; i += BATCH_SIZE) {
@@ -1022,7 +1026,7 @@ export async function registerRoutes(
         if (!latest) continue;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
         for (const h of holdings) {
-          if (/^cash(\s|$)/i.test(h.companyName.trim())) continue;
+          if (isNonResearchable(h.companyName)) continue;
           const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
           const key = (resolvedTicker || h.companyName).toUpperCase();
           const existing = uniqueStocks.get(key);

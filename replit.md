@@ -117,6 +117,10 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Upload route auto-detects image files by mimetype/extension, routes to AI parser, returns same preview format as Excel/PDF
 - 2026-02-08: Portfolio upload UI accepts .png/.jpg/.jpeg/.webp files alongside Excel/PDF; labels upload type as "Screenshot"
 - 2026-02-08: File upload limit increased to 20MB to accommodate high-resolution screenshots
+- 2026-02-08: Added ELN/structured product detection: isELN() and isNonResearchable() utilities in seed-entities.ts
+- 2026-02-08: ELN detection patterns: ELN, Equity Linked Note, Structured Note/Product, Debenture, NCD, Bond
+- 2026-02-08: Non-researchable items (ELN/Cash/Liquid) filtered from: company seeding, bulk-metrics, by-portfolio, classification, auto-resolve, companies list
+- 2026-02-08: Research page won't show ELNs; portfolio holdings table still shows ELN value for tracking
 - 2026-02-08: Multi-currency support: INR (₹/Cr/L), USD ($/$M/$B), EUR (€), GBP (£) with detectCurrencyFromMarket/detectCurrencyFromTicker
 - 2026-02-08: Replaced all local formatINR/formatMCap across Dashboard, Portfolio, Research with shared currency-aware formatters
 - 2026-02-08: Dashboard portfolio breakdown includes currency/market per portfolio for correct per-line formatting
