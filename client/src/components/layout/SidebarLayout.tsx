@@ -106,7 +106,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
                   return (
                     <div key={pt.type}>
                       <div className="flex items-center">
-                        <Link href="/research?tab=pms" className="flex-1">
+                        <Link href="/pms" className="flex-1">
                           <div
                             data-testid="nav-pms"
                             className={cn(

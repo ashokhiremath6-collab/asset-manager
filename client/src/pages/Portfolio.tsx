@@ -34,7 +34,7 @@ interface PortfolioProps {
   portfolioMeta?: { manager?: string; market?: string; currency?: string; type?: string };
 }
 
-export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {
+export default function Portfolio({ portfolioId: propPortfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -48,11 +48,23 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
   const [entityFilter, setEntityFilter] = useState("all");
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
+  const { data: allPortfolios } = useQuery({
+    queryKey: ["/api/portfolios"],
+    queryFn: api.getPortfolios,
+    enabled: !propPortfolioId,
+  });
+
+  const directEquityPortfolio = !propPortfolioId
+    ? (allPortfolios || []).find((p: any) => p.type === "DIRECT_EQUITY")
+    : null;
+
+  const portfolioId = propPortfolioId || directEquityPortfolio?.id || null;
   const isPMS = portfolioMeta?.type === "PMS";
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
-    queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"],
-    queryFn: portfolioId ? () => api.getPortfolioSnapshots(portfolioId) : api.getSnapshots,
+    queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
+    queryFn: portfolioId ? () => api.getPortfolioSnapshots(portfolioId) : async () => [],
+    enabled: !!portfolioId,
   });
 
   const { data: entities } = useQuery({
