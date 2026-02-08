@@ -159,6 +159,9 @@ export default function Research() {
     const tabParam = params.get("tab");
     if (tabParam === "pms" && pmsGroups.length > 0) {
       setActiveTab("pms");
+    } else if (tabParam === "direct_equity") {
+      const deTab = topTabs.find(t => t.type === "DIRECT_EQUITY");
+      if (deTab) setActiveTab(deTab.id);
     } else if (!activeTab || !topTabs.find(t => t.id === activeTab)) {
       setActiveTab(topTabs[0].id);
     }
