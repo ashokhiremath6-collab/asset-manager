@@ -45,6 +45,14 @@ export function formatMarketCap(value: number | null | undefined, currency: Curr
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
+export function currencySymbol(currency: CurrencyCode = "INR"): string {
+  if (currency === "INR") return "₹";
+  if (currency === "USD") return "$";
+  if (currency === "EUR") return "€";
+  if (currency === "SGD") return "S$";
+  return "£";
+}
+
 export function detectCurrencyFromMarket(market?: string | null): CurrencyCode {
   if (!market) return "INR";
   const m = market.toLowerCase();

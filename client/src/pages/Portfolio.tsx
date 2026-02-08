@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
-import { formatCurrency, formatCurrencyPlain, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
+import { formatCurrency, formatCurrencyPlain, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 
 const CAP_COLORS: Record<string, string> = {
   "Large Cap": "#6366f1",
@@ -196,6 +196,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           <p className="text-muted-foreground">
             {portfolioMeta?.manager ? `${portfolioMeta.manager} — ` : ""}
             Upload your equity register and browse holdings.
+            {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
         </div>
         <div className="flex gap-2">
@@ -296,7 +297,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableHead className="text-right">Market Price</TableHead>
                           <TableHead className="text-right">Purchase Value</TableHead>
                           <TableHead className="text-right">Current Value</TableHead>
-                          <TableHead className="text-right">Gain (₹)</TableHead>
+                          <TableHead className="text-right">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                           <TableHead className="text-right">Gain (%)</TableHead>
                           <TableHead className="text-right">Allocation</TableHead>
                         </TableRow>
