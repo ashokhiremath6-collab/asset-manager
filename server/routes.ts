@@ -501,7 +501,21 @@ export async function registerRoutes(
         );
         results.push(...batchResults);
       }
-      res.json({ resolved: results.filter(r => r.ticker).length, total: noTicker.length, results });
+      const needSector = allCompanies.filter((c: any) => c.ticker && (!c.sector || c.sector === ''));
+      if (needSector.length > 0) {
+        const tickersForSector = needSector.map((c: any) => c.ticker!);
+        const companyNames: Record<string, string> = {};
+        needSector.forEach((c: any) => { companyNames[c.ticker!] = c.name; });
+        const profiles = await getMultipleStockProfiles(tickersForSector, companyNames);
+        for (const c of needSector) {
+          const profile = profiles[c.ticker!];
+          if (profile?.sector) {
+            await storage.updateCompany(c.id, { sector: profile.sector });
+            console.log(`[auto-resolve] ${c.name} sector -> ${profile.sector}`);
+          }
+        }
+      }
+      res.json({ resolved: results.filter(r => r.ticker).length, total: noTicker.length, results, sectorsUpdated: needSector.length });
     } catch (err: any) {
       console.error("[auto-resolve] Error:", err.message);
       res.status(500).json({ error: err.message });
