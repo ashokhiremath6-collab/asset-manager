@@ -310,11 +310,14 @@ export default function Research() {
               key={g.portfolioId}
               variant={activePmsSubTab === g.portfolioId ? "default" : "outline"}
               size="sm"
-              className="text-xs h-7"
+              className="text-xs h-auto py-1"
               onClick={() => setActivePmsSubTab(g.portfolioId)}
               data-testid={`subtab-pms-${g.portfolioId}`}
             >
-              {g.portfolioName}{g.entityName ? ` · ${entityShortName(g.entityName)}` : ""} ({g.companyIds.length})
+              <span className="flex flex-col items-center leading-tight">
+                <span>{g.portfolioName} ({g.companyIds.length})</span>
+                {g.entityName && <span className="text-[9px] opacity-60 font-normal">{entityShortName(g.entityName)}</span>}
+              </span>
             </Button>
           ))}
         </div>
@@ -327,11 +330,14 @@ export default function Research() {
               key={g.portfolioId}
               variant={activeForeignSubTab === g.portfolioId ? "default" : "outline"}
               size="sm"
-              className="text-xs h-7"
+              className="text-xs h-auto py-1"
               onClick={() => setActiveForeignSubTab(g.portfolioId)}
               data-testid={`subtab-foreign-${g.portfolioId}`}
             >
-              {g.portfolioName}{g.entityName ? ` · ${entityShortName(g.entityName)}` : ""} ({g.companyIds.length})
+              <span className="flex flex-col items-center leading-tight">
+                <span>{g.portfolioName} ({g.companyIds.length})</span>
+                {g.entityName && <span className="text-[9px] opacity-60 font-normal">{entityShortName(g.entityName)}</span>}
+              </span>
             </Button>
           ))}
         </div>
