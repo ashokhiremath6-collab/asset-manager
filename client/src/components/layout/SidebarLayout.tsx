@@ -102,11 +102,11 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
             <div className="ml-4 mt-1 space-y-0.5 border-l border-sidebar-border/50 pl-2">
               {PORTFOLIO_TYPES.map((pt) => {
                 if (pt.type === "PMS") {
-                  const isPmsActive = location.startsWith("/pms");
+                  const isPmsActive = location.startsWith("/pms") || location.includes("tab=pms");
                   return (
                     <div key={pt.type}>
                       <div className="flex items-center">
-                        <Link href="/pms" className="flex-1">
+                        <Link href="/research?tab=pms" className="flex-1">
                           <div
                             data-testid="nav-pms"
                             className={cn(

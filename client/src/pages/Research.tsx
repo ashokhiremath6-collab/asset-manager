@@ -77,7 +77,7 @@ export default function Research() {
   const queryClient = useQueryClient();
   const searchString = useSearch();
   const [selectedCompany, setSelectedCompany] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState("all");
+  const [activeTab, setActiveTab] = useState("");
   const [deepLinkFilter, setDeepLinkFilter] = useState("");
 
   const { data: bulkData, isLoading, isError, refetch } = useQuery({
@@ -136,9 +136,7 @@ export default function Research() {
   const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
   const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
 
-  const topTabs: { id: string; label: string; Icon: any; count: number; type: string }[] = [
-    { id: "all", label: "All", Icon: BarChart3, count: allCompanies.length, type: "all" },
-  ];
+  const topTabs: { id: string; label: string; Icon: any; count: number; type: string }[] = [];
   directEquityGroups.forEach(g => {
     topTabs.push({ id: g.portfolioId, label: "Direct Equity", Icon: TrendingUp, count: g.companyIds.length, type: "DIRECT_EQUITY" });
   });
@@ -155,8 +153,18 @@ export default function Research() {
     topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: Landmark, count: g.companyIds.length, type: "PRIVATE_EQUITY" });
   });
 
+  useEffect(() => {
+    if (topTabs.length === 0) return;
+    const params = new URLSearchParams(searchString || "");
+    const tabParam = params.get("tab");
+    if (tabParam === "pms" && pmsGroups.length > 0) {
+      setActiveTab("pms");
+    } else if (!activeTab || !topTabs.find(t => t.id === activeTab)) {
+      setActiveTab(topTabs[0].id);
+    }
+  }, [topTabs.length, searchString]);
+
   const getTabCompanies = (tabId: string, subTabId?: string | null) => {
-    if (tabId === "all") return allCompanies;
     if (tabId === "pms") {
       if (subTabId) {
         const group = pmsGroups.find(g => g.portfolioId === subTabId);
@@ -186,8 +194,8 @@ export default function Research() {
     return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
   }
 
-  const displayCompanies = activeTab === "pms"
-    ? getTabCompanies("pms", activePmsSubTab)
+  const displayCompanies = !activeTab ? []
+    : activeTab === "pms" ? getTabCompanies("pms", activePmsSubTab)
     : getTabCompanies(activeTab);
 
   return (
