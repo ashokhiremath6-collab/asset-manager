@@ -168,19 +168,23 @@ export async function registerRoutes(
   });
 
   // ─── Snapshot Upload & Parse ────────────────────────
-  app.post("/api/snapshots/upload", upload.single("file"), async (req: Request, res: Response) => {
+  app.post("/api/snapshots/upload", upload.array("file", 10), async (req: Request, res: Response) => {
     try {
-      if (!req.file) {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
 
-      const isImage = req.file.mimetype?.startsWith("image/") ||
-        /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(req.file.originalname || "");
+      const isImageFile = (f: Express.Multer.File) =>
+        f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || "");
 
-      if (isImage) {
+      const imageFiles = files.filter(isImageFile);
+      if (imageFiles.length > 0) {
         try {
-          const result = await parseScreenshot(req.file.buffer, req.file.mimetype || "image/png");
+          const result = await parseMultipleScreenshots(
+            imageFiles.map(f => ({ buffer: f.buffer, mimeType: f.mimetype || "image/png" }))
+          );
           if (result.errors.length > 0 && result.holdings.length === 0) {
             res.status(400).json({ message: result.errors.join(", "), errors: result.errors });
             return;
@@ -198,9 +202,10 @@ export async function registerRoutes(
         }
       }
 
-      let excelBuffer = req.file.buffer;
-      const isPdf = req.file.originalname?.toLowerCase().endsWith(".pdf") ||
-        req.file.mimetype === "application/pdf";
+      const file = files[0];
+      let excelBuffer = file.buffer;
+      const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") ||
+        file.mimetype === "application/pdf";
       let pdfEntityName: string | undefined;
       let pdfAccountId: string | undefined;
 
@@ -209,10 +214,10 @@ export async function registerRoutes(
           const pdfPassword = req.body?.password || undefined;
           let pdfResult;
           if (pdfPassword) {
-            pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pdfPassword);
+            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
           } else {
             try {
-              pdfResult = await convertPdfToExcelBuffer(req.file.buffer);
+              pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
                 const allEntities = await storage.getEntities();
@@ -222,7 +227,7 @@ export async function registerRoutes(
                 let unlocked = false;
                 for (const pan of panNumbers) {
                   try {
-                    pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pan);
+                    pdfResult = await convertPdfToExcelBuffer(file.buffer, pan);
                     unlocked = true;
                     break;
                   } catch (retryErr: any) {

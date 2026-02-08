@@ -57,6 +57,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const portfolioId = propPortfolioId || directEquityPortfolio?.id || null;
   const isPMS = portfolioMeta?.type === "PMS";
+  const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
@@ -123,12 +124,32 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const allFiles = Array.from(files);
+    const allImages = allFiles.every(f => /\.(png|jpg|jpeg|webp)$/i.test(f.name));
+
+    if (allImages && allFiles.length > 1) {
+      setUploadedFileType("Screenshot");
+      setUploading(true);
+      try {
+        const result = await api.uploadSnapshot(allFiles);
+        setPreview(result);
+        setShowUpload(true);
+      } catch (err: any) {
+        toast({ title: "Upload failed", description: err.message || "Unknown error", variant: "destructive" });
+      } finally {
+        setUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+      return;
+    }
+
+    const file = allFiles[0];
     const ext = file.name.toLowerCase();
-    const isPdf = ext.endsWith(".pdf");
+    const isPdfFile = ext.endsWith(".pdf");
     const isScreenshot = /\.(png|jpg|jpeg|webp)$/.test(ext);
-    setUploadedFileType(isScreenshot ? "Screenshot" : isPdf ? "PDF" : "Excel");
+    setUploadedFileType(isScreenshot ? "Screenshot" : isPdfFile ? "PDF" : "Excel");
     await uploadWithPassword(file);
   };
 
@@ -182,7 +203,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </p>
         </div>
         <div className="flex gap-2">
-          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
@@ -239,7 +260,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
               </div>
-              {!isPMS && (
+              {!isSubPortfolio && (
                 <>
                   <Select value={entityFilter} onValueChange={setEntityFilter}>
                     <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
@@ -269,7 +290,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[200px]">Company</TableHead>
-                          {!isPMS && <TableHead>Entity</TableHead>}
+                          {isSubPortfolio ? <TableHead>Sector</TableHead> : <TableHead>Entity</TableHead>}
                           <TableHead className="text-right">Qty</TableHead>
                           <TableHead className="text-right">Avg Cost</TableHead>
                           <TableHead className="text-right">Market Price</TableHead>
@@ -299,10 +320,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                       {h.companyName}
                                     </button>
                                   )}
-                                  {!isPMS && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
+                                  {!isSubPortfolio && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
-                              {!isPMS && (
+                              {isSubPortfolio ? (
+                                <TableCell>
+                                  <span className="text-xs text-muted-foreground">{h.sector || "—"}</span>
+                                </TableCell>
+                              ) : (
                                 <TableCell>
                                   <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
                                 </TableCell>
@@ -328,7 +353,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableFooter>
                         <TableRow className="bg-muted/50 font-semibold">
                           <TableCell>Total ({filteredHoldings.length} holdings)</TableCell>
-                          {!isPMS && <TableCell />}
+                          <TableCell />
                           <TableCell />
                           <TableCell />
                           <TableCell />
@@ -460,21 +485,21 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <TableHeader>
                     <TableRow>
                       <TableHead>Company</TableHead>
-                      {!isPMS && <TableHead>Entity</TableHead>}
+                      {!isSubPortfolio && <TableHead>Entity</TableHead>}
                       <TableHead className="text-right">Qty</TableHead>
                       <TableHead className="text-right">Avg Cost</TableHead>
                       <TableHead className="text-right">Mkt Price</TableHead>
                       <TableHead className="text-right">Purchase Value</TableHead>
                       <TableHead className="text-right">Current Value</TableHead>
                       <TableHead className="text-right">Alloc %</TableHead>
-                      {!isPMS && <TableHead>Status</TableHead>}
+                      {!isSubPortfolio && <TableHead>Status</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {(preview.preview || []).slice(0, 50).map((h: any, i: number) => (
                       <TableRow key={i}>
                         <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
-                        {!isPMS && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
+                        {!isSubPortfolio && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
                         <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
@@ -483,7 +508,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         <TableCell className="text-right font-mono text-sm">
                           {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(1)}%` : "—"}
                         </TableCell>
-                        {!isPMS && (
+                        {!isSubPortfolio && (
                           <TableCell>
                             {h.needsReview ? (
                               <Badge variant="outline" className="text-amber-600 border-amber-600/30 text-xs">
