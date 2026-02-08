@@ -525,7 +525,45 @@ export async function registerRoutes(
 
   app.get("/api/companies/bulk-metrics", async (_req: Request, res: Response) => {
     try {
-      const allCompanies = await storage.getCompanies();
+      let allCompanies = await storage.getCompanies();
+
+      const noTicker = allCompanies.filter((c: any) => !c.ticker && c.name.toLowerCase() !== "cash" && !/liquid/i.test(c.name));
+      if (noTicker.length > 0) {
+        const tickerMap = getCompanyTickerMap();
+        const BATCH = 5;
+        for (let i = 0; i < noTicker.length; i += BATCH) {
+          const batch = noTicker.slice(i, i + BATCH);
+          await Promise.all(batch.map(async (c: any) => {
+            const fromMap = tickerMap[c.name];
+            const resolved = fromMap || await resolveYahooTicker(c.name, c.name);
+            if (resolved) {
+              await storage.updateCompany(c.id, { 
+                ticker: resolved, 
+                exchange: resolved.endsWith(".BO") ? "BSE" : "NSE",
+                market: "India"
+              });
+              c.ticker = resolved;
+              console.log(`[bulk-metrics] Resolved ${c.name} -> ${resolved}`);
+            }
+          }));
+        }
+      }
+
+      const needSector = allCompanies.filter((c: any) => c.ticker && !c.sector);
+      if (needSector.length > 0) {
+        const companyNames: Record<string, string> = {};
+        needSector.forEach((c: any) => { companyNames[c.ticker!] = c.name; });
+        const profiles = await getMultipleStockProfiles(needSector.map((c: any) => c.ticker!), companyNames);
+        for (const c of needSector) {
+          const profile = profiles[c.ticker!];
+          if (profile?.sector) {
+            await storage.updateCompany(c.id, { sector: profile.sector });
+            (c as any).sector = profile.sector;
+            console.log(`[bulk-metrics] Resolved sector for ${c.name} -> ${profile.sector}`);
+          }
+        }
+      }
+
       const withTickers = allCompanies.filter((c: any) => c.ticker);
       const tickers = withTickers.map((c: any) => c.ticker!);
       const screenerMap = getScreenerTickerMap();
