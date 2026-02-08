@@ -2,16 +2,25 @@ import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon } from "lucide-react";
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { useToast } from "@/hooks/use-toast";
+
+const CAP_COLORS: Record<string, string> = {
+  "Large Cap": "#6366f1",
+  "Mid Cap": "#f59e0b",
+  "Small Cap": "#06b6d4",
+  "Unclassified": "#94a3b8",
+};
 
 function formatINR(value: number | null | undefined) {
   if (value === null || value === undefined) return "---";
@@ -47,6 +56,13 @@ export default function Portfolio() {
     queryKey: ["holdings", activeSnapshotId],
     queryFn: () => api.getSnapshotHoldings(activeSnapshotId!),
     enabled: !!activeSnapshotId,
+  });
+
+  const { data: classification, isLoading: loadingClassification } = useQuery({
+    queryKey: ["classification", activeSnapshotId],
+    queryFn: () => api.getSnapshotClassification(activeSnapshotId!),
+    enabled: !!activeSnapshotId,
+    staleTime: 5 * 60 * 1000,
   });
 
   const deleteSnapshotMut = useMutation({
@@ -152,96 +168,122 @@ export default function Portfolio() {
         </Card>
       )}
 
-      {/* Filters */}
-      {activeSnapshotId && (
-        <div className="flex flex-wrap gap-3 items-center">
-          <div className="relative">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
-          </div>
-          <Select value={entityFilter} onValueChange={setEntityFilter}>
-            <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
-              <SelectValue placeholder="All Entities" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Entities</SelectItem>
-              {(entities || []).map((e: any) => (
-                <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
-            <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
-          </Button>
-        </div>
-      )}
+      {activeSnapshotId ? (
+        <Tabs defaultValue="holdings" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="holdings">Holdings</TabsTrigger>
+            <TabsTrigger value="classification">
+              <PieChartIcon className="size-3.5 mr-1" />Classification
+            </TabsTrigger>
+          </TabsList>
 
-      {/* Holdings Table */}
-      {loadingHoldings ? (
-        <Skeleton className="h-[400px] w-full rounded-lg" />
-      ) : activeSnapshotId && filteredHoldings.length > 0 ? (
-        <Card>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="min-w-[200px]">Company</TableHead>
-                    <TableHead>Entity</TableHead>
-                    <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right">Avg Cost</TableHead>
-                    <TableHead className="text-right">Market Price</TableHead>
-                    <TableHead className="text-right">Purchase Value</TableHead>
-                    <TableHead className="text-right">Current Value</TableHead>
-                    <TableHead className="text-right">Gain (₹)</TableHead>
-                    <TableHead className="text-right">Gain (%)</TableHead>
-                    <TableHead className="text-right">Allocation</TableHead>
-                    <TableHead className="w-[60px]"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredHoldings.map((h: any) => {
-                    const entity = (entities || []).find((e: any) => e.id === h.entityId);
-                    return (
-                      <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
-                        <TableCell className="font-medium">
-                          <div className="flex items-center gap-2">
-                            {h.companyName}
-                            {h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.marketPrice)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
-                        <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                          {formatINR(h.gainValue)}
-                        </TableCell>
-                        <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                          {h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---"}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm">
-                          {h.allocationPct !== null ? `${h.allocationPct?.toFixed(1)}%` : "---"}
-                        </TableCell>
-                        <TableCell />
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+          <TabsContent value="holdings" className="space-y-4">
+            <div className="flex flex-wrap gap-3 items-center">
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
+              </div>
+              <Select value={entityFilter} onValueChange={setEntityFilter}>
+                <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
+                  <SelectValue placeholder="All Entities" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Entities</SelectItem>
+                  {(entities || []).map((e: any) => (
+                    <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
+                <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
+              </Button>
             </div>
-          </CardContent>
-        </Card>
-      ) : activeSnapshotId ? (
-        <Card>
-          <CardContent className="py-12 text-center text-muted-foreground">
-            {showNeedsReview ? "No holdings need review." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
-          </CardContent>
-        </Card>
+
+            {loadingHoldings ? (
+              <Skeleton className="h-[400px] w-full rounded-lg" />
+            ) : filteredHoldings.length > 0 ? (
+              <Card>
+                <CardContent className="p-0">
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="min-w-[200px]">Company</TableHead>
+                          <TableHead>Entity</TableHead>
+                          <TableHead className="text-right">Qty</TableHead>
+                          <TableHead className="text-right">Avg Cost</TableHead>
+                          <TableHead className="text-right">Market Price</TableHead>
+                          <TableHead className="text-right">Purchase Value</TableHead>
+                          <TableHead className="text-right">Current Value</TableHead>
+                          <TableHead className="text-right">Gain (₹)</TableHead>
+                          <TableHead className="text-right">Gain (%)</TableHead>
+                          <TableHead className="text-right">Allocation</TableHead>
+                          <TableHead className="w-[60px]"></TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredHoldings.map((h: any) => {
+                          const entity = (entities || []).find((e: any) => e.id === h.entityId);
+                          return (
+                            <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
+                              <TableCell className="font-medium">
+                                <div className="flex items-center gap-2">
+                                  {h.companyName}
+                                  {h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
+                              </TableCell>
+                              <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatINR(h.marketPrice)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
+                              <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                {formatINR(h.gainValue)}
+                              </TableCell>
+                              <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                {h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---"}
+                              </TableCell>
+                              <TableCell className="text-right font-mono text-sm">
+                                {h.allocationPct !== null ? `${h.allocationPct?.toFixed(1)}%` : "---"}
+                              </TableCell>
+                              <TableCell />
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card>
+                <CardContent className="py-12 text-center text-muted-foreground">
+                  {showNeedsReview ? "No holdings need review." : searchQuery ? "No holdings match your search." : "No holdings in this snapshot."}
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+
+          <TabsContent value="classification">
+            {loadingClassification ? (
+              <div className="space-y-4">
+                <Skeleton className="h-[300px] w-full rounded-lg" />
+                <Skeleton className="h-[400px] w-full rounded-lg" />
+              </div>
+            ) : classification && classification.length > 0 ? (
+              <ClassificationView data={classification} />
+            ) : (
+              <Card>
+                <CardContent className="py-12 text-center text-muted-foreground">
+                  No classification data available.
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+        </Tabs>
       ) : !loadingSnapshots ? (
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground">
@@ -310,6 +352,168 @@ export default function Portfolio() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function formatMCap(value: number | null | undefined) {
+  if (!value) return "—";
+  const cr = value / 1e7;
+  if (cr >= 100000) return `₹${(cr / 100000).toFixed(1)}L Cr`;
+  if (cr >= 1) return `₹${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+  return `₹${(value / 100000).toFixed(1)} L`;
+}
+
+function ClassificationView({ data }: { data: any[] }) {
+  const capGroups: Record<string, { count: number; value: number }> = {};
+  for (const item of data) {
+    const cls = item.classification;
+    if (!capGroups[cls]) capGroups[cls] = { count: 0, value: 0 };
+    capGroups[cls].count++;
+    capGroups[cls].value += item.value || 0;
+  }
+
+  const totalValue = data.reduce((s, d) => s + (d.value || 0), 0);
+  const pieData = Object.entries(capGroups).map(([name, g]) => ({
+    name,
+    value: g.count,
+    pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+    fill: CAP_COLORS[name] || "#94a3b8",
+  }));
+
+  const capDescriptions: Record<string, string> = {
+    "Large Cap": "Market cap ₹20,000+ Cr",
+    "Mid Cap": "Market cap ₹5,000–20,000 Cr",
+    "Small Cap": "Market cap under ₹5,000 Cr",
+    "Unclassified": "Classification not available",
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Cap-Size Breakdown</CardTitle>
+            <CardDescription>Portfolio breakdown by company size</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-col items-center">
+              <div className="h-[200px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={pieData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={2} dataKey="value">
+                      {pieData.map((entry, index) => (
+                        <Cell key={index} fill={entry.fill} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(value: number, name: string) => [`${value} stocks`, name]} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="space-y-2 w-full mt-4">
+                {pieData.map((item) => (
+                  <div key={item.name} className="flex items-center justify-between p-2 rounded border border-border">
+                    <div className="flex items-center gap-2">
+                      <div className="size-3 rounded-full" style={{ backgroundColor: item.fill }} />
+                      <div>
+                        <p className="text-sm font-medium">{item.name}</p>
+                        <p className="text-[10px] text-muted-foreground">{capDescriptions[item.name]}</p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-mono font-semibold">{item.value} stocks</p>
+                      <p className="text-[10px] text-muted-foreground font-mono">{item.pct}%</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Sector Breakdown</CardTitle>
+            <CardDescription>Distribution across sectors</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {(() => {
+                const sectorGroups: Record<string, { count: number; value: number }> = {};
+                for (const item of data) {
+                  const sec = item.sector || "Other";
+                  if (!sectorGroups[sec]) sectorGroups[sec] = { count: 0, value: 0 };
+                  sectorGroups[sec].count++;
+                  sectorGroups[sec].value += item.value || 0;
+                }
+                return Object.entries(sectorGroups)
+                  .sort((a, b) => b[1].value - a[1].value)
+                  .map(([sector, g]) => (
+                    <div key={sector} className="flex items-center justify-between p-2 rounded border border-border">
+                      <div>
+                        <p className="text-sm font-medium">{sector}</p>
+                        <p className="text-[10px] text-muted-foreground">{g.count} {g.count === 1 ? "stock" : "stocks"}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm font-mono">{formatINR(g.value)}</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                      </div>
+                    </div>
+                  ));
+              })()}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Individual Stock Classification</CardTitle>
+          <CardDescription>Detailed classification for each holding</CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="min-w-[200px]">Stock</TableHead>
+                  <TableHead>Classification</TableHead>
+                  <TableHead>Sector</TableHead>
+                  <TableHead className="text-right">Market Cap</TableHead>
+                  <TableHead className="text-right">Value</TableHead>
+                  <TableHead className="text-right">% Port.</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.map((item: any, i: number) => (
+                  <TableRow key={i} data-testid={`row-classification-${i}`}>
+                    <TableCell>
+                      <p className="text-sm font-medium uppercase">{item.companyName}</p>
+                      {item.ticker && <span className="text-[10px] font-mono text-muted-foreground">{item.ticker}</span>}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="outline"
+                        className="text-xs"
+                        style={{
+                          borderColor: CAP_COLORS[item.classification] || "#94a3b8",
+                          color: CAP_COLORS[item.classification] || "#94a3b8",
+                        }}
+                      >
+                        {item.classification}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{item.sector}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatMCap(item.marketCap)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatINR(item.value)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{item.portfolioPct?.toFixed(2)}%</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

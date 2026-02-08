@@ -101,6 +101,8 @@ export const api = {
     fetchAPI(`/watchlist/${id}`, { method: "DELETE" }),
 
   // Themes
+  getSnapshotClassification: (snapshotId: string) => fetchAPI(`/snapshots/${snapshotId}/classification`),
+
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),
   getSectors: () => fetchAPI("/sectors"),

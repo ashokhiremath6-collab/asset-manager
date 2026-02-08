@@ -55,6 +55,16 @@ const TICKER_MAP: Record<string, { ticker: string; screenerTicker?: string; sect
   "Jyoti Structures Ltd.": { ticker: "JYOTISTRUC", screenerTicker: "JYOTISTRUC", sector: "Capital Goods" },
 };
 
+export function getTickerSectorMap(): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const [, val] of Object.entries(TICKER_MAP)) {
+    if (val.sector) {
+      map[val.ticker] = val.sector;
+    }
+  }
+  return map;
+}
+
 export function getScreenerTickerMap(): Record<string, string> {
   const map: Record<string, string> = {};
   for (const [, val] of Object.entries(TICKER_MAP)) {

@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
-import { getScreenerTickerMap } from "./seed-entities";
+import { getScreenerTickerMap, getTickerSectorMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -193,6 +193,67 @@ export async function registerRoutes(
   app.delete("/api/snapshots/:id", async (req: Request, res: Response) => {
     await storage.deleteSnapshot(param(req, "id"));
     res.json({ ok: true });
+  });
+
+  app.get("/api/snapshots/:id/classification", async (req: Request, res: Response) => {
+    try {
+      const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
+      if (!holdings.length) { res.json([]); return; }
+
+      const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number; totalQuantity: number }>();
+      for (const h of holdings) {
+        const key = (h.ticker || h.companyName).toUpperCase();
+        const existing = uniqueStocks.get(key);
+        if (existing) {
+          existing.totalValue += h.currentValue || 0;
+          existing.totalQuantity += h.quantity || 0;
+        } else {
+          uniqueStocks.set(key, {
+            companyName: h.companyName,
+            ticker: h.ticker || null,
+            totalValue: h.currentValue || 0,
+            totalQuantity: h.quantity || 0,
+          });
+        }
+      }
+
+      const stockList = Array.from(uniqueStocks.values());
+      const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
+      const screenerMap = getScreenerTickerMap();
+      const metricsMap = tickers.length > 0 ? await getMultipleStockMetrics(tickers, screenerMap) : {};
+
+      const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
+      const sectorMap = getTickerSectorMap();
+
+      const result = stockList.map(stock => {
+        const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
+        const mcap = metrics?.marketCap || null;
+        let classification = "Unclassified";
+        if (mcap) {
+          const mcapCr = mcap / 1e7;
+          if (mcapCr >= 20000) classification = "Large Cap";
+          else if (mcapCr >= 5000) classification = "Mid Cap";
+          else classification = "Small Cap";
+        }
+        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || "Other";
+
+        return {
+          companyName: stock.companyName,
+          ticker: stock.ticker,
+          classification,
+          sector,
+          marketCap: mcap,
+          currentPrice: metrics?.currentPrice || null,
+          value: stock.totalValue,
+          portfolioPct: totalPortfolioValue > 0 ? (stock.totalValue / totalPortfolioValue) * 100 : 0,
+        };
+      }).sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
+
+      res.json(result);
+    } catch (err: any) {
+      console.error("[classification] Error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.patch("/api/holdings/:id", async (req: Request, res: Response) => {
