@@ -60,7 +60,11 @@ Other rules:
 4. If a field is not visible, use null
 5. For percentage fields, use the number (e.g. 5.2 not "5.2%")
 6. Currency: detect from the column headers or currency symbols shown. Use "USD" for $ values, "SGD" for S$ or SGD values, "INR" for ₹, "EUR" for €, "GBP" for £
-7. If both a trading currency (e.g. USD) and reference currency (e.g. SGD) are shown, use the TRADING currency for values like marketPrice, avgCost, purchaseValue, currentValue, gainValue
+7. If both a trading currency (e.g. USD) and a reference/portfolio currency (e.g. SGD) are shown:
+   - Use the TRADING currency (USD) for avgCost and marketPrice (per-share prices)
+   - Use the REFERENCE/PORTFOLIO currency (e.g. SGD) for currentValue if a "Value (Ref Ccy)" or similar total value column in the portfolio currency exists
+   - Set the currency field to the REFERENCE/PORTFOLIO currency (e.g. "SGD") when the portfolio totals are shown in that currency
+8. For portfolios showing totals in SGD/EUR/GBP etc., currentValue should match those totals so the portfolio sum is correct
 
 Respond with ONLY valid JSON in this exact format:
 {
@@ -224,7 +228,8 @@ export async function parseMultipleScreenshots(
 
   const seen = new Map<string, ParsedHolding>();
   for (const h of allHoldings) {
-    const key = h.companyName.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const nameKey = h.companyName.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const key = `${nameKey}|${h.quantity}|${h.currentValue ?? ""}|${h.marketPrice ?? ""}`;
     if (!seen.has(key)) {
       seen.set(key, h);
     }
