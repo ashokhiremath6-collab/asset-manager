@@ -45,16 +45,19 @@ export const api = {
   deleteSnapshot: (id: string) =>
     fetchAPI(`/snapshots/${id}`, { method: "DELETE" }),
 
-  uploadSnapshot: async (file: File) => {
+  uploadSnapshot: async (file: File, password?: string) => {
     const formData = new FormData();
     formData.append("file", file);
+    if (password) formData.append("password", password);
     const res = await fetch(`${API_BASE}/snapshots/upload`, {
       method: "POST",
       body: formData,
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ message: "Upload failed" }));
-      throw new Error(err.message);
+      const error: any = new Error(err.message);
+      if (err.code) error.code = err.code;
+      throw error;
     }
     return res.json();
   },

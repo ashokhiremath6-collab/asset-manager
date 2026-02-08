@@ -99,23 +99,43 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   });
 
   const [uploadedFileType, setUploadedFileType] = useState<string>("Excel");
+  const [pdfPassword, setPdfPassword] = useState("");
+  const [showPasswordDialog, setShowPasswordDialog] = useState(false);
+  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadWithPassword = async (file: File, password?: string) => {
     setUploading(true);
-    const isPdf = file.name.toLowerCase().endsWith(".pdf");
-    setUploadedFileType(isPdf ? "PDF" : "Excel");
     try {
-      const result = await api.uploadSnapshot(file);
+      const result = await api.uploadSnapshot(file, password);
       setPreview(result);
       setShowUpload(true);
+      setShowPasswordDialog(false);
+      setPendingPdfFile(null);
+      setPdfPassword("");
     } catch (err: any) {
-      toast({ title: "Upload failed", description: err.message, variant: "destructive" });
+      if (err.code === "PASSWORD_REQUIRED") {
+        setPendingPdfFile(file);
+        setShowPasswordDialog(true);
+      } else {
+        toast({ title: "Upload failed", description: err.message || "Unknown error", variant: "destructive" });
+      }
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf = file.name.toLowerCase().endsWith(".pdf");
+    setUploadedFileType(isPdf ? "PDF" : "Excel");
+    await uploadWithPassword(file);
+  };
+
+  const handlePasswordSubmit = async () => {
+    if (!pendingPdfFile || !pdfPassword.trim()) return;
+    await uploadWithPassword(pendingPdfFile, pdfPassword.trim());
   };
 
   const handleConfirmImport = async () => {
@@ -397,6 +417,31 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       ) : null}
 
       {/* Upload Preview Dialog */}
+      <Dialog open={showPasswordDialog} onOpenChange={(open) => { if (!open) { setShowPasswordDialog(false); setPendingPdfFile(null); setPdfPassword(""); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>PDF Password Required</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-2">
+            <p className="text-sm text-muted-foreground">This PDF is password-protected. Please enter the password to continue.</p>
+            <Input
+              data-testid="input-pdf-password"
+              type="password"
+              placeholder="Enter PDF password"
+              value={pdfPassword}
+              onChange={(e) => setPdfPassword(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handlePasswordSubmit(); }}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setShowPasswordDialog(false); setPendingPdfFile(null); setPdfPassword(""); }} data-testid="button-cancel-password">Cancel</Button>
+            <Button onClick={handlePasswordSubmit} disabled={!pdfPassword.trim() || uploading} data-testid="button-submit-password">
+              {uploading ? "Processing..." : "Unlock & Import"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={showUpload} onOpenChange={setShowUpload}>
         <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
           <DialogHeader>

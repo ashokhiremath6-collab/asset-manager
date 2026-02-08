@@ -181,12 +181,16 @@ export async function registerRoutes(
 
       if (isPdf) {
         try {
-          const pdfResult = await convertPdfToExcelBuffer(req.file.buffer);
+          const pdfPassword = req.body?.password || undefined;
+          const pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pdfPassword);
           excelBuffer = pdfResult.excelBuffer;
           pdfEntityName = pdfResult.entityName;
           pdfAccountId = pdfResult.accountId;
         } catch (pdfErr: any) {
-          res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF" });
+          res.status(400).json({
+            message: pdfErr.message || "Failed to extract data from PDF",
+            code: pdfErr.code || undefined,
+          });
           return;
         }
       }

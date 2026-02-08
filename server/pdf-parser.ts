@@ -20,19 +20,42 @@ export interface PdfParseResult {
   accountId?: string;
 }
 
-export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<PdfParseResult> {
-  const parser = new PDFParse({ data: pdfBuffer, verbosity: 0 });
-
+export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: string): Promise<PdfParseResult> {
   let rawText = "";
+  let isPasswordError = false;
 
-  try {
-    const textResult = await parser.getText();
-    rawText = textResult.text;
-  } catch (e: any) {
-    console.log("[pdf-parser] getText failed:", e.message);
+  const tryWithPassword = async (pw?: string): Promise<string> => {
+    const opts: any = { data: pdfBuffer, verbosity: 0 };
+    if (pw) opts.password = pw;
+    const parser = new PDFParse(opts);
+    try {
+      const textResult = await parser.getText();
+      return textResult.text;
+    } catch (e: any) {
+      const msg = (e.message || "").toLowerCase();
+      if (msg.includes("password") || msg.includes("encrypted") || msg.includes("no password given")) {
+        isPasswordError = true;
+        return "";
+      }
+      console.log("[pdf-parser] getText failed:", e.message);
+      return "";
+    } finally {
+      await parser.destroy();
+    }
+  };
+
+  if (password) {
+    rawText = await tryWithPassword(password);
+    if (!rawText && isPasswordError) {
+      throw Object.assign(new Error("Incorrect password. Please try again."), { code: "PASSWORD_REQUIRED" });
+    }
+  } else {
+    rawText = await tryWithPassword();
   }
 
-  await parser.destroy();
+  if (!rawText && isPasswordError) {
+    throw Object.assign(new Error("This PDF is password-protected. Please provide the password."), { code: "PASSWORD_REQUIRED" });
+  }
 
   if (!rawText) {
     throw new Error("Could not extract text from the PDF.");
