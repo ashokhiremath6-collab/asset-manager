@@ -89,3 +89,8 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Tab ordering system: Direct Equity → PMS (alphabetical) → Mutual Funds → Private Inv → Private Equity
 - 2026-02-08: ValuationTable extracted as reusable component with independent filtering/sorting per tab
 - 2026-02-08: Company resolution uses name, ticker, and normalized suffix matching for robust portfolio grouping
+- 2026-02-08: Added entityId field to portfolios table linking PMS portfolios to investing entities (Cellular, Ashok Hiremath, Chitra, Cabernet, Cosmos, Astec)
+- 2026-02-08: PMS creation form includes entity selector dropdown (required field); PMS card shows entity name below PMS name
+- 2026-02-08: PMS detail page header displays "PMS Name — Entity Name" format
+- 2026-02-08: Sidebar PMS sub-items show "PMS Name · Entity Name" for quick identification
+- 2026-02-08: API enriches portfolio responses with entityName from joined entity data
