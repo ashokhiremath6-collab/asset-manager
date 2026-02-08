@@ -75,3 +75,5 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Updated sidebar with collapsible Portfolios tree showing Direct Equity, PMS (with sub-items), and placeholder sections
 - 2026-02-08: PMS Detail page reuses Portfolio component with portfolioId scoping for full valuation/metrics/classification support
 - 2026-02-08: Market/currency fields on portfolios support overseas stocks (US, Global markets; USD, EUR, GBP currencies)
+- 2026-02-08: Added PDF import support: pdf-parse extracts text, converts to standardized XLSX buffer, then runs through existing Excel parser
+- 2026-02-08: PDF parser uses header keyword detection with fallback heuristic extraction; outputs headers matching Excel parser expectations

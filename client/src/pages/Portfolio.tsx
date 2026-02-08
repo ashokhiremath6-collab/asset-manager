@@ -82,10 +82,14 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
     },
   });
 
+  const [uploadedFileType, setUploadedFileType] = useState<string>("Excel");
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    const isPdf = file.name.toLowerCase().endsWith(".pdf");
+    setUploadedFileType(isPdf ? "PDF" : "Excel");
     try {
       const result = await api.uploadSnapshot(file);
       setPreview(result);
@@ -105,7 +109,7 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
       await api.confirmSnapshot({
         holdings: preview.preview,
         asOfDate: preview.asOfDate,
-        sourceName: portfolioName ? `${portfolioName} - Excel Upload` : "Excel Upload",
+        sourceName: portfolioName ? `${portfolioName} - ${uploadedFileType} Upload` : `${uploadedFileType} Upload`,
         portfolioId: portfolioId || null,
       });
       queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"] });
@@ -143,7 +147,7 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
           </p>
         </div>
         <div className="flex gap-2">
-          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>

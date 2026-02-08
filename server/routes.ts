@@ -3,6 +3,7 @@ import { type Server } from "http";
 import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
+import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -163,7 +164,20 @@ export async function registerRoutes(
         return;
       }
 
-      const result = parseExcelBuffer(req.file.buffer);
+      let excelBuffer = req.file.buffer;
+      const isPdf = req.file.originalname?.toLowerCase().endsWith(".pdf") ||
+        req.file.mimetype === "application/pdf";
+
+      if (isPdf) {
+        try {
+          excelBuffer = await convertPdfToExcelBuffer(req.file.buffer);
+        } catch (pdfErr: any) {
+          res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF" });
+          return;
+        }
+      }
+
+      const result = parseExcelBuffer(excelBuffer);
 
       if (result.errors.length > 0 && result.holdings.length === 0) {
         res.status(400).json({ message: result.errors.join(", "), errors: result.errors });
