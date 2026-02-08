@@ -222,8 +222,17 @@ export async function parseMultipleScreenshots(
     }
   }
 
+  const seen = new Map<string, ParsedHolding>();
+  for (const h of allHoldings) {
+    const key = h.companyName.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!seen.has(key)) {
+      seen.set(key, h);
+    }
+  }
+  const deduplicated = Array.from(seen.values());
+
   return {
-    holdings: allHoldings,
+    holdings: deduplicated,
     asOfDate,
     errors: allErrors,
   };
