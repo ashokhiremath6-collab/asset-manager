@@ -30,6 +30,7 @@ interface SidebarLayoutProps {
 const PORTFOLIO_TYPES = [
   { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
+  { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
   { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds", disabled: true },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments", disabled: true },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity", disabled: true },
@@ -56,6 +57,8 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   });
 
   const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
+  const foreignPortfolios = (allPortfolios || []).filter((p: any) => p.type === "FOREIGN_STOCKS");
+  const [foreignExpanded, setForeignExpanded] = useState(true);
 
   const NavContent = () => (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
@@ -144,6 +147,59 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
                                 >
                                   <span className="size-1.5 rounded-full bg-current opacity-60" />
                                   <span className="truncate">{pms.name}{pms.entityName ? ` · ${pms.entityName}` : ""}</span>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (pt.type === "FOREIGN_STOCKS") {
+                  const isForeignActive = location.startsWith("/foreign-stocks");
+                  return (
+                    <div key={pt.type}>
+                      <div className="flex items-center">
+                        <Link href="/foreign-stocks" className="flex-1">
+                          <div
+                            data-testid="nav-foreign-stocks"
+                            className={cn(
+                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                              isForeignActive
+                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                            )}
+                          >
+                            <pt.icon className={cn("size-3.5", isForeignActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                            {pt.label}
+                          </div>
+                        </Link>
+                        {foreignPortfolios.length > 0 && (
+                          <button onClick={() => setForeignExpanded(!foreignExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                            {foreignExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                          </button>
+                        )}
+                      </div>
+                      {foreignExpanded && foreignPortfolios.length > 0 && (
+                        <div className="ml-5 mt-0.5 space-y-0.5">
+                          {foreignPortfolios.map((fp: any) => {
+                            const fpHref = `/foreign-stocks/${fp.id}`;
+                            const isSubActive = location === fpHref;
+                            return (
+                              <Link key={fp.id} href={fpHref}>
+                                <div
+                                  data-testid={`nav-foreign-${fp.id}`}
+                                  className={cn(
+                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                                    isSubActive
+                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                                  )}
+                                >
+                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
+                                  <span className="truncate">{fp.name}{fp.entityName ? ` · ${fp.entityName}` : ""}</span>
                                 </div>
                               </Link>
                             );

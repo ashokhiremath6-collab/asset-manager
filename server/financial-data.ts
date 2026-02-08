@@ -60,16 +60,26 @@ const tickerResolutionCache: Record<string, string | null> = {};
 export async function resolveYahooTicker(ticker: string, companyName?: string, market?: string | null): Promise<string | null> {
   const m = (market || "India").toLowerCase();
   const isUS = m === "us" || m === "usa" || m === "global";
-  const cacheKey = `${ticker.toUpperCase()}:${isUS ? "US" : "IN"}`;
+  const isUK = m === "uk";
+  const isEurope = m === "europe";
+  const isIndia = !isUS && !isUK && !isEurope;
+  const marketLabel = isUS ? "US" : isUK ? "UK" : isEurope ? "EU" : "IN";
+  const cacheKey = `${ticker.toUpperCase()}:${marketLabel}`;
   if (cacheKey in tickerResolutionCache) return tickerResolutionCache[cacheKey];
 
-  const baseTicker = ticker.replace(/\.(NS|BO)$/i, "");
+  const baseTicker = ticker.replace(/\.(NS|BO|L)$/i, "");
   const searchQueries: string[] = [];
   if (companyName) {
-    const cleaned = companyName.replace(/\s+(Ltd\.?|Limited|Pvt\.?\s*Ltd\.?|Private\s+Limited|Corp\.?|Corporation|Inc\.?)$/i, "").trim();
+    const cleaned = companyName.replace(/\s+(Ltd\.?|Limited|Pvt\.?\s*Ltd\.?|Private\s+Limited|Corp\.?|Corporation|Inc\.?|PLC|plc)$/i, "").trim();
     if (isUS) {
       searchQueries.push(cleaned + " NYSE");
       searchQueries.push(cleaned + " NASDAQ");
+      searchQueries.push(cleaned);
+    } else if (isUK) {
+      searchQueries.push(cleaned + " LSE");
+      searchQueries.push(cleaned + " London");
+      searchQueries.push(cleaned);
+    } else if (isEurope) {
       searchQueries.push(cleaned);
     } else {
       searchQueries.push(cleaned + " NSE");
@@ -110,6 +120,29 @@ export async function resolveYahooTicker(ticker: string, companyName?: string, m
           console.log(`[ticker-resolve] ${ticker} -> ${usEquity.symbol} (US, via search: "${searchQuery}")`);
           tickerResolutionCache[cacheKey] = usEquity.symbol;
           return usEquity.symbol;
+        }
+      } else if (isUK) {
+        const ukEquities = quotes.filter((q: any) =>
+          q.quoteType === "EQUITY" &&
+          (q.exchange === "LSE" || q.exchange === "LON" || q.exchange === "IOB" ||
+           q.symbol?.endsWith(".L") || q.symbol?.endsWith(".IL"))
+        );
+        const ukEquity = ukEquities.find((q: any) => q.symbol?.endsWith(".L") || q.exchange === "LSE") 
+          || ukEquities[0];
+        if (ukEquity?.symbol) {
+          console.log(`[ticker-resolve] ${ticker} -> ${ukEquity.symbol} (UK, via search: "${searchQuery}")`);
+          tickerResolutionCache[cacheKey] = ukEquity.symbol;
+          return ukEquity.symbol;
+        }
+      } else if (isEurope) {
+        const euroEquities = quotes.filter((q: any) =>
+          q.quoteType === "EQUITY" &&
+          q.exchange !== "NSI" && q.exchange !== "BSE"
+        );
+        if (euroEquities.length > 0) {
+          console.log(`[ticker-resolve] ${ticker} -> ${euroEquities[0].symbol} (EU, via search: "${searchQuery}")`);
+          tickerResolutionCache[cacheKey] = euroEquities[0].symbol;
+          return euroEquities[0].symbol;
         }
       } else {
         const indianEquities = quotes.filter((q: any) =>

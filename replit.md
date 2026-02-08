@@ -107,6 +107,11 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: News fetching market-aware: US stocks use en-US locale and US-specific search terms in Google News RSS
 - 2026-02-08: All routes thread market context: bulk-metrics, auto-resolve, classification, company metrics/news endpoints
 - 2026-02-08: Created shared formatCurrency/formatCurrencyPlain/formatMarketCap utilities in client/src/lib/utils.ts
+- 2026-02-08: Added Foreign Stocks section: FOREIGN_STOCKS portfolio type with ForeignStocks.tsx and ForeignStocksDetail.tsx pages
+- 2026-02-08: Foreign Stocks sidebar entry with expandable sub-items (like PMS), defaults to US market/USD currency
+- 2026-02-08: Foreign Stocks creation supports US/UK/Europe/Global markets with USD/EUR/GBP currencies, optional entity and broker fields
+- 2026-02-08: Research page includes Foreign Stocks tab with sub-tabs per portfolio, full valuation/classification support
+- 2026-02-08: Dashboard includes Foreign Stocks in type color mapping for portfolio breakdown
 - 2026-02-08: Multi-currency support: INR (₹/Cr/L), USD ($/$M/$B), EUR (€), GBP (£) with detectCurrencyFromMarket/detectCurrencyFromTicker
 - 2026-02-08: Replaced all local formatINR/formatMCap across Dashboard, Portfolio, Research with shared currency-aware formatters
 - 2026-02-08: Dashboard portfolio breakdown includes currency/market per portfolio for correct per-line formatting

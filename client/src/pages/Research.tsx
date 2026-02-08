@@ -43,14 +43,16 @@ type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "for
 const TYPE_PRIORITY: Record<string, number> = {
   "DIRECT_EQUITY": 1,
   "PMS": 2,
-  "MUTUAL_FUND": 3,
-  "PRIVATE_INVESTMENT": 4,
-  "PRIVATE_EQUITY": 5,
+  "FOREIGN_STOCKS": 3,
+  "MUTUAL_FUND": 4,
+  "PRIVATE_INVESTMENT": 5,
+  "PRIVATE_EQUITY": 6,
 };
 
 const TYPE_LABELS: Record<string, string> = {
   "DIRECT_EQUITY": "Direct Equity",
   "PMS": "PMS",
+  "FOREIGN_STOCKS": "Foreign Stocks",
   "MUTUAL_FUND": "Mutual Funds",
   "PRIVATE_INVESTMENT": "Private Inv.",
   "PRIVATE_EQUITY": "Private Equity",
@@ -59,6 +61,7 @@ const TYPE_LABELS: Record<string, string> = {
 const TYPE_ICONS: Record<string, any> = {
   "DIRECT_EQUITY": TrendingUp,
   "PMS": Briefcase,
+  "FOREIGN_STOCKS": Globe,
   "MUTUAL_FUND": FolderOpen,
   "PRIVATE_INVESTMENT": Building2,
   "PRIVATE_EQUITY": Landmark,
@@ -131,12 +134,15 @@ export default function Research() {
 
   const directEquityGroups = allGroups.filter(g => g.portfolioType === "DIRECT_EQUITY");
   const pmsGroups = allGroups.filter(g => g.portfolioType === "PMS");
+  const foreignGroups = allGroups.filter(g => g.portfolioType === "FOREIGN_STOCKS");
   const mfGroups = allGroups.filter(g => g.portfolioType === "MUTUAL_FUND");
   const piGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_INVESTMENT");
   const peGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_EQUITY");
 
   const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
+  const foreignAllCompanyIds = foreignGroups.flatMap(g => g.companyIds);
   const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
+  const [activeForeignSubTab, setActiveForeignSubTab] = useState<string | null>(null);
 
   const topTabs: { id: string; label: string; Icon: any; count: number; type: string }[] = [];
   directEquityGroups.forEach(g => {
@@ -144,6 +150,9 @@ export default function Research() {
   });
   if (pmsGroups.length > 0) {
     topTabs.push({ id: "pms", label: "PMS", Icon: Briefcase, count: pmsAllCompanyIds.length, type: "PMS" });
+  }
+  if (foreignGroups.length > 0) {
+    topTabs.push({ id: "foreign", label: "Foreign Stocks", Icon: Globe, count: foreignAllCompanyIds.length, type: "FOREIGN_STOCKS" });
   }
   mfGroups.forEach(g => {
     topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: FolderOpen, count: g.companyIds.length, type: "MUTUAL_FUND" });
@@ -157,6 +166,8 @@ export default function Research() {
 
   const classificationPortfolioIds = activeTab === "pms"
     ? (activePmsSubTab ? [activePmsSubTab] : pmsGroups.map(g => g.portfolioId))
+    : activeTab === "foreign"
+    ? (activeForeignSubTab ? [activeForeignSubTab] : foreignGroups.map(g => g.portfolioId))
     : activeTab ? [activeTab] : [];
 
   const { data: classificationSnapshots } = useQuery({
@@ -212,6 +223,16 @@ export default function Research() {
       const idSet = new Set(pmsAllCompanyIds);
       return allCompanies.filter((c: any) => idSet.has(c.id));
     }
+    if (tabId === "foreign") {
+      if (subTabId) {
+        const group = foreignGroups.find(g => g.portfolioId === subTabId);
+        if (!group) return [];
+        const idSet = new Set(group.companyIds);
+        return allCompanies.filter((c: any) => idSet.has(c.id));
+      }
+      const idSet = new Set(foreignAllCompanyIds);
+      return allCompanies.filter((c: any) => idSet.has(c.id));
+    }
     const group = allGroups.find(g => g.portfolioId === tabId);
     if (!group) return [];
     const idSet = new Set(group.companyIds);
@@ -227,12 +248,22 @@ export default function Research() {
     }
   }, [activeTab, pmsGroups.length]);
 
+  useEffect(() => {
+    if (activeTab === "foreign" && foreignGroups.length > 0 && !activeForeignSubTab) {
+      setActiveForeignSubTab(foreignGroups[0].portfolioId);
+    }
+    if (activeTab !== "foreign") {
+      setActiveForeignSubTab(null);
+    }
+  }, [activeTab, foreignGroups.length]);
+
   if (selectedCompany) {
     return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
   }
 
   const displayCompanies = !activeTab ? []
     : activeTab === "pms" ? getTabCompanies("pms", activePmsSubTab)
+    : activeTab === "foreign" ? getTabCompanies("foreign", activeForeignSubTab)
     : getTabCompanies(activeTab);
 
   return (
@@ -286,6 +317,23 @@ export default function Research() {
         </div>
       )}
 
+      {activeTab === "foreign" && foreignGroups.length >= 1 && (
+        <div className="flex gap-2">
+          {foreignGroups.map((g) => (
+            <Button
+              key={g.portfolioId}
+              variant={activeForeignSubTab === g.portfolioId ? "default" : "outline"}
+              size="sm"
+              className="text-xs h-7"
+              onClick={() => setActiveForeignSubTab(g.portfolioId)}
+              data-testid={`subtab-foreign-${g.portfolioId}`}
+            >
+              {g.portfolioName} ({g.companyIds.length})
+            </Button>
+          ))}
+        </div>
+      )}
+
       <div className="border-b">
         <div className="flex gap-0">
           {([
@@ -312,7 +360,7 @@ export default function Research() {
 
       {viewMode === "valuation" ? (
         <ValuationTable
-          key={activeTab + (activePmsSubTab || "")}
+          key={activeTab + (activePmsSubTab || "") + (activeForeignSubTab || "")}
           companies={displayCompanies}
           isLoading={isLoading}
           isError={isError}
