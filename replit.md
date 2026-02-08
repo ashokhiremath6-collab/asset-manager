@@ -112,6 +112,11 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Foreign Stocks creation supports US/UK/Europe/Global markets with USD/EUR/GBP currencies, optional entity and broker fields
 - 2026-02-08: Research page includes Foreign Stocks tab with sub-tabs per portfolio, full valuation/classification support
 - 2026-02-08: Dashboard includes Foreign Stocks in type color mapping for portfolio breakdown
+- 2026-02-08: Added screenshot import: GPT-4o vision extracts holdings data from PNG/JPG/WEBP images into structured format
+- 2026-02-08: Screenshot parser (server/screenshot-parser.ts) uses OpenAI via Replit AI Integrations for zero-config vision API
+- 2026-02-08: Upload route auto-detects image files by mimetype/extension, routes to AI parser, returns same preview format as Excel/PDF
+- 2026-02-08: Portfolio upload UI accepts .png/.jpg/.jpeg/.webp files alongside Excel/PDF; labels upload type as "Screenshot"
+- 2026-02-08: File upload limit increased to 20MB to accommodate high-resolution screenshots
 - 2026-02-08: Multi-currency support: INR (₹/Cr/L), USD ($/$M/$B), EUR (€), GBP (£) with detectCurrencyFromMarket/detectCurrencyFromTicker
 - 2026-02-08: Replaced all local formatINR/formatMCap across Dashboard, Portfolio, Research with shared currency-aware formatters
 - 2026-02-08: Dashboard portfolio breakdown includes currency/market per portfolio for correct per-line formatting

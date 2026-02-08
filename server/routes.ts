@@ -4,12 +4,13 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
+import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 function param(req: Request, name: string): string {
   const val = req.params[name];
@@ -172,6 +173,29 @@ export async function registerRoutes(
       if (!req.file) {
         res.status(400).json({ message: "No file uploaded" });
         return;
+      }
+
+      const isImage = req.file.mimetype?.startsWith("image/") ||
+        /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(req.file.originalname || "");
+
+      if (isImage) {
+        try {
+          const result = await parseScreenshot(req.file.buffer, req.file.mimetype || "image/png");
+          if (result.errors.length > 0 && result.holdings.length === 0) {
+            res.status(400).json({ message: result.errors.join(", "), errors: result.errors });
+            return;
+          }
+          res.json({
+            preview: result.holdings,
+            asOfDate: result.asOfDate,
+            errors: result.errors,
+            totalHoldings: result.holdings.length,
+          });
+          return;
+        } catch (imgErr: any) {
+          res.status(500).json({ message: imgErr.message || "Failed to parse screenshot" });
+          return;
+        }
       }
 
       let excelBuffer = req.file.buffer;

@@ -1,0 +1,221 @@
+import { openai } from "./replit_integrations/image/client";
+
+interface ParsedHolding {
+  companyName: string;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  quantity: number;
+  lotSize: number | null;
+  avgCost: number | null;
+  allocationPct: number | null;
+  purchaseValue: number | null;
+  marketPrice: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  needsReview: boolean;
+  rawHoldingText: string;
+  rawRowJson: Record<string, any>;
+}
+
+export interface ScreenshotParseResult {
+  holdings: ParsedHolding[];
+  asOfDate: string | null;
+  errors: string[];
+}
+
+const EXTRACTION_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of a stock portfolio / holdings statement and extract all holdings data into structured JSON.
+
+Extract EVERY stock/company holding visible in the image. For each holding, extract as many of these fields as you can find:
+
+- companyName: The company/stock name (clean it up, remove codes/IDs)
+- entityName: The account holder / entity name if visible (e.g. "CELLULAR FAMILY TRUST")
+- accountId: Account/folio number if visible
+- currency: Currency code (INR, USD, EUR, GBP, etc.) - infer from symbols like ₹, $, €, £
+- quantity: Number of shares/units (integer)
+- avgCost: Average purchase cost per share
+- marketPrice: Current market price per share  
+- purchaseValue: Total cost/investment value
+- currentValue: Current market value
+- allocationPct: Portfolio allocation percentage
+- gainValue: Unrealized gain/loss amount
+- gainPct: Unrealized gain/loss percentage
+
+Also extract:
+- asOfDate: The date the portfolio data is as of (format: "DD-MMM-YYYY" or however shown)
+
+Important rules:
+1. Extract ALL rows, not just a sample
+2. Numbers should be plain numbers without commas or currency symbols
+3. Negative gains should be negative numbers
+4. If a field is not visible, use null
+5. For percentage fields, use the number (e.g. 5.2 not "5.2%")
+6. Currency: default to "INR" if you see ₹ or Indian stocks, "USD" if you see $ or US stocks
+
+Respond with ONLY valid JSON in this exact format:
+{
+  "asOfDate": "string or null",
+  "holdings": [
+    {
+      "companyName": "string",
+      "entityName": "string or empty",
+      "accountId": "string or empty", 
+      "currency": "string",
+      "quantity": number,
+      "avgCost": number or null,
+      "marketPrice": number or null,
+      "purchaseValue": number or null,
+      "currentValue": number or null,
+      "allocationPct": number or null,
+      "gainValue": number or null,
+      "gainPct": number or null
+    }
+  ]
+}`;
+
+export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Promise<ScreenshotParseResult> {
+  const errors: string[] = [];
+  
+  const base64Image = imageBuffer.toString("base64");
+  const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
+
+  let responseText = "";
+  try {
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: EXTRACTION_PROMPT },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:${mediaType};base64,${base64Image}`,
+                detail: "high",
+              },
+            },
+          ],
+        },
+      ],
+      max_tokens: 4096,
+      temperature: 0,
+    });
+
+    responseText = response.choices[0]?.message?.content || "";
+  } catch (err: any) {
+    console.error("[screenshot-parser] OpenAI API error:", err.message);
+    return {
+      holdings: [],
+      asOfDate: null,
+      errors: [`AI processing failed: ${err.message}`],
+    };
+  }
+
+  let parsed: any;
+  try {
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return {
+        holdings: [],
+        asOfDate: null,
+        errors: ["Could not extract structured data from the screenshot. Please try a clearer image."],
+      };
+    }
+    parsed = JSON.parse(jsonMatch[0]);
+  } catch (parseErr: any) {
+    console.error("[screenshot-parser] JSON parse error:", parseErr.message);
+    console.error("[screenshot-parser] Raw response:", responseText.slice(0, 500));
+    return {
+      holdings: [],
+      asOfDate: null,
+      errors: ["Failed to parse AI response. Please try again with a clearer screenshot."],
+    };
+  }
+
+  const rawHoldings = parsed.holdings || [];
+  if (!Array.isArray(rawHoldings) || rawHoldings.length === 0) {
+    return {
+      holdings: [],
+      asOfDate: parsed.asOfDate || null,
+      errors: ["No holdings found in the screenshot. Make sure the image shows a portfolio/holdings table."],
+    };
+  }
+
+  const holdings: ParsedHolding[] = rawHoldings.map((h: any) => {
+    const quantity = typeof h.quantity === "number" ? h.quantity : parseFloat(h.quantity) || 0;
+    const needsReview = !h.companyName || quantity <= 0;
+
+    let allocationPct = h.allocationPct != null ? Number(h.allocationPct) : null;
+    if (allocationPct !== null && allocationPct > 0 && allocationPct < 1) {
+      allocationPct = allocationPct * 100;
+    }
+
+    let gainPct = h.gainPct != null ? Number(h.gainPct) : null;
+    const purchaseValue = h.purchaseValue != null ? Number(h.purchaseValue) : null;
+    const currentValue = h.currentValue != null ? Number(h.currentValue) : null;
+    let gainValue = h.gainValue != null ? Number(h.gainValue) : null;
+
+    if (gainValue === null && purchaseValue !== null && currentValue !== null) {
+      gainValue = currentValue - purchaseValue;
+    }
+    if (gainPct === null && gainValue !== null && purchaseValue !== null && purchaseValue > 0) {
+      gainPct = (gainValue / purchaseValue) * 100;
+    }
+
+    return {
+      companyName: String(h.companyName || "Unknown").trim(),
+      entityName: String(h.entityName || "").trim(),
+      accountId: String(h.accountId || "").trim(),
+      currency: String(h.currency || "INR").trim(),
+      quantity,
+      lotSize: null,
+      avgCost: h.avgCost != null ? Number(h.avgCost) : null,
+      allocationPct,
+      purchaseValue,
+      marketPrice: h.marketPrice != null ? Number(h.marketPrice) : null,
+      currentValue,
+      gainValue,
+      gainPct,
+      needsReview,
+      rawHoldingText: h.companyName || "",
+      rawRowJson: h,
+    };
+  });
+
+  const validHoldings = holdings.filter(h => h.quantity > 0);
+
+  if (validHoldings.length < holdings.length) {
+    errors.push(`${holdings.length - validHoldings.length} entries skipped (no valid quantity)`);
+  }
+
+  return {
+    holdings: validHoldings,
+    asOfDate: parsed.asOfDate || null,
+    errors,
+  };
+}
+
+export async function parseMultipleScreenshots(
+  images: Array<{ buffer: Buffer; mimeType: string }>,
+): Promise<ScreenshotParseResult> {
+  const allHoldings: ParsedHolding[] = [];
+  const allErrors: string[] = [];
+  let asOfDate: string | null = null;
+
+  for (const img of images) {
+    const result = await parseScreenshot(img.buffer, img.mimeType);
+    allHoldings.push(...result.holdings);
+    allErrors.push(...result.errors);
+    if (!asOfDate && result.asOfDate) {
+      asOfDate = result.asOfDate;
+    }
+  }
+
+  return {
+    holdings: allHoldings,
+    asOfDate,
+    errors: allErrors,
+  };
+}

@@ -125,8 +125,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isPdf = file.name.toLowerCase().endsWith(".pdf");
-    setUploadedFileType(isPdf ? "PDF" : "Excel");
+    const ext = file.name.toLowerCase();
+    const isPdf = ext.endsWith(".pdf");
+    const isScreenshot = /\.(png|jpg|jpeg|webp)$/.test(ext);
+    setUploadedFileType(isScreenshot ? "Screenshot" : isPdf ? "PDF" : "Excel");
     await uploadWithPassword(file);
   };
 
@@ -180,7 +182,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </p>
         </div>
         <div className="flex gap-2">
-          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
@@ -408,7 +410,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground">
             <FileSpreadsheet className="mx-auto size-12 text-muted-foreground/50 mb-4" />
-            <p>No snapshots yet. Upload your first Excel file to get started.</p>
+            <p>No snapshots yet. Upload an Excel file, PDF, or screenshot to get started.</p>
           </CardContent>
         </Card>
       ) : null}
