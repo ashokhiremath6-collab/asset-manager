@@ -11,6 +11,8 @@ Professional equity portfolio management application for serious investors. Supp
 - **State Management**: TanStack Query (react-query)
 
 ## Key Features
+- **Portfolio Tree**: Multi-portfolio system supporting Direct Equity, PMS, Mutual Funds, Private Investments, Private Equity
+- **PMS Management**: Create named PMS portfolios with manager/market/currency, import Excel holdings, full valuation/metrics/classification
 - **Portfolio Dashboard**: Import Excel holdings, entity breakdown, top positions, movers
 - **Entity System**: Canonical entities (Cellular Family Trust, Cosmos Family Trust, Cabernet Trading and Advisors LLP, Astec Crop Care Pvt Ltd) with fuzzy matching aliases
 - **Research/Dossier**: 6-tab company analysis (Metrics, Peers, News, Notes/Thesis, Catalysts, Journal)
@@ -27,7 +29,7 @@ Professional equity portfolio management application for serious investors. Supp
 - `server/financial-data.ts` — Yahoo Finance integration
 - `server/excel-parser.ts` — Excel file parsing with entity resolution
 - `server/seed-entities.ts` — Canonical entity seeding
-- `client/src/pages/` — React pages (Dashboard, Portfolio, Research, Decisions, Watchlist, Themes)
+- `client/src/pages/` — React pages (Dashboard, Portfolio, PMS, PMSDetail, Research, Decisions, Watchlist, Themes)
 - `client/src/lib/api.ts` — Frontend API client
 - `client/src/lib/entity-utils.ts` — Entity short-name display mappings
 
@@ -67,3 +69,9 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: resolveYahooTicker() tries multiple search queries (company name without suffix, full name, raw ticker) and prefers NSE over BSE results
 - 2026-02-08: fetchYahooQuoteSummary() wraps all Yahoo Finance calls with automatic retry logic, used by getStockMetrics and getMultipleStockProfiles
 - 2026-02-08: All endpoints (theme financials, classification, company metrics) pass company names through for better auto-resolution
+- 2026-02-08: Added Portfolio Tree with portfolios table (type: DIRECT_EQUITY, PMS, MUTUAL_FUND, PRIVATE_INVESTMENT, PRIVATE_EQUITY)
+- 2026-02-08: Added portfolioId to snapshots table, seeded default Direct Equity portfolio with existing snapshots
+- 2026-02-08: Built PMS section: create/manage named PMS portfolios with manager/market/currency, import Excel holdings
+- 2026-02-08: Updated sidebar with collapsible Portfolios tree showing Direct Equity, PMS (with sub-items), and placeholder sections
+- 2026-02-08: PMS Detail page reuses Portfolio component with portfolioId scoping for full valuation/metrics/classification support
+- 2026-02-08: Market/currency fields on portfolios support overseas stocks (US, Global markets; USD, EUR, GBP currencies)

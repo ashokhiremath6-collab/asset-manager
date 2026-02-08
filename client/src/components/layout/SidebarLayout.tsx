@@ -8,20 +8,34 @@ import {
   BookOpen, 
   Settings,
   Menu,
-  X
+  ChevronDown,
+  ChevronRight,
+  Briefcase,
+  TrendingUp,
+  Building2,
+  Landmark,
+  Globe,
 } from "lucide-react";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { api } from "@/lib/api";
 
 interface SidebarLayoutProps {
   children: React.ReactNode;
 }
 
-const NAV_ITEMS = [
-  { label: "Dashboard", icon: LayoutDashboard, href: "/" },
-  { label: "Portfolio Snapshots", icon: PieChart, href: "/portfolio" },
+const PORTFOLIO_TYPES = [
+  { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
+  { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
+  { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds", disabled: true },
+  { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments", disabled: true },
+  { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity", disabled: true },
+];
+
+const OTHER_NAV_ITEMS = [
   { label: "Research", icon: Search, href: "/research" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
@@ -32,6 +46,16 @@ const NAV_ITEMS = [
 export function SidebarLayout({ children }: SidebarLayoutProps) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [portfolioExpanded, setPortfolioExpanded] = useState(true);
+  const [pmsExpanded, setPmsExpanded] = useState(true);
+
+  const { data: allPortfolios } = useQuery({
+    queryKey: ["/api/portfolios"],
+    queryFn: api.getPortfolios,
+    staleTime: 30000,
+  });
+
+  const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
 
   const NavContent = () => (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
@@ -48,24 +72,145 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
       </div>
 
       <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-        {NAV_ITEMS.map((item) => {
-          const isActive = location === item.href;
-          return (
-            <Link key={item.href} href={item.href}>
-              <div
-                className={cn(
-                  "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer group",
-                  isActive
-                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                )}
-              >
-                <item.icon className={cn("size-4", isActive ? "text-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground")} />
-                {item.label}
-              </div>
-            </Link>
-          );
-        })}
+        <Link href="/">
+          <div
+            data-testid="nav-dashboard"
+            className={cn(
+              "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer group",
+              location === "/"
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+            )}
+          >
+            <LayoutDashboard className={cn("size-4", location === "/" ? "text-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground")} />
+            Dashboard
+          </div>
+        </Link>
+
+        <div>
+          <button
+            data-testid="nav-portfolios-toggle"
+            onClick={() => setPortfolioExpanded(!portfolioExpanded)}
+            className="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer group w-full text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+          >
+            <PieChart className="size-4 text-sidebar-foreground/50 group-hover:text-sidebar-foreground" />
+            <span className="flex-1 text-left">Portfolios</span>
+            {portfolioExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+          </button>
+
+          {portfolioExpanded && (
+            <div className="ml-4 mt-1 space-y-0.5 border-l border-sidebar-border/50 pl-2">
+              {PORTFOLIO_TYPES.map((pt) => {
+                if (pt.type === "PMS") {
+                  const isPmsActive = location.startsWith("/pms");
+                  return (
+                    <div key={pt.type}>
+                      <div className="flex items-center">
+                        <Link href="/pms" className="flex-1">
+                          <div
+                            data-testid="nav-pms"
+                            className={cn(
+                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                              isPmsActive
+                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                            )}
+                          >
+                            <pt.icon className={cn("size-3.5", isPmsActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                            {pt.label}
+                          </div>
+                        </Link>
+                        {pmsPortfolios.length > 0 && (
+                          <button onClick={() => setPmsExpanded(!pmsExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                            {pmsExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                          </button>
+                        )}
+                      </div>
+                      {pmsExpanded && pmsPortfolios.length > 0 && (
+                        <div className="ml-5 mt-0.5 space-y-0.5">
+                          {pmsPortfolios.map((pms: any) => {
+                            const pmsHref = `/pms/${pms.id}`;
+                            const isSubActive = location === pmsHref;
+                            return (
+                              <Link key={pms.id} href={pmsHref}>
+                                <div
+                                  data-testid={`nav-pms-${pms.id}`}
+                                  className={cn(
+                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                                    isSubActive
+                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                                  )}
+                                >
+                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
+                                  <span className="truncate">{pms.name}</span>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if ((pt as any).disabled) {
+                  return (
+                    <div
+                      key={pt.type}
+                      data-testid={`nav-${pt.type.toLowerCase()}`}
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium opacity-40 cursor-not-allowed text-sidebar-foreground/60"
+                    >
+                      <pt.icon className="size-3.5 text-sidebar-foreground/40" />
+                      {pt.label}
+                      <span className="text-[10px] opacity-60 ml-auto">Soon</span>
+                    </div>
+                  );
+                }
+
+                const isActive = location === pt.href || (pt.href !== "/" && location.startsWith(pt.href));
+                return (
+                  <Link key={pt.type} href={pt.href}>
+                    <div
+                      data-testid={`nav-${pt.type.toLowerCase()}`}
+                      className={cn(
+                        "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                        isActive
+                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                      )}
+                    >
+                      <pt.icon className={cn("size-3.5", isActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                      {pt.label}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-sidebar-border/30 mt-2">
+          {OTHER_NAV_ITEMS.map((item) => {
+            const isActive = location === item.href;
+            return (
+              <Link key={item.href} href={item.href}>
+                <div
+                  data-testid={`nav-${item.label.toLowerCase().replace(/\s+/g, '-')}`}
+                  className={cn(
+                    "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer group",
+                    isActive
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                  )}
+                >
+                  <item.icon className={cn("size-4", isActive ? "text-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground")} />
+                  {item.label}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
       </nav>
 
       <div className="p-4 border-t border-sidebar-border">
@@ -84,12 +229,10 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
   return (
     <div className="flex h-screen w-full bg-background overflow-hidden">
-      {/* Desktop Sidebar */}
       <aside className="hidden md:block w-64 h-full shrink-0">
         <NavContent />
       </aside>
 
-      {/* Mobile Sidebar */}
       <div className="md:hidden fixed top-4 left-4 z-50">
         <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
           <SheetTrigger asChild>
@@ -103,7 +246,6 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
         </Sheet>
       </div>
 
-      {/* Main Content */}
       <main className="flex-1 h-full overflow-y-auto w-full">
         <div className="min-h-full p-4 md:p-8 max-w-7xl mx-auto space-y-8">
           {children}

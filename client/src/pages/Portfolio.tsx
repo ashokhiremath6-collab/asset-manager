@@ -27,7 +27,13 @@ function formatINR(value: number | null | undefined) {
   return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
-export default function Portfolio() {
+interface PortfolioProps {
+  portfolioId?: string;
+  portfolioName?: string;
+  portfolioMeta?: { manager?: string; market?: string; currency?: string };
+}
+
+export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -41,8 +47,8 @@ export default function Portfolio() {
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
-    queryKey: ["snapshots"],
-    queryFn: api.getSnapshots,
+    queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"],
+    queryFn: portfolioId ? () => api.getPortfolioSnapshots(portfolioId) : api.getSnapshots,
   });
 
   const { data: entities } = useQuery({
@@ -68,8 +74,9 @@ export default function Portfolio() {
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["snapshots"] });
+      queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      if (portfolioId) queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "Snapshot deleted" });
       setSelectedSnapshotId(null);
     },
@@ -98,10 +105,12 @@ export default function Portfolio() {
       await api.confirmSnapshot({
         holdings: preview.preview,
         asOfDate: preview.asOfDate,
-        sourceName: "Excel Upload",
+        sourceName: portfolioName ? `${portfolioName} - Excel Upload` : "Excel Upload",
+        portfolioId: portfolioId || null,
       });
-      queryClient.invalidateQueries({ queryKey: ["snapshots"] });
+      queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      if (portfolioId) queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "Snapshot imported successfully", description: `${preview.totalHoldings} holdings saved` });
       setShowUpload(false);
       setPreview(null);
@@ -125,8 +134,13 @@ export default function Portfolio() {
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h2 className="text-3xl font-bold tracking-tight" data-testid="text-portfolio-title">Portfolio Snapshots</h2>
-          <p className="text-muted-foreground">Upload your equity register and browse holdings.</p>
+          <h2 className="text-3xl font-bold tracking-tight" data-testid="text-portfolio-title">
+            {portfolioName || "Portfolio Snapshots"}
+          </h2>
+          <p className="text-muted-foreground">
+            {portfolioMeta?.manager ? `${portfolioMeta.manager} — ` : ""}
+            Upload your equity register and browse holdings.
+          </p>
         </div>
         <div className="flex gap-2">
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls" className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />

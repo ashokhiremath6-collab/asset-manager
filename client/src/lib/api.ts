@@ -18,6 +18,18 @@ export const api = {
   // Dashboard
   getDashboard: () => fetchAPI("/dashboard"),
 
+  // Portfolios
+  getPortfolios: () => fetchAPI("/portfolios"),
+  getPortfolio: (id: string) => fetchAPI(`/portfolios/${id}`),
+  createPortfolio: (data: any) =>
+    fetchAPI("/portfolios", { method: "POST", body: JSON.stringify(data) }),
+  updatePortfolio: (id: string, data: any) =>
+    fetchAPI(`/portfolios/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePortfolio: (id: string) =>
+    fetchAPI(`/portfolios/${id}`, { method: "DELETE" }),
+  getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
+  getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
+
   // Entities
   getEntities: () => fetchAPI("/entities"),
   getEntityAliases: () => fetchAPI("/entity-aliases"),

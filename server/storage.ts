@@ -3,6 +3,7 @@ import { eq, desc, and, ilike, sql } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
   entities, entityAliases, type Entity, type EntityAlias, type InsertEntity, type InsertEntityAlias,
+  portfolios, type Portfolio, type InsertPortfolio,
   snapshots, type Snapshot, type InsertSnapshot,
   equityHoldings, type EquityHolding, type InsertEquityHolding,
   companies, type Company, type InsertCompany,
@@ -28,8 +29,16 @@ export interface IStorage {
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
+  // Portfolios
+  getPortfolios(): Promise<Portfolio[]>;
+  getPortfolio(id: string): Promise<Portfolio | undefined>;
+  getPortfoliosByType(type: string): Promise<Portfolio[]>;
+  createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
+  updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
+  deletePortfolio(id: string): Promise<void>;
   // Snapshots
   getSnapshots(): Promise<Snapshot[]>;
+  getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
   deleteSnapshot(id: string): Promise<void>;
@@ -116,9 +125,40 @@ export class DatabaseStorage implements IStorage {
     await db.delete(entityAliases).where(eq(entityAliases.id, id));
   }
 
+  // ─── Portfolios ────────────────────────────────────
+  async getPortfolios(): Promise<Portfolio[]> {
+    return db.select().from(portfolios).orderBy(portfolios.createdAt);
+  }
+  async getPortfolio(id: string): Promise<Portfolio | undefined> {
+    const [p] = await db.select().from(portfolios).where(eq(portfolios.id, id));
+    return p;
+  }
+  async getPortfoliosByType(type: string): Promise<Portfolio[]> {
+    return db.select().from(portfolios).where(eq(portfolios.type, type)).orderBy(portfolios.name);
+  }
+  async createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio> {
+    const [created] = await db.insert(portfolios).values(portfolio).returning();
+    return created;
+  }
+  async updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined> {
+    const [updated] = await db.update(portfolios).set(data).where(eq(portfolios.id, id)).returning();
+    return updated;
+  }
+  async deletePortfolio(id: string): Promise<void> {
+    const childSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, id));
+    for (const snap of childSnapshots) {
+      await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snap.id));
+    }
+    await db.delete(snapshots).where(eq(snapshots.portfolioId, id));
+    await db.delete(portfolios).where(eq(portfolios.id, id));
+  }
+
   // ─── Snapshots ──────────────────────────────────────
   async getSnapshots(): Promise<Snapshot[]> {
     return db.select().from(snapshots).orderBy(desc(snapshots.createdAt));
+  }
+  async getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]> {
+    return db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt));
   }
   async getSnapshot(id: string): Promise<Snapshot | undefined> {
     const [snap] = await db.select().from(snapshots).where(eq(snapshots.id, id));

@@ -3,7 +3,7 @@ import { type Server } from "http";
 import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
-import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
+import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -62,6 +62,72 @@ export async function registerRoutes(
 ): Promise<Server> {
   await seedEntities();
   await seedCompaniesFromHoldings();
+  await seedDefaultPortfolios();
+
+  // ─── Portfolios ────────────────────────────────────
+  app.get("/api/portfolios", async (_req: Request, res: Response) => {
+    const data = await storage.getPortfolios();
+    res.json(data);
+  });
+
+  app.get("/api/portfolios/:id", async (req: Request, res: Response) => {
+    const p = await storage.getPortfolio(param(req, "id"));
+    if (!p) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    res.json(p);
+  });
+
+  app.post("/api/portfolios", async (req: Request, res: Response) => {
+    const created = await storage.createPortfolio(req.body);
+    res.json(created);
+  });
+
+  app.patch("/api/portfolios/:id", async (req: Request, res: Response) => {
+    const updated = await storage.updatePortfolio(param(req, "id"), req.body);
+    res.json(updated);
+  });
+
+  app.delete("/api/portfolios/:id", async (req: Request, res: Response) => {
+    await storage.deletePortfolio(param(req, "id"));
+    res.json({ ok: true });
+  });
+
+  app.get("/api/portfolios/:id/snapshots", async (req: Request, res: Response) => {
+    const data = await storage.getSnapshotsByPortfolio(param(req, "id"));
+    res.json(data);
+  });
+
+  app.get("/api/portfolios/:id/summary", async (req: Request, res: Response) => {
+    try {
+      const portfolio = await storage.getPortfolio(param(req, "id"));
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const latestSnapshot = snaps[0] || null;
+      let holdings: any[] = [];
+      let totalValue = 0;
+      let entityBreakdown: Record<string, number> = {};
+      if (latestSnapshot) {
+        holdings = await storage.getHoldingsBySnapshot(latestSnapshot.id);
+        totalValue = latestSnapshot.totalValue || 0;
+        const allEntities = await storage.getEntities();
+        for (const h of holdings) {
+          const entity = allEntities.find(e => e.id === h.entityId);
+          const entityName = entity?.name || "Unassigned";
+          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
+        }
+      }
+      const uniqueCompanies = new Set(holdings.map(h => h.companyName));
+      res.json({
+        portfolio,
+        latestSnapshot,
+        totalValue,
+        holdingsCount: holdings.length,
+        uniqueCompanies: uniqueCompanies.size,
+        entityBreakdown,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   // ─── Entities ───────────────────────────────────────
   app.get("/api/entities", async (_req: Request, res: Response) => {
@@ -118,7 +184,7 @@ export async function registerRoutes(
 
   app.post("/api/snapshots/confirm", async (req: Request, res: Response) => {
     try {
-      const { holdings, asOfDate, sourceName } = req.body;
+      const { holdings, asOfDate, sourceName, portfolioId } = req.body;
 
       if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
         res.status(400).json({ message: "No holdings to save" });
@@ -135,6 +201,7 @@ export async function registerRoutes(
         asOfDate: asOfDate || new Date().toISOString().split("T")[0],
         sourceName: sourceName || "Excel Upload",
         totalValue: totalValue || null,
+        portfolioId: portfolioId || null,
       });
 
       // Resolve entity IDs and create holdings

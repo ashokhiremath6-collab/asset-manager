@@ -1,6 +1,6 @@
 import { db } from "./db";
-import { entities, entityAliases, companies, equityHoldings } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { entities, entityAliases, companies, equityHoldings, portfolios, snapshots } from "@shared/schema";
+import { eq, sql, isNull } from "drizzle-orm";
 
 const CANONICAL_ENTITIES = [
   { name: "Ashok Hiremath", aliases: ["Ashok", "A Hiremath", "Ashok H"] },
@@ -116,4 +116,20 @@ export async function seedCompaniesFromHoldings() {
     });
   }
   console.log(`[seed] Seeded/updated ${holdingNames.length} companies from holdings`);
+}
+
+export async function seedDefaultPortfolios() {
+  const existing = await db.select().from(portfolios);
+  if (existing.length > 0) return;
+
+  const [directEquity] = await db.insert(portfolios).values({
+    name: "Direct Equity",
+    type: "DIRECT_EQUITY",
+    market: "India",
+    currency: "INR",
+  }).returning();
+  console.log(`[seed] Created default Direct Equity portfolio: ${directEquity.id}`);
+
+  await db.update(snapshots).set({ portfolioId: directEquity.id }).where(isNull(snapshots.portfolioId));
+  console.log(`[seed] Associated existing snapshots with Direct Equity portfolio`);
 }

@@ -45,9 +45,27 @@ export type EntityAlias = typeof entityAliases.$inferSelect;
 export type InsertEntity = z.infer<typeof insertEntitySchema>;
 export type InsertEntityAlias = z.infer<typeof insertEntityAliasSchema>;
 
+// ─── Portfolios ─────────────────────────────────────────
+export const portfolios = pgTable("portfolios", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  parentId: varchar("parent_id"),
+  manager: text("manager"),
+  description: text("description"),
+  market: text("market"),
+  currency: text("currency"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertPortfolioSchema = createInsertSchema(portfolios).omit({ id: true, createdAt: true });
+export type Portfolio = typeof portfolios.$inferSelect;
+export type InsertPortfolio = z.infer<typeof insertPortfolioSchema>;
+
 // ─── Snapshots ──────────────────────────────────────────
 export const snapshots = pgTable("snapshots", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  portfolioId: varchar("portfolio_id"),
   asOfDate: text("as_of_date").notNull(),
   sourceName: text("source_name"),
   totalValue: real("total_value"),

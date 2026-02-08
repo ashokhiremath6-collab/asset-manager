@@ -6,6 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/Dashboard";
 import Portfolio from "@/pages/Portfolio";
+import PMS from "@/pages/PMS";
+import PMSDetail from "@/pages/PMSDetail";
 import Research from "@/pages/Research";
 import Opportunities from "@/pages/Opportunities";
 import Watchlist from "@/pages/Watchlist";
@@ -18,7 +20,9 @@ function Router() {
     <SidebarLayout>
       <Switch>
         <Route path="/" component={Dashboard} />
-        <Route path="/portfolio" component={Portfolio} />
+        <Route path="/portfolio">{() => <Portfolio />}</Route>
+        <Route path="/pms" component={PMS} />
+        <Route path="/pms/:id" component={PMSDetail} />
         <Route path="/research" component={Research} />
         <Route path="/opportunities" component={Opportunities} />
         <Route path="/watchlist" component={Watchlist} />
