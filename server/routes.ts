@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
@@ -329,8 +329,16 @@ export async function registerRoutes(
 
   app.get("/api/snapshots/:id/classification", async (req: Request, res: Response) => {
     try {
-      const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
+      const snapshotId = param(req, "id");
+      const holdings = await storage.getHoldingsBySnapshot(snapshotId);
       if (!holdings.length) { res.json([]); return; }
+
+      const snapshot = await storage.getSnapshot(snapshotId);
+      let portfolioMarket = "India";
+      if (snapshot?.portfolioId) {
+        const portfolio = (await storage.getPortfolios()).find(p => p.id === snapshot.portfolioId);
+        if (portfolio?.market) portfolioMarket = portfolio.market;
+      }
 
       const companyTickerMap = getCompanyTickerMap();
       const allCompanies = await storage.getCompanies();
@@ -364,19 +372,20 @@ export async function registerRoutes(
       const BATCH_SIZE = 5;
       const unresolvedStocks = stockList.filter(s => !s.ticker);
       if (unresolvedStocks.length > 0) {
-        console.log(`[classification] Resolving ${unresolvedStocks.length} tickers via Yahoo search...`);
+        console.log(`[classification] Resolving ${unresolvedStocks.length} tickers via Yahoo search (market: ${portfolioMarket})...`);
         for (let i = 0; i < unresolvedStocks.length; i += BATCH_SIZE) {
           const batch = unresolvedStocks.slice(i, i + BATCH_SIZE);
           await Promise.all(batch.map(async (stock) => {
-            const resolved = await resolveYahooTicker(stock.companyName, stock.companyName);
+            const resolved = await resolveYahooTicker(stock.companyName, stock.companyName, portfolioMarket);
             if (resolved) {
               stock.ticker = resolved;
               const company = allCompanies.find(c => c.name === stock.companyName);
               if (company && !company.ticker) {
+                const isIN = isIndianTicker(resolved);
                 storage.updateCompany(company.id, { 
                   ticker: resolved, 
-                  exchange: resolved.endsWith(".BO") ? "BSE" : "NSE",
-                  market: "India"
+                  exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
+                  market: isIN ? "India" : "US"
                 }).catch(() => {});
               }
             }
@@ -389,8 +398,8 @@ export async function registerRoutes(
       const companyNameMap: Record<string, string> = {};
       stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
       const [metricsMap, profilesMap] = await Promise.all([
-        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap) : Promise.resolve({} as Record<string, any>),
-        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, portfolioMarket) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, portfolioMarket) : Promise.resolve({} as Record<string, any>),
       ]);
 
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
@@ -400,13 +409,8 @@ export async function registerRoutes(
         const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
         const profile = stock.ticker ? profilesMap[stock.ticker] : null;
         const mcap = metrics?.marketCap || null;
-        let classification = "Unclassified";
-        if (mcap) {
-          const mcapCr = mcap / 1e7;
-          if (mcapCr >= 20000) classification = "Large Cap";
-          else if (mcapCr >= 5000) classification = "Mid Cap";
-          else classification = "Small Cap";
-        }
+        const tickerMarket = stock.ticker ? detectMarket(stock.ticker, portfolioMarket) : portfolioMarket;
+        const classification = classifyMarketCap(mcap, tickerMarket);
         const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
         const industry = profile?.industry || null;
 
@@ -419,6 +423,7 @@ export async function registerRoutes(
           yahooSector: profile?.sector || null,
           marketCap: mcap,
           currentPrice: metrics?.currentPrice || null,
+          currency: metrics?.currency || null,
           value: stock.totalValue,
           portfolioPct: totalPortfolioValue > 0 ? (stock.totalValue / totalPortfolioValue) * 100 : 0,
         };
@@ -535,15 +540,18 @@ export async function registerRoutes(
           const batch = noTicker.slice(i, i + BATCH);
           await Promise.all(batch.map(async (c: any) => {
             const fromMap = tickerMap[c.name];
-            const resolved = fromMap || await resolveYahooTicker(c.name, c.name);
+            const companyMarket = c.market || "India";
+            const resolved = fromMap || await resolveYahooTicker(c.name, c.name, companyMarket);
             if (resolved) {
+              const isIN = isIndianTicker(resolved);
               await storage.updateCompany(c.id, { 
                 ticker: resolved, 
-                exchange: resolved.endsWith(".BO") ? "BSE" : "NSE",
-                market: "India"
+                exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
+                market: isIN ? "India" : "US"
               });
               c.ticker = resolved;
-              console.log(`[bulk-metrics] Resolved ${c.name} -> ${resolved}`);
+              c.market = isIN ? "India" : "US";
+              console.log(`[bulk-metrics] Resolved ${c.name} -> ${resolved} (${isIN ? "India" : "US"})`);
             }
           }));
         }
@@ -594,9 +602,15 @@ export async function registerRoutes(
         const batch = noTicker.slice(i, i + BATCH_SIZE);
         const batchResults = await Promise.all(
           batch.map(async (c: any) => {
-            const resolved = await resolveYahooTicker(c.name, c.name);
+            const companyMarket = c.market || "India";
+            const resolved = await resolveYahooTicker(c.name, c.name, companyMarket);
             if (resolved) {
-              await storage.updateCompany(c.id, { ticker: resolved });
+              const isIN = isIndianTicker(resolved);
+              await storage.updateCompany(c.id, { 
+                ticker: resolved,
+                exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
+                market: isIN ? "India" : "US"
+              });
               console.log(`[auto-resolve] ${c.name} -> ${resolved}`);
             } else {
               console.log(`[auto-resolve] ${c.name} -> no ticker found`);
@@ -790,7 +804,8 @@ export async function registerRoutes(
       }
       const screenerMap = getScreenerTickerMap();
       const screenerTicker = screenerMap[company.ticker] || undefined;
-      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name);
+      const companyMarket = company.market || "India";
+      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name, companyMarket);
       res.json(metrics);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -804,7 +819,8 @@ export async function registerRoutes(
         res.json({ company: [], industry: [] });
         return;
       }
-      const news = await getCompanyNews(company.name, company.ticker, company.sector);
+      const companyMarket = company.market || "India";
+      const news = await getCompanyNews(company.name, company.ticker, company.sector, 8, companyMarket);
       res.json(news);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -1016,13 +1032,8 @@ export async function registerRoutes(
         const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
         const profile = stock.ticker ? profilesMap[stock.ticker] : null;
         const mcap = metrics?.marketCap || null;
-        let classification = "Unclassified";
-        if (mcap) {
-          const mcapCr = mcap / 1e7;
-          if (mcapCr >= 20000) classification = "Large Cap";
-          else if (mcapCr >= 5000) classification = "Mid Cap";
-          else classification = "Small Cap";
-        }
+        const tickerMarket = stock.ticker ? detectMarket(stock.ticker) : "India";
+        const classification = classifyMarketCap(mcap, tickerMarket);
         const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
         const industry = profile?.industry || "Other";
 
@@ -1046,7 +1057,7 @@ export async function registerRoutes(
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
-    const portfolioBreakdown: { name: string; type: string; value: number; snapshotDate: string | null }[] = [];
+    const portfolioBreakdown: { name: string; type: string; value: number; snapshotDate: string | null; currency: string; market: string }[] = [];
     const typeBreakdown: Record<string, number> = {};
 
     for (const portfolio of allPortfolios) {
@@ -1064,6 +1075,8 @@ export async function registerRoutes(
         type: portfolio.type,
         value: pValue,
         snapshotDate: latest.asOfDate || null,
+        currency: portfolio.currency || "INR",
+        market: portfolio.market || "India",
       });
 
       const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"

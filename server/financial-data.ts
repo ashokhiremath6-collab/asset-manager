@@ -33,31 +33,54 @@ export interface NewsItem {
   category?: "company" | "industry" | "policy";
 }
 
-function toYahooTicker(ticker: string): string {
+export function isIndianTicker(ticker: string): boolean {
+  const t = ticker.trim().toUpperCase();
+  return t.endsWith(".NS") || t.endsWith(".BO");
+}
+
+export function detectMarket(ticker: string, market?: string | null): string {
+  if (market && market !== "") return market;
+  if (isIndianTicker(ticker)) return "India";
+  if (ticker.endsWith(".L")) return "UK";
+  return "US";
+}
+
+function toYahooTicker(ticker: string, market?: string | null): string {
   if (!ticker) return ticker;
   const t = ticker.trim().toUpperCase();
-  if (t.endsWith(".NS") || t.endsWith(".BO")) return t;
-  return `${t}.NS`;
+  if (t.endsWith(".NS") || t.endsWith(".BO") || t.endsWith(".L")) return t;
+  const m = (market || "").toLowerCase();
+  if (m === "us" || m === "usa" || m === "global" || m === "uk" || m === "europe") return t;
+  if (m === "india" || m === "") return `${t}.NS`;
+  return t;
 }
 
 const tickerResolutionCache: Record<string, string | null> = {};
 
-export async function resolveYahooTicker(ticker: string, companyName?: string): Promise<string | null> {
-  const cacheKey = ticker.toUpperCase();
+export async function resolveYahooTicker(ticker: string, companyName?: string, market?: string | null): Promise<string | null> {
+  const m = (market || "India").toLowerCase();
+  const isUS = m === "us" || m === "usa" || m === "global";
+  const cacheKey = `${ticker.toUpperCase()}:${isUS ? "US" : "IN"}`;
   if (cacheKey in tickerResolutionCache) return tickerResolutionCache[cacheKey];
 
   const baseTicker = ticker.replace(/\.(NS|BO)$/i, "");
   const searchQueries: string[] = [];
   if (companyName) {
     const cleaned = companyName.replace(/\s+(Ltd\.?|Limited|Pvt\.?\s*Ltd\.?|Private\s+Limited|Corp\.?|Corporation|Inc\.?)$/i, "").trim();
-    searchQueries.push(cleaned + " NSE");
-    searchQueries.push(cleaned);
-    if (cleaned === cleaned.toUpperCase() && cleaned.length > 3) {
-      searchQueries.push(cleaned.split(/\s+/).map(w => w.charAt(0) + w.slice(1).toLowerCase()).join(" ") + " NSE");
-    }
-    const words = cleaned.split(/\s+/);
-    if (words.length === 1 && words[0].length <= 10) {
-      searchQueries.push(words[0] + ".NS");
+    if (isUS) {
+      searchQueries.push(cleaned + " NYSE");
+      searchQueries.push(cleaned + " NASDAQ");
+      searchQueries.push(cleaned);
+    } else {
+      searchQueries.push(cleaned + " NSE");
+      searchQueries.push(cleaned);
+      if (cleaned === cleaned.toUpperCase() && cleaned.length > 3) {
+        searchQueries.push(cleaned.split(/\s+/).map(w => w.charAt(0) + w.slice(1).toLowerCase()).join(" ") + " NSE");
+      }
+      const words = cleaned.split(/\s+/);
+      if (words.length === 1 && words[0].length <= 10) {
+        searchQueries.push(words[0] + ".NS");
+      }
     }
     searchQueries.push(companyName);
   }
@@ -71,17 +94,36 @@ export async function resolveYahooTicker(ticker: string, companyName?: string): 
         console.log(`[ticker-resolve] Search "${searchQuery}" returned ${quotes.length} quotes:`, 
           quotes.map((q: any) => `${q.symbol}(${q.exchange},${q.quoteType})`).join(", "));
       }
-      const indianEquities = quotes.filter((q: any) =>
-        q.quoteType === "EQUITY" &&
-        (q.exchange === "NSI" || q.exchange === "BSE" || q.exchange === "NSE" || 
-         q.symbol?.endsWith(".NS") || q.symbol?.endsWith(".BO"))
-      );
-      const indianEquity = indianEquities.find((q: any) => q.symbol?.endsWith(".NS") || q.exchange === "NSI") 
-        || indianEquities[0];
-      if (indianEquity?.symbol) {
-        console.log(`[ticker-resolve] ${ticker} -> ${indianEquity.symbol} (via search: "${searchQuery}")`);
-        tickerResolutionCache[cacheKey] = indianEquity.symbol;
-        return indianEquity.symbol;
+
+      if (isUS) {
+        const usEquities = quotes.filter((q: any) =>
+          q.quoteType === "EQUITY" &&
+          (q.exchange === "NYQ" || q.exchange === "NMS" || q.exchange === "NGM" || 
+           q.exchange === "NYSE" || q.exchange === "NASDAQ" || q.exchange === "PCX" ||
+           q.exchange === "ASE" || q.exchange === "BTS" ||
+           (!q.symbol?.includes(".") && q.exchange !== "NSI" && q.exchange !== "BSE"))
+        );
+        const usEquity = usEquities.find((q: any) => 
+          q.exchange === "NMS" || q.exchange === "NYQ" || q.exchange === "NGM"
+        ) || usEquities[0];
+        if (usEquity?.symbol) {
+          console.log(`[ticker-resolve] ${ticker} -> ${usEquity.symbol} (US, via search: "${searchQuery}")`);
+          tickerResolutionCache[cacheKey] = usEquity.symbol;
+          return usEquity.symbol;
+        }
+      } else {
+        const indianEquities = quotes.filter((q: any) =>
+          q.quoteType === "EQUITY" &&
+          (q.exchange === "NSI" || q.exchange === "BSE" || q.exchange === "NSE" || 
+           q.symbol?.endsWith(".NS") || q.symbol?.endsWith(".BO"))
+        );
+        const indianEquity = indianEquities.find((q: any) => q.symbol?.endsWith(".NS") || q.exchange === "NSI") 
+          || indianEquities[0];
+        if (indianEquity?.symbol) {
+          console.log(`[ticker-resolve] ${ticker} -> ${indianEquity.symbol} (via search: "${searchQuery}")`);
+          tickerResolutionCache[cacheKey] = indianEquity.symbol;
+          return indianEquity.symbol;
+        }
       }
     } catch (err: any) {
       console.error(`[ticker-resolve] Search "${searchQuery}" failed:`, err.message);
@@ -92,15 +134,15 @@ export async function resolveYahooTicker(ticker: string, companyName?: string): 
   return null;
 }
 
-async function fetchYahooQuoteSummary(ticker: string, modules: string[], companyName?: string): Promise<any> {
-  const yahooTicker = toYahooTicker(ticker);
+async function fetchYahooQuoteSummary(ticker: string, modules: string[], companyName?: string, market?: string | null): Promise<any> {
+  const yahooTicker = toYahooTicker(ticker, market);
   try {
     return await yahooFinance.quoteSummary(yahooTicker, { modules });
   } catch (err: any) {
     const msg = err.message || "";
     if (msg.includes("Quote not found") || msg.includes("Not Found") || msg.includes("no fundamentalData")) {
-      console.log(`[ticker-resolve] Attempting auto-resolution for ${yahooTicker} (company: ${companyName || "unknown"})`);
-      const resolved = await resolveYahooTicker(ticker, companyName);
+      console.log(`[ticker-resolve] Attempting auto-resolution for ${yahooTicker} (company: ${companyName || "unknown"}, market: ${market || "India"})`);
+      const resolved = await resolveYahooTicker(ticker, companyName, market);
       if (resolved && resolved !== yahooTicker) {
         console.log(`[ticker-resolve] Retrying with resolved ticker: ${resolved}`);
         try {
@@ -118,10 +160,11 @@ async function fetchYahooQuoteSummary(ticker: string, modules: string[], company
   }
 }
 
-export async function getStockMetrics(ticker: string, screenerTicker?: string, companyName?: string): Promise<StockMetrics> {
+export async function getStockMetrics(ticker: string, screenerTicker?: string, companyName?: string, market?: string | null): Promise<StockMetrics> {
+  const isIndian = detectMarket(ticker, market) === "India";
   const [yahooData, screenerData] = await Promise.all([
-    fetchYahooQuoteSummary(ticker, ["summaryDetail", "defaultKeyStatistics", "financialData", "price"], companyName),
-    screenerTicker ? getScreenerData(screenerTicker) : Promise.resolve(null),
+    fetchYahooQuoteSummary(ticker, ["summaryDetail", "defaultKeyStatistics", "financialData", "price"], companyName, market),
+    (isIndian && screenerTicker) ? getScreenerData(screenerTicker) : Promise.resolve(null),
   ]);
 
   const sd = (yahooData as any)?.summaryDetail || {};
@@ -194,8 +237,8 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
   return metrics;
 }
 
-export async function getStockNews(ticker: string, count: number = 10): Promise<NewsItem[]> {
-  const yahooTicker = toYahooTicker(ticker);
+export async function getStockNews(ticker: string, count: number = 10, market?: string | null): Promise<NewsItem[]> {
+  const yahooTicker = toYahooTicker(ticker, market);
   try {
     const result: any = await yahooFinance.search(yahooTicker, { newsCount: count, quotesCount: 0 });
     return (result.news || []).map((n: any) => ({
@@ -213,10 +256,13 @@ export async function getStockNews(ticker: string, count: number = 10): Promise<
   }
 }
 
-async function fetchGoogleNewsRSS(query: string, maxItems: number = 10): Promise<NewsItem[]> {
+async function fetchGoogleNewsRSS(query: string, maxItems: number = 10, market?: string | null): Promise<NewsItem[]> {
   try {
     const encoded = encodeURIComponent(query);
-    const url = `https://news.google.com/rss/search?q=${encoded}&hl=en-IN&gl=IN&ceid=IN:en`;
+    const m = (market || "India").toLowerCase();
+    const isUS = m === "us" || m === "usa" || m === "global";
+    const locale = isUS ? "hl=en-US&gl=US&ceid=US:en" : "hl=en-IN&gl=IN&ceid=IN:en";
+    const url = `https://news.google.com/rss/search?q=${encoded}&${locale}`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     const resp = await fetch(url, {
@@ -280,19 +326,24 @@ export async function getCompanyNews(
   companyName: string,
   ticker: string | null,
   sector: string | null,
-  maxPerCategory: number = 8
+  maxPerCategory: number = 8,
+  market?: string | null
 ): Promise<{ company: NewsItem[]; industry: NewsItem[] }> {
   const cleanName = companyName.replace(/\b(Ltd\.?|Limited|Pvt\.?|Private|Inc\.?)\b/gi, "").trim();
+  const m = (market || "India").toLowerCase();
+  const isUS = m === "us" || m === "usa" || m === "global";
 
   const companyQueries = [
     `"${cleanName}" stock`,
-    ticker ? `${ticker} NSE share` : null,
+    ticker ? (isUS ? `${ticker} stock NYSE NASDAQ` : `${ticker} NSE share`) : null,
   ].filter(Boolean) as string[];
 
-  const industryTerms = getIndustrySearchTerms(sector);
+  const industryTerms = isUS 
+    ? (sector ? [`${sector} sector US`, `${sector} industry stocks`] : ["US stock market"])
+    : getIndustrySearchTerms(sector);
 
-  const companyPromises = companyQueries.map(q => fetchGoogleNewsRSS(q, maxPerCategory));
-  const industryPromises = industryTerms.slice(0, 2).map(q => fetchGoogleNewsRSS(q, maxPerCategory));
+  const companyPromises = companyQueries.map(q => fetchGoogleNewsRSS(q, maxPerCategory, market));
+  const industryPromises = industryTerms.slice(0, 2).map(q => fetchGoogleNewsRSS(q, maxPerCategory, market));
 
   const [companyResults, industryResults] = await Promise.all([
     Promise.all(companyPromises),
@@ -323,7 +374,8 @@ export async function getCompanyNews(
 export async function getMultipleStockMetrics(
   tickers: string[],
   screenerTickerMap?: Record<string, string>,
-  companyNameMap?: Record<string, string>
+  companyNameMap?: Record<string, string>,
+  market?: string | null
 ): Promise<Record<string, StockMetrics>> {
   const results: Record<string, StockMetrics> = {};
   const BATCH_SIZE = 5;
@@ -332,7 +384,8 @@ export async function getMultipleStockMetrics(
     const promises = batch.map(async (ticker) => {
       const screenerTicker = screenerTickerMap?.[ticker];
       const companyName = companyNameMap?.[ticker];
-      results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName);
+      const tickerMarket = detectMarket(ticker, market);
+      results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName, tickerMarket);
     });
     await Promise.all(promises);
   }
@@ -346,7 +399,8 @@ export interface StockProfile {
 
 export async function getMultipleStockProfiles(
   tickers: string[],
-  companyNameMap?: Record<string, string>
+  companyNameMap?: Record<string, string>,
+  market?: string | null
 ): Promise<Record<string, StockProfile>> {
   const results: Record<string, StockProfile> = {};
   const BATCH_SIZE = 5;
@@ -354,7 +408,8 @@ export async function getMultipleStockProfiles(
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
       const companyName = companyNameMap?.[ticker];
-      const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName);
+      const tickerMarket = detectMarket(ticker, market);
+      const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName, tickerMarket);
       const profile = (data as any)?.assetProfile || {};
       results[ticker] = {
         industry: profile.industry || null,
@@ -364,6 +419,21 @@ export async function getMultipleStockProfiles(
     await Promise.all(promises);
   }
   return results;
+}
+
+export function classifyMarketCap(marketCap: number | null, market?: string | null): string {
+  if (!marketCap) return "Unclassified";
+  const m = (market || "India").toLowerCase();
+  const isUS = m === "us" || m === "usa" || m === "global";
+  if (isUS) {
+    if (marketCap >= 10e9) return "Large Cap";
+    if (marketCap >= 2e9) return "Mid Cap";
+    return "Small Cap";
+  }
+  const mcapCr = marketCap / 1e7;
+  if (mcapCr >= 20000) return "Large Cap";
+  if (mcapCr >= 5000) return "Mid Cap";
+  return "Small Cap";
 }
 
 export interface ScreenerData {

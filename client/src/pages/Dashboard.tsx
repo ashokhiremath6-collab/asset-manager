@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
+import { formatCurrency, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
@@ -32,16 +33,6 @@ const SECTOR_COLORS = [
   "#a855f7", "#0ea5e9", "#d946ef", "#22c55e", "#eab308",
 ];
 
-function formatINR(value: number | null | undefined) {
-  if (!value && value !== 0) return "---";
-  if (value >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
-  if (value >= 100000) return `₹${(value / 100000).toFixed(2)} L`;
-  return `₹${value.toLocaleString("en-IN")}`;
-}
-
-function formatCr(value: number) {
-  return `₹${(value / 10000000).toFixed(2)} Cr`;
-}
 
 export default function Dashboard() {
   const { data, isLoading } = useQuery({
@@ -125,7 +116,7 @@ export default function Dashboard() {
             <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono tracking-tight">{formatINR(data.totalValue)}</div>
+            <div className="text-2xl font-bold font-mono tracking-tight">{formatCurrency(data.totalValue)}</div>
             <p className="text-xs text-muted-foreground mt-1">{data.holdingsCount} positions across {data.portfolioCount} portfolios</p>
           </CardContent>
         </Card>
@@ -180,7 +171,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2">
                       <div className="size-3 rounded-sm" style={{ backgroundColor: t.fill }} />
                       <span className="text-sm font-medium">{t.name}</span>
-                      <span className="text-sm font-mono text-muted-foreground">{formatCr(t.value)}</span>
+                      <span className="text-sm font-mono text-muted-foreground">{formatCurrency(t.value)}</span>
                       <span className="text-xs text-muted-foreground">
                         ({((t.value / (data.totalValue || 1)) * 100).toFixed(1)}%)
                       </span>
@@ -212,7 +203,7 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-medium">{formatINR(p.value)}</p>
+                    <p className="text-sm font-mono font-medium">{formatCurrency(p.value, (p.currency || "INR") as CurrencyCode)}</p>
                     <p className="text-xs text-muted-foreground font-mono">
                       {((p.value / (data.totalValue || 1)) * 100).toFixed(1)}%
                     </p>
@@ -239,7 +230,7 @@ export default function Dashboard() {
                           <Cell key={index} fill={entry.fill} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(value: number) => formatINR(value)} />
+                      <Tooltip formatter={(value: number) => formatCurrency(value)} />
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
@@ -248,7 +239,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2 text-xs">
                       <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                       <span className="text-muted-foreground">{e.name}</span>
-                      <span className="font-mono text-muted-foreground">{formatINR(e.value)}</span>
+                      <span className="font-mono text-muted-foreground">{formatCurrency(e.value)}</span>
                     </div>
                   ))}
                 </div>
@@ -280,7 +271,7 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-medium">{formatINR(h.currentValue)}</p>
+                    <p className="text-sm font-mono font-medium">{formatCurrency(h.currentValue)}</p>
                     {h.gainPct !== null && (
                       <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
                         {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
@@ -315,7 +306,7 @@ export default function Dashboard() {
                       <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
                         {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
                       </div>
-                      <p className="text-xs text-muted-foreground font-mono">{formatINR(h.gainValue)}</p>
+                      <p className="text-xs text-muted-foreground font-mono">{formatCurrency(h.gainValue)}</p>
                     </div>
                   </div>
                 ))}
@@ -357,7 +348,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatINR(value)} />
+                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -417,7 +408,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatINR(value)} />
+                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>

@@ -102,3 +102,11 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Dashboard aggregates across ALL portfolios: grand total (₹66.99 Cr), portfolio breakdown by type (Direct Equity + PMS), per-portfolio values with dates
 - 2026-02-08: Top 10 positions and biggest movers now cross-portfolio with portfolio name context
 - 2026-02-08: Dashboard UI shows type breakdown color bar, per-portfolio list with percentages, entity concentration pie chart
+- 2026-02-08: Made financial-data layer market-aware: toYahooTicker/resolveYahooTicker skip .NS for US stocks, search NYSE/NASDAQ, skip Screener.in for non-Indian
+- 2026-02-08: Added classifyMarketCap() with USD ($10B/$2B) vs INR (20k Cr/5k Cr) thresholds; detectMarket/isIndianTicker helpers
+- 2026-02-08: News fetching market-aware: US stocks use en-US locale and US-specific search terms in Google News RSS
+- 2026-02-08: All routes thread market context: bulk-metrics, auto-resolve, classification, company metrics/news endpoints
+- 2026-02-08: Created shared formatCurrency/formatCurrencyPlain/formatMarketCap utilities in client/src/lib/utils.ts
+- 2026-02-08: Multi-currency support: INR (₹/Cr/L), USD ($/$M/$B), EUR (€), GBP (£) with detectCurrencyFromMarket/detectCurrencyFromTicker
+- 2026-02-08: Replaced all local formatINR/formatMCap across Dashboard, Portfolio, Research with shared currency-aware formatters
+- 2026-02-08: Dashboard portfolio breakdown includes currency/market per portfolio for correct per-line formatting

@@ -15,15 +15,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
+import { formatCurrencyPlain, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
 
-function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean }) {
+function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
   if (val === null || val === undefined || isNaN(val)) return "—";
   if (opts?.pct) return `${(val * 100).toFixed(opts.decimals ?? 1)}%`;
   if (opts?.crore) {
-    if (Math.abs(val) >= 1e12) return `₹${(val / 1e12).toFixed(1)}T`;
-    if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
-    if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(1)} L`;
-    return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+    return formatMarketCap(val, opts.currency || "INR");
   }
   if (opts?.compact) {
     if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(1)}B`;
@@ -33,9 +31,11 @@ function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boo
   return val.toFixed(opts?.decimals ?? 2);
 }
 
-function fmtPrice(val: number | null | undefined) {
+function fmtPrice(val: number | null | undefined, currency: CurrencyCode = "INR") {
   if (val === null || val === undefined) return "—";
-  return `₹${val.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "£";
+  const locale = currency === "INR" ? "en-IN" : "en-US";
+  return `${sym}${val.toLocaleString(locale, { maximumFractionDigits: 2 })}`;
 }
 
 type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "roce" | "netMargin" | "revenueGrowth" | "sector";
@@ -487,8 +487,8 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                         <TableCell>
                           <Badge variant="outline" className="text-[10px] font-normal">{c.sector || "—"}</Badge>
                         </TableCell>
-                        <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice)}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice, detectCurrencyFromTicker(c.ticker))}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true, currency: detectCurrencyFromTicker(c.ticker) })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
                         <TableCell className={`text-right font-mono text-xs ${c.sectorPE && m.trailingPE ? (m.trailingPE < c.sectorPE ? "text-emerald-600" : m.trailingPE > c.sectorPE * 1.5 ? "text-red-500" : "text-amber-600") : ""}`}>
                           {c.sectorPE ? fmt(c.sectorPE, { decimals: 1 }) : "—"}
@@ -543,6 +543,7 @@ function MetricRow({ label, value }: { label: string; value: string }) {
 function CompanyDossier({ company, onBack }: { company: any; onBack: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const companyCurrency = detectCurrencyFromTicker(company.ticker);
 
   const { data: metrics, isLoading: metricsLoading } = useQuery({
     queryKey: ["metrics", company.id],
@@ -713,7 +714,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
             {company.sector && <Badge variant="secondary" className="text-xs">{company.sector}</Badge>}
             {hasMetrics && (
               <span className="font-mono text-sm font-semibold ml-2">
-                {fmtPrice(m.currentPrice)}
+                {fmtPrice(m.currentPrice, companyCurrency)}
               </span>
             )}
           </div>
@@ -747,7 +748,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardTitle className="text-sm font-medium text-muted-foreground">Valuation</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MetricRow label="Market Cap" value={fmt(m.marketCap, { crore: true })} />
+                  <MetricRow label="Market Cap" value={fmt(m.marketCap, { crore: true, currency: companyCurrency })} />
                   <MetricRow label="Trailing P/E" value={fmt(m.trailingPE, { decimals: 1 })} />
                   <MetricRow label="Forward P/E" value={fmt(m.forwardPE, { decimals: 1 })} />
                   <MetricRow label="EV/EBITDA" value={fmt(m.evToEbitda, { decimals: 1 })} />
@@ -772,9 +773,9 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardTitle className="text-sm font-medium text-muted-foreground">Price & Risk</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <MetricRow label="Current Price" value={fmtPrice(m.currentPrice)} />
-                  <MetricRow label="52W High" value={fmtPrice(m.fiftyTwoWeekHigh)} />
-                  <MetricRow label="52W Low" value={fmtPrice(m.fiftyTwoWeekLow)} />
+                  <MetricRow label="Current Price" value={fmtPrice(m.currentPrice, companyCurrency)} />
+                  <MetricRow label="52W High" value={fmtPrice(m.fiftyTwoWeekHigh, companyCurrency)} />
+                  <MetricRow label="52W Low" value={fmtPrice(m.fiftyTwoWeekLow, companyCurrency)} />
                   <MetricRow label="Beta" value={fmt(m.beta, { decimals: 2 })} />
                   <MetricRow label="Dividend Yield" value={fmt(m.dividendYield, { pct: true })} />
                   <MetricRow label="D/E Ratio" value={fmt(m.debtToEquity, { decimals: 1 })} />
@@ -892,7 +893,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                                 <span className="text-[10px] font-mono text-muted-foreground ml-1.5">{p.ticker}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-xs">{fmt(p.marketCap, { crore: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(p.marketCap, { crore: true, currency: companyCurrency })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.trailingPE, { decimals: 1 })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.forwardPE, { decimals: 1 })}</TableCell>
                             <TableCell className="text-right font-mono text-xs">{fmt(p.evToEbitda, { decimals: 1 })}</TableCell>
@@ -1224,18 +1225,6 @@ const INDUSTRY_COLORS = [
   "#0ea5e9", "#d946ef", "#64748b", "#059669", "#dc2626",
 ];
 
-function formatINR(value: number | null | undefined) {
-  if (value === null || value === undefined) return "---";
-  return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
-
-function formatMCap(value: number | null | undefined) {
-  if (!value) return "—";
-  const cr = value / 1e7;
-  if (cr >= 100000) return `₹${(cr / 100000).toFixed(1)}L Cr`;
-  if (cr >= 1) return `₹${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
-  return `₹${(value / 100000).toFixed(1)} L`;
-}
 
 function ResearchClassificationView({ data }: { data: any[] }) {
   const capGroups: Record<string, { count: number; value: number }> = {};
@@ -1328,7 +1317,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
                         <p className="text-[10px] text-muted-foreground">{g.count} {g.count === 1 ? "stock" : "stocks"}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-sm font-mono">{formatINR(g.value)}</p>
+                        <p className="text-sm font-mono">{formatCurrencyPlain(g.value)}</p>
                         <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
                       </div>
                     </div>
@@ -1370,8 +1359,8 @@ function ResearchClassificationView({ data }: { data: any[] }) {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{item.sector}</TableCell>
-                    <TableCell className="text-right font-mono text-sm">{formatMCap(item.marketCap)}</TableCell>
-                    <TableCell className="text-right font-mono text-sm">{formatINR(item.value)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatMarketCap(item.marketCap)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(item.value)}</TableCell>
                     <TableCell className="text-right font-mono text-sm">{item.portfolioPct?.toFixed(2)}%</TableCell>
                   </TableRow>
                 ))}
@@ -1477,7 +1466,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                   <XAxis type="number" tickFormatter={(v) => `₹${(v / 1e7).toFixed(0)} Cr`} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
                   <Tooltip
-                    formatter={(value: number) => [formatINR(value), "Value"]}
+                    formatter={(value: number) => [formatCurrencyPlain(value), "Value"]}
                     labelFormatter={(label: string) => {
                       const item = barData.find(b => b.name === label);
                       return item?.fullName || label;
@@ -1517,7 +1506,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-semibold">{formatINR(group.value)}</p>
+                    <p className="text-sm font-mono font-semibold">{formatCurrencyPlain(group.value)}</p>
                     <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
                   </div>
                 </button>
@@ -1545,8 +1534,8 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                                 {stock.classification}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatMCap(stock.marketCap)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatINR(stock.value)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatMarketCap(stock.marketCap)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(stock.value)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{stock.portfolioPct?.toFixed(2)}%</TableCell>
                           </TableRow>
                         ))}

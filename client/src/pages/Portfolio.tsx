@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
+import { formatCurrency, formatCurrencyPlain, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 
 const CAP_COLORS: Record<string, string> = {
   "Large Cap": "#6366f1",
@@ -22,11 +23,6 @@ const CAP_COLORS: Record<string, string> = {
   "Small Cap": "#06b6d4",
   "Unclassified": "#94a3b8",
 };
-
-function formatINR(value: number | null | undefined) {
-  if (value === null || value === undefined) return "---";
-  return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
 
 interface PortfolioProps {
   portfolioId?: string;
@@ -39,6 +35,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [, navigate] = useLocation();
+  const portfolioCurrency: CurrencyCode = (portfolioMeta?.currency as CurrencyCode) || detectCurrencyFromMarket(portfolioMeta?.market);
   
   const [showUpload, setShowUpload] = useState(false);
   const [preview, setPreview] = useState<any>(null);
@@ -210,7 +207,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               {activeSnapshot && (
                 <>
                   <Badge variant="outline" className="font-mono text-xs">
-                    {formatINR(activeSnapshot.totalValue)} total
+                    {formatCurrencyPlain(activeSnapshot.totalValue, portfolioCurrency)} total
                   </Badge>
                   <Button variant="ghost" size="sm" className="text-destructive" onClick={() => deleteSnapshotMut.mutate(activeSnapshotId!)} data-testid="button-delete-snapshot">
                     <Trash2 className="h-4 w-4" />
@@ -309,12 +306,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 </TableCell>
                               )}
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatINR(h.avgCost)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatINR(h.marketPrice)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
                               <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                                {isCash ? "—" : formatINR(h.gainValue)}
+                                {isCash ? "—" : formatCurrencyPlain(h.gainValue, portfolioCurrency)}
                               </TableCell>
                               <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
                                 {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
@@ -334,10 +331,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableCell />
                           <TableCell />
                           <TableCell className="text-right font-mono text-sm">
-                            {formatINR(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0))}
+                            {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0), portfolioCurrency)}
                           </TableCell>
                           <TableCell className="text-right font-mono text-sm">
-                            {formatINR(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0))}
+                            {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
                           </TableCell>
                           {(() => {
                             const totalPurchase = filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0);
@@ -347,7 +344,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             return (
                               <>
                                 <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                                  {formatINR(totalGain)}
+                                  {formatCurrencyPlain(totalGain, portfolioCurrency)}
                                 </TableCell>
                                 <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
                                   {totalGainPct.toFixed(1)}%
@@ -380,7 +377,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Skeleton className="h-[400px] w-full rounded-lg" />
               </div>
             ) : classification && classification.length > 0 ? (
-              <ClassificationView data={classification} />
+              <ClassificationView data={classification} currency={portfolioCurrency} />
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
@@ -397,7 +394,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Skeleton className="h-[400px] w-full rounded-lg" />
               </div>
             ) : classification && classification.length > 0 ? (
-              <IndustryView data={classification} />
+              <IndustryView data={classification} currency={portfolioCurrency} />
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
@@ -477,10 +474,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
                         {!isPMS && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
                         <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.marketPrice)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(1)}%` : "—"}
                         </TableCell>
@@ -516,15 +513,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   );
 }
 
-function formatMCap(value: number | null | undefined) {
-  if (!value) return "—";
-  const cr = value / 1e7;
-  if (cr >= 100000) return `₹${(cr / 100000).toFixed(1)}L Cr`;
-  if (cr >= 1) return `₹${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
-  return `₹${(value / 100000).toFixed(1)} L`;
-}
-
-function ClassificationView({ data }: { data: any[] }) {
+function ClassificationView({ data, currency = "INR" as CurrencyCode }: { data: any[]; currency?: CurrencyCode }) {
   const capGroups: Record<string, { count: number; value: number }> = {};
   for (const item of data) {
     const cls = item.classification;
@@ -541,10 +530,11 @@ function ClassificationView({ data }: { data: any[] }) {
     fill: CAP_COLORS[name] || "#94a3b8",
   }));
 
+  const isUSD = currency === "USD";
   const capDescriptions: Record<string, string> = {
-    "Large Cap": "Market cap ₹20,000+ Cr",
-    "Mid Cap": "Market cap ₹5,000–20,000 Cr",
-    "Small Cap": "Market cap under ₹5,000 Cr",
+    "Large Cap": isUSD ? "Market cap $10B+" : "Market cap ₹20,000+ Cr",
+    "Mid Cap": isUSD ? "Market cap $2B–$10B" : "Market cap ₹5,000–20,000 Cr",
+    "Small Cap": isUSD ? "Market cap under $2B" : "Market cap under ₹5,000 Cr",
     "Unclassified": "Classification not available",
   };
 
@@ -615,7 +605,7 @@ function ClassificationView({ data }: { data: any[] }) {
                         <p className="text-[10px] text-muted-foreground">{g.count} {g.count === 1 ? "stock" : "stocks"}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-sm font-mono">{formatINR(g.value)}</p>
+                        <p className="text-sm font-mono">{formatCurrencyPlain(g.value, currency)}</p>
                         <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
                       </div>
                     </div>
@@ -664,8 +654,8 @@ function ClassificationView({ data }: { data: any[] }) {
                       </Badge>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{item.sector}</TableCell>
-                    <TableCell className="text-right font-mono text-sm">{formatMCap(item.marketCap)}</TableCell>
-                    <TableCell className="text-right font-mono text-sm">{formatINR(item.value)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatMarketCap(item.marketCap, currency)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(item.value, currency)}</TableCell>
                     <TableCell className="text-right font-mono text-sm">{item.portfolioPct?.toFixed(2)}%</TableCell>
                   </TableRow>
                 ))}
@@ -685,7 +675,7 @@ const INDUSTRY_COLORS = [
   "#0ea5e9", "#d946ef", "#64748b", "#059669", "#dc2626",
 ];
 
-function IndustryView({ data }: { data: any[] }) {
+function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[]; currency?: CurrencyCode }) {
   const totalValue = data.reduce((s, d) => s + (d.value || 0), 0);
 
   const industryGroups: Record<string, { count: number; value: number; stocks: any[] }> = {};
@@ -776,10 +766,10 @@ function IndustryView({ data }: { data: any[] }) {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barData} layout="vertical" margin={{ left: 0, right: 10, top: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                  <XAxis type="number" tickFormatter={(v) => `₹${(v / 1e7).toFixed(0)} Cr`} tick={{ fontSize: 10 }} />
+                  <XAxis type="number" tickFormatter={(v) => formatCurrency(v, currency)} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
                   <Tooltip
-                    formatter={(value: number) => [formatINR(value), "Value"]}
+                    formatter={(value: number) => [formatCurrencyPlain(value, currency), "Value"]}
                     labelFormatter={(label: string) => {
                       const item = barData.find(b => b.name === label);
                       return item?.fullName || label;
@@ -819,7 +809,7 @@ function IndustryView({ data }: { data: any[] }) {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-semibold">{formatINR(group.value)}</p>
+                    <p className="text-sm font-mono font-semibold">{formatCurrencyPlain(group.value, currency)}</p>
                     <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
                   </div>
                 </button>
@@ -854,8 +844,8 @@ function IndustryView({ data }: { data: any[] }) {
                                 {stock.classification}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatMCap(stock.marketCap)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatINR(stock.value)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatMarketCap(stock.marketCap, currency)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(stock.value, currency)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{stock.portfolioPct?.toFixed(2)}%</TableCell>
                           </TableRow>
                         ))}
