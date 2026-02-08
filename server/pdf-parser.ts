@@ -33,6 +33,7 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
   }
 
   const dateStr = extractDateFromText(rawText);
+  const accountInfo = extractAccountInfo(rawText);
   const rows = extractHoldingsFromText(rawText);
 
   if (rows.length === 0) {
@@ -41,7 +42,16 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
     );
   }
 
-  console.log("[pdf-parser] Extracted", rows.length, "holdings. Sample:", JSON.stringify(rows.slice(0, 2)));
+  if (accountInfo.entityName) {
+    for (const row of rows) {
+      if (row[0] && typeof row[0] === "string") {
+        const suffix = `\n(${accountInfo.entityName}:${accountInfo.accountId || "xxxx"}:${accountInfo.currency || "INR"})`;
+        row[0] = row[0] + suffix;
+      }
+    }
+  }
+
+  console.log("[pdf-parser] Extracted", rows.length, "holdings. Entity:", accountInfo.entityName || "none");
 
   const headers = buildHeaders(dateStr);
   const wb = XLSX.utils.book_new();
@@ -60,6 +70,28 @@ function buildHeaders(dateStr: string): string[] {
     headers[7] = `Value on ${dateStr}`;
   }
   return headers;
+}
+
+function extractAccountInfo(text: string): { entityName: string; accountId: string; currency: string } {
+  const accountMatch = text.match(/Account[:\s]+(\d+)\s*[-–]\s*(.+?)(?:\s*[-–]\s*\w+)?\s*\n/i);
+  if (accountMatch) {
+    return {
+      entityName: accountMatch[2].trim(),
+      accountId: accountMatch[1].trim(),
+      currency: "INR",
+    };
+  }
+
+  const clientMatch = text.match(/Client[:\s]+(.+?)(?:\s*[-–]\s*(\d+))?\s*\n/i);
+  if (clientMatch) {
+    return {
+      entityName: clientMatch[1].trim(),
+      accountId: clientMatch[2]?.trim() || "xxxx",
+      currency: "INR",
+    };
+  }
+
+  return { entityName: "", accountId: "", currency: "" };
 }
 
 function extractDateFromText(text: string): string {
@@ -154,22 +186,6 @@ function parseNumberedHoldings(lines: string[], startIdx: number): any[][] {
     return extractByNumberedLines(lines);
   }
 
-  const totalLineIdx = entries.length > 0 ? entries[entries.length - 1].lineIdx + 1 : startIdx;
-  for (let i = totalLineIdx; i < lines.length; i++) {
-    const line = lines[i].trim().toLowerCase();
-    if (line.startsWith("total")) break;
-    if (/^cash\b/i.test(lines[i].trim())) {
-      const { numbers } = extractCompanyAndNumbers(lines[i].trim());
-      if (numbers.length >= 1) {
-        const cashRow: any[] = new Array(STANDARD_HEADERS.length).fill(null);
-        cashRow[0] = "Cash";
-        cashRow[7] = numbers.length >= 3 ? numbers[2] : numbers[numbers.length - 1];
-        rows.push(cashRow);
-      }
-      break;
-    }
-  }
-
   return rows;
 }
 
@@ -253,14 +269,21 @@ function buildRow(companyName: string, numbers: number[]): any[] | null {
 
   companyName = companyName.replace(/\s+/g, " ").trim();
 
-  if (/^(cash|total|grand total|sub total|portfolio total)/i.test(companyName)) {
-    if (/^cash$/i.test(companyName)) {
-      const row: any[] = new Array(STANDARD_HEADERS.length).fill(null);
-      row[0] = "Cash";
-      row[7] = numbers.length > 0 ? numbers[numbers.length - 2] || numbers[0] : null;
-      return row;
-    }
+  if (/^(total|grand total|sub total|portfolio total)/i.test(companyName)) {
     return null;
+  }
+
+  if (/^cash$/i.test(companyName)) {
+    const row: any[] = new Array(STANDARD_HEADERS.length).fill(null);
+    row[0] = "Cash";
+    const cashValue = numbers.length >= 3 ? numbers[2] : (numbers.length > 0 ? numbers[numbers.length - 1] : null);
+    row[2] = 1;
+    row[4] = cashValue;
+    row[5] = cashValue;
+    row[6] = cashValue;
+    row[7] = cashValue;
+    if (numbers.length >= 4) row[1] = numbers[3];
+    return row;
   }
 
   const row: any[] = new Array(STANDARD_HEADERS.length).fill(null);
