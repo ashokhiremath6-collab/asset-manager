@@ -2,7 +2,6 @@ import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { api } from "@/lib/api";
-import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -41,8 +41,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [preview, setPreview] = useState<any>(null);
   const [uploading, setUploading] = useState(false);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
+  const [confirmDeleteSnapshot, setConfirmDeleteSnapshot] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [entityFilter, setEntityFilter] = useState("all");
+  const [sectorFilter, setSectorFilter] = useState("all");
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   const { data: allPortfolios } = useQuery({
@@ -63,11 +64,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
     queryFn: portfolioId ? () => api.getPortfolioSnapshots(portfolioId) : async () => [],
     enabled: !!portfolioId,
-  });
-
-  const { data: entities } = useQuery({
-    queryKey: ["entities"],
-    queryFn: api.getEntities,
   });
 
   const activeSnapshotId = selectedSnapshotId || (snapshots?.[0]?.id ?? null);
@@ -183,7 +179,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-    if (entityFilter !== "all" && h.entityId !== entityFilter) return false;
+    if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
     return true;
   });
@@ -232,7 +228,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <Badge variant="outline" className="font-mono text-xs">
                     {formatCurrencyPlain(activeSnapshot.totalValue, portfolioCurrency)} total
                   </Badge>
-                  <Button variant="ghost" size="sm" className="text-destructive" onClick={() => deleteSnapshotMut.mutate(activeSnapshotId!)} data-testid="button-delete-snapshot">
+                  <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 </>
@@ -260,23 +256,26 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
               </div>
-              {!isSubPortfolio && (
-                <>
-                  <Select value={entityFilter} onValueChange={setEntityFilter}>
-                    <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
-                      <SelectValue placeholder="All Entities" />
+              {(() => {
+                const sectors = Array.from(new Set((holdings || []).map((h: any) => h.sector || "Other"))).sort();
+                return sectors.length > 1 ? (
+                  <Select value={sectorFilter} onValueChange={setSectorFilter}>
+                    <SelectTrigger className="w-[200px]" data-testid="select-sector-filter">
+                      <SelectValue placeholder="All Sectors" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All Entities</SelectItem>
-                      {(entities || []).map((e: any) => (
-                        <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
+                      <SelectItem value="all">All Sectors</SelectItem>
+                      {sectors.map((s: string) => (
+                        <SelectItem key={s} value={s}>{s}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
-                    <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
-                  </Button>
-                </>
+                ) : null;
+              })()}
+              {!isSubPortfolio && (
+                <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
+                  <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
+                </Button>
               )}
             </div>
 
@@ -290,7 +289,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[200px]">Company</TableHead>
-                          {isSubPortfolio ? <TableHead>Sector</TableHead> : <TableHead>Entity</TableHead>}
+                          <TableHead>Sector</TableHead>
                           <TableHead className="text-right">Qty</TableHead>
                           <TableHead className="text-right">Avg Cost</TableHead>
                           <TableHead className="text-right">Market Price</TableHead>
@@ -303,7 +302,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       </TableHeader>
                       <TableBody>
                         {filteredHoldings.map((h: any) => {
-                          const entity = (entities || []).find((e: any) => e.id === h.entityId);
                           const isCash = h.companyName?.toLowerCase() === "cash";
                           return (
                             <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
@@ -323,15 +321,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {!isSubPortfolio && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
-                              {isSubPortfolio ? (
-                                <TableCell>
-                                  <span className="text-xs text-muted-foreground">{h.sector || "—"}</span>
-                                </TableCell>
-                              ) : (
-                                <TableCell>
-                                  <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
-                                </TableCell>
-                              )}
+                              <TableCell>
+                                <span className="text-xs text-muted-foreground">{h.sector || "—"}</span>
+                              </TableCell>
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
@@ -536,6 +528,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmDeleteSnapshot}
+        onOpenChange={setConfirmDeleteSnapshot}
+        title="Delete this snapshot?"
+        description="This will permanently remove this snapshot and all its holdings data. This action cannot be undone."
+        confirmLabel="Delete Snapshot"
+        onConfirm={() => activeSnapshotId && deleteSnapshotMut.mutate(activeSnapshotId)}
+      />
     </div>
   );
 }
