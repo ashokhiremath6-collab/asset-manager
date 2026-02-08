@@ -120,26 +120,75 @@ export default function Research() {
     }
   }, [searchString, allCompanies, selectedCompany, isLoading]);
 
-  const sortedGroups = (portfolioGroups || [])
-    .filter(g => g.companyIds.length > 0)
-    .sort((a, b) => {
-      const pa = TYPE_PRIORITY[a.portfolioType] || 99;
-      const pb = TYPE_PRIORITY[b.portfolioType] || 99;
-      if (pa !== pb) return pa - pb;
-      return a.portfolioName.localeCompare(b.portfolioName);
-    });
+  const allGroups = (portfolioGroups || []).sort((a, b) => {
+    const pa = TYPE_PRIORITY[a.portfolioType] || 99;
+    const pb = TYPE_PRIORITY[b.portfolioType] || 99;
+    if (pa !== pb) return pa - pb;
+    return a.portfolioName.localeCompare(b.portfolioName);
+  });
 
-  const getTabCompanies = (tabId: string) => {
+  const directEquityGroups = allGroups.filter(g => g.portfolioType === "DIRECT_EQUITY");
+  const pmsGroups = allGroups.filter(g => g.portfolioType === "PMS");
+  const mfGroups = allGroups.filter(g => g.portfolioType === "MUTUAL_FUND");
+  const piGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_INVESTMENT");
+  const peGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_EQUITY");
+
+  const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
+  const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
+
+  const topTabs: { id: string; label: string; Icon: any; count: number; type: string }[] = [
+    { id: "all", label: "All", Icon: BarChart3, count: allCompanies.length, type: "all" },
+  ];
+  directEquityGroups.forEach(g => {
+    topTabs.push({ id: g.portfolioId, label: "Direct Equity", Icon: TrendingUp, count: g.companyIds.length, type: "DIRECT_EQUITY" });
+  });
+  if (pmsGroups.length > 0) {
+    topTabs.push({ id: "pms", label: "PMS", Icon: Briefcase, count: pmsAllCompanyIds.length, type: "PMS" });
+  }
+  mfGroups.forEach(g => {
+    topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: FolderOpen, count: g.companyIds.length, type: "MUTUAL_FUND" });
+  });
+  piGroups.forEach(g => {
+    topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: Building2, count: g.companyIds.length, type: "PRIVATE_INVESTMENT" });
+  });
+  peGroups.forEach(g => {
+    topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: Landmark, count: g.companyIds.length, type: "PRIVATE_EQUITY" });
+  });
+
+  const getTabCompanies = (tabId: string, subTabId?: string | null) => {
     if (tabId === "all") return allCompanies;
-    const group = sortedGroups.find(g => g.portfolioId === tabId);
+    if (tabId === "pms") {
+      if (subTabId) {
+        const group = pmsGroups.find(g => g.portfolioId === subTabId);
+        if (!group) return [];
+        const idSet = new Set(group.companyIds);
+        return allCompanies.filter((c: any) => idSet.has(c.id));
+      }
+      const idSet = new Set(pmsAllCompanyIds);
+      return allCompanies.filter((c: any) => idSet.has(c.id));
+    }
+    const group = allGroups.find(g => g.portfolioId === tabId);
     if (!group) return [];
     const idSet = new Set(group.companyIds);
     return allCompanies.filter((c: any) => idSet.has(c.id));
   };
 
+  useEffect(() => {
+    if (activeTab === "pms" && pmsGroups.length > 0 && !activePmsSubTab) {
+      setActivePmsSubTab(pmsGroups[0].portfolioId);
+    }
+    if (activeTab !== "pms") {
+      setActivePmsSubTab(null);
+    }
+  }, [activeTab, pmsGroups.length]);
+
   if (selectedCompany) {
     return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
   }
+
+  const displayCompanies = activeTab === "pms"
+    ? getTabCompanies("pms", activePmsSubTab)
+    : getTabCompanies(activeTab);
 
   return (
     <div className="space-y-4 animate-in fade-in duration-300">
@@ -153,48 +202,48 @@ export default function Research() {
         </Button>
       </div>
 
-      {sortedGroups.length > 0 && (
+      {topTabs.length > 1 && (
         <div className="border-b">
           <div className="flex gap-0 overflow-x-auto">
-            <button
-              onClick={() => setActiveTab("all")}
-              className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-                activeTab === "all"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30"
-              }`}
-              data-testid="tab-all"
-            >
-              <BarChart3 className="size-3.5 mr-1.5 inline-block" />
-              All ({allCompanies.length})
-            </button>
-            {sortedGroups.map((group) => {
-              const Icon = TYPE_ICONS[group.portfolioType] || FolderOpen;
-              const label = group.portfolioType === "PMS"
-                ? group.portfolioName
-                : TYPE_LABELS[group.portfolioType] || group.portfolioName;
-              return (
-                <button
-                  key={group.portfolioId}
-                  onClick={() => setActiveTab(group.portfolioId)}
-                  className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-                    activeTab === group.portfolioId
-                      ? "border-primary text-primary"
-                      : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30"
-                  }`}
-                  data-testid={`tab-portfolio-${group.portfolioId}`}
-                >
-                  <Icon className="size-3.5 mr-1.5 inline-block" />
-                  {label} ({group.companyIds.length})
-                </button>
-              );
-            })}
+            {topTabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+                  activeTab === tab.id
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30"
+                }`}
+                data-testid={`tab-${tab.id}`}
+              >
+                <tab.Icon className="size-3.5 mr-1.5 inline-block" />
+                {tab.label} ({tab.count})
+              </button>
+            ))}
           </div>
         </div>
       )}
 
+      {activeTab === "pms" && pmsGroups.length >= 1 && (
+        <div className="flex gap-2">
+          {pmsGroups.map((g) => (
+            <Button
+              key={g.portfolioId}
+              variant={activePmsSubTab === g.portfolioId ? "default" : "outline"}
+              size="sm"
+              className="text-xs h-7"
+              onClick={() => setActivePmsSubTab(g.portfolioId)}
+              data-testid={`subtab-pms-${g.portfolioId}`}
+            >
+              {g.portfolioName} ({g.companyIds.length})
+            </Button>
+          ))}
+        </div>
+      )}
+
       <ValuationTable
-        companies={getTabCompanies(activeTab)}
+        key={activeTab + (activePmsSubTab || "")}
+        companies={displayCompanies}
         isLoading={isLoading}
         isError={isError}
         onSelectCompany={setSelectedCompany}
