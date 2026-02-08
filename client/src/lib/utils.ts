@@ -5,7 +5,7 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export type CurrencyCode = "INR" | "USD" | "EUR" | "GBP";
+export type CurrencyCode = "INR" | "USD" | "EUR" | "GBP" | "SGD";
 
 export function formatCurrency(value: number | null | undefined, currency: CurrencyCode = "INR"): string {
   if (value === null || value === undefined) return "---";
@@ -14,7 +14,7 @@ export function formatCurrency(value: number | null | undefined, currency: Curre
     if (Math.abs(value) >= 100000) return `₹${(value / 100000).toFixed(2)} L`;
     return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
   }
-  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : "£";
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
   if (Math.abs(value) >= 1e9) return `${sym}${(value / 1e9).toFixed(2)}B`;
   if (Math.abs(value) >= 1e6) return `${sym}${(value / 1e6).toFixed(2)}M`;
   if (Math.abs(value) >= 1e3) return `${sym}${(value / 1e3).toFixed(1)}K`;
@@ -26,7 +26,7 @@ export function formatCurrencyPlain(value: number | null | undefined, currency: 
   if (currency === "INR") {
     return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
   }
-  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : "£";
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
@@ -38,7 +38,7 @@ export function formatMarketCap(value: number | null | undefined, currency: Curr
     if (cr >= 1) return `₹${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
     return `₹${(value / 100000).toFixed(1)} L`;
   }
-  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : "£";
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
   if (value >= 1e12) return `${sym}${(value / 1e12).toFixed(2)}T`;
   if (value >= 1e9) return `${sym}${(value / 1e9).toFixed(1)}B`;
   if (value >= 1e6) return `${sym}${(value / 1e6).toFixed(1)}M`;

@@ -138,6 +138,7 @@ export default function ForeignStocks() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="USD">USD</SelectItem>
+                      <SelectItem value="SGD">SGD</SelectItem>
                       <SelectItem value="EUR">EUR</SelectItem>
                       <SelectItem value="GBP">GBP</SelectItem>
                     </SelectContent>
@@ -191,7 +192,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
     staleTime: 60000,
   });
 
-  const currencySymbol = portfolio.currency === "GBP" ? "£" : portfolio.currency === "EUR" ? "€" : "$";
+  const currencySymbol = portfolio.currency === "GBP" ? "£" : portfolio.currency === "EUR" ? "€" : portfolio.currency === "SGD" ? "S$" : "$";
 
   const formatVal = (val: number) => {
     if (val >= 1e9) return `${(val / 1e9).toFixed(2)}B`;
