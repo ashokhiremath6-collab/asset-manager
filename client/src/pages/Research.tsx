@@ -708,6 +708,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
   });
 
   const [loadingPeers, setLoadingPeers] = useState(false);
+  const [autoLoaded, setAutoLoaded] = useState(false);
   const loadSimilarPeers = async () => {
     setLoadingPeers(true);
     try {
@@ -722,13 +723,24 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
       }
       queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
       queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
-      toast({ title: `Added ${added} similar companies as peers` });
+      if (added > 0) toast({ title: `Added ${added} similar companies as peers` });
     } catch (err: any) {
       toast({ title: "Error loading peers", description: err.message, variant: "destructive" });
     } finally {
       setLoadingPeers(false);
     }
   };
+
+  useEffect(() => {
+    setAutoLoaded(false);
+  }, [company.id]);
+
+  useEffect(() => {
+    if (company.ticker && peersList && peersList.length === 0 && !autoLoaded && !loadingPeers) {
+      setAutoLoaded(true);
+      loadSimilarPeers();
+    }
+  }, [company.ticker, peersList, autoLoaded]);
 
   const [showDecisionForm, setShowDecisionForm] = useState(false);
   const [decisionType, setDecisionType] = useState("Watch");

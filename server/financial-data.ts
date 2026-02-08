@@ -705,8 +705,8 @@ export interface YahooPeer {
 
 export async function getYahooPeers(ticker: string): Promise<YahooPeer[]> {
   try {
-    const result: any = await yahooFinance.recommendedSymbols(ticker);
-    const recommended = result?.recommendedSymbols || result?.[0]?.recommendedSymbols || [];
+    const result: any = await yahooFinance.recommendationsBySymbol(ticker);
+    const recommended = result?.recommendedSymbols || [];
     const symbols = recommended
       .filter((r: any) => r.symbol)
       .map((r: any) => r.symbol)
@@ -717,7 +717,7 @@ export async function getYahooPeers(ticker: string): Promise<YahooPeer[]> {
     const peers: YahooPeer[] = [];
     for (const sym of symbols) {
       try {
-        const q: any = await fetchYahooQuoteSummary(sym, ["price", "summaryDetail", "assetProfile"]);
+        const q: any = await yahooFinance.quoteSummary(sym, { modules: ["price", "summaryDetail", "assetProfile"] });
         if (!q) continue;
         peers.push({
           name: q.price?.longName || q.price?.shortName || sym,
