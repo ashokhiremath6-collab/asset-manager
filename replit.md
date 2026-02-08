@@ -84,3 +84,8 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Research page accepts ?company=NAME query parameter for deep-linking from portfolio holdings
 - 2026-02-08: Snapshot confirm route seeds companies from holdings (seedCompaniesFromHoldings) so PMS companies appear in Research
 - 2026-02-08: Cash handling in PDF parser: treated as holding with quantity=1, proper value mapping
+- 2026-02-08: Research page now has portfolio-based tabs: All, Direct Equity, each PMS by name (with company counts)
+- 2026-02-08: Added /api/companies/by-portfolio endpoint grouping companies by portfolio via holdings→snapshots→portfolios join
+- 2026-02-08: Tab ordering system: Direct Equity → PMS (alphabetical) → Mutual Funds → Private Inv → Private Equity
+- 2026-02-08: ValuationTable extracted as reusable component with independent filtering/sorting per tab
+- 2026-02-08: Company resolution uses name, ticker, and normalized suffix matching for robust portfolio grouping

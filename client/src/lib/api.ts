@@ -123,6 +123,7 @@ export const api = {
   getThemeFinancials: (themeId: string) => fetchAPI(`/themes/${themeId}/financials`),
 
   // Financial Data
+  getCompaniesByPortfolio: () => fetchAPI("/companies/by-portfolio"),
   getBulkMetrics: () => fetchAPI("/companies/bulk-metrics"),
   getCompanyMetrics: (companyId: string) => fetchAPI(`/companies/${companyId}/metrics`),
   getCompanyNews: (companyId: string) => fetchAPI(`/companies/${companyId}/news`),

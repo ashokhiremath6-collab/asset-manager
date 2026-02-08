@@ -373,6 +373,81 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/companies/by-portfolio", async (_req: Request, res: Response) => {
+    try {
+      const [allPortfolios, allSnapshots, allCompanies] = await Promise.all([
+        storage.getPortfolios(),
+        storage.getSnapshots(),
+        storage.getCompanies(),
+      ]);
+
+      const companyByName: Record<string, any> = {};
+      const companyByTicker: Record<string, any> = {};
+      allCompanies.forEach((c: any) => {
+        companyByName[c.name.toLowerCase()] = c;
+        if (c.ticker) companyByTicker[c.ticker.toLowerCase()] = c;
+      });
+
+      const resolveCompany = (holdingName: string, holdingTicker?: string | null) => {
+        const byName = companyByName[holdingName.toLowerCase()];
+        if (byName) return byName;
+        if (holdingTicker) {
+          const byTicker = companyByTicker[holdingTicker.toLowerCase()];
+          if (byTicker) return byTicker;
+        }
+        const normalized = holdingName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+        for (const c of allCompanies) {
+          const cn = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+          if (cn === normalized) return c;
+        }
+        return null;
+      };
+
+      const latestSnapshotByPortfolio: Record<string, any> = {};
+      for (const s of allSnapshots) {
+        if (!s.portfolioId) continue;
+        const existing = latestSnapshotByPortfolio[s.portfolioId];
+        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
+          latestSnapshotByPortfolio[s.portfolioId] = s;
+        }
+      }
+
+      const snapshotIds = Object.values(latestSnapshotByPortfolio).map((s: any) => s.id);
+      const allHoldings = await Promise.all(snapshotIds.map(id => storage.getHoldingsBySnapshot(id)));
+      const holdingsBySnapshot: Record<string, any[]> = {};
+      snapshotIds.forEach((id, i) => { holdingsBySnapshot[id] = allHoldings[i]; });
+
+      const groups: any[] = [];
+      for (const portfolio of allPortfolios) {
+        const latestSnapshot = latestSnapshotByPortfolio[portfolio.id];
+        if (!latestSnapshot) continue;
+        const holdings = holdingsBySnapshot[latestSnapshot.id] || [];
+        const seen = new Set<string>();
+        const companyIds: string[] = [];
+        for (const h of holdings) {
+          const company = resolveCompany(h.companyName, h.ticker);
+          if (company && !seen.has(company.id)) {
+            seen.add(company.id);
+            companyIds.push(company.id);
+          }
+        }
+
+        groups.push({
+          portfolioId: portfolio.id,
+          portfolioName: portfolio.name,
+          portfolioType: portfolio.type,
+          market: portfolio.market,
+          currency: portfolio.currency,
+          companyIds,
+        });
+      }
+      res.json(groups);
+    } catch (err: any) {
+      console.error("[by-portfolio] Error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/companies/bulk-metrics", async (_req: Request, res: Response) => {
     try {
       const allCompanies = await storage.getCompanies();

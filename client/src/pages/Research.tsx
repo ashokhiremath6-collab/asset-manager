@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean }) {
@@ -39,15 +39,46 @@ function fmtPrice(val: number | null | undefined) {
 
 type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "forwardPE" | "evToEbitda" | "priceToBook" | "roe" | "roce" | "netMargin" | "revenueGrowth" | "sector";
 
+const TYPE_PRIORITY: Record<string, number> = {
+  "DIRECT_EQUITY": 1,
+  "PMS": 2,
+  "MUTUAL_FUND": 3,
+  "PRIVATE_INVESTMENT": 4,
+  "PRIVATE_EQUITY": 5,
+};
+
+const TYPE_LABELS: Record<string, string> = {
+  "DIRECT_EQUITY": "Direct Equity",
+  "PMS": "PMS",
+  "MUTUAL_FUND": "Mutual Funds",
+  "PRIVATE_INVESTMENT": "Private Inv.",
+  "PRIVATE_EQUITY": "Private Equity",
+};
+
+const TYPE_ICONS: Record<string, any> = {
+  "DIRECT_EQUITY": TrendingUp,
+  "PMS": Briefcase,
+  "MUTUAL_FUND": FolderOpen,
+  "PRIVATE_INVESTMENT": Building2,
+  "PRIVATE_EQUITY": Landmark,
+};
+
+interface PortfolioGroup {
+  portfolioId: string;
+  portfolioName: string;
+  portfolioType: string;
+  market?: string;
+  currency?: string;
+  companyIds: string[];
+}
+
 export default function Research() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const searchString = useSearch();
   const [selectedCompany, setSelectedCompany] = useState<any>(null);
-  const [sortKey, setSortKey] = useState<SortKey>("name");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [filterSector, setFilterSector] = useState<string>("all");
-  const [searchFilter, setSearchFilter] = useState("");
+  const [activeTab, setActiveTab] = useState("all");
+  const [deepLinkFilter, setDeepLinkFilter] = useState("");
 
   const { data: bulkData, isLoading, isError, refetch } = useQuery({
     queryKey: ["bulk-metrics"],
@@ -56,20 +87,26 @@ export default function Research() {
     refetchOnWindowFocus: false,
   });
 
-  const companies = bulkData || [];
+  const { data: portfolioGroups } = useQuery<PortfolioGroup[]>({
+    queryKey: ["companies-by-portfolio"],
+    queryFn: api.getCompaniesByPortfolio,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const allCompanies = bulkData || [];
 
   useEffect(() => {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
     const companyName = params.get("company");
-    if (companyName && companies.length > 0) {
+    if (companyName && allCompanies.length > 0) {
       const normalizedSearch = companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
-      let match = companies.find((c: any) => {
+      let match = allCompanies.find((c: any) => {
         const normalizedName = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
         return normalizedName === normalizedSearch || c.name.toLowerCase() === companyName.toLowerCase();
       });
       if (!match) {
-        match = companies.find((c: any) => {
+        match = allCompanies.find((c: any) => {
           const n = c.name.toLowerCase();
           return n.includes(normalizedSearch) || normalizedSearch.includes(n.replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim());
         });
@@ -77,11 +114,108 @@ export default function Research() {
       if (match) {
         setSelectedCompany(match);
       } else if (!isLoading) {
-        setSearchFilter(companyName);
+        setDeepLinkFilter(companyName);
         toast({ title: "Company not found in Research", description: `"${companyName}" is not yet tracked. Import holdings or add it manually.` });
       }
     }
-  }, [searchString, companies, selectedCompany, isLoading]);
+  }, [searchString, allCompanies, selectedCompany, isLoading]);
+
+  const sortedGroups = (portfolioGroups || [])
+    .filter(g => g.companyIds.length > 0)
+    .sort((a, b) => {
+      const pa = TYPE_PRIORITY[a.portfolioType] || 99;
+      const pb = TYPE_PRIORITY[b.portfolioType] || 99;
+      if (pa !== pb) return pa - pb;
+      return a.portfolioName.localeCompare(b.portfolioName);
+    });
+
+  const getTabCompanies = (tabId: string) => {
+    if (tabId === "all") return allCompanies;
+    const group = sortedGroups.find(g => g.portfolioId === tabId);
+    if (!group) return [];
+    const idSet = new Set(group.companyIds);
+    return allCompanies.filter((c: any) => idSet.has(c.id));
+  };
+
+  if (selectedCompany) {
+    return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
+  }
+
+  return (
+    <div className="space-y-4 animate-in fade-in duration-300">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
+          <p className="text-sm text-muted-foreground">Live financial metrics by portfolio</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} data-testid="button-refresh-metrics">
+          <RefreshCw className={`size-3.5 mr-1.5 ${isLoading ? "animate-spin" : ""}`} /> Refresh
+        </Button>
+      </div>
+
+      {sortedGroups.length > 0 && (
+        <div className="border-b">
+          <div className="flex gap-0 overflow-x-auto">
+            <button
+              onClick={() => setActiveTab("all")}
+              className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+                activeTab === "all"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30"
+              }`}
+              data-testid="tab-all"
+            >
+              <BarChart3 className="size-3.5 mr-1.5 inline-block" />
+              All ({allCompanies.length})
+            </button>
+            {sortedGroups.map((group) => {
+              const Icon = TYPE_ICONS[group.portfolioType] || FolderOpen;
+              const label = group.portfolioType === "PMS"
+                ? group.portfolioName
+                : TYPE_LABELS[group.portfolioType] || group.portfolioName;
+              return (
+                <button
+                  key={group.portfolioId}
+                  onClick={() => setActiveTab(group.portfolioId)}
+                  className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+                    activeTab === group.portfolioId
+                      ? "border-primary text-primary"
+                      : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted-foreground/30"
+                  }`}
+                  data-testid={`tab-portfolio-${group.portfolioId}`}
+                >
+                  <Icon className="size-3.5 mr-1.5 inline-block" />
+                  {label} ({group.companyIds.length})
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <ValuationTable
+        companies={getTabCompanies(activeTab)}
+        isLoading={isLoading}
+        isError={isError}
+        onSelectCompany={setSelectedCompany}
+        initialFilter={deepLinkFilter}
+      />
+    </div>
+  );
+}
+
+function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter }: {
+  companies: any[];
+  isLoading: boolean;
+  isError: boolean;
+  onSelectCompany: (c: any) => void;
+  initialFilter?: string;
+}) {
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [filterSector, setFilterSector] = useState<string>("all");
+  const [searchFilter, setSearchFilter] = useState(initialFilter || "");
+
   const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort() as string[];
 
   const filtered = companies
@@ -120,22 +254,8 @@ export default function Research() {
     </TableHead>
   );
 
-  if (selectedCompany) {
-    return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
-  }
-
   return (
-    <div className="space-y-4 animate-in fade-in duration-300">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
-          <p className="text-sm text-muted-foreground">Live financial metrics for all portfolio companies</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} data-testid="button-refresh-metrics">
-          <RefreshCw className={`size-3.5 mr-1.5 ${isLoading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
-      </div>
-
+    <>
       <div className="flex gap-3 items-center">
         <div className="relative flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -205,7 +325,7 @@ export default function Research() {
                       <TableRow
                         key={c.id}
                         className="cursor-pointer hover:bg-muted/40 transition-colors"
-                        onClick={() => setSelectedCompany(c)}
+                        onClick={() => onSelectCompany(c)}
                         data-testid={`row-company-${c.id}`}
                       >
                         <TableCell className="sticky left-0 bg-background z-10">
@@ -247,7 +367,7 @@ export default function Research() {
                   {filtered.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={14} className="text-center text-muted-foreground py-12 text-sm">
-                        No companies found.
+                        {companies.length === 0 ? "No companies in this portfolio." : "No companies match your filters."}
                       </TableCell>
                     </TableRow>
                   )}
@@ -257,7 +377,7 @@ export default function Research() {
           </CardContent>
         </Card>
       )}
-    </div>
+    </>
   );
 }
 
