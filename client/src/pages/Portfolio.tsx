@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,10 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 
@@ -30,13 +31,14 @@ function formatINR(value: number | null | undefined) {
 interface PortfolioProps {
   portfolioId?: string;
   portfolioName?: string;
-  portfolioMeta?: { manager?: string; market?: string; currency?: string };
+  portfolioMeta?: { manager?: string; market?: string; currency?: string; type?: string };
 }
 
 export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [, navigate] = useLocation();
   
   const [showUpload, setShowUpload] = useState(false);
   const [preview, setPreview] = useState<any>(null);
@@ -45,6 +47,8 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
   const [searchQuery, setSearchQuery] = useState("");
   const [entityFilter, setEntityFilter] = useState("all");
   const [showNeedsReview, setShowNeedsReview] = useState(false);
+
+  const isPMS = portfolioMeta?.type === "PMS";
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"],
@@ -204,20 +208,24 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
               </div>
-              <Select value={entityFilter} onValueChange={setEntityFilter}>
-                <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
-                  <SelectValue placeholder="All Entities" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Entities</SelectItem>
-                  {(entities || []).map((e: any) => (
-                    <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
-                <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
-              </Button>
+              {!isPMS && (
+                <>
+                  <Select value={entityFilter} onValueChange={setEntityFilter}>
+                    <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
+                      <SelectValue placeholder="All Entities" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Entities</SelectItem>
+                      {(entities || []).map((e: any) => (
+                        <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
+                    <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
+                  </Button>
+                </>
+              )}
             </div>
 
             {loadingHoldings ? (
@@ -230,7 +238,7 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[200px]">Company</TableHead>
-                          <TableHead>Entity</TableHead>
+                          {!isPMS && <TableHead>Entity</TableHead>}
                           <TableHead className="text-right">Qty</TableHead>
                           <TableHead className="text-right">Avg Cost</TableHead>
                           <TableHead className="text-right">Market Price</TableHead>
@@ -239,42 +247,87 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
                           <TableHead className="text-right">Gain (₹)</TableHead>
                           <TableHead className="text-right">Gain (%)</TableHead>
                           <TableHead className="text-right">Allocation</TableHead>
-                          <TableHead className="w-[60px]"></TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {filteredHoldings.map((h: any) => {
                           const entity = (entities || []).find((e: any) => e.id === h.entityId);
+                          const isCash = h.companyName?.toLowerCase() === "cash";
                           return (
                             <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
                               <TableCell className="font-medium">
                                 <div className="flex items-center gap-2">
-                                  {h.companyName}
-                                  {h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
+                                  {isCash ? (
+                                    <span className="text-muted-foreground">{h.companyName}</span>
+                                  ) : (
+                                    <button
+                                      className="text-left hover:text-primary hover:underline transition-colors"
+                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}`)}
+                                      data-testid={`link-research-${h.id}`}
+                                    >
+                                      {h.companyName}
+                                    </button>
+                                  )}
+                                  {!isPMS && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
-                              <TableCell>
-                                <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
-                              </TableCell>
-                              <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{formatINR(h.marketPrice)}</TableCell>
+                              {!isPMS && (
+                                <TableCell>
+                                  <span className="text-xs text-muted-foreground">{entityShortName(entity?.name) || "—"}</span>
+                                </TableCell>
+                              )}
+                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatINR(h.avgCost)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatINR(h.marketPrice)}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
                               <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                                {formatINR(h.gainValue)}
+                                {isCash ? "—" : formatINR(h.gainValue)}
                               </TableCell>
                               <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                                {h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---"}
+                                {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">
                                 {h.allocationPct !== null ? `${h.allocationPct?.toFixed(1)}%` : "---"}
                               </TableCell>
-                              <TableCell />
                             </TableRow>
                           );
                         })}
                       </TableBody>
+                      <TableFooter>
+                        <TableRow className="bg-muted/50 font-semibold">
+                          <TableCell>Total ({filteredHoldings.length} holdings)</TableCell>
+                          {!isPMS && <TableCell />}
+                          <TableCell />
+                          <TableCell />
+                          <TableCell />
+                          <TableCell className="text-right font-mono text-sm">
+                            {formatINR(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0))}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-sm">
+                            {formatINR(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0))}
+                          </TableCell>
+                          {(() => {
+                            const totalPurchase = filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0);
+                            const totalCurrent = filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                            const totalGain = totalCurrent - totalPurchase;
+                            const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : 0;
+                            return (
+                              <>
+                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                  {formatINR(totalGain)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                  {totalGainPct.toFixed(1)}%
+                                </TableCell>
+                              </>
+                            );
+                          })()}
+                          <TableCell className="text-right font-mono text-sm">
+                            {filteredHoldings.reduce((s: number, h: any) => s + (h.allocationPct || 0), 0).toFixed(1)}%
+                          </TableCell>
+                        </TableRow>
+                      </TableFooter>
                     </Table>
                   </div>
                 </CardContent>
@@ -351,30 +404,42 @@ export default function Portfolio({ portfolioId, portfolioName, portfolioMeta }:
                   <TableHeader>
                     <TableRow>
                       <TableHead>Company</TableHead>
-                      <TableHead>Entity</TableHead>
+                      {!isPMS && <TableHead>Entity</TableHead>}
                       <TableHead className="text-right">Qty</TableHead>
-                      <TableHead className="text-right">Value</TableHead>
-                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Avg Cost</TableHead>
+                      <TableHead className="text-right">Mkt Price</TableHead>
+                      <TableHead className="text-right">Purchase Value</TableHead>
+                      <TableHead className="text-right">Current Value</TableHead>
+                      <TableHead className="text-right">Alloc %</TableHead>
+                      {!isPMS && <TableHead>Status</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {(preview.preview || []).slice(0, 50).map((h: any, i: number) => (
                       <TableRow key={i}>
                         <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{h.quantity}</TableCell>
+                        {!isPMS && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
+                        <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatINR(h.avgCost)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatINR(h.marketPrice)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatINR(h.purchaseValue)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatINR(h.currentValue)}</TableCell>
-                        <TableCell>
-                          {h.needsReview ? (
-                            <Badge variant="outline" className="text-amber-600 border-amber-600/30 text-xs">
-                              <AlertTriangle className="mr-1 h-3 w-3" /> Review
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-emerald-600 border-emerald-600/30 text-xs">
-                              <CheckCircle className="mr-1 h-3 w-3" /> OK
-                            </Badge>
-                          )}
+                        <TableCell className="text-right font-mono text-sm">
+                          {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(1)}%` : "—"}
                         </TableCell>
+                        {!isPMS && (
+                          <TableCell>
+                            {h.needsReview ? (
+                              <Badge variant="outline" className="text-amber-600 border-amber-600/30 text-xs">
+                                <AlertTriangle className="mr-1 h-3 w-3" /> Review
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-emerald-600 border-emerald-600/30 text-xs">
+                                <CheckCircle className="mr-1 h-3 w-3" /> OK
+                              </Badge>
+                            )}
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>

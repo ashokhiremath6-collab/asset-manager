@@ -167,10 +167,15 @@ export async function registerRoutes(
       let excelBuffer = req.file.buffer;
       const isPdf = req.file.originalname?.toLowerCase().endsWith(".pdf") ||
         req.file.mimetype === "application/pdf";
+      let pdfEntityName: string | undefined;
+      let pdfAccountId: string | undefined;
 
       if (isPdf) {
         try {
-          excelBuffer = await convertPdfToExcelBuffer(req.file.buffer);
+          const pdfResult = await convertPdfToExcelBuffer(req.file.buffer);
+          excelBuffer = pdfResult.excelBuffer;
+          pdfEntityName = pdfResult.entityName;
+          pdfAccountId = pdfResult.accountId;
         } catch (pdfErr: any) {
           res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF" });
           return;
@@ -184,12 +189,13 @@ export async function registerRoutes(
         return;
       }
 
-      // Return parsed preview (don't save yet)
       res.json({
         preview: result.holdings,
         asOfDate: result.asOfDate,
         errors: result.errors,
         totalHoldings: result.holdings.length,
+        pdfEntityName,
+        pdfAccountId,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse file" });
@@ -247,6 +253,8 @@ export async function registerRoutes(
       }
 
       const createdHoldings = await storage.createHoldings(holdingsToInsert);
+
+      seedCompaniesFromHoldings().catch(() => {});
 
       res.json({ snapshot, holdingsCount: createdHoldings.length });
     } catch (err: any) {

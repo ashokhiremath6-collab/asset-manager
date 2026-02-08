@@ -14,7 +14,13 @@ const STANDARD_HEADERS = [
   "Un-realized Gain/Loss %",
 ];
 
-export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer> {
+export interface PdfParseResult {
+  excelBuffer: Buffer;
+  entityName?: string;
+  accountId?: string;
+}
+
+export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<PdfParseResult> {
   const parser = new PDFParse({ data: pdfBuffer, verbosity: 0 });
 
   let rawText = "";
@@ -42,15 +48,6 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
     );
   }
 
-  if (accountInfo.entityName) {
-    for (const row of rows) {
-      if (row[0] && typeof row[0] === "string") {
-        const suffix = `\n(${accountInfo.entityName}:${accountInfo.accountId || "xxxx"}:${accountInfo.currency || "INR"})`;
-        row[0] = row[0] + suffix;
-      }
-    }
-  }
-
   console.log("[pdf-parser] Extracted", rows.length, "holdings. Entity:", accountInfo.entityName || "none");
 
   const headers = buildHeaders(dateStr);
@@ -60,7 +57,11 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
   XLSX.utils.book_append_sheet(wb, ws, "Holdings");
 
   const xlsxBuffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
-  return Buffer.from(xlsxBuffer);
+  return {
+    excelBuffer: Buffer.from(xlsxBuffer),
+    entityName: accountInfo.entityName || undefined,
+    accountId: accountInfo.accountId || undefined,
+  };
 }
 
 function buildHeaders(dateStr: string): string[] {

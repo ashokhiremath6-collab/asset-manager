@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSearch } from "wouter";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +42,7 @@ type SortKey = "name" | "price" | "marketCap" | "trailingPE" | "sectorPE" | "for
 export default function Research() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const searchString = useSearch();
   const [selectedCompany, setSelectedCompany] = useState<any>(null);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -55,6 +57,31 @@ export default function Research() {
   });
 
   const companies = bulkData || [];
+
+  useEffect(() => {
+    if (!searchString || selectedCompany) return;
+    const params = new URLSearchParams(searchString);
+    const companyName = params.get("company");
+    if (companyName && companies.length > 0) {
+      const normalizedSearch = companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+      let match = companies.find((c: any) => {
+        const normalizedName = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+        return normalizedName === normalizedSearch || c.name.toLowerCase() === companyName.toLowerCase();
+      });
+      if (!match) {
+        match = companies.find((c: any) => {
+          const n = c.name.toLowerCase();
+          return n.includes(normalizedSearch) || normalizedSearch.includes(n.replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim());
+        });
+      }
+      if (match) {
+        setSelectedCompany(match);
+      } else if (!isLoading) {
+        setSearchFilter(companyName);
+        toast({ title: "Company not found in Research", description: `"${companyName}" is not yet tracked. Import holdings or add it manually.` });
+      }
+    }
+  }, [searchString, companies, selectedCompany, isLoading]);
   const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort() as string[];
 
   const filtered = companies

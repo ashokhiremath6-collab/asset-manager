@@ -50,6 +50,7 @@ export default function PMSDetail() {
           manager: portfolio.manager || undefined,
           market: portfolio.market || undefined,
           currency: portfolio.currency || undefined,
+          type: portfolio.type || "PMS",
         }}
       />
     </div>

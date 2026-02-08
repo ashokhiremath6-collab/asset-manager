@@ -77,3 +77,10 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Market/currency fields on portfolios support overseas stocks (US, Global markets; USD, EUR, GBP currencies)
 - 2026-02-08: Added PDF import support: pdf-parse extracts text, converts to standardized XLSX buffer, then runs through existing Excel parser
 - 2026-02-08: PDF parser uses header keyword detection with fallback heuristic extraction; outputs headers matching Excel parser expectations
+- 2026-02-08: Rebuilt PDF parser with serial-number-line detection (isSerialNumberLine) for multi-line company name stitching
+- 2026-02-08: PDF parser extracts entity info (CELLULAR FAMILY TRUST) from preamble, returned separately for portfolio-level use
+- 2026-02-08: PMS holdings view: no entity column, no needs-review filter, clean table with all financial columns + totals row
+- 2026-02-08: Company names in portfolio holdings are clickable → navigates to Research page with auto-select
+- 2026-02-08: Research page accepts ?company=NAME query parameter for deep-linking from portfolio holdings
+- 2026-02-08: Snapshot confirm route seeds companies from holdings (seedCompaniesFromHoldings) so PMS companies appear in Research
+- 2026-02-08: Cash handling in PDF parser: treated as holding with quantity=1, proper value mapping
