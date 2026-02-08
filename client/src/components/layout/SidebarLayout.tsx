@@ -28,7 +28,7 @@ interface SidebarLayoutProps {
 }
 
 const PORTFOLIO_TYPES = [
-  { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/research?tab=direct_equity" },
+  { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds", disabled: true },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments", disabled: true },
@@ -168,7 +168,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
                   );
                 }
 
-                const isActive = location === pt.href || (pt.href !== "/" && location.startsWith(pt.href)) || (pt.type === "DIRECT_EQUITY" && location.includes("tab=direct_equity"));
+                const isActive = location === pt.href || (pt.href !== "/" && location.startsWith(pt.href));
                 return (
                   <Link key={pt.type} href={pt.href}>
                     <div
