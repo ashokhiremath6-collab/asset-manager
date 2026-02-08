@@ -99,3 +99,6 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: resolveYahooTicker improved with NSE-targeted queries, title-case conversion for ALL-CAPS names, direct .NS suffix attempts
 - 2026-02-08: Classification endpoint resolves and persists tickers to companies table for faster subsequent requests
 - 2026-02-08: Added 27 PMS company name→ticker mappings to TICKER_MAP (HDFC Bank, SBI, L&T, Bharti Airtel, etc.)
+- 2026-02-08: Dashboard aggregates across ALL portfolios: grand total (₹66.99 Cr), portfolio breakdown by type (Direct Equity + PMS), per-portfolio values with dates
+- 2026-02-08: Top 10 positions and biggest movers now cross-portfolio with portfolio name context
+- 2026-02-08: Dashboard UI shows type breakdown color bar, per-portfolio list with percentages, entity concentration pie chart
