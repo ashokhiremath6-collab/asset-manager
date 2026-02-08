@@ -228,38 +228,62 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <Card className="col-span-3" data-testid="card-entity-breakdown">
+        <Card className="col-span-3" data-testid="card-industry-distribution">
           <CardHeader>
-            <CardTitle>Entity Concentration</CardTitle>
-            <CardDescription>Allocation by investing entity</CardDescription>
+            <CardTitle>Industry Distribution</CardTitle>
+            <CardDescription>Portfolio allocation by sector</CardDescription>
           </CardHeader>
           <CardContent>
-            {entityData.length > 0 ? (
-              <div className="flex flex-col items-center">
-                <div className="h-[200px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={entityData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} paddingAngle={2} dataKey="value">
-                        {entityData.map((entry, index) => (
-                          <Cell key={index} fill={entry.fill} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value: number) => formatCurrency(value)} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="flex flex-wrap gap-3 mt-4 justify-center">
-                  {entityData.map((e, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                      <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
-                      <span className="text-muted-foreground">{e.name}</span>
-                      <span className="font-mono text-muted-foreground">{formatCurrency(e.value)}</span>
-                    </div>
-                  ))}
-                </div>
+            {classLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Skeleton className="h-[200px] w-[200px] rounded-full" />
               </div>
+            ) : classData?.sectorBreakdown && Object.keys(classData.sectorBreakdown).length > 0 ? (
+              (() => {
+                const sectorData = Object.entries(classData.sectorBreakdown as Record<string, number>)
+                  .filter(([_, v]) => v > 0)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([name, value], i) => ({
+                    name,
+                    value,
+                    fill: SECTOR_COLORS[i % SECTOR_COLORS.length],
+                  }));
+                const total = sectorData.reduce((s, d) => s + d.value, 0);
+                const topSectors = sectorData.slice(0, 8);
+                const otherValue = sectorData.slice(8).reduce((s, d) => s + d.value, 0);
+                const displayData = otherValue > 0
+                  ? [...topSectors, { name: "Others", value: otherValue, fill: "#94a3b8" }]
+                  : topSectors;
+                return (
+                  <div className="flex flex-col items-center">
+                    <div className="h-[220px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={displayData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
+                            {displayData.map((entry, index) => (
+                              <Cell key={index} fill={entry.fill} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-2 mt-4 justify-center">
+                      {displayData.map((e, i) => (
+                        <div key={i} className="flex items-center gap-2 text-xs">
+                          <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
+                          <span className="font-medium">{e.name}</span>
+                          <span className="font-mono text-muted-foreground">
+                            {((e.value / total) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()
             ) : (
-              <p className="text-sm text-muted-foreground text-center py-4">No entity data</p>
+              <p className="text-sm text-muted-foreground text-center py-8">No sector data available</p>
             )}
           </CardContent>
         </Card>
@@ -386,62 +410,38 @@ export default function Dashboard() {
           </CardContent>
         </Card>
 
-        <Card data-testid="card-industry-distribution">
+        <Card data-testid="card-entity-breakdown">
           <CardHeader>
-            <CardTitle>Industry Distribution</CardTitle>
-            <CardDescription>Portfolio allocation by sector</CardDescription>
+            <CardTitle>Entity Concentration</CardTitle>
+            <CardDescription>Allocation by investing entity</CardDescription>
           </CardHeader>
           <CardContent>
-            {classLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Skeleton className="h-[200px] w-[200px] rounded-full" />
+            {entityData.length > 0 ? (
+              <div className="flex flex-col items-center">
+                <div className="h-[220px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={entityData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
+                        {entityData.map((entry, index) => (
+                          <Cell key={index} fill={entry.fill} />
+                        ))}
+                      </Pie>
+                      <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="flex flex-wrap gap-3 mt-4 justify-center">
+                  {entityData.map((e, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs">
+                      <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
+                      <span className="text-muted-foreground">{e.name}</span>
+                      <span className="font-mono text-muted-foreground">{formatCurrency(e.value)}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            ) : classData?.sectorBreakdown && Object.keys(classData.sectorBreakdown).length > 0 ? (
-              (() => {
-                const sectorData = Object.entries(classData.sectorBreakdown as Record<string, number>)
-                  .filter(([_, v]) => v > 0)
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([name, value], i) => ({
-                    name,
-                    value,
-                    fill: SECTOR_COLORS[i % SECTOR_COLORS.length],
-                  }));
-                const total = sectorData.reduce((s, d) => s + d.value, 0);
-                const topSectors = sectorData.slice(0, 8);
-                const otherValue = sectorData.slice(8).reduce((s, d) => s + d.value, 0);
-                const displayData = otherValue > 0
-                  ? [...topSectors, { name: "Others", value: otherValue, fill: "#94a3b8" }]
-                  : topSectors;
-                return (
-                  <div className="flex flex-col items-center">
-                    <div className="h-[220px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie data={displayData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
-                            {displayData.map((entry, index) => (
-                              <Cell key={index} fill={entry.fill} />
-                            ))}
-                          </Pie>
-                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-2 mt-4 justify-center">
-                      {displayData.map((e, i) => (
-                        <div key={i} className="flex items-center gap-2 text-xs">
-                          <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
-                          <span className="font-medium">{e.name}</span>
-                          <span className="font-mono text-muted-foreground">
-                            {((e.value / total) * 100).toFixed(1)}%
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()
             ) : (
-              <p className="text-sm text-muted-foreground text-center py-8">No sector data available</p>
+              <p className="text-sm text-muted-foreground text-center py-4">No entity data</p>
             )}
           </CardContent>
         </Card>
