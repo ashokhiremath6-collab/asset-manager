@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios } from "./seed-entities";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
@@ -467,6 +467,35 @@ export async function registerRoutes(
       res.json(result);
     } catch (err: any) {
       console.error("[bulk-metrics] Error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post("/api/companies/auto-resolve-tickers", async (_req: Request, res: Response) => {
+    try {
+      const allCompanies = await storage.getCompanies();
+      const noTicker = allCompanies.filter((c: any) => !c.ticker && c.name.toLowerCase() !== "cash");
+      const results: { name: string; ticker: string | null }[] = [];
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < noTicker.length; i += BATCH_SIZE) {
+        const batch = noTicker.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.all(
+          batch.map(async (c: any) => {
+            const resolved = await resolveYahooTicker(c.name, c.name);
+            if (resolved) {
+              await storage.updateCompany(c.id, { ticker: resolved });
+              console.log(`[auto-resolve] ${c.name} -> ${resolved}`);
+            } else {
+              console.log(`[auto-resolve] ${c.name} -> no ticker found`);
+            }
+            return { name: c.name, ticker: resolved };
+          })
+        );
+        results.push(...batchResults);
+      }
+      res.json({ resolved: results.filter(r => r.ticker).length, total: noTicker.length, results });
+    } catch (err: any) {
+      console.error("[auto-resolve] Error:", err.message);
       res.status(500).json({ error: err.message });
     }
   });

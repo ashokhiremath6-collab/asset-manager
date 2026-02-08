@@ -42,7 +42,7 @@ function toYahooTicker(ticker: string): string {
 
 const tickerResolutionCache: Record<string, string | null> = {};
 
-async function resolveYahooTicker(ticker: string, companyName?: string): Promise<string | null> {
+export async function resolveYahooTicker(ticker: string, companyName?: string): Promise<string | null> {
   const cacheKey = ticker.toUpperCase();
   if (cacheKey in tickerResolutionCache) return tickerResolutionCache[cacheKey];
 
