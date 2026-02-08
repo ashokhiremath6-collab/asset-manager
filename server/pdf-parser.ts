@@ -1,7 +1,5 @@
-import * as pdfParseModule from "pdf-parse";
+import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
-
-const pdfParse = (pdfParseModule as any).default || pdfParseModule;
 
 const STANDARD_HEADERS = [
   "Holding",
@@ -29,8 +27,10 @@ const HEADER_KEYWORDS: { pattern: RegExp; index: number }[] = [
 ];
 
 export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer> {
-  const data = await pdfParse(pdfBuffer);
-  const text: string = data.text;
+  const parser = new PDFParse({ data: pdfBuffer, verbosity: 0 });
+  const result = await parser.getText();
+  const text: string = result.text;
+  await parser.destroy();
 
   const lines = text.split("\n");
   const cleanLines = lines.map((l: string) => l.trim()).filter((l: string) => l.length > 0);
