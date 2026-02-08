@@ -775,8 +775,8 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                 {compsLoading ? (
                   <Skeleton className="h-40" />
                 ) : (peerComps || []).length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <Table>
+                  <div className="overflow-x-auto -mx-6 px-6">
+                    <Table className="min-w-[700px]">
                       <TableHeader>
                         <TableRow>
                           <TableHead>Company</TableHead>
