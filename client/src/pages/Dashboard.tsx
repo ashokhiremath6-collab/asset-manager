@@ -95,8 +95,11 @@ export default function Dashboard() {
   const portfolioData = (data.portfolioBreakdown || []).map((p: any) => ({
     name: p.name,
     value: p.value,
+    valueInr: p.valueInr || p.value,
     type: p.type,
     date: p.snapshotDate,
+    currency: p.currency || "INR",
+    fxRate: p.fxRate || 1,
   }));
 
   return (
@@ -204,9 +207,19 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-medium">{formatCurrency(p.value, (p.currency || "INR") as CurrencyCode)}</p>
+                    <p className="text-sm font-mono font-medium">
+                      {p.currency !== "INR" ? (
+                        <>
+                          {formatCurrency(p.value, p.currency as CurrencyCode)}
+                          <span className="text-xs text-muted-foreground ml-1">({formatCurrency(p.valueInr)})</span>
+                        </>
+                      ) : formatCurrency(p.value)}
+                    </p>
+                    {p.currency !== "INR" && p.fxRate > 1 && (
+                      <p className="text-[10px] text-muted-foreground font-mono">1 {p.currency} = ₹{p.fxRate.toFixed(2)}</p>
+                    )}
                     <p className="text-xs text-muted-foreground font-mono">
-                      {((p.value / (data.totalValue || 1)) * 100).toFixed(1)}%
+                      {((p.valueInr / (data.totalValue || 1)) * 100).toFixed(1)}%
                     </p>
                   </div>
                 </div>

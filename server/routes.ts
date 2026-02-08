@@ -6,7 +6,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
@@ -283,9 +283,23 @@ export async function registerRoutes(
         return;
       }
 
-      // Calculate total value
-      let totalValue = 0;
+      const deduped = new Map<string, any>();
       for (const h of holdings) {
+        const nameKey = (h.companyName || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+        const entityKey = (h.entityName || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+        const qty = h.quantity != null ? Number(h.quantity).toFixed(2) : "";
+        const key = `${nameKey}|${entityKey}|${qty}`;
+        if (!deduped.has(key)) {
+          deduped.set(key, h);
+        }
+      }
+      const dedupedHoldings = Array.from(deduped.values());
+      if (dedupedHoldings.length < holdings.length) {
+        console.log(`[snapshot-confirm] Deduplicated ${holdings.length} -> ${dedupedHoldings.length} holdings`);
+      }
+
+      let totalValue = 0;
+      for (const h of dedupedHoldings) {
         if (h.currentValue) totalValue += h.currentValue;
       }
 
@@ -296,9 +310,8 @@ export async function registerRoutes(
         portfolioId: portfolioId || null,
       });
 
-      // Resolve entity IDs and create holdings
       const holdingsToInsert = [];
-      for (const h of holdings) {
+      for (const h of dedupedHoldings) {
         const { entityId, needsReview } = await resolveEntityId(h.entityName || "");
         holdingsToInsert.push({
           snapshotId: snapshot.id,
@@ -1112,8 +1125,16 @@ export async function registerRoutes(
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
-    const portfolioBreakdown: { name: string; type: string; value: number; snapshotDate: string | null; currency: string; market: string }[] = [];
+    const portfolioBreakdown: { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }[] = [];
     const typeBreakdown: Record<string, number> = {};
+
+    const uniqueCurrencies = Array.from(new Set(allPortfolios.map(p => (p.currency || "INR").toUpperCase())));
+    const fxRates: Record<string, number> = { INR: 1 };
+    for (const cur of uniqueCurrencies) {
+      if (cur !== "INR" && !fxRates[cur]) {
+        fxRates[cur] = await getExchangeRate(cur, "INR");
+      }
+    }
 
     for (const portfolio of allPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
@@ -1121,7 +1142,10 @@ export async function registerRoutes(
       if (!latest) continue;
 
       const pValue = latest.totalValue || 0;
-      grandTotal += pValue;
+      const currency = (portfolio.currency || "INR").toUpperCase();
+      const fxRate = fxRates[currency] || 1;
+      const valueInr = pValue * fxRate;
+      grandTotal += valueInr;
 
       const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
       const displayName = entityName ? `${portfolio.name} — ${entityName}` : portfolio.name;
@@ -1129,9 +1153,11 @@ export async function registerRoutes(
         name: displayName,
         type: portfolio.type,
         value: pValue,
+        valueInr,
         snapshotDate: latest.asOfDate || null,
         currency: portfolio.currency || "INR",
         market: portfolio.market || "India",
+        fxRate,
       });
 
       const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"
@@ -1139,18 +1165,19 @@ export async function registerRoutes(
         : portfolio.type === "MUTUAL_FUND" ? "Mutual Funds"
         : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
         : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
+        : portfolio.type === "FOREIGN_STOCKS" ? "Foreign Stocks"
         : portfolio.type;
-      typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + pValue;
+      typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
       const holdings = await storage.getHoldingsBySnapshot(latest.id);
-      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type })));
+      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
     }
 
     let entityBreakdown: Record<string, number> = {};
     for (const h of allHoldings) {
       const entity = allEntities.find(e => e.id === h.entityId);
       const entityName = entity?.name || "Unassigned";
-      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + ((h.currentValue || 0) * (h.fxRate || 1));
     }
 
     const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
@@ -1180,6 +1207,7 @@ export async function registerRoutes(
       themesCount: themes.length,
       needsReviewCount: allHoldings.filter(h => h.needsReview).length,
       portfolioCount: allPortfolios.length,
+      fxRates,
     });
   });
 

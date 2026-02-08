@@ -739,6 +739,34 @@ export async function getYahooPeers(ticker: string): Promise<YahooPeer[]> {
   }
 }
 
+const fxCache = new Map<string, { rate: number; ts: number }>();
+const FX_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+
+export async function getExchangeRate(from: string, to: string): Promise<number> {
+  from = from.toUpperCase();
+  to = to.toUpperCase();
+  if (from === to) return 1;
+  const key = `${from}${to}`;
+  const cached = fxCache.get(key);
+  if (cached && Date.now() - cached.ts < FX_CACHE_TTL) return cached.rate;
+
+  try {
+    const symbol = `${from}${to}=X`;
+    const result: any = await yahooFinance.quote(symbol);
+    const rate = result?.regularMarketPrice;
+    if (rate && rate > 0) {
+      fxCache.set(key, { rate, ts: Date.now() });
+      console.log(`[fx] ${from}→${to} = ${rate}`);
+      return rate;
+    }
+  } catch (err: any) {
+    console.error(`[fx] Error fetching ${from}→${to}:`, err.message);
+  }
+  // Fallback rates
+  const fallback: Record<string, number> = { USDINR: 83.5, SGDINR: 62.5, EURINR: 91, GBPINR: 106 };
+  return fallback[key] || 1;
+}
+
 export async function searchYahooFinance(query: string): Promise<Array<{ name: string; ticker: string; exchange: string; market: string; currency: string }>> {
   try {
     const result: any = await yahooFinance.search(query, { newsCount: 0, quotesCount: 10 });

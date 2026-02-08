@@ -130,3 +130,8 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Multi-screenshot upload: accepts up to 10 images, consolidates with compound-key deduplication
 - 2026-02-08: Screenshot parser handles DBS Treasures format: extracts issuer names, ignores custodian info
 - 2026-02-08: Yahoo Finance recommendedSymbols API replaces Screener.in for peer auto-detection (works all markets)
+- 2026-02-08: Systemic deduplication in snapshot confirm route: normalized name+entity+quantity key prevents duplicate holdings
+- 2026-02-08: Added SGD currency support: S$ symbol, ForeignStocks creation dropdown, all format functions
+- 2026-02-08: Live FX conversion on Dashboard: Yahoo Finance exchange rates (SGDINR=X etc.) with 30-min cache + fallback rates
+- 2026-02-08: Dashboard grand total, type breakdown, and entity breakdown all use INR-converted values for cross-currency portfolios
+- 2026-02-08: Foreign portfolio rows show native currency value + INR equivalent + FX rate
