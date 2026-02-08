@@ -142,7 +142,8 @@ export async function registerRoutes(
   // ─── Entities ───────────────────────────────────────
   app.get("/api/entities", async (_req: Request, res: Response) => {
     const data = await storage.getEntities();
-    res.json(data);
+    const safe = data.map(({ panNumber, ...rest }) => rest);
+    res.json(safe);
   });
 
   app.get("/api/entity-aliases", async (_req: Request, res: Response) => {
@@ -182,10 +183,39 @@ export async function registerRoutes(
       if (isPdf) {
         try {
           const pdfPassword = req.body?.password || undefined;
-          const pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pdfPassword);
-          excelBuffer = pdfResult.excelBuffer;
-          pdfEntityName = pdfResult.entityName;
-          pdfAccountId = pdfResult.accountId;
+          let pdfResult;
+          if (pdfPassword) {
+            pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pdfPassword);
+          } else {
+            try {
+              pdfResult = await convertPdfToExcelBuffer(req.file.buffer);
+            } catch (firstErr: any) {
+              if (firstErr.code === "PASSWORD_REQUIRED") {
+                const allEntities = await storage.getEntities();
+                const panNumbers = allEntities
+                  .map(e => e.panNumber)
+                  .filter((p): p is string => !!p);
+                let unlocked = false;
+                for (const pan of panNumbers) {
+                  try {
+                    pdfResult = await convertPdfToExcelBuffer(req.file.buffer, pan);
+                    unlocked = true;
+                    break;
+                  } catch (retryErr: any) {
+                    continue;
+                  }
+                }
+                if (!unlocked) {
+                  throw firstErr;
+                }
+              } else {
+                throw firstErr;
+              }
+            }
+          }
+          excelBuffer = pdfResult!.excelBuffer;
+          pdfEntityName = pdfResult!.entityName;
+          pdfAccountId = pdfResult!.accountId;
         } catch (pdfErr: any) {
           res.status(400).json({
             message: pdfErr.message || "Failed to extract data from PDF",

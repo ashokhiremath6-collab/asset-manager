@@ -3,25 +3,27 @@ import { entities, entityAliases, companies, equityHoldings, portfolios, snapsho
 import { eq, sql, isNull } from "drizzle-orm";
 
 const CANONICAL_ENTITIES = [
-  { name: "Ashok Hiremath", aliases: ["Ashok", "A Hiremath", "Ashok H"] },
-  { name: "Chitra Hiremath", aliases: ["Chitra", "C Hiremath", "Chitra H"] },
-  { name: "Cellular Family Trust", aliases: ["Cellular", "Cellular Trust"] },
-  { name: "Cosmos Family Trust", aliases: ["Cosmos", "Cosmos Trust"] },
-  { name: "Astec Crop Care Pvt Ltd", aliases: ["Astec", "Astec Crop Care", "Astec Crop"] },
-  { name: "Cabernet Trading and Advisors LLP", aliases: ["Cabernet", "Cabernet Trading"] },
+  { name: "Ashok Hiremath", aliases: ["Ashok", "A Hiremath", "Ashok H"], pan: "AAAPH4452K" },
+  { name: "Chitra Hiremath", aliases: ["Chitra", "C Hiremath", "Chitra H"], pan: "AATPH0942D" },
+  { name: "Cellular Family Trust", aliases: ["Cellular", "Cellular Trust"], pan: "AACTC5455D" },
+  { name: "Cosmos Family Trust", aliases: ["Cosmos", "Cosmos Trust"], pan: "AABTC9757F" },
+  { name: "Astec Crop Care Pvt Ltd", aliases: ["Astec", "Astec Crop Care", "Astec Crop"], pan: "AAICA9016F" },
+  { name: "Cabernet Trading and Advisors LLP", aliases: ["Cabernet", "Cabernet Trading"], pan: "AAMFC1200A" },
 ];
 
 export async function seedEntities() {
   for (const e of CANONICAL_ENTITIES) {
     const existing = await db.select().from(entities).where(eq(entities.name, e.name));
     if (existing.length === 0) {
-      const [created] = await db.insert(entities).values({ name: e.name }).returning();
+      const [created] = await db.insert(entities).values({ name: e.name, panNumber: e.pan }).returning();
       for (const alias of e.aliases) {
         const existingAlias = await db.select().from(entityAliases).where(eq(entityAliases.alias, alias));
         if (existingAlias.length === 0) {
           await db.insert(entityAliases).values({ entityId: created.id, alias });
         }
       }
+    } else if (!existing[0].panNumber && e.pan) {
+      await db.update(entities).set({ panNumber: e.pan }).where(eq(entities.id, existing[0].id));
     }
   }
 }

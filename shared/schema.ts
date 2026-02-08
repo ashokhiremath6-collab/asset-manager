@@ -30,6 +30,7 @@ export type User = typeof users.$inferSelect;
 export const entities = pgTable("entities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull().unique(),
+  panNumber: text("pan_number"),
 });
 
 export const entityAliases = pgTable("entity_aliases", {
