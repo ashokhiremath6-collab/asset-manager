@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSearch } from "wouter";
+import { useSearch, useLocation } from "wouter";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -80,6 +80,7 @@ export default function Research() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const searchString = useSearch();
+  const [, setLocation] = useLocation();
   const [selectedCompany, setSelectedCompany] = useState<any>(null);
   const [activeTab, setActiveTab] = useState("");
   const [deepLinkFilter, setDeepLinkFilter] = useState("");
@@ -258,7 +259,7 @@ export default function Research() {
   }, [activeTab, foreignGroups.length]);
 
   if (selectedCompany) {
-    return <CompanyDossier company={selectedCompany} onBack={() => setSelectedCompany(null)} />;
+    return <CompanyDossier company={selectedCompany} onBack={() => { setSelectedCompany(null); setLocation("/research"); }} />;
   }
 
   const displayCompanies = !activeTab ? []
