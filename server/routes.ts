@@ -966,8 +966,14 @@ export async function registerRoutes(
         if (p.peerTicker) tickers.push(p.peerTicker);
       }
       if (tickers.length === 0) { res.json([]); return; }
+      const companyMarket = company?.market || detectMarket(company?.ticker || "");
       const screenerMap = getScreenerTickerMap();
-      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap);
+      const companyNames: Record<string, string> = {};
+      if (company?.ticker) companyNames[company.ticker] = company.name;
+      for (const p of peersList) {
+        if (p.peerTicker) companyNames[p.peerTicker] = p.peerName;
+      }
+      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap, companyNames, companyMarket);
       const result = tickers.map((t) => ({
         ticker: t,
         name: t === company?.ticker ? company.name : peersList.find(p => p.peerTicker === t)?.peerName || t,
