@@ -32,12 +32,12 @@ Extract EVERY stock/company holding visible in the image. For each holding, extr
 - companyName: The company/stock name (clean it up, remove codes/IDs)
 - entityName: The account holder / entity name if visible (e.g. "CELLULAR FAMILY TRUST")
 - accountId: Account/folio number if visible
-- currency: Currency code (INR, USD, EUR, GBP, etc.) - infer from symbols like ₹, $, €, £
+- currency: Currency code (INR, USD, SGD, EUR, GBP, etc.) - infer from symbols like ₹, $, S$, €, £ or column headers
 - quantity: Number of shares/units (integer)
 - avgCost: Average purchase cost per share
 - marketPrice: Current market price per share  
 - purchaseValue: Total cost/investment value
-- currentValue: Current market value
+- currentValue: Current market value (use the primary currency value, e.g. USD market value, not the reference currency like SGD)
 - allocationPct: Portfolio allocation percentage
 - gainValue: Unrealized gain/loss amount
 - gainPct: Unrealized gain/loss percentage
@@ -45,13 +45,22 @@ Extract EVERY stock/company holding visible in the image. For each holding, extr
 Also extract:
 - asOfDate: The date the portfolio data is as of (format: "DD-MMM-YYYY" or however shown)
 
-Important rules:
+CRITICAL RULES for company name extraction:
+1. For brokerage formats like "Participation Certificate, Issuer: ASML Holding NV, (..." → extract companyName as "ASML Holding NV"
+2. For formats like "Ordinary Share, Issuer: Apple Inc; Custodian: Bank of..." → extract companyName as "Apple Inc". The custodian (e.g. Bank of America, Bank of New York) is NOT a separate holding.
+3. For formats like "Ordinary Share, Issuer: Advanced Micro Devices Inc; C..." → extract as "Advanced Micro Devices Inc"
+4. Strip prefixes like "Participation Certificate", "Ordinary Share", "Issuer:", "Custodian:" — only keep the actual company/issuer name
+5. Do NOT create separate holdings for custodian banks mentioned in the description
+6. "Cash and cash investment" entries should be extracted with companyName "Cash" if they have a value
+
+Other rules:
 1. Extract ALL rows, not just a sample
 2. Numbers should be plain numbers without commas or currency symbols
 3. Negative gains should be negative numbers
 4. If a field is not visible, use null
 5. For percentage fields, use the number (e.g. 5.2 not "5.2%")
-6. Currency: default to "INR" if you see ₹ or Indian stocks, "USD" if you see $ or US stocks
+6. Currency: detect from the column headers or currency symbols shown. Use "USD" for $ values, "SGD" for S$ or SGD values, "INR" for ₹, "EUR" for €, "GBP" for £
+7. If both a trading currency (e.g. USD) and reference currency (e.g. SGD) are shown, use the TRADING currency for values like marketPrice, avgCost, purchaseValue, currentValue, gainValue
 
 Respond with ONLY valid JSON in this exact format:
 {
