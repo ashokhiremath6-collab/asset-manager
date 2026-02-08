@@ -266,7 +266,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Sectors ({(holdings || []).length})</SelectItem>
-                      {sectors.map((s: string) => {
+                      {(sectors as string[]).map((s: string) => {
                         const count = (holdings || []).filter((h: any) => (h.sector || "Other") === s).length;
                         return <SelectItem key={s} value={s}>{s} ({count})</SelectItem>;
                       })}

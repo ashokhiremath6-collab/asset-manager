@@ -1047,7 +1047,9 @@ export async function registerRoutes(
       if (tickers.length === 0) { res.json([]); return; }
       const companyNameMap: Record<string, string> = {};
       companiesWithTickers.forEach(c => { if (c.ticker) companyNameMap[c.ticker] = c.companyName; });
-      const metricsMap = await getMultipleStockMetrics(tickers, undefined, companyNameMap);
+      const tickerMarketMap: Record<string, string> = {};
+      companiesWithTickers.forEach(c => { if (c.ticker) tickerMarketMap[c.ticker] = detectMarket(c.ticker); });
+      const metricsMap = await getMultipleStockMetrics(tickers, undefined, companyNameMap, null, tickerMarketMap);
       const results = companiesWithTickers
         .filter(c => c.ticker && metricsMap[c.ticker!])
         .map(c => ({
@@ -1101,8 +1103,10 @@ export async function registerRoutes(
       const companyNameMap: Record<string, string> = {};
       stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
 
+      const dashMarketMap: Record<string, string> = {};
+      stockList.forEach(s => { if (s.ticker) dashMarketMap[s.ticker] = detectMarket(s.ticker); });
       const [metricsMap, profilesMap] = await Promise.all([
-        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
         tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap) : Promise.resolve({} as Record<string, any>),
       ]);
 
