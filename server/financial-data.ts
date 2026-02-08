@@ -158,6 +158,19 @@ export async function resolveYahooTicker(ticker: string, companyName?: string, m
           return indianEquity.symbol;
         }
       }
+
+      if (!isIndia) {
+        const indianFallback = quotes.filter((q: any) =>
+          q.quoteType === "EQUITY" &&
+          (q.exchange === "NSI" || q.exchange === "BSE" || q.symbol?.endsWith(".NS") || q.symbol?.endsWith(".BO"))
+        );
+        const indianMatch = indianFallback.find((q: any) => q.symbol?.endsWith(".NS") || q.exchange === "NSI") || indianFallback[0];
+        if (indianMatch?.symbol) {
+          console.log(`[ticker-resolve] ${ticker} -> ${indianMatch.symbol} (fallback Indian, via search: "${searchQuery}")`);
+          tickerResolutionCache[cacheKey] = indianMatch.symbol;
+          return indianMatch.symbol;
+        }
+      }
     } catch (err: any) {
       console.error(`[ticker-resolve] Search "${searchQuery}" failed:`, err.message);
     }
@@ -435,7 +448,8 @@ export interface StockProfile {
 export async function getMultipleStockProfiles(
   tickers: string[],
   companyNameMap?: Record<string, string>,
-  market?: string | null
+  market?: string | null,
+  marketMap?: Record<string, string>
 ): Promise<Record<string, StockProfile>> {
   const results: Record<string, StockProfile> = {};
   const BATCH_SIZE = 5;
@@ -443,7 +457,8 @@ export async function getMultipleStockProfiles(
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
       const companyName = companyNameMap?.[ticker];
-      const tickerMarket = detectMarket(ticker, market);
+      const perTickerMarket = marketMap?.[ticker] || market;
+      const tickerMarket = detectMarket(ticker, perTickerMarket);
       const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName, tickerMarket);
       const profile = (data as any)?.assetProfile || {};
       results[ticker] = {

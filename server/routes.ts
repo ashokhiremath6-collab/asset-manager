@@ -623,8 +623,12 @@ export async function registerRoutes(
       const needSector = allCompanies.filter((c: any) => c.ticker && !c.sector);
       if (needSector.length > 0) {
         const companyNames: Record<string, string> = {};
-        needSector.forEach((c: any) => { companyNames[c.ticker!] = c.name; });
-        const profiles = await getMultipleStockProfiles(needSector.map((c: any) => c.ticker!), companyNames);
+        const sectorMarketMap: Record<string, string> = {};
+        needSector.forEach((c: any) => { 
+          companyNames[c.ticker!] = c.name;
+          if (c.market) sectorMarketMap[c.ticker!] = c.market;
+        });
+        const profiles = await getMultipleStockProfiles(needSector.map((c: any) => c.ticker!), companyNames, null, sectorMarketMap);
         for (const c of needSector) {
           const profile = profiles[c.ticker!];
           if (profile?.sector) {
@@ -693,8 +697,12 @@ export async function registerRoutes(
       if (needSector.length > 0) {
         const tickersForSector = needSector.map((c: any) => c.ticker!);
         const companyNames: Record<string, string> = {};
-        needSector.forEach((c: any) => { companyNames[c.ticker!] = c.name; });
-        const profiles = await getMultipleStockProfiles(tickersForSector, companyNames);
+        const autoMarketMap: Record<string, string> = {};
+        needSector.forEach((c: any) => { 
+          companyNames[c.ticker!] = c.name;
+          if (c.market) autoMarketMap[c.ticker!] = c.market;
+        });
+        const profiles = await getMultipleStockProfiles(tickersForSector, companyNames, null, autoMarketMap);
         for (const c of needSector) {
           const profile = profiles[c.ticker!];
           if (profile?.sector) {
@@ -1048,7 +1056,10 @@ export async function registerRoutes(
       const companyNameMap: Record<string, string> = {};
       companiesWithTickers.forEach(c => { if (c.ticker) companyNameMap[c.ticker] = c.companyName; });
       const tickerMarketMap: Record<string, string> = {};
-      companiesWithTickers.forEach(c => { if (c.ticker) tickerMarketMap[c.ticker] = detectMarket(c.ticker); });
+      const themeDbCompanies = await storage.getCompanies();
+      const themeDbMarket: Record<string, string> = {};
+      themeDbCompanies.forEach((c: any) => { if (c.ticker && c.market) themeDbMarket[c.ticker] = c.market; });
+      companiesWithTickers.forEach(c => { if (c.ticker) tickerMarketMap[c.ticker] = themeDbMarket[c.ticker] || detectMarket(c.ticker); });
       const metricsMap = await getMultipleStockMetrics(tickers, undefined, companyNameMap, null, tickerMarketMap);
       const results = companiesWithTickers
         .filter(c => c.ticker && metricsMap[c.ticker!])
@@ -1104,10 +1115,18 @@ export async function registerRoutes(
       stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
 
       const dashMarketMap: Record<string, string> = {};
-      stockList.forEach(s => { if (s.ticker) dashMarketMap[s.ticker] = detectMarket(s.ticker); });
+      const allDbCompanies = await storage.getCompanies();
+      const dbCompanyMarket: Record<string, string> = {};
+      allDbCompanies.forEach((c: any) => {
+        if (c.ticker && c.market) dbCompanyMarket[c.ticker] = c.market;
+        if (c.name) dbCompanyMarket[c.name.toUpperCase()] = c.market || "India";
+      });
+      stockList.forEach(s => { 
+        if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
+      });
       const [metricsMap, profilesMap] = await Promise.all([
         tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
-        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
       ]);
 
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
