@@ -48,7 +48,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [portfolioExpanded, setPortfolioExpanded] = useState(true);
-  const [pmsExpanded, setPmsExpanded] = useState(true);
+  const [pmsExpanded, setPmsExpanded] = useState(false);
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -58,7 +58,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
   const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
   const foreignPortfolios = (allPortfolios || []).filter((p: any) => p.type === "FOREIGN_STOCKS");
-  const [foreignExpanded, setForeignExpanded] = useState(true);
+  const [foreignExpanded, setForeignExpanded] = useState(false);
 
   const NavContent = () => (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
