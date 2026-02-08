@@ -124,3 +124,9 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Multi-currency support: INR (₹/Cr/L), USD ($/$M/$B), EUR (€), GBP (£) with detectCurrencyFromMarket/detectCurrencyFromTicker
 - 2026-02-08: Replaced all local formatINR/formatMCap across Dashboard, Portfolio, Research with shared currency-aware formatters
 - 2026-02-08: Dashboard portfolio breakdown includes currency/market per portfolio for correct per-line formatting
+- 2026-02-08: Replaced Entity column with Sector column in portfolio holdings table (all portfolio types)
+- 2026-02-08: Added dynamic sector filter dropdown with per-sector holding counts, replaces entity filter
+- 2026-02-08: Added ConfirmDialog for snapshot deletion with confirmation prompt
+- 2026-02-08: Multi-screenshot upload: accepts up to 10 images, consolidates with compound-key deduplication
+- 2026-02-08: Screenshot parser handles DBS Treasures format: extracts issuer names, ignores custodian info
+- 2026-02-08: Yahoo Finance recommendedSymbols API replaces Screener.in for peer auto-detection (works all markets)
