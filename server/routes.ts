@@ -960,6 +960,84 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Dashboard Classification (aggregated) ─────────
+  app.get("/api/dashboard/classification", async (_req: Request, res: Response) => {
+    try {
+      const allPortfolios = await storage.getPortfolios();
+      const allCompanies = await storage.getCompanies();
+      const companyTickerMap = getCompanyTickerMap();
+      const companyDbMap: Record<string, string> = {};
+      for (const c of allCompanies) {
+        if (c.ticker) {
+          companyDbMap[c.name.toUpperCase()] = c.ticker;
+          companyDbMap[c.name.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] = c.ticker;
+        }
+      }
+
+      const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
+
+      for (const portfolio of allPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        for (const h of holdings) {
+          if (/^cash(\s|$)/i.test(h.companyName.trim())) continue;
+          const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
+          const key = (resolvedTicker || h.companyName).toUpperCase();
+          const existing = uniqueStocks.get(key);
+          if (existing) {
+            existing.totalValue += h.currentValue || 0;
+          } else {
+            uniqueStocks.set(key, { companyName: h.companyName, ticker: resolvedTicker, totalValue: h.currentValue || 0 });
+          }
+        }
+      }
+
+      const stockList = Array.from(uniqueStocks.values());
+      const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
+      const screenerMap = getScreenerTickerMap();
+      const companyNameMap: Record<string, string> = {};
+      stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
+
+      const [metricsMap, profilesMap] = await Promise.all([
+        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap) : Promise.resolve({} as Record<string, any>),
+      ]);
+
+      const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
+      const sectorMap = getTickerSectorMap();
+
+      const mcapBreakdown: Record<string, number> = {};
+      const sectorBreakdown: Record<string, number> = {};
+      const industryBreakdown: Record<string, number> = {};
+
+      for (const stock of stockList) {
+        const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
+        const profile = stock.ticker ? profilesMap[stock.ticker] : null;
+        const mcap = metrics?.marketCap || null;
+        let classification = "Unclassified";
+        if (mcap) {
+          const mcapCr = mcap / 1e7;
+          if (mcapCr >= 20000) classification = "Large Cap";
+          else if (mcapCr >= 5000) classification = "Mid Cap";
+          else classification = "Small Cap";
+        }
+        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
+        const industry = profile?.industry || "Other";
+
+        mcapBreakdown[classification] = (mcapBreakdown[classification] || 0) + stock.totalValue;
+        sectorBreakdown[sector] = (sectorBreakdown[sector] || 0) + stock.totalValue;
+        industryBreakdown[industry] = (industryBreakdown[industry] || 0) + stock.totalValue;
+      }
+
+      res.json({ mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue });
+    } catch (err: any) {
+      console.error("[dashboard-classification] Error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ─── Dashboard Summary ─────────────────────────────
   app.get("/api/dashboard", async (_req: Request, res: Response) => {
     const allPortfolios = await storage.getPortfolios();

@@ -117,6 +117,7 @@ export const api = {
 
   // Themes
   getSnapshotClassification: (snapshotId: string) => fetchAPI(`/snapshots/${snapshotId}/classification`),
+  getDashboardClassification: () => fetchAPI("/dashboard/classification"),
 
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),

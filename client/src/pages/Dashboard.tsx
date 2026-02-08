@@ -19,6 +19,19 @@ const TYPE_COLORS: Record<string, string> = {
 
 const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
 
+const MCAP_COLORS: Record<string, string> = {
+  "Large Cap": "#6366f1",
+  "Mid Cap": "#06b6d4",
+  "Small Cap": "#f59e0b",
+  "Unclassified": "#94a3b8",
+};
+
+const SECTOR_COLORS = [
+  "#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444",
+  "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#84cc16",
+  "#a855f7", "#0ea5e9", "#d946ef", "#22c55e", "#eab308",
+];
+
 function formatINR(value: number | null | undefined) {
   if (!value && value !== 0) return "---";
   if (value >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
@@ -34,6 +47,13 @@ export default function Dashboard() {
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard"],
     queryFn: api.getDashboard,
+  });
+
+  const { data: classData, isLoading: classLoading } = useQuery({
+    queryKey: ["dashboard-classification"],
+    queryFn: api.getDashboardClassification,
+    enabled: !!data?.hasSnapshot,
+    staleTime: 5 * 60 * 1000,
   });
 
   if (isLoading) {
@@ -303,6 +323,123 @@ export default function Dashboard() {
             </CardContent>
           </Card>
         )}
+      </div>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card data-testid="card-mcap-distribution">
+          <CardHeader>
+            <CardTitle>Market Cap Distribution</CardTitle>
+            <CardDescription>Portfolio allocation by market capitalization</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {classLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Skeleton className="h-[200px] w-[200px] rounded-full" />
+              </div>
+            ) : classData?.mcapBreakdown && Object.keys(classData.mcapBreakdown).length > 0 ? (
+              (() => {
+                const mcapData = Object.entries(classData.mcapBreakdown as Record<string, number>)
+                  .filter(([_, v]) => v > 0)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([name, value]) => ({
+                    name,
+                    value,
+                    fill: MCAP_COLORS[name] || "#94a3b8",
+                  }));
+                const total = mcapData.reduce((s, d) => s + d.value, 0);
+                return (
+                  <div className="flex flex-col items-center">
+                    <div className="h-[220px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={mcapData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
+                            {mcapData.map((entry, index) => (
+                              <Cell key={index} fill={entry.fill} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value: number) => formatINR(value)} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="flex flex-wrap gap-4 mt-4 justify-center">
+                      {mcapData.map((e, i) => (
+                        <div key={i} className="flex items-center gap-2 text-xs">
+                          <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
+                          <span className="font-medium">{e.name}</span>
+                          <span className="font-mono text-muted-foreground">
+                            {((e.value / total) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <p className="text-sm text-muted-foreground text-center py-8">No classification data available</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card data-testid="card-industry-distribution">
+          <CardHeader>
+            <CardTitle>Industry Distribution</CardTitle>
+            <CardDescription>Portfolio allocation by sector</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {classLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Skeleton className="h-[200px] w-[200px] rounded-full" />
+              </div>
+            ) : classData?.sectorBreakdown && Object.keys(classData.sectorBreakdown).length > 0 ? (
+              (() => {
+                const sectorData = Object.entries(classData.sectorBreakdown as Record<string, number>)
+                  .filter(([_, v]) => v > 0)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([name, value], i) => ({
+                    name,
+                    value,
+                    fill: SECTOR_COLORS[i % SECTOR_COLORS.length],
+                  }));
+                const total = sectorData.reduce((s, d) => s + d.value, 0);
+                const topSectors = sectorData.slice(0, 8);
+                const otherValue = sectorData.slice(8).reduce((s, d) => s + d.value, 0);
+                const displayData = otherValue > 0
+                  ? [...topSectors, { name: "Others", value: otherValue, fill: "#94a3b8" }]
+                  : topSectors;
+                return (
+                  <div className="flex flex-col items-center">
+                    <div className="h-[220px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={displayData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={2} dataKey="value">
+                            {displayData.map((entry, index) => (
+                              <Cell key={index} fill={entry.fill} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value: number) => formatINR(value)} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-2 mt-4 justify-center">
+                      {displayData.map((e, i) => (
+                        <div key={i} className="flex items-center gap-2 text-xs">
+                          <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
+                          <span className="font-medium">{e.name}</span>
+                          <span className="font-mono text-muted-foreground">
+                            {((e.value / total) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <p className="text-sm text-muted-foreground text-center py-8">No sector data available</p>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );
