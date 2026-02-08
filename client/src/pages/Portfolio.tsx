@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon } from "lucide-react";
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 
 const CAP_COLORS: Record<string, string> = {
@@ -173,7 +173,10 @@ export default function Portfolio() {
           <TabsList>
             <TabsTrigger value="holdings">Holdings</TabsTrigger>
             <TabsTrigger value="classification">
-              <PieChartIcon className="size-3.5 mr-1" />Classification
+              <PieChartIcon className="size-3.5 mr-1" />Market Cap
+            </TabsTrigger>
+            <TabsTrigger value="industry">
+              <PieChartIcon className="size-3.5 mr-1" />Industry
             </TabsTrigger>
           </TabsList>
 
@@ -279,6 +282,23 @@ export default function Portfolio() {
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
                   No classification data available.
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+
+          <TabsContent value="industry">
+            {loadingClassification ? (
+              <div className="space-y-4">
+                <Skeleton className="h-[300px] w-full rounded-lg" />
+                <Skeleton className="h-[400px] w-full rounded-lg" />
+              </div>
+            ) : classification && classification.length > 0 ? (
+              <IndustryView data={classification} />
+            ) : (
+              <Card>
+                <CardContent className="py-12 text-center text-muted-foreground">
+                  No industry classification data available.
                 </CardContent>
               </Card>
             )}
@@ -511,6 +531,200 @@ function ClassificationView({ data }: { data: any[] }) {
                 ))}
               </TableBody>
             </Table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+const INDUSTRY_COLORS = [
+  "#6366f1", "#f59e0b", "#06b6d4", "#ef4444", "#10b981",
+  "#8b5cf6", "#f97316", "#14b8a6", "#ec4899", "#84cc16",
+  "#a855f7", "#22d3ee", "#f43f5e", "#3b82f6", "#eab308",
+  "#0ea5e9", "#d946ef", "#64748b", "#059669", "#dc2626",
+];
+
+function IndustryView({ data }: { data: any[] }) {
+  const totalValue = data.reduce((s, d) => s + (d.value || 0), 0);
+
+  const industryGroups: Record<string, { count: number; value: number; stocks: any[] }> = {};
+  for (const item of data) {
+    const ind = item.industry || item.sector || "Other";
+    if (!industryGroups[ind]) industryGroups[ind] = { count: 0, value: 0, stocks: [] };
+    industryGroups[ind].count++;
+    industryGroups[ind].value += item.value || 0;
+    industryGroups[ind].stocks.push(item);
+  }
+
+  const sortedIndustries = Object.entries(industryGroups)
+    .sort((a, b) => b[1].value - a[1].value);
+
+  const barData = sortedIndustries.map(([name, g], i) => ({
+    name: name.length > 20 ? name.slice(0, 18) + "…" : name,
+    fullName: name,
+    value: g.value,
+    count: g.count,
+    pct: totalValue > 0 ? ((g.value / totalValue) * 100) : 0,
+    fill: INDUSTRY_COLORS[i % INDUSTRY_COLORS.length],
+  }));
+
+  const yahooSectorGroups: Record<string, { count: number; value: number }> = {};
+  for (const item of data) {
+    const sec = item.yahooSector || item.sector || "Other";
+    if (!yahooSectorGroups[sec]) yahooSectorGroups[sec] = { count: 0, value: 0 };
+    yahooSectorGroups[sec].count++;
+    yahooSectorGroups[sec].value += item.value || 0;
+  }
+
+  const sectorPieData = Object.entries(yahooSectorGroups)
+    .sort((a, b) => b[1].value - a[1].value)
+    .map(([name, g], i) => ({
+      name,
+      value: g.count,
+      pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+      fill: INDUSTRY_COLORS[i % INDUSTRY_COLORS.length],
+    }));
+
+  const [expandedIndustry, setExpandedIndustry] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Sector Allocation</CardTitle>
+            <CardDescription>Portfolio breakdown by sector</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="h-[220px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={sectorPieData} cx="50%" cy="50%" innerRadius={50} outerRadius={85} paddingAngle={2} dataKey="value">
+                    {sectorPieData.map((entry, index) => (
+                      <Cell key={index} fill={entry.fill} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value: number, name: string) => [`${value} stocks`, name]} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="space-y-1.5 mt-2">
+              {sectorPieData.map((item) => (
+                <div key={item.name} className="flex items-center justify-between px-2 py-1.5 rounded border border-border">
+                  <div className="flex items-center gap-2">
+                    <div className="size-2.5 rounded-full" style={{ backgroundColor: item.fill }} />
+                    <span className="text-sm">{item.name}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-mono text-muted-foreground">{item.value} stocks</span>
+                    <span className="text-xs font-mono font-semibold">{item.pct}%</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Industry Distribution</CardTitle>
+            <CardDescription>Value allocation by industry (₹)</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="h-[300px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={barData} layout="vertical" margin={{ left: 0, right: 10, top: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                  <XAxis type="number" tickFormatter={(v) => `₹${(v / 1e7).toFixed(0)} Cr`} tick={{ fontSize: 10 }} />
+                  <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
+                  <Tooltip
+                    formatter={(value: number) => [formatINR(value), "Value"]}
+                    labelFormatter={(label: string) => {
+                      const item = barData.find(b => b.name === label);
+                      return item?.fullName || label;
+                    }}
+                  />
+                  <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                    {barData.map((entry, index) => (
+                      <Cell key={index} fill={entry.fill} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Industry-wise Holdings</CardTitle>
+          <CardDescription>Click an industry to expand and see individual stocks</CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="divide-y">
+            {sortedIndustries.map(([industry, group], idx) => (
+              <div key={industry}>
+                <button
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-muted/50 transition-colors text-left"
+                  onClick={() => setExpandedIndustry(expandedIndustry === industry ? null : industry)}
+                  data-testid={`button-industry-${idx}`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="size-3 rounded-full" style={{ backgroundColor: INDUSTRY_COLORS[idx % INDUSTRY_COLORS.length] }} />
+                    <div>
+                      <p className="text-sm font-medium">{industry}</p>
+                      <p className="text-[10px] text-muted-foreground">{group.count} {group.count === 1 ? "stock" : "stocks"}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-mono font-semibold">{formatINR(group.value)}</p>
+                    <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                  </div>
+                </button>
+                {expandedIndustry === industry && (
+                  <div className="bg-muted/30 border-t">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="pl-10">Stock</TableHead>
+                          <TableHead>Cap Size</TableHead>
+                          <TableHead className="text-right">Market Cap</TableHead>
+                          <TableHead className="text-right">Value</TableHead>
+                          <TableHead className="text-right">% Port.</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {group.stocks.sort((a: any, b: any) => (b.value || 0) - (a.value || 0)).map((stock: any, i: number) => (
+                          <TableRow key={i}>
+                            <TableCell className="pl-10">
+                              <p className="text-sm font-medium">{stock.companyName}</p>
+                              {stock.ticker && <span className="text-[10px] font-mono text-muted-foreground">{stock.ticker}</span>}
+                            </TableCell>
+                            <TableCell>
+                              <Badge
+                                variant="outline"
+                                className="text-[10px]"
+                                style={{
+                                  borderColor: CAP_COLORS[stock.classification] || "#94a3b8",
+                                  color: CAP_COLORS[stock.classification] || "#94a3b8",
+                                }}
+                              >
+                                {stock.classification}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatMCap(stock.marketCap)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatINR(stock.value)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{stock.portfolioPct?.toFixed(2)}%</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </CardContent>
       </Card>

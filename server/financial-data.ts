@@ -269,6 +269,39 @@ export async function getMultipleStockMetrics(
   return results;
 }
 
+export interface StockProfile {
+  industry: string | null;
+  sector: string | null;
+}
+
+export async function getMultipleStockProfiles(
+  tickers: string[]
+): Promise<Record<string, StockProfile>> {
+  const results: Record<string, StockProfile> = {};
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
+    const batch = tickers.slice(i, i + BATCH_SIZE);
+    const promises = batch.map(async (ticker) => {
+      try {
+        const yahooTicker = toYahooTicker(ticker);
+        const data = await yahooFinance.quoteSummary(yahooTicker, {
+          modules: ["assetProfile"],
+        });
+        const profile = (data as any)?.assetProfile || {};
+        results[ticker] = {
+          industry: profile.industry || null,
+          sector: profile.sector || null,
+        };
+      } catch (err: any) {
+        console.error(`[stock-profile] Error for ${ticker}:`, err.message);
+        results[ticker] = { industry: null, sector: null };
+      }
+    });
+    await Promise.all(promises);
+  }
+  return results;
+}
+
 export interface ScreenerData {
   stockPE: number | null;
   sectorPE: number | null;

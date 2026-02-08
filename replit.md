@@ -59,3 +59,7 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-07: Added Screener.in peer auto-population with "Load from Screener" button in Peers tab
 - 2026-02-07: Replaced generic Yahoo Finance news with Google News RSS for contextual company-specific and industry/policy news
 - 2026-02-07: News tab now shows two-column layout: Company News (company-specific) + Industry & Policy (sector trends, regulatory developments)
+- 2026-02-08: Added Market Cap classification tab to Portfolio (Large/Mid/Small Cap with pie chart, sector breakdown, stock table)
+- 2026-02-08: Added Industry classification tab to Portfolio with Yahoo Finance assetProfile data (sector pie chart, industry bar chart, expandable industry groups)
+- 2026-02-08: Added getMultipleStockProfiles() for batch Yahoo Finance industry/sector fetching
+- 2026-02-08: Fixed classification endpoint to resolve company names to tickers via getCompanyTickerMap()

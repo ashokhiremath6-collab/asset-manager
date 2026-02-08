@@ -4,8 +4,8 @@ import multer from "multer";
 import { storage } from "./storage";
 import { parseExcelBuffer } from "./excel-parser";
 import { seedEntities, seedCompaniesFromHoldings } from "./seed-entities";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
-import { getScreenerTickerMap, getTickerSectorMap } from "./seed-entities";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers } from "./financial-data";
+import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -200,9 +200,11 @@ export async function registerRoutes(
       const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
       if (!holdings.length) { res.json([]); return; }
 
+      const companyTickerMap = getCompanyTickerMap();
       const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number; totalQuantity: number }>();
       for (const h of holdings) {
-        const key = (h.ticker || h.companyName).toUpperCase();
+        const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || null;
+        const key = (resolvedTicker || h.companyName).toUpperCase();
         const existing = uniqueStocks.get(key);
         if (existing) {
           existing.totalValue += h.currentValue || 0;
@@ -210,7 +212,7 @@ export async function registerRoutes(
         } else {
           uniqueStocks.set(key, {
             companyName: h.companyName,
-            ticker: h.ticker || null,
+            ticker: resolvedTicker,
             totalValue: h.currentValue || 0,
             totalQuantity: h.quantity || 0,
           });
@@ -220,13 +222,17 @@ export async function registerRoutes(
       const stockList = Array.from(uniqueStocks.values());
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
       const screenerMap = getScreenerTickerMap();
-      const metricsMap = tickers.length > 0 ? await getMultipleStockMetrics(tickers, screenerMap) : {};
+      const [metricsMap, profilesMap] = await Promise.all([
+        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockProfiles(tickers) : Promise.resolve({} as Record<string, any>),
+      ]);
 
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
       const sectorMap = getTickerSectorMap();
 
       const result = stockList.map(stock => {
         const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
+        const profile = stock.ticker ? profilesMap[stock.ticker] : null;
         const mcap = metrics?.marketCap || null;
         let classification = "Unclassified";
         if (mcap) {
@@ -235,13 +241,16 @@ export async function registerRoutes(
           else if (mcapCr >= 5000) classification = "Mid Cap";
           else classification = "Small Cap";
         }
-        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || "Other";
+        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
+        const industry = profile?.industry || null;
 
         return {
           companyName: stock.companyName,
           ticker: stock.ticker,
           classification,
           sector,
+          industry,
+          yahooSector: profile?.sector || null,
           marketCap: mcap,
           currentPrice: metrics?.currentPrice || null,
           value: stock.totalValue,
