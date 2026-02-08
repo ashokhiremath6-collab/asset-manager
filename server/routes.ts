@@ -6,7 +6,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 
@@ -899,11 +899,21 @@ export async function registerRoutes(
         res.json([]);
         return;
       }
-      const screenerMap = getScreenerTickerMap();
-      const screenerTicker = screenerMap[company.ticker] || company.ticker.replace(/\.(NS|BO)$/i, "");
-      const peers = await getScreenerPeers(screenerTicker);
-      const filtered = peers.filter(p => p.screenerTicker.toUpperCase() !== screenerTicker.toUpperCase());
-      res.json(filtered);
+      const peers = await getYahooPeers(company.ticker);
+      const filtered = peers.filter(p => p.ticker.toUpperCase() !== company.ticker!.toUpperCase());
+      res.json(filtered.map(p => ({
+        name: p.name,
+        screenerTicker: p.ticker,
+        cmp: p.cmp,
+        pe: p.pe,
+        marketCap: p.marketCap,
+        divYield: p.divYield,
+        roce: null,
+        npQtr: null,
+        qtrProfitVar: null,
+        salesQtr: null,
+        qtrSalesVar: null,
+      })));
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

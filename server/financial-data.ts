@@ -693,6 +693,52 @@ export function getSectorPE(sector: string | null): number | null {
   return SECTOR_PE_MAP[sector] || null;
 }
 
+export interface YahooPeer {
+  name: string;
+  ticker: string;
+  cmp: number | null;
+  pe: number | null;
+  marketCap: number | null;
+  divYield: number | null;
+  sector: string | null;
+}
+
+export async function getYahooPeers(ticker: string): Promise<YahooPeer[]> {
+  try {
+    const result: any = await yahooFinance.recommendedSymbols(ticker);
+    const recommended = result?.recommendedSymbols || result?.[0]?.recommendedSymbols || [];
+    const symbols = recommended
+      .filter((r: any) => r.symbol)
+      .map((r: any) => r.symbol)
+      .slice(0, 10);
+
+    if (symbols.length === 0) return [];
+
+    const peers: YahooPeer[] = [];
+    for (const sym of symbols) {
+      try {
+        const q: any = await fetchYahooQuoteSummary(sym, ["price", "summaryDetail", "assetProfile"]);
+        if (!q) continue;
+        peers.push({
+          name: q.price?.longName || q.price?.shortName || sym,
+          ticker: sym,
+          cmp: q.price?.regularMarketPrice ?? null,
+          pe: q.summaryDetail?.trailingPE ?? null,
+          marketCap: q.price?.marketCap ?? null,
+          divYield: q.summaryDetail?.dividendYield != null ? q.summaryDetail.dividendYield * 100 : null,
+          sector: q.assetProfile?.sector || null,
+        });
+      } catch {
+        peers.push({ name: sym, ticker: sym, cmp: null, pe: null, marketCap: null, divYield: null, sector: null });
+      }
+    }
+    return peers;
+  } catch (err: any) {
+    console.error(`[financial-data] Error fetching Yahoo peers for ${ticker}:`, err.message);
+    return [];
+  }
+}
+
 export async function searchYahooFinance(query: string): Promise<Array<{ name: string; ticker: string; exchange: string; market: string; currency: string }>> {
   try {
     const result: any = await yahooFinance.search(query, { newsCount: 0, quotesCount: 10 });

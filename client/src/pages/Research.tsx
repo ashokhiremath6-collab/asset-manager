@@ -706,25 +706,26 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     },
   });
 
-  const [loadingScreenerPeers, setLoadingScreenerPeers] = useState(false);
-  const loadScreenerPeers = async () => {
-    setLoadingScreenerPeers(true);
+  const [loadingPeers, setLoadingPeers] = useState(false);
+  const loadSimilarPeers = async () => {
+    setLoadingPeers(true);
     try {
       const peers = await api.getScreenerPeers(company.id);
       const existingTickers = new Set((peersList || []).map((p: any) => p.peerTicker?.toUpperCase()));
       let added = 0;
       for (const p of peers) {
-        if (existingTickers.has(p.screenerTicker?.toUpperCase())) continue;
-        await api.addPeer(company.id, { peerName: p.name, peerTicker: p.screenerTicker });
+        const peerTicker = p.screenerTicker || p.ticker;
+        if (existingTickers.has(peerTicker?.toUpperCase())) continue;
+        await api.addPeer(company.id, { peerName: p.name, peerTicker });
         added++;
       }
       queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
       queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
-      toast({ title: `Loaded ${added} peers from Screener.in` });
+      toast({ title: `Added ${added} similar companies as peers` });
     } catch (err: any) {
       toast({ title: "Error loading peers", description: err.message, variant: "destructive" });
     } finally {
-      setLoadingScreenerPeers(false);
+      setLoadingPeers(false);
     }
   };
 
@@ -880,9 +881,9 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardDescription>Add peers to compare fundamentals side-by-side</CardDescription>
                 </div>
                 {company.ticker && (
-                  <Button size="sm" variant="outline" onClick={loadScreenerPeers} disabled={loadingScreenerPeers} data-testid="button-load-screener-peers">
-                    <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loadingScreenerPeers ? "animate-spin" : ""}`} />
-                    {loadingScreenerPeers ? "Loading..." : "Load from Screener"}
+                  <Button size="sm" variant="outline" onClick={loadSimilarPeers} disabled={loadingPeers} data-testid="button-load-peers">
+                    <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loadingPeers ? "animate-spin" : ""}`} />
+                    {loadingPeers ? "Loading..." : "Auto-Detect Peers"}
                   </Button>
                 )}
               </div>
@@ -890,7 +891,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
             <CardContent className="space-y-4">
               <div className="flex gap-2">
                 <Input value={newPeerName} onChange={(e) => setNewPeerName(e.target.value)} placeholder="Peer company name" className="flex-1" data-testid="input-peer-name" />
-                <Input value={newPeerTicker} onChange={(e) => setNewPeerTicker(e.target.value)} placeholder="NSE Ticker" className="w-40" data-testid="input-peer-ticker" />
+                <Input value={newPeerTicker} onChange={(e) => setNewPeerTicker(e.target.value)} placeholder="Ticker" className="w-40" data-testid="input-peer-ticker" />
                 <Button size="sm" onClick={() => addPeerMut.mutate({ peerName: newPeerName, peerTicker: newPeerTicker })} disabled={!newPeerName.trim()} data-testid="button-add-peer">
                   <Plus className="h-4 w-4" />
                 </Button>
