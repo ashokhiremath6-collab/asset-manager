@@ -290,9 +290,17 @@ export async function registerRoutes(
       if (!holdings.length) { res.json([]); return; }
 
       const companyTickerMap = getCompanyTickerMap();
+      const allCompanies = await storage.getCompanies();
+      const companyDbMap: Record<string, string> = {};
+      for (const c of allCompanies) {
+        if (c.ticker) {
+          companyDbMap[c.name.toUpperCase()] = c.ticker;
+          companyDbMap[c.name.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] = c.ticker;
+        }
+      }
       const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number; totalQuantity: number }>();
       for (const h of holdings) {
-        const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || null;
+        const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
         const key = (resolvedTicker || h.companyName).toUpperCase();
         const existing = uniqueStocks.get(key);
         if (existing) {
