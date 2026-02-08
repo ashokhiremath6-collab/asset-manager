@@ -639,9 +639,15 @@ export async function registerRoutes(
       const tickers = withTickers.map((c: any) => c.ticker!);
       const screenerMap = getScreenerTickerMap();
       const companyNameMap: Record<string, string> = {};
-      withTickers.forEach((c: any) => { if (c.ticker) companyNameMap[c.ticker] = c.name; });
+      const marketMap: Record<string, string> = {};
+      withTickers.forEach((c: any) => { 
+        if (c.ticker) {
+          companyNameMap[c.ticker] = c.name;
+          if (c.market) marketMap[c.ticker] = c.market;
+        }
+      });
       const metricsMap = tickers.length > 0
-        ? await getMultipleStockMetrics(tickers, screenerMap, companyNameMap)
+        ? await getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, marketMap)
         : {};
       const result = allCompanies.map((c: any) => ({
         ...c,

@@ -408,7 +408,8 @@ export async function getMultipleStockMetrics(
   tickers: string[],
   screenerTickerMap?: Record<string, string>,
   companyNameMap?: Record<string, string>,
-  market?: string | null
+  market?: string | null,
+  marketMap?: Record<string, string>
 ): Promise<Record<string, StockMetrics>> {
   const results: Record<string, StockMetrics> = {};
   const BATCH_SIZE = 5;
@@ -417,7 +418,8 @@ export async function getMultipleStockMetrics(
     const promises = batch.map(async (ticker) => {
       const screenerTicker = screenerTickerMap?.[ticker];
       const companyName = companyNameMap?.[ticker];
-      const tickerMarket = detectMarket(ticker, market);
+      const perTickerMarket = marketMap?.[ticker] || market;
+      const tickerMarket = detectMarket(ticker, perTickerMarket);
       results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName, tickerMarket);
     });
     await Promise.all(promises);
