@@ -19,36 +19,46 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
 
   let rows: any[][] = [];
   let dateStr = "";
+  let rawText = "";
 
   try {
     const textResult = await parser.getText();
-    dateStr = extractDateFromText(textResult.text);
-  } catch {}
+    rawText = textResult.text;
+    dateStr = extractDateFromText(rawText);
+    console.log("[pdf-parser] Raw text first 2000 chars:", rawText.substring(0, 2000));
+  } catch (e: any) {
+    console.log("[pdf-parser] getText failed:", e.message);
+  }
 
   try {
     const tableResult = await parser.getTable();
+    console.log("[pdf-parser] Tables found: mergedTables=", tableResult.mergedTables?.length, "pages=", tableResult.pages?.length);
 
     if (tableResult.mergedTables && tableResult.mergedTables.length > 0) {
+      for (const mt of tableResult.mergedTables) {
+        console.log("[pdf-parser] Merged table rows:", mt.length, "sample:", JSON.stringify(mt.slice(0, 3)));
+      }
       rows = extractFromMergedTables(tableResult.mergedTables);
     }
 
     if (rows.length === 0) {
       for (const page of tableResult.pages) {
         for (const table of page.tables) {
+          console.log("[pdf-parser] Page", page.num, "table rows:", table.length, "sample:", JSON.stringify(table.slice(0, 3)));
           const pageRows = extractFromTable(table);
           rows.push(...pageRows);
         }
       }
     }
+    console.log("[pdf-parser] Table extraction produced", rows.length, "rows");
   } catch (tableErr: any) {
-    console.log("[pdf-parser] getTable failed, falling back to text:", tableErr.message);
+    console.log("[pdf-parser] getTable failed:", tableErr.message);
   }
 
-  if (rows.length === 0) {
-    try {
-      const textResult = await parser.getText();
-      rows = extractFromText(textResult.text);
-    } catch {}
+  if (rows.length === 0 && rawText) {
+    console.log("[pdf-parser] Falling back to text extraction");
+    rows = extractFromText(rawText);
+    console.log("[pdf-parser] Text extraction produced", rows.length, "rows");
   }
 
   await parser.destroy();
@@ -58,6 +68,8 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer): Promise<Buffer
       "Could not extract any holdings from the PDF. Please ensure the PDF contains a tabular portfolio statement."
     );
   }
+
+  console.log("[pdf-parser] Final rows:", rows.length, "sample:", JSON.stringify(rows.slice(0, 2)));
 
   const headers = buildHeaders(dateStr);
   const wb = XLSX.utils.book_new();
