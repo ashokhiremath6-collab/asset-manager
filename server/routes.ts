@@ -316,7 +316,7 @@ export async function registerRoutes(
         }
       }
 
-      const stockList = Array.from(uniqueStocks.values());
+      const stockList = Array.from(uniqueStocks.values()).filter(s => !/^cash(\s|$)/i.test(s.companyName.trim()));
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
       const screenerMap = getScreenerTickerMap();
       const companyNameMap: Record<string, string> = {};
