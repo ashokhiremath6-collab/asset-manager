@@ -258,16 +258,17 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </div>
               {(() => {
                 const sectors = Array.from(new Set((holdings || []).map((h: any) => h.sector || "Other"))).sort();
-                return sectors.length > 1 ? (
+                return sectors.length > 0 ? (
                   <Select value={sectorFilter} onValueChange={setSectorFilter}>
                     <SelectTrigger className="w-[200px]" data-testid="select-sector-filter">
                       <SelectValue placeholder="All Sectors" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All Sectors</SelectItem>
-                      {sectors.map((s: string) => (
-                        <SelectItem key={s} value={s}>{s}</SelectItem>
-                      ))}
+                      <SelectItem value="all">All Sectors ({(holdings || []).length})</SelectItem>
+                      {sectors.map((s: string) => {
+                        const count = (holdings || []).filter((h: any) => (h.sector || "Other") === s).length;
+                        return <SelectItem key={s} value={s}>{s} ({count})</SelectItem>;
+                      })}
                     </SelectContent>
                   </Select>
                 ) : null;
