@@ -94,3 +94,8 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: PMS detail page header displays "PMS Name — Entity Name" format
 - 2026-02-08: Sidebar PMS sub-items show "PMS Name · Entity Name" for quick identification
 - 2026-02-08: API enriches portfolio responses with entityName from joined entity data
+- 2026-02-08: Added panNumber field to entities for PAN-based PDF auto-unlock; PAN stripped from API responses
+- 2026-02-08: Fixed classification for PMS portfolios: dynamic ticker resolution via Yahoo search + TICKER_MAP fallback for known companies
+- 2026-02-08: resolveYahooTicker improved with NSE-targeted queries, title-case conversion for ALL-CAPS names, direct .NS suffix attempts
+- 2026-02-08: Classification endpoint resolves and persists tickers to companies table for faster subsequent requests
+- 2026-02-08: Added 27 PMS company name→ticker mappings to TICKER_MAP (HDFC Bank, SBI, L&T, Bharti Airtel, etc.)
