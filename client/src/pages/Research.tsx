@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearch, useLocation } from "wouter";
 import { api } from "@/lib/api";
+import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,6 +74,7 @@ interface PortfolioGroup {
   portfolioType: string;
   market?: string;
   currency?: string;
+  entityName?: string | null;
   companyIds: string[];
 }
 
@@ -312,7 +314,7 @@ export default function Research() {
               onClick={() => setActivePmsSubTab(g.portfolioId)}
               data-testid={`subtab-pms-${g.portfolioId}`}
             >
-              {g.portfolioName} ({g.companyIds.length})
+              {g.portfolioName}{g.entityName ? ` · ${entityShortName(g.entityName)}` : ""} ({g.companyIds.length})
             </Button>
           ))}
         </div>
@@ -329,7 +331,7 @@ export default function Research() {
               onClick={() => setActiveForeignSubTab(g.portfolioId)}
               data-testid={`subtab-foreign-${g.portfolioId}`}
             >
-              {g.portfolioName} ({g.companyIds.length})
+              {g.portfolioName}{g.entityName ? ` · ${entityShortName(g.entityName)}` : ""} ({g.companyIds.length})
             </Button>
           ))}
         </div>

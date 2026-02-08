@@ -552,6 +552,10 @@ export async function registerRoutes(
       const holdingsBySnapshot: Record<string, any[]> = {};
       snapshotIds.forEach((id, i) => { holdingsBySnapshot[id] = allHoldings[i]; });
 
+      const allEntities = await storage.getEntities();
+      const entityMap: Record<string, string> = {};
+      allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
+
       const groups: any[] = [];
       for (const portfolio of allPortfolios) {
         const latestSnapshot = latestSnapshotByPortfolio[portfolio.id];
@@ -574,6 +578,7 @@ export async function registerRoutes(
           portfolioType: portfolio.type,
           market: portfolio.market,
           currency: portfolio.currency,
+          entityName: portfolio.entityId ? entityMap[portfolio.entityId] || null : null,
           companyIds,
         });
       }
