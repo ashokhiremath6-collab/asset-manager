@@ -1,5 +1,6 @@
 import { PDFParse } from "pdf-parse";
 import * as XLSX from "xlsx";
+import { openai } from "./replit_integrations/image/client";
 
 const STANDARD_HEADERS = [
   "Holding",
@@ -61,9 +62,33 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: stri
     throw new Error("Could not extract text from the PDF.");
   }
 
-  const dateStr = extractDateFromText(rawText);
+  let dateStr = extractDateFromText(rawText);
   const accountInfo = extractAccountInfo(rawText);
-  const rows = extractHoldingsFromText(rawText);
+  let rows = extractHoldingsFromText(rawText);
+
+  const badQuality = rows.length === 0 || checkBadQuality(rows);
+
+  if (badQuality) {
+    console.log("[pdf-parser] Text parser produced bad results (" + rows.length + " rows, badQuality=" + badQuality + "). Trying AI fallback...");
+    try {
+      const aiResult = await parseWithAI(rawText);
+      if (aiResult.rows.length > 0 && !checkBadQuality(aiResult.rows)) {
+        console.log("[pdf-parser] AI fallback extracted", aiResult.rows.length, "holdings");
+        rows = aiResult.rows;
+        if (aiResult.entityName && !accountInfo.entityName) {
+          accountInfo.entityName = aiResult.entityName;
+        }
+        if (aiResult.accountId && !accountInfo.accountId) {
+          accountInfo.accountId = aiResult.accountId;
+        }
+        if (aiResult.dateStr && !dateStr) {
+          dateStr = aiResult.dateStr;
+        }
+      }
+    } catch (aiErr: any) {
+      console.log("[pdf-parser] AI fallback failed:", aiErr.message);
+    }
+  }
 
   if (rows.length === 0) {
     throw new Error(
@@ -353,4 +378,119 @@ function isEndOfHoldings(line: string): boolean {
     /^note\s*:/.test(trimmed) ||
     /^this\s+is\s+a\s+computer/.test(trimmed)
   );
+}
+
+function checkBadQuality(rows: any[][]): boolean {
+  if (rows.length === 0) return true;
+  let numericNameCount = 0;
+  for (const row of rows) {
+    const name = String(row[0] || "").trim();
+    if (/^[\d.,\-\s%]+$/.test(name) || name.length <= 2) {
+      numericNameCount++;
+    }
+  }
+  return numericNameCount > rows.length * 0.5;
+}
+
+const AI_PDF_PROMPT = `You are a financial data extraction expert. Analyze this raw text extracted from a PDF portfolio/holdings statement and extract all holdings data into structured JSON.
+
+Extract EVERY stock/company holding. For each holding, extract:
+- companyName: The company/stock name (clean it up, use proper casing)
+- quantity: Number of shares/units
+- avgCost: Average purchase cost per share (null if not found)
+- purchaseValue: Total cost/investment value (null if not found)
+- marketPrice: Current market price per share (null if not found)
+- currentValue: Current market value (null if not found)
+- allocationPct: Portfolio allocation percentage (null if not found)
+- gainValue: Unrealized gain/loss amount (null if not found)
+- gainPct: Unrealized gain/loss percentage (null if not found)
+
+Also extract:
+- asOfDate: The valuation/statement date (format as shown in document)
+- entityName: Account holder / entity / client name if visible
+- accountId: Account/client number if visible
+
+CRITICAL RULES:
+1. Company names must be actual company/stock names (e.g. "HDFC Bank Ltd", "Reliance Industries"), NOT numbers or codes
+2. Extract ALL holdings rows, not just a sample
+3. Numbers should be plain numbers without commas or currency symbols
+4. Negative gains should be negative numbers
+5. If a field is not visible, use null
+6. For "Cash" or "Cash and Cash Equivalents" entries, use companyName "Cash"
+7. Skip total/summary rows
+8. For percentage fields, use the number (e.g. 5.2 not "5.2%")
+
+Respond with ONLY valid JSON:
+{
+  "asOfDate": "string or null",
+  "entityName": "string or null",
+  "accountId": "string or null",
+  "holdings": [
+    {
+      "companyName": "string",
+      "quantity": number,
+      "avgCost": number or null,
+      "purchaseValue": number or null,
+      "marketPrice": number or null,
+      "currentValue": number or null,
+      "allocationPct": number or null,
+      "gainValue": number or null,
+      "gainPct": number or null
+    }
+  ]
+}`;
+
+async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName: string; accountId: string; dateStr: string }> {
+  const truncated = rawText.length > 15000 ? rawText.slice(0, 15000) : rawText;
+
+  const response = await openai.chat.completions.create({
+    model: "gpt-4o",
+    messages: [
+      { role: "system", content: AI_PDF_PROMPT },
+      { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },
+    ],
+    max_tokens: 4096,
+    temperature: 0,
+  });
+
+  const responseText = response.choices[0]?.message?.content || "";
+  const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) throw new Error("No JSON in AI response");
+
+  const parsed = JSON.parse(jsonMatch[0]);
+  const holdings = parsed.holdings || [];
+  const rows: any[][] = [];
+
+  for (const h of holdings) {
+    const name = String(h.companyName || "").trim();
+    if (!name || /^(total|grand total|sub total)/i.test(name)) continue;
+
+    const qty = typeof h.quantity === "number" ? h.quantity : parseFloat(h.quantity) || 0;
+    if (qty <= 0 && !/^cash$/i.test(name)) continue;
+
+    const row: any[] = new Array(STANDARD_HEADERS.length).fill(null);
+    row[0] = name;
+    row[1] = h.allocationPct != null ? Number(h.allocationPct) : null;
+    row[2] = /^cash$/i.test(name) ? 1 : qty;
+    row[4] = h.avgCost != null ? Number(h.avgCost) : null;
+    row[5] = h.purchaseValue != null ? Number(h.purchaseValue) : null;
+    row[6] = h.marketPrice != null ? Number(h.marketPrice) : null;
+    row[7] = h.currentValue != null ? Number(h.currentValue) : null;
+    row[8] = h.gainValue != null ? Number(h.gainValue) : null;
+    row[9] = h.gainPct != null ? Number(h.gainPct) : null;
+
+    if (row[4] === null && row[2] > 0 && row[5] != null) row[4] = row[5] / row[2];
+    if (row[6] === null && row[2] > 0 && row[7] != null) row[6] = row[7] / row[2];
+    if (row[8] === null && row[5] != null && row[7] != null) row[8] = row[7] - row[5];
+    if (row[9] === null && row[8] != null && row[5] != null && row[5] > 0) row[9] = (row[8] / row[5]) * 100;
+
+    rows.push(row);
+  }
+
+  return {
+    rows,
+    entityName: parsed.entityName || "",
+    accountId: parsed.accountId || "",
+    dateStr: parsed.asOfDate || "",
+  };
 }
