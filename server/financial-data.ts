@@ -40,20 +40,80 @@ function toYahooTicker(ticker: string): string {
   return `${t}.NS`;
 }
 
-export async function getStockMetrics(ticker: string, screenerTicker?: string): Promise<StockMetrics> {
-  const yahooTicker = toYahooTicker(ticker);
+const tickerResolutionCache: Record<string, string | null> = {};
 
-  const [yahooData, screenerData] = await Promise.all([
-    (async () => {
-      try {
-        return await yahooFinance.quoteSummary(yahooTicker, {
-          modules: ["summaryDetail", "defaultKeyStatistics", "financialData", "price"],
-        });
-      } catch (err: any) {
-        console.error(`[financial-data] Yahoo error for ${yahooTicker}:`, err.message);
-        return null;
+async function resolveYahooTicker(ticker: string, companyName?: string): Promise<string | null> {
+  const cacheKey = ticker.toUpperCase();
+  if (cacheKey in tickerResolutionCache) return tickerResolutionCache[cacheKey];
+
+  const baseTicker = ticker.replace(/\.(NS|BO)$/i, "");
+  const searchQueries: string[] = [];
+  if (companyName) {
+    searchQueries.push(companyName.replace(/\s+(Ltd|Limited|Pvt|Private|Corp|Corporation|Inc)\.?$/i, "").trim());
+    searchQueries.push(companyName);
+  }
+  searchQueries.push(baseTicker);
+
+  for (const searchQuery of searchQueries) {
+    try {
+      const result = await yahooFinance.search(searchQuery);
+      const quotes = (result as any)?.quotes || [];
+      if (quotes.length > 0) {
+        console.log(`[ticker-resolve] Search "${searchQuery}" returned ${quotes.length} quotes:`, 
+          quotes.map((q: any) => `${q.symbol}(${q.exchange},${q.quoteType})`).join(", "));
       }
-    })(),
+      const indianEquities = quotes.filter((q: any) =>
+        q.quoteType === "EQUITY" &&
+        (q.exchange === "NSI" || q.exchange === "BSE" || q.exchange === "NSE" || 
+         q.symbol?.endsWith(".NS") || q.symbol?.endsWith(".BO"))
+      );
+      const indianEquity = indianEquities.find((q: any) => q.symbol?.endsWith(".NS") || q.exchange === "NSI") 
+        || indianEquities[0];
+      if (indianEquity?.symbol) {
+        console.log(`[ticker-resolve] ${ticker} -> ${indianEquity.symbol} (via search: "${searchQuery}")`);
+        tickerResolutionCache[cacheKey] = indianEquity.symbol;
+        return indianEquity.symbol;
+      }
+    } catch (err: any) {
+      console.error(`[ticker-resolve] Search "${searchQuery}" failed:`, err.message);
+    }
+  }
+
+  if (!companyName) {
+    tickerResolutionCache[cacheKey] = null;
+  }
+  return null;
+}
+
+async function fetchYahooQuoteSummary(ticker: string, modules: string[], companyName?: string): Promise<any> {
+  const yahooTicker = toYahooTicker(ticker);
+  try {
+    return await yahooFinance.quoteSummary(yahooTicker, { modules });
+  } catch (err: any) {
+    const msg = err.message || "";
+    if (msg.includes("Quote not found") || msg.includes("Not Found") || msg.includes("no fundamentalData")) {
+      console.log(`[ticker-resolve] Attempting auto-resolution for ${yahooTicker} (company: ${companyName || "unknown"})`);
+      const resolved = await resolveYahooTicker(ticker, companyName);
+      if (resolved && resolved !== yahooTicker) {
+        console.log(`[ticker-resolve] Retrying with resolved ticker: ${resolved}`);
+        try {
+          return await yahooFinance.quoteSummary(resolved, { modules });
+        } catch (retryErr: any) {
+          console.error(`[financial-data] Retry also failed for ${resolved}:`, retryErr.message);
+          return null;
+        }
+      } else {
+        console.warn(`[ticker-resolve] Could not resolve ${yahooTicker} to a different symbol`);
+      }
+    }
+    console.error(`[financial-data] Yahoo error for ${yahooTicker}:`, msg);
+    return null;
+  }
+}
+
+export async function getStockMetrics(ticker: string, screenerTicker?: string, companyName?: string): Promise<StockMetrics> {
+  const [yahooData, screenerData] = await Promise.all([
+    fetchYahooQuoteSummary(ticker, ["summaryDetail", "defaultKeyStatistics", "financialData", "price"], companyName),
     screenerTicker ? getScreenerData(screenerTicker) : Promise.resolve(null),
   ]);
 
@@ -255,7 +315,8 @@ export async function getCompanyNews(
 
 export async function getMultipleStockMetrics(
   tickers: string[],
-  screenerTickerMap?: Record<string, string>
+  screenerTickerMap?: Record<string, string>,
+  companyNameMap?: Record<string, string>
 ): Promise<Record<string, StockMetrics>> {
   const results: Record<string, StockMetrics> = {};
   const BATCH_SIZE = 5;
@@ -263,7 +324,8 @@ export async function getMultipleStockMetrics(
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
       const screenerTicker = screenerTickerMap?.[ticker];
-      results[ticker] = await getStockMetrics(ticker, screenerTicker);
+      const companyName = companyNameMap?.[ticker];
+      results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName);
     });
     await Promise.all(promises);
   }
@@ -276,27 +338,21 @@ export interface StockProfile {
 }
 
 export async function getMultipleStockProfiles(
-  tickers: string[]
+  tickers: string[],
+  companyNameMap?: Record<string, string>
 ): Promise<Record<string, StockProfile>> {
   const results: Record<string, StockProfile> = {};
   const BATCH_SIZE = 5;
   for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
-      try {
-        const yahooTicker = toYahooTicker(ticker);
-        const data = await yahooFinance.quoteSummary(yahooTicker, {
-          modules: ["assetProfile"],
-        });
-        const profile = (data as any)?.assetProfile || {};
-        results[ticker] = {
-          industry: profile.industry || null,
-          sector: profile.sector || null,
-        };
-      } catch (err: any) {
-        console.error(`[stock-profile] Error for ${ticker}:`, err.message);
-        results[ticker] = { industry: null, sector: null };
-      }
+      const companyName = companyNameMap?.[ticker];
+      const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName);
+      const profile = (data as any)?.assetProfile || {};
+      results[ticker] = {
+        industry: profile.industry || null,
+        sector: profile.sector || null,
+      };
     });
     await Promise.all(promises);
   }

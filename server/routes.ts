@@ -222,9 +222,11 @@ export async function registerRoutes(
       const stockList = Array.from(uniqueStocks.values());
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
       const screenerMap = getScreenerTickerMap();
+      const companyNameMap: Record<string, string> = {};
+      stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
       const [metricsMap, profilesMap] = await Promise.all([
-        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap) : Promise.resolve({} as Record<string, any>),
-        tickers.length > 0 ? getMultipleStockProfiles(tickers) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap) : Promise.resolve({} as Record<string, any>),
+        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap) : Promise.resolve({} as Record<string, any>),
       ]);
 
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
@@ -289,7 +291,9 @@ export async function registerRoutes(
       const tickers = withTickers.map((c: any) => c.ticker!);
       if (tickers.length === 0) { res.json([]); return; }
       const screenerMap = getScreenerTickerMap();
-      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap);
+      const companyNameMap: Record<string, string> = {};
+      withTickers.forEach((c: any) => { if (c.ticker) companyNameMap[c.ticker] = c.name; });
+      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap, companyNameMap);
       const result = withTickers.map((c: any) => ({
         ...c,
         metrics: metricsMap[c.ticker!] || null,
@@ -465,7 +469,7 @@ export async function registerRoutes(
       }
       const screenerMap = getScreenerTickerMap();
       const screenerTicker = screenerMap[company.ticker] || undefined;
-      const metrics = await getStockMetrics(company.ticker, screenerTicker);
+      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name);
       res.json(metrics);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -616,11 +620,14 @@ export async function registerRoutes(
   app.get("/api/themes/:id/financials", async (req: Request, res: Response) => {
     try {
       const themeCompanies = await storage.getThemeCompanies(param(req, "id"));
-      const tickers = themeCompanies.filter(c => c.ticker).map(c => c.ticker!);
+      const companiesWithTickers = themeCompanies.filter(c => c.ticker);
+      const tickers = companiesWithTickers.map(c => c.ticker!);
       if (tickers.length === 0) { res.json([]); return; }
-      const metricsMap = await getMultipleStockMetrics(tickers);
-      const results = themeCompanies
-        .filter(c => c.ticker && metricsMap[c.ticker])
+      const companyNameMap: Record<string, string> = {};
+      companiesWithTickers.forEach(c => { if (c.ticker) companyNameMap[c.ticker] = c.companyName; });
+      const metricsMap = await getMultipleStockMetrics(tickers, undefined, companyNameMap);
+      const results = companiesWithTickers
+        .filter(c => c.ticker && metricsMap[c.ticker!])
         .map(c => ({
           companyName: c.companyName,
           ticker: c.ticker,

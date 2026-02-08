@@ -63,3 +63,7 @@ Professional equity portfolio management application for serious investors. Supp
 - 2026-02-08: Added Industry classification tab to Portfolio with Yahoo Finance assetProfile data (sector pie chart, industry bar chart, expandable industry groups)
 - 2026-02-08: Added getMultipleStockProfiles() for batch Yahoo Finance industry/sector fetching
 - 2026-02-08: Fixed classification endpoint to resolve company names to tickers via getCompanyTickerMap()
+- 2026-02-08: Implemented systemic ticker auto-resolution: when Yahoo Finance returns "Quote not found", automatically searches for correct symbol via Yahoo search API and retries with in-memory caching
+- 2026-02-08: resolveYahooTicker() tries multiple search queries (company name without suffix, full name, raw ticker) and prefers NSE over BSE results
+- 2026-02-08: fetchYahooQuoteSummary() wraps all Yahoo Finance calls with automatic retry logic, used by getStockMetrics and getMultipleStockProfiles
+- 2026-02-08: All endpoints (theme financials, classification, company metrics) pass company names through for better auto-resolution
