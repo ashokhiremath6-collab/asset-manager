@@ -1,5 +1,6 @@
-import YahooFinance from "yahoo-finance2";
+import YahooFinanceDefault from "yahoo-finance2";
 import { parseStringPromise } from "xml2js";
+const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinance = new YahooFinance();
 
 export interface StockMetrics {
