@@ -712,7 +712,7 @@ export async function registerRoutes(
         return;
       }
       const screenerMap = getScreenerTickerMap();
-      const screenerTicker = screenerMap[company.ticker] || company.ticker;
+      const screenerTicker = screenerMap[company.ticker] || company.ticker.replace(/\.(NS|BO)$/i, "");
       const peers = await getScreenerPeers(screenerTicker);
       const filtered = peers.filter(p => p.screenerTicker.toUpperCase() !== screenerTicker.toUpperCase());
       res.json(filtered);
