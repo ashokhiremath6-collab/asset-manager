@@ -360,6 +360,30 @@ export async function registerRoutes(
       }
 
       const stockList = Array.from(uniqueStocks.values()).filter(s => !/^cash(\s|$)/i.test(s.companyName.trim()));
+
+      const BATCH_SIZE = 5;
+      const unresolvedStocks = stockList.filter(s => !s.ticker);
+      if (unresolvedStocks.length > 0) {
+        console.log(`[classification] Resolving ${unresolvedStocks.length} tickers via Yahoo search...`);
+        for (let i = 0; i < unresolvedStocks.length; i += BATCH_SIZE) {
+          const batch = unresolvedStocks.slice(i, i + BATCH_SIZE);
+          await Promise.all(batch.map(async (stock) => {
+            const resolved = await resolveYahooTicker(stock.companyName, stock.companyName);
+            if (resolved) {
+              stock.ticker = resolved;
+              const company = allCompanies.find(c => c.name === stock.companyName);
+              if (company && !company.ticker) {
+                storage.updateCompany(company.id, { 
+                  ticker: resolved, 
+                  exchange: resolved.endsWith(".BO") ? "BSE" : "NSE",
+                  market: "India"
+                }).catch(() => {});
+              }
+            }
+          }));
+        }
+      }
+
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
       const screenerMap = getScreenerTickerMap();
       const companyNameMap: Record<string, string> = {};

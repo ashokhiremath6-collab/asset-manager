@@ -49,7 +49,16 @@ export async function resolveYahooTicker(ticker: string, companyName?: string): 
   const baseTicker = ticker.replace(/\.(NS|BO)$/i, "");
   const searchQueries: string[] = [];
   if (companyName) {
-    searchQueries.push(companyName.replace(/\s+(Ltd|Limited|Pvt|Private|Corp|Corporation|Inc)\.?$/i, "").trim());
+    const cleaned = companyName.replace(/\s+(Ltd\.?|Limited|Pvt\.?\s*Ltd\.?|Private\s+Limited|Corp\.?|Corporation|Inc\.?)$/i, "").trim();
+    searchQueries.push(cleaned + " NSE");
+    searchQueries.push(cleaned);
+    if (cleaned === cleaned.toUpperCase() && cleaned.length > 3) {
+      searchQueries.push(cleaned.split(/\s+/).map(w => w.charAt(0) + w.slice(1).toLowerCase()).join(" ") + " NSE");
+    }
+    const words = cleaned.split(/\s+/);
+    if (words.length === 1 && words[0].length <= 10) {
+      searchQueries.push(words[0] + ".NS");
+    }
     searchQueries.push(companyName);
   }
   searchQueries.push(baseTicker);
@@ -79,9 +88,7 @@ export async function resolveYahooTicker(ticker: string, companyName?: string): 
     }
   }
 
-  if (!companyName) {
-    tickerResolutionCache[cacheKey] = null;
-  }
+  tickerResolutionCache[cacheKey] = null;
   return null;
 }
 
