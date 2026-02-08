@@ -962,50 +962,78 @@ export async function registerRoutes(
 
   // ─── Dashboard Summary ─────────────────────────────
   app.get("/api/dashboard", async (_req: Request, res: Response) => {
-    const allSnapshots = await storage.getSnapshots();
-    const latestSnapshot = allSnapshots[0];
-    
-    let holdings: any[] = [];
-    let totalValue = 0;
+    const allPortfolios = await storage.getPortfolios();
+    const allEntities = await storage.getEntities();
+    const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
+
+    let grandTotal = 0;
+    let allHoldings: any[] = [];
+    const portfolioBreakdown: { name: string; type: string; value: number; snapshotDate: string | null }[] = [];
+    const typeBreakdown: Record<string, number> = {};
+
+    for (const portfolio of allPortfolios) {
+      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const latest = snaps[0];
+      if (!latest) continue;
+
+      const pValue = latest.totalValue || 0;
+      grandTotal += pValue;
+
+      const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
+      const displayName = entityName ? `${portfolio.name} — ${entityName}` : portfolio.name;
+      portfolioBreakdown.push({
+        name: displayName,
+        type: portfolio.type,
+        value: pValue,
+        snapshotDate: latest.asOfDate || null,
+      });
+
+      const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"
+        : portfolio.type === "PMS" ? "PMS"
+        : portfolio.type === "MUTUAL_FUND" ? "Mutual Funds"
+        : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
+        : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
+        : portfolio.type;
+      typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + pValue;
+
+      const holdings = await storage.getHoldingsBySnapshot(latest.id);
+      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type })));
+    }
+
     let entityBreakdown: Record<string, number> = {};
-    
-    if (latestSnapshot) {
-      holdings = await storage.getHoldingsBySnapshot(latestSnapshot.id);
-      totalValue = latestSnapshot.totalValue || 0;
-      
-      const allEntities = await storage.getEntities();
-      for (const h of holdings) {
-        const entity = allEntities.find(e => e.id === h.entityId);
-        const entityName = entity?.name || "Unassigned";
-        entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
-      }
+    for (const h of allHoldings) {
+      const entity = allEntities.find(e => e.id === h.entityId);
+      const entityName = entity?.name || "Unassigned";
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
     }
 
     const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist();
     const themes = await storage.getThemes();
 
-    const topPositions = [...holdings]
+    const topPositions = [...allHoldings]
       .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
-      .slice(0, 5);
+      .slice(0, 10);
 
-    const biggestMovers = [...holdings]
+    const biggestMovers = [...allHoldings]
       .filter(h => h.gainPct !== null)
       .sort((a, b) => Math.abs(b.gainPct || 0) - Math.abs(a.gainPct || 0))
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: !!latestSnapshot,
-      latestSnapshot: latestSnapshot || null,
-      totalValue,
-      holdingsCount: holdings.length,
+      hasSnapshot: allHoldings.length > 0,
+      totalValue: grandTotal,
+      holdingsCount: allHoldings.length,
+      portfolioBreakdown,
+      typeBreakdown,
       entityBreakdown,
       topPositions,
       biggestMovers,
       pendingReviews: pendingDecisions.length,
       watchlistCount: watchlistItems.length,
       themesCount: themes.length,
-      needsReviewCount: holdings.filter(h => h.needsReview).length,
+      needsReviewCount: allHoldings.filter(h => h.needsReview).length,
+      portfolioCount: allPortfolios.length,
     });
   });
 

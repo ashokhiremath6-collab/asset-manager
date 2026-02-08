@@ -3,19 +3,31 @@ import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Area, AreaChart, ResponsiveContainer, XAxis, YAxis, Tooltip, Cell, PieChart, Pie } from "recharts";
-import { ArrowUpRight, ArrowDownRight, TrendingUp, AlertCircle, Eye, Layers, Upload } from "lucide-react";
+import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
+import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 
-const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6"];
+const TYPE_COLORS: Record<string, string> = {
+  "Direct Equity": "#6366f1",
+  "PMS": "#06b6d4",
+  "Mutual Funds": "#f59e0b",
+  "Private Investments": "#10b981",
+  "Private Equity": "#ef4444",
+};
+
+const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
 
 function formatINR(value: number | null | undefined) {
-  if (!value) return "---";
+  if (!value && value !== 0) return "---";
   if (value >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
   if (value >= 100000) return `₹${(value / 100000).toFixed(2)} L`;
   return `₹${value.toLocaleString("en-IN")}`;
+}
+
+function formatCr(value: number) {
+  return `₹${(value / 10000000).toFixed(2)} Cr`;
 }
 
 export default function Dashboard() {
@@ -56,10 +68,23 @@ export default function Dashboard() {
     );
   }
 
+  const typeData = Object.entries(data.typeBreakdown || {}).map(([name, value]) => ({
+    name,
+    value: value as number,
+    fill: TYPE_COLORS[name] || "#94a3b8",
+  }));
+
   const entityData = Object.entries(data.entityBreakdown || {}).map(([name, value], i) => ({
     name: entityShortName(name),
     value: value as number,
     fill: ENTITY_COLORS[i % ENTITY_COLORS.length],
+  }));
+
+  const portfolioData = (data.portfolioBreakdown || []).map((p: any) => ({
+    name: p.name,
+    value: p.value,
+    type: p.type,
+    date: p.snapshotDate,
   }));
 
   return (
@@ -68,35 +93,33 @@ export default function Dashboard() {
         <div>
           <h2 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h2>
           <p className="text-muted-foreground">
-            Snapshot as of {data.latestSnapshot?.asOfDate || "N/A"}
+            Consolidated view across {data.portfolioCount || 0} portfolios
           </p>
         </div>
-        <Badge variant="outline" className="text-xs font-mono" data-testid="badge-demo">
-          Demo Data
-        </Badge>
       </div>
 
-      {/* KPI Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card data-testid="card-total-value">
+        <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Portfolio Value</CardTitle>
-            <span className="text-xs text-muted-foreground font-mono">INR</span>
+            <CardTitle className="text-sm font-medium">Total Investments</CardTitle>
+            <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono tracking-tight">{formatINR(data.totalValue)}</div>
-            <p className="text-xs text-muted-foreground mt-1">{data.holdingsCount} positions</p>
+            <p className="text-xs text-muted-foreground mt-1">{data.holdingsCount} positions across {data.portfolioCount} portfolios</p>
           </CardContent>
         </Card>
 
-        <Card data-testid="card-needs-review">
+        <Card data-testid="card-portfolios">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Needs Review</CardTitle>
-            <AlertCircle className="h-4 w-4 text-amber-500" />
+            <CardTitle className="text-sm font-medium">Portfolios</CardTitle>
+            <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{data.needsReviewCount || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">Holdings need entity mapping</p>
+            <div className="text-2xl font-bold">{data.portfolioCount || 0}</div>
+            <p className="text-xs text-muted-foreground mt-1">
+              {Object.keys(data.typeBreakdown || {}).join(", ")}
+            </p>
           </CardContent>
         </Card>
 
@@ -123,50 +146,67 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* Main Content */}
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7">
-        {/* Top Positions */}
-        <Card className="col-span-4" data-testid="card-top-positions">
+        <Card className="col-span-4" data-testid="card-portfolio-breakdown">
           <CardHeader>
-            <CardTitle>Top Positions</CardTitle>
-            <CardDescription>Largest holdings by current value</CardDescription>
+            <CardTitle>Portfolio Breakdown</CardTitle>
+            <CardDescription>Value by portfolio type and individual portfolio</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {(data.topPositions || []).map((h: any, i: number) => (
-                <div key={i} className="flex items-center justify-between border-b border-border last:border-0 pb-3 last:pb-0">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-md bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground font-mono">
-                      {(i + 1).toString().padStart(2, "0")}
+            {typeData.length > 0 && (
+              <div className="mb-6">
+                <div className="flex gap-4 flex-wrap mb-4">
+                  {typeData.map((t, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="size-3 rounded-sm" style={{ backgroundColor: t.fill }} />
+                      <span className="text-sm font-medium">{t.name}</span>
+                      <span className="text-sm font-mono text-muted-foreground">{formatCr(t.value)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        ({((t.value / (data.totalValue || 1)) * 100).toFixed(1)}%)
+                      </span>
                     </div>
+                  ))}
+                </div>
+                <div className="h-3 rounded-full overflow-hidden flex bg-muted">
+                  {typeData.map((t, i) => (
+                    <div
+                      key={i}
+                      className="h-full transition-all"
+                      style={{
+                        width: `${((t.value / (data.totalValue || 1)) * 100)}%`,
+                        backgroundColor: t.fill,
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-3">
+              {portfolioData.map((p: any, i: number) => (
+                <div key={i} className="flex items-center justify-between py-2 border-b border-border last:border-0">
+                  <div className="flex items-center gap-3">
+                    <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type] || "#94a3b8" }} />
                     <div>
-                      <p className="text-sm font-medium leading-none">{h.companyName}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">Qty: {h.quantity}</p>
+                      <p className="text-sm font-medium">{p.name}</p>
+                      {p.date && <p className="text-xs text-muted-foreground">as of {p.date}</p>}
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-mono font-medium">{formatINR(h.currentValue)}</p>
-                    {h.gainPct !== null && (
-                      <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                        {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
-                        {h.gainPct?.toFixed(1)}%
-                      </p>
-                    )}
+                    <p className="text-sm font-mono font-medium">{formatINR(p.value)}</p>
+                    <p className="text-xs text-muted-foreground font-mono">
+                      {((p.value / (data.totalValue || 1)) * 100).toFixed(1)}%
+                    </p>
                   </div>
                 </div>
               ))}
-              {(data.topPositions || []).length === 0 && (
-                <p className="text-sm text-muted-foreground text-center py-4">No positions data available</p>
-              )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Entity Concentration */}
         <Card className="col-span-3" data-testid="card-entity-breakdown">
           <CardHeader>
             <CardTitle>Entity Concentration</CardTitle>
-            <CardDescription>Portfolio allocation by entity</CardDescription>
+            <CardDescription>Allocation by investing entity</CardDescription>
           </CardHeader>
           <CardContent>
             {entityData.length > 0 ? (
@@ -188,6 +228,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2 text-xs">
                       <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                       <span className="text-muted-foreground">{e.name}</span>
+                      <span className="font-mono text-muted-foreground">{formatINR(e.value)}</span>
                     </div>
                   ))}
                 </div>
@@ -199,28 +240,70 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* Biggest Movers */}
-      {(data.biggestMovers || []).length > 0 && (
-        <Card data-testid="card-biggest-movers">
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card data-testid="card-top-positions">
           <CardHeader>
-            <CardTitle>Biggest Movers</CardTitle>
-            <CardDescription>Holdings with largest absolute gain/loss percentage</CardDescription>
+            <CardTitle>Top Positions</CardTitle>
+            <CardDescription>Largest holdings across all portfolios</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
-              {(data.biggestMovers || []).map((h: any, i: number) => (
-                <div key={i} className="p-3 rounded-lg border border-border">
-                  <p className="text-sm font-medium truncate">{h.companyName}</p>
-                  <div className={`text-lg font-bold font-mono mt-1 ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                    {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
+            <div className="space-y-3">
+              {(data.topPositions || []).map((h: any, i: number) => (
+                <div key={i} className="flex items-center justify-between border-b border-border last:border-0 pb-2.5 last:pb-0">
+                  <div className="flex items-center gap-3">
+                    <div className="size-7 rounded-md bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground font-mono">
+                      {(i + 1).toString().padStart(2, "0")}
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium leading-none">{h.companyName}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{h.portfolioName}</p>
+                    </div>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">{formatINR(h.gainValue)}</p>
+                  <div className="text-right">
+                    <p className="text-sm font-mono font-medium">{formatINR(h.currentValue)}</p>
+                    {h.gainPct !== null && (
+                      <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                        {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
+                        {h.gainPct?.toFixed(1)}%
+                      </p>
+                    )}
+                  </div>
                 </div>
               ))}
+              {(data.topPositions || []).length === 0 && (
+                <p className="text-sm text-muted-foreground text-center py-4">No positions data available</p>
+              )}
             </div>
           </CardContent>
         </Card>
-      )}
+
+        {(data.biggestMovers || []).length > 0 && (
+          <Card data-testid="card-biggest-movers">
+            <CardHeader>
+              <CardTitle>Biggest Movers</CardTitle>
+              <CardDescription>Holdings with largest gain/loss percentage</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {(data.biggestMovers || []).map((h: any, i: number) => (
+                  <div key={i} className="flex items-center justify-between border-b border-border last:border-0 pb-2.5 last:pb-0">
+                    <div>
+                      <p className="text-sm font-medium">{h.companyName}</p>
+                      <p className="text-xs text-muted-foreground">{h.portfolioName}</p>
+                    </div>
+                    <div className="text-right">
+                      <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                        {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
+                      </div>
+                      <p className="text-xs text-muted-foreground font-mono">{formatINR(h.gainValue)}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }
