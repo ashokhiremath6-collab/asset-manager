@@ -36,6 +36,10 @@ export default function PMSDetail() {
     );
   }
 
+  const displayName = portfolio.entityName
+    ? `${portfolio.name} — ${portfolio.entityName}`
+    : portfolio.name;
+
   return (
     <div className="space-y-4">
       <Link href="/pms">
@@ -45,12 +49,13 @@ export default function PMSDetail() {
       </Link>
       <Portfolio
         portfolioId={portfolioId}
-        portfolioName={portfolio.name}
+        portfolioName={displayName}
         portfolioMeta={{
           manager: portfolio.manager || undefined,
           market: portfolio.market || undefined,
           currency: portfolio.currency || undefined,
           type: portfolio.type || "PMS",
+          entityName: portfolio.entityName || undefined,
         }}
       />
     </div>

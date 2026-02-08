@@ -31,7 +31,7 @@ function formatINR(value: number | null | undefined) {
 interface PortfolioProps {
   portfolioId?: string;
   portfolioName?: string;
-  portfolioMeta?: { manager?: string; market?: string; currency?: string; type?: string };
+  portfolioMeta?: { manager?: string; market?: string; currency?: string; type?: string; entityName?: string };
 }
 
 export default function Portfolio({ portfolioId: propPortfolioId, portfolioName, portfolioMeta }: PortfolioProps = {}) {

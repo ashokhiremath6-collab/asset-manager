@@ -22,11 +22,17 @@ export default function PMS() {
     description: "",
     market: "India",
     currency: "INR",
+    entityId: "",
   });
 
   const { data: allPortfolios, isLoading } = useQuery({
     queryKey: ["/api/portfolios"],
     queryFn: api.getPortfolios,
+  });
+
+  const { data: entities } = useQuery({
+    queryKey: ["entities"],
+    queryFn: api.getEntities,
   });
 
   const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
@@ -36,7 +42,7 @@ export default function PMS() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
-      setNewPms({ name: "", manager: "", description: "", market: "India", currency: "INR" });
+      setNewPms({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
       toast({ title: "PMS portfolio created" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -76,6 +82,19 @@ export default function PMS() {
                   value={newPms.name}
                   onChange={(e) => setNewPms({ ...newPms, name: e.target.value })}
                 />
+              </div>
+              <div>
+                <Label>Investing Entity *</Label>
+                <Select value={newPms.entityId} onValueChange={(v) => setNewPms({ ...newPms, entityId: v })}>
+                  <SelectTrigger data-testid="select-pms-entity">
+                    <SelectValue placeholder="Select entity..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(entities || []).map((e: any) => (
+                      <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <Label>Manager / Provider</Label>
@@ -128,7 +147,7 @@ export default function PMS() {
               <Button
                 data-testid="button-create-pms"
                 className="w-full"
-                disabled={!newPms.name.trim() || createMutation.isPending}
+                disabled={!newPms.name.trim() || !newPms.entityId || createMutation.isPending}
                 onClick={() => createMutation.mutate(newPms)}
               >
                 {createMutation.isPending ? "Creating..." : "Create PMS Portfolio"}
@@ -188,7 +207,8 @@ function PMSCard({ pms, onDelete }: { pms: any; onDelete: () => void }) {
             </div>
             <div>
               <CardTitle className="text-base">{pms.name}</CardTitle>
-              {pms.manager && <p className="text-xs text-muted-foreground">{pms.manager}</p>}
+              {pms.entityName && <p className="text-xs text-muted-foreground">{pms.entityName}</p>}
+              {pms.manager && <p className="text-[10px] text-muted-foreground/70">{pms.manager}</p>}
             </div>
           </div>
           <Button

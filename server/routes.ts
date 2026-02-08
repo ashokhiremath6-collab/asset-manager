@@ -68,13 +68,22 @@ export async function registerRoutes(
   // ─── Portfolios ────────────────────────────────────
   app.get("/api/portfolios", async (_req: Request, res: Response) => {
     const data = await storage.getPortfolios();
-    res.json(data);
+    const allEntities = await storage.getEntities();
+    const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
+    const enriched = data.map(p => ({ ...p, entityName: p.entityId ? entityMap[p.entityId] || null : null }));
+    res.json(enriched);
   });
 
   app.get("/api/portfolios/:id", async (req: Request, res: Response) => {
     const p = await storage.getPortfolio(param(req, "id"));
     if (!p) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    res.json(p);
+    let entityName = null;
+    if (p.entityId) {
+      const allEntities = await storage.getEntities();
+      const entity = allEntities.find(e => e.id === p.entityId);
+      entityName = entity?.name || null;
+    }
+    res.json({ ...p, entityName });
   });
 
   app.post("/api/portfolios", async (req: Request, res: Response) => {

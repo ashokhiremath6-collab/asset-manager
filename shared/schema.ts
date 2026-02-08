@@ -55,6 +55,7 @@ export const portfolios = pgTable("portfolios", {
   description: text("description"),
   market: text("market"),
   currency: text("currency"),
+  entityId: varchar("entity_id").references(() => entities.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

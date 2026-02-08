@@ -143,7 +143,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
                                   )}
                                 >
                                   <span className="size-1.5 rounded-full bg-current opacity-60" />
-                                  <span className="truncate">{pms.name}</span>
+                                  <span className="truncate">{pms.name}{pms.entityName ? ` · ${pms.entityName}` : ""}</span>
                                 </div>
                               </Link>
                             );
