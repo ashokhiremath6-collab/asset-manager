@@ -343,7 +343,19 @@ export async function registerRoutes(
 
   app.get("/api/snapshots/:id/holdings", async (req: Request, res: Response) => {
     const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
-    res.json(holdings);
+    const allCompanies = await storage.getCompanies();
+    const companyMap: Record<string, any> = {};
+    for (const c of allCompanies) {
+      companyMap[c.name.toLowerCase()] = c;
+      const norm = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+      if (!companyMap[norm]) companyMap[norm] = c;
+    }
+    const enriched = holdings.map((h: any) => {
+      const match = companyMap[h.companyName.toLowerCase()] ||
+        companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];
+      return { ...h, sector: match?.sector || null };
+    });
+    res.json(enriched);
   });
 
   app.delete("/api/snapshots/:id", async (req: Request, res: Response) => {
