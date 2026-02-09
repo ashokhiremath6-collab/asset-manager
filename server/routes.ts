@@ -1514,6 +1514,123 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/mf-data/bulk-refresh", async (_req: Request, res: Response) => {
+    try {
+      const allPortfolios = await storage.getPortfolios();
+      const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
+      if (mfPortfolios.length === 0) {
+        res.json({ refreshed: 0, total: 0, results: [] });
+        return;
+      }
+
+      const allSnapshots = await storage.getSnapshots();
+      const allCompanies = await storage.getCompanies();
+      const companyByName: Record<string, any> = {};
+      allCompanies.forEach((c: any) => { companyByName[c.name.toLowerCase()] = c; });
+
+      const latestSnapshotByPortfolio: Record<string, any> = {};
+      for (const s of allSnapshots) {
+        if (!s.portfolioId) continue;
+        const existing = latestSnapshotByPortfolio[s.portfolioId];
+        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
+          latestSnapshotByPortfolio[s.portfolioId] = s;
+        }
+      }
+
+      const mfCompanyIds = new Set<string>();
+      for (const portfolio of mfPortfolios) {
+        const snap = latestSnapshotByPortfolio[portfolio.id];
+        if (!snap) continue;
+        const holdings = await storage.getHoldingsBySnapshot(snap.id);
+        for (const h of holdings) {
+          if (isNonResearchable(h.companyName)) continue;
+          const company = companyByName[h.companyName.toLowerCase()];
+          if (company) mfCompanyIds.add(company.id);
+        }
+      }
+
+      const existingMfData = await storage.getAllMutualFundData();
+      const existingMap = new Map<string, any>();
+      existingMfData.forEach((d: any) => existingMap.set(d.companyId, d));
+
+      const toRefresh: { id: string; name: string }[] = [];
+      for (const cid of Array.from(mfCompanyIds)) {
+        const existing = existingMap.get(cid);
+        if (!existing || !existing.schemeCode || !existing.navLatest) {
+          const company = allCompanies.find((c: any) => c.id === cid);
+          if (company) toRefresh.push({ id: cid, name: company.name });
+        }
+      }
+
+      const results: { companyId: string; name: string; status: string }[] = [];
+      const BATCH_SIZE = 3;
+      for (let i = 0; i < toRefresh.length; i += BATCH_SIZE) {
+        const batch = toRefresh.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (item) => {
+          try {
+            let existing = existingMap.get(item.id);
+            let schemeCode = existing?.schemeCode;
+
+            if (!schemeCode) {
+              const match = await searchAndMatchScheme(item.name);
+              if (match) {
+                schemeCode = String(match.schemeCode);
+                await storage.upsertMutualFundData({
+                  companyId: item.id,
+                  schemeCode,
+                  fundHouse: null,
+                  category: null,
+                });
+              }
+            }
+
+            if (!schemeCode) {
+              results.push({ companyId: item.id, name: item.name, status: "no_scheme" });
+              return;
+            }
+
+            const perf = await calculateMfPerformance(schemeCode);
+            if (!perf) {
+              results.push({ companyId: item.id, name: item.name, status: "no_data" });
+              return;
+            }
+
+            await storage.upsertMutualFundData({
+              companyId: item.id,
+              schemeCode,
+              fundHouse: perf.fundHouse || null,
+              category: perf.category || null,
+              navLatest: perf.navLatest,
+              return1y: perf.return1y,
+              return3y: perf.return3y,
+              return5y: perf.return5y,
+              sharpeRatio: perf.sharpeRatio,
+              stdDeviation: perf.stdDeviation,
+              maxDrawdown: perf.maxDrawdown,
+              return6m: perf.return6m,
+            });
+
+            results.push({ companyId: item.id, name: item.name, status: "refreshed" });
+          } catch (err: any) {
+            console.error(`[mf-bulk-refresh] Error for ${item.name}:`, err.message);
+            results.push({ companyId: item.id, name: item.name, status: "error" });
+          }
+        }));
+      }
+
+      const allMfDataFinal = await storage.getAllMutualFundData();
+      res.json({
+        refreshed: results.filter(r => r.status === "refreshed").length,
+        total: mfCompanyIds.size,
+        results,
+        data: allMfDataFinal,
+      });
+    } catch (err: any) {
+      console.error("[mf-bulk-refresh] Error:", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/companies/:id/mf-data", async (req: Request, res: Response) => {
     const companyId = param(req, "id");
     const data = await storage.getMutualFundData(companyId);

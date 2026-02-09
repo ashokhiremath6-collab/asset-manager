@@ -442,6 +442,10 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
   const [searchFilter, setSearchFilter] = useState("");
   const [sortKey, setSortKey] = useState<string>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [autoRefreshDone, setAutoRefreshDone] = useState(false);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data: bulkMfData } = useQuery({
     queryKey: ["bulk-mf-data"],
@@ -455,6 +459,33 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
       mfMap.set(d.companyId, d);
     }
   }
+
+  const missingCount = companies.filter((c: any) => {
+    const mf = mfMap.get(c.id);
+    return !mf || !mf.navLatest;
+  }).length;
+
+  const handleBulkRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      const result = await api.bulkRefreshMfData();
+      queryClient.invalidateQueries({ queryKey: ["bulk-mf-data"] });
+      setAutoRefreshDone(true);
+      if (result.refreshed > 0) {
+        toast({ title: `Refreshed ${result.refreshed} of ${result.total} funds` });
+      }
+    } catch (err: any) {
+      toast({ title: "Refresh failed", description: err.message, variant: "destructive" });
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoRefreshDone && !isRefreshing && bulkMfData && companies.length > 0 && missingCount > 0) {
+      handleBulkRefresh();
+    }
+  }, [bulkMfData, companies.length, missingCount, autoRefreshDone, isRefreshing]);
 
   const enriched = companies.map((c: any) => {
     const mf = mfMap.get(c.id);
@@ -519,6 +550,20 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
           />
         </div>
         <Badge variant="secondary" className="text-xs">{filtered.length} funds</Badge>
+        {missingCount > 0 && !isRefreshing && (
+          <Badge variant="outline" className="text-xs text-amber-600">{missingCount} missing data</Badge>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleBulkRefresh}
+          disabled={isRefreshing}
+          className="h-8 text-xs"
+          data-testid="button-refresh-mf-data"
+        >
+          <RefreshCw className={`size-3 mr-1 ${isRefreshing ? "animate-spin" : ""}`} />
+          {isRefreshing ? "Fetching fund data..." : "Refresh All"}
+        </Button>
       </div>
 
       {isLoading ? (

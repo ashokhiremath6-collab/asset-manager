@@ -432,22 +432,45 @@ export async function calculateMfComparison(schemeCodes: string[]): Promise<MfCo
   return results;
 }
 
-const AMC_ABBREVIATIONS: Record<string, string> = {
-  "sl": "sun life",
-  "bsl": "birla sun life",
-  "absl": "aditya birla sun life",
-  "dsp": "dsp",
-  "hdfc": "hdfc",
-  "icici": "icici prudential",
-  "sbi": "sbi",
-  "uti": "uti",
-  "l&t": "l&t",
-  "ppfas": "ppfas",
+const AMC_ABBREVIATIONS_ORDERED: [string, string][] = [
+  ["absl", "aditya birla sun life"],
+  ["bsl", "birla sun life"],
+  ["sl", "sun life"],
+  ["dsp", "dsp"],
+  ["hdfc", "hdfc"],
+  ["icici pru", "icici prudential"],
+  ["icici", "icici prudential"],
+  ["sbi", "sbi"],
+  ["uti", "uti"],
+  ["l&t", "l&t"],
+  ["ppfas", "ppfas"],
+  ["canara rob", "canara robeco"],
+  ["franklin", "franklin templeton"],
+  ["nippon", "nippon india"],
+];
+
+const FUND_NAME_ABBREVIATIONS: Record<string, string> = {
+  "opp": "opportunities",
+  "emerg": "emerging",
+  "eq": "equity",
+  "cap": "cap",
+  "lg": "large",
+  "mdcap": "midcap",
+  "midcap": "midcap",
+  "sm": "small",
+  "mepus": "master equity plan unit scheme",
 };
 
 function expandAbbreviations(name: string): string {
   let result = name;
-  for (const [abbr, full] of Object.entries(AMC_ABBREVIATIONS)) {
+  for (const [abbr, full] of AMC_ABBREVIATIONS_ORDERED) {
+    const escaped = abbr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`\\b${escaped}\\b`, "gi");
+    if (regex.test(result) && !result.toLowerCase().includes(full)) {
+      result = result.replace(new RegExp(`\\b${escaped}\\b`, "gi"), full);
+    }
+  }
+  for (const [abbr, full] of Object.entries(FUND_NAME_ABBREVIATIONS)) {
     const regex = new RegExp(`\\b${abbr}\\b`, "gi");
     if (regex.test(result) && !result.toLowerCase().includes(full)) {
       result = result.replace(new RegExp(`\\b${abbr}\\b`, "gi"), full);
@@ -504,6 +527,12 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
   const words = coreName.split(" ");
   if (words.length > 4) searchAttempts.push(words.slice(0, 4).join(" "));
   if (words.length > 3) searchAttempts.push(words.slice(0, 3).join(" "));
+  const distinctive = getDistinctiveKeyWords(expandedName);
+  if (distinctive.length >= 2) {
+    const distinctiveSearch = distinctive.join(" ");
+    if (!searchAttempts.includes(distinctiveSearch)) searchAttempts.push(distinctiveSearch);
+  }
+  if (words.length > 2) searchAttempts.push(words.slice(0, 2).join(" "));
 
   let results: MfSearchResult[] = [];
   for (const attempt of searchAttempts) {
@@ -533,19 +562,19 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
       ? inputMatched / inputKeyWords.length
       : 0;
 
-    if (overlapScore < 0.4) continue;
+    if (overlapScore < 0.3) continue;
 
     if (inputDistinctive.length > 0) {
       const distinctiveMatched = inputDistinctive.filter((w) =>
         resultDistinctive.some((rw) => rw.includes(w) || w.includes(rw))
       ).length;
       const distinctiveOverlap = distinctiveMatched / inputDistinctive.length;
-      if (distinctiveOverlap < 0.5) continue;
+      if (distinctiveOverlap < 0.3) continue;
     }
 
     let planBonus = 0;
     const isDirect = rLower.includes("direct");
-    const isGrowth = rLower.includes("growth");
+    const isGrowth = rLower.includes("growth") || rLower.includes("cumulative");
     if (wantRegular) {
       if (!isDirect && isGrowth) planBonus = 0.2;
       else if (!isDirect) planBonus = 0.1;
