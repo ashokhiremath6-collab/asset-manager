@@ -1505,6 +1505,15 @@ export async function registerRoutes(
     res.json(results);
   });
 
+  app.get("/api/mf-data/bulk", async (req: Request, res: Response) => {
+    try {
+      const allMfData = await storage.getAllMutualFundData();
+      res.json(allMfData);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/companies/:id/mf-data", async (req: Request, res: Response) => {
     const companyId = param(req, "id");
     const data = await storage.getMutualFundData(companyId);

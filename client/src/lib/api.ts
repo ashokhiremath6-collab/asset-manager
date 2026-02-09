@@ -189,4 +189,5 @@ export const api = {
     fetchAPI("/mf/compare", { method: "POST", body: JSON.stringify({ schemeCodes }) }),
   saveMfPurchaseDate: (companyId: string, purchaseDate: string | null) =>
     fetchAPI(`/companies/${companyId}/mf-purchase-date`, { method: "POST", body: JSON.stringify({ purchaseDate }) }),
+  getBulkMfData: () => fetchAPI("/mf-data/bulk"),
 };

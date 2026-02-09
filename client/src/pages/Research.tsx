@@ -278,6 +278,9 @@ export default function Research() {
     : activeTab === "foreign" ? getTabCompanies("foreign", activeForeignSubTab)
     : getTabCompanies(activeTab);
 
+  const activeTabType = topTabs.find(t => t.id === activeTab)?.type;
+  const isMfTab = activeTabType === "MUTUAL_FUND";
+
   return (
     <div className="space-y-4 animate-in fade-in duration-300">
       <div className="flex items-center justify-between">
@@ -377,14 +380,24 @@ export default function Research() {
       </div>
 
       {viewMode === "valuation" ? (
-        <ValuationTable
-          key={activeTab + (activePmsSubTab || "") + (activeForeignSubTab || "")}
-          companies={displayCompanies}
-          isLoading={isLoading}
-          isError={isError}
-          onSelectCompany={setSelectedCompany}
-          initialFilter={deepLinkFilter}
-        />
+        isMfTab ? (
+          <MutualFundResearchTable
+            key={activeTab}
+            companies={displayCompanies}
+            isLoading={isLoading}
+            isError={isError}
+            onSelectCompany={setSelectedCompany}
+          />
+        ) : (
+          <ValuationTable
+            key={activeTab + (activePmsSubTab || "") + (activeForeignSubTab || "")}
+            companies={displayCompanies}
+            isLoading={isLoading}
+            isError={isError}
+            onSelectCompany={setSelectedCompany}
+            initialFilter={deepLinkFilter}
+          />
+        )
       ) : viewMode === "marketcap" ? (
         loadingClassification ? (
           <div className="space-y-4">
@@ -417,6 +430,183 @@ export default function Research() {
         )
       )}
     </div>
+  );
+}
+
+function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompany }: {
+  companies: any[];
+  isLoading: boolean;
+  isError: boolean;
+  onSelectCompany: (c: any) => void;
+}) {
+  const [searchFilter, setSearchFilter] = useState("");
+  const [sortKey, setSortKey] = useState<string>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  const { data: bulkMfData } = useQuery({
+    queryKey: ["bulk-mf-data"],
+    queryFn: api.getBulkMfData,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const mfMap = new Map<string, any>();
+  if (bulkMfData) {
+    for (const d of bulkMfData) {
+      mfMap.set(d.companyId, d);
+    }
+  }
+
+  const enriched = companies.map((c: any) => {
+    const mf = mfMap.get(c.id);
+    return { ...c, mf };
+  });
+
+  const filtered = enriched
+    .filter((c: any) => {
+      if (searchFilter) {
+        const q = searchFilter.toLowerCase();
+        return c.name.toLowerCase().includes(q);
+      }
+      return true;
+    })
+    .sort((a: any, b: any) => {
+      let va: any, vb: any;
+      if (sortKey === "name") { va = a.name; vb = b.name; }
+      else if (sortKey === "nav") { va = a.mf?.navLatest; vb = b.mf?.navLatest; }
+      else if (sortKey === "category") { va = a.mf?.category || ""; vb = b.mf?.category || ""; }
+      else if (sortKey === "return1y") { va = a.mf?.return1y; vb = b.mf?.return1y; }
+      else if (sortKey === "return3y") { va = a.mf?.return3y; vb = b.mf?.return3y; }
+      else if (sortKey === "return5y") { va = a.mf?.return5y; vb = b.mf?.return5y; }
+      else if (sortKey === "sharpe") { va = a.mf?.sharpeRatio; vb = b.mf?.sharpeRatio; }
+      else if (sortKey === "fundHouse") { va = a.mf?.fundHouse || ""; vb = b.mf?.fundHouse || ""; }
+      else { va = a.name; vb = b.name; }
+      if (va === null || va === undefined) return 1;
+      if (vb === null || vb === undefined) return -1;
+      if (typeof va === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
+      return sortDir === "asc" ? va - vb : vb - va;
+    });
+
+  const toggleSort = (key: string) => {
+    if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(key); setSortDir(key === "name" || key === "category" || key === "fundHouse" ? "asc" : "desc"); }
+  };
+
+  const SortHeader = ({ k, children, className }: { k: string; children: React.ReactNode; className?: string }) => (
+    <TableHead className={`cursor-pointer select-none hover:bg-muted/30 transition-colors ${className || ""}`} onClick={() => toggleSort(k)}>
+      <div className="flex items-center gap-1">
+        {children}
+        {sortKey === k && <ArrowUpDown className="size-3 opacity-60" />}
+      </div>
+    </TableHead>
+  );
+
+  const fmtPct = (val: number | null | undefined) => {
+    if (val === null || val === undefined || isNaN(val)) return "—";
+    return `${val >= 0 ? "+" : ""}${val.toFixed(2)}%`;
+  };
+
+  return (
+    <>
+      <div className="flex gap-3 items-center">
+        <div className="relative flex-1 max-w-xs">
+          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            placeholder="Filter by fund name..."
+            value={searchFilter}
+            onChange={(e) => setSearchFilter(e.target.value)}
+            className="pl-8 h-9 text-sm"
+            data-testid="input-filter-mf"
+          />
+        </div>
+        <Badge variant="secondary" className="text-xs">{filtered.length} funds</Badge>
+      </div>
+
+      {isLoading ? (
+        <Card>
+          <CardContent className="p-6">
+            <div className="space-y-3">
+              {[1,2,3,4,5,6].map(i => <Skeleton key={i} className="h-10 w-full" />)}
+            </div>
+          </CardContent>
+        </Card>
+      ) : isError ? (
+        <Card>
+          <CardContent className="py-12 text-center text-muted-foreground">
+            Failed to load fund data.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <SortHeader k="name" className="min-w-[200px] sticky left-0 bg-muted/30 z-10">Fund Name</SortHeader>
+                    <SortHeader k="category" className="min-w-[120px]">Category</SortHeader>
+                    <SortHeader k="fundHouse" className="min-w-[120px]">Fund House</SortHeader>
+                    <SortHeader k="nav" className="text-right min-w-[70px]">NAV</SortHeader>
+                    <SortHeader k="return1y" className="text-right min-w-[70px]">1Y</SortHeader>
+                    <SortHeader k="return3y" className="text-right min-w-[70px]">3Y</SortHeader>
+                    <SortHeader k="return5y" className="text-right min-w-[70px]">5Y</SortHeader>
+                    <SortHeader k="sharpe" className="text-right min-w-[65px]">Sharpe</SortHeader>
+                    <TableHead className="w-8"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((c: any) => {
+                    const mf = c.mf;
+                    const retColor = (v: number | null | undefined) => {
+                      if (v === null || v === undefined) return "";
+                      return v >= 0 ? "text-emerald-600" : "text-red-500";
+                    };
+                    return (
+                      <TableRow
+                        key={c.id}
+                        className="cursor-pointer hover:bg-muted/20 transition-colors"
+                        onClick={() => onSelectCompany(c)}
+                        data-testid={`row-mf-${c.id}`}
+                      >
+                        <TableCell className="font-medium text-sm sticky left-0 bg-background z-10">
+                          <div className="max-w-[250px] truncate">{c.name}</div>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{mf?.category || "—"}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{mf?.fundHouse || "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {mf?.navLatest ? `₹${mf.navLatest.toFixed(2)}` : "—"}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return1y)}`}>
+                          {fmtPct(mf?.return1y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return3y)}`}>
+                          {fmtPct(mf?.return3y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return5y)}`}>
+                          {fmtPct(mf?.return5y)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {mf?.sharpeRatio != null ? mf.sharpeRatio.toFixed(2) : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <ChevronRight className="size-4 text-muted-foreground" />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {filtered.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                        No funds found. Click on a fund to open its dossier and fetch data.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </>
   );
 }
 

@@ -92,6 +92,7 @@ export interface IStorage {
   getThemeSources(themeId: string): Promise<ThemeSource[]>;
   createThemeSource(ts: InsertThemeSource): Promise<ThemeSource>;
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
+  getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
 }
 
@@ -366,6 +367,9 @@ export class DatabaseStorage implements IStorage {
   async getMutualFundData(companyId: string): Promise<MutualFundData | undefined> {
     const [data] = await db.select().from(mutualFundData).where(eq(mutualFundData.companyId, companyId));
     return data;
+  }
+  async getAllMutualFundData(): Promise<MutualFundData[]> {
+    return db.select().from(mutualFundData);
   }
   async upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData> {
     const existing = await this.getMutualFundData(data.companyId);
