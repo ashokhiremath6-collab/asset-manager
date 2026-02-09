@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1598,6 +1598,22 @@ export async function registerRoutes(
 
     const saved = await storage.upsertMutualFundData(data);
     res.json({ saved, performance: perf });
+  });
+
+  app.post("/api/mf/compare", async (req: Request, res: Response) => {
+    try {
+      const { schemeCodes } = req.body;
+      if (!schemeCodes || !Array.isArray(schemeCodes) || schemeCodes.length === 0) {
+        res.status(400).json({ message: "schemeCodes array required" });
+        return;
+      }
+      const limited = schemeCodes.slice(0, 10).map(String);
+      const results = await calculateMfComparison(limited);
+      res.json(results);
+    } catch (err: any) {
+      console.error("MF comparison error:", err);
+      res.status(500).json({ message: err.message });
+    }
   });
 
   return httpServer;

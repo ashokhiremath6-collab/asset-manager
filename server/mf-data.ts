@@ -99,6 +99,25 @@ export interface MfPerformance {
   fundHouse: string | null;
   category: string | null;
   schemeName: string | null;
+  schemeType: string | null;
+  inceptionDate: string | null;
+  fundAge: string | null;
+}
+
+export interface MfComparisonEntry {
+  schemeCode: string;
+  schemeName: string;
+  fundHouse: string | null;
+  category: string | null;
+  return6m: number | null;
+  return1y: number | null;
+  return3y: number | null;
+  return5y: number | null;
+  navLatest: number | null;
+  navDate: string | null;
+  sharpeRatio: number | null;
+  stdDeviation: number | null;
+  maxDrawdown: number | null;
 }
 
 export async function calculateMfPerformance(schemeCode: string): Promise<MfPerformance | null> {
@@ -187,6 +206,16 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     .map((e: NavEntry) => ({ date: e.date, nav: parseFloat(e.nav) }))
     .reverse();
 
+  const inceptionDate = entries.length > 0 ? entries[entries.length - 1].date : null;
+  let fundAge: string | null = null;
+  if (inceptionDate) {
+    const inception = parseNavDate(inceptionDate);
+    const ageMs = now.getTime() - inception.getTime();
+    const ageYears = Math.floor(ageMs / (365.25 * 24 * 60 * 60 * 1000));
+    const ageMonths = Math.floor((ageMs % (365.25 * 24 * 60 * 60 * 1000)) / (30.44 * 24 * 60 * 60 * 1000));
+    fundAge = ageYears > 0 ? `${ageYears}y ${ageMonths}m` : `${ageMonths}m`;
+  }
+
   return {
     return6m,
     return1y,
@@ -201,7 +230,36 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     fundHouse: data.meta?.fund_house || null,
     category: data.meta?.scheme_category || null,
     schemeName: data.meta?.scheme_name || null,
+    schemeType: data.meta?.scheme_type || null,
+    inceptionDate,
+    fundAge,
   };
+}
+
+export async function calculateMfComparison(schemeCodes: string[]): Promise<MfComparisonEntry[]> {
+  const results: MfComparisonEntry[] = [];
+  const promises = schemeCodes.map(async (code) => {
+    const perf = await calculateMfPerformance(code);
+    if (perf) {
+      results.push({
+        schemeCode: code,
+        schemeName: perf.schemeName || `Scheme ${code}`,
+        fundHouse: perf.fundHouse,
+        category: perf.category,
+        return6m: perf.return6m,
+        return1y: perf.return1y,
+        return3y: perf.return3y,
+        return5y: perf.return5y,
+        navLatest: perf.navLatest,
+        navDate: perf.navDate,
+        sharpeRatio: perf.sharpeRatio,
+        stdDeviation: perf.stdDeviation,
+        maxDrawdown: perf.maxDrawdown,
+      });
+    }
+  });
+  await Promise.all(promises);
+  return results;
 }
 
 const AMC_ABBREVIATIONS: Record<string, string> = {

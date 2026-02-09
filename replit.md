@@ -18,7 +18,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **State Management**: TanStack Query (react-query) for effective data fetching, caching, and synchronization.
 - **UI/UX Decisions**:
     - Multi-portfolio system supporting various investment types (Direct Equity, PMS, Mutual Funds, Private Investments, Private Equity).
-    - Dynamic company dossiers with 6 tabs (Metrics, Peers, News, Notes/Thesis, Catalysts, Journal) and Mutual Fund dossiers with 5 tabs (Performance, Profile, Risk, Notes, Journal) for comprehensive analysis.
+    - Dynamic company dossiers with 6 tabs (Metrics, Peers, News, Notes/Thesis, Catalysts, Journal) and Mutual Fund dossiers with 6 tabs (Performance, Profile, Compare, Risk, Notes, Journal) for comprehensive analysis. Compare tab enables peer fund search, side-by-side returns/risk comparison, and automated stay/switch recommendations.
     - Portfolio dashboards include entity breakdown, top positions, and movers, with cross-portfolio aggregation and multi-currency support with live FX conversion.
     - Visualizations such as pie charts for market cap and industry classification, and NAV line charts for mutual funds.
     - Clickable company names in holdings tables navigate to detailed research pages.

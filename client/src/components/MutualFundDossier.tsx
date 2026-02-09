@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
-  ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight
+  ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -46,6 +46,20 @@ function ReturnBadge({ value, label }: { value: number | null | undefined; label
         </p>
       </div>
     </div>
+  );
+}
+
+function CompareCell({ value, allValues, isSharpe }: { value: number | null | undefined; allValues: (number | null | undefined)[]; isSharpe?: boolean }) {
+  if (value === null || value === undefined) return <TableCell className="text-xs text-right font-mono text-muted-foreground">—</TableCell>;
+  const validValues = allValues.filter((v): v is number => v != null && !isNaN(v));
+  const isBest = validValues.length > 1 && value >= Math.max(...validValues);
+  const isWorst = validValues.length > 1 && value <= Math.min(...validValues);
+  const formatted = isSharpe ? fmtNum(value) : fmtPct(value);
+  return (
+    <TableCell className={`text-xs text-right font-mono ${isBest ? "text-emerald-600 font-semibold" : isWorst ? "text-red-500" : ""}`}>
+      {formatted}
+      {isBest && validValues.length > 1 && <Trophy className="size-2.5 inline ml-0.5 text-amber-500" />}
+    </TableCell>
   );
 }
 
@@ -196,6 +210,61 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     });
   };
 
+  const [compareSearch, setCompareSearch] = useState("");
+  const [compareSearchResults, setCompareSearchResults] = useState<any[]>([]);
+  const [compareSearching, setCompareSearching] = useState(false);
+  const [compareSchemeCodes, setCompareSchemeCodes] = useState<string[]>([]);
+  const [compareData, setCompareData] = useState<any[]>([]);
+  const [compareLoading, setCompareLoading] = useState(false);
+
+  const searchCompare = async () => {
+    if (!compareSearch.trim()) return;
+    setCompareSearching(true);
+    try {
+      const results = await api.searchMutualFunds(compareSearch);
+      setCompareSearchResults(results);
+    } catch (err: any) {
+      toast({ title: "Search error", description: err.message, variant: "destructive" });
+    } finally {
+      setCompareSearching(false);
+    }
+  };
+
+  const addToCompare = async (code: string, name: string) => {
+    if (compareSchemeCodes.includes(code)) return;
+    const newCodes = [...compareSchemeCodes, code];
+    setCompareSchemeCodes(newCodes);
+    setCompareSearchResults([]);
+    setCompareSearch("");
+    setCompareLoading(true);
+    try {
+      const results = await api.compareMfSchemes(newCodes);
+      setCompareData(results);
+    } catch (err: any) {
+      toast({ title: "Compare error", description: err.message, variant: "destructive" });
+    } finally {
+      setCompareLoading(false);
+    }
+  };
+
+  const removeFromCompare = async (code: string) => {
+    const newCodes = compareSchemeCodes.filter(c => c !== code);
+    setCompareSchemeCodes(newCodes);
+    if (newCodes.length === 0) {
+      setCompareData([]);
+      return;
+    }
+    setCompareLoading(true);
+    try {
+      const results = await api.compareMfSchemes(newCodes);
+      setCompareData(results);
+    } catch (err: any) {
+      toast({ title: "Compare error", description: err.message, variant: "destructive" });
+    } finally {
+      setCompareLoading(false);
+    }
+  };
+
   const [showDecisionForm, setShowDecisionForm] = useState(false);
   const [decisionType, setDecisionType] = useState("Watch");
   const [decisionRationale, setDecisionRationale] = useState("");
@@ -252,9 +321,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
       </div>
 
       <Tabs defaultValue="performance" className="w-full">
-        <TabsList className="grid w-full grid-cols-5">
+        <TabsList className="grid w-full grid-cols-6">
           <TabsTrigger value="performance"><TrendingUp className="size-3.5 mr-1.5" />Performance</TabsTrigger>
           <TabsTrigger value="profile"><BarChart3 className="size-3.5 mr-1.5" />Profile</TabsTrigger>
+          <TabsTrigger value="compare"><GitCompare className="size-3.5 mr-1.5" />Compare</TabsTrigger>
           <TabsTrigger value="risk"><Shield className="size-3.5 mr-1.5" />Risk</TabsTrigger>
           <TabsTrigger value="notes"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
@@ -381,6 +451,27 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
         </TabsContent>
 
         <TabsContent value="profile" className="mt-4 space-y-4">
+          {hasPerf && (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-muted/30 border text-center">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">AMFI Scheme</p>
+                <p className="text-xs font-mono font-medium mt-1 line-clamp-2">{perf.schemeName || "—"}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/30 border text-center">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Scheme Type</p>
+                <p className="text-sm font-medium mt-1">{perf.schemeType || "—"}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/30 border text-center">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Inception Date</p>
+                <p className="text-sm font-mono font-medium mt-1">{perf.inceptionDate || "—"}</p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/30 border text-center">
+                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Fund Age</p>
+                <p className="text-sm font-mono font-medium mt-1">{perf.fundAge || "—"}</p>
+              </div>
+            </div>
+          )}
+
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader className="pb-2">
@@ -457,83 +548,361 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking & Outlook</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {editProfile ? (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-muted-foreground">Category Rank</label>
-                        <Input value={profileForm.categoryRank} onChange={(e) => setProfileForm({...profileForm, categoryRank: e.target.value})} placeholder="e.g., 3" className="h-8 text-sm" type="number" data-testid="input-mf-rank" />
+            <div className="space-y-4">
+              {hasPerf && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-muted-foreground">Quick Assessment</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
+                        <span className="text-xs text-muted-foreground">Returns Quality</span>
+                        <div className="flex items-center gap-1.5">
+                          {perf.return3y != null ? (
+                            <>
+                              <span className={`text-xs font-medium ${perf.return3y > 15 ? "text-emerald-600" : perf.return3y > 10 ? "text-amber-600" : "text-red-500"}`}>
+                                {perf.return3y > 15 ? "Strong" : perf.return3y > 10 ? "Moderate" : "Weak"}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground">({fmtPct(perf.return3y)} 3Y)</span>
+                            </>
+                          ) : <span className="text-xs text-muted-foreground">—</span>}
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-xs text-muted-foreground">Total in Category</label>
-                        <Input value={profileForm.categoryTotal} onChange={(e) => setProfileForm({...profileForm, categoryTotal: e.target.value})} placeholder="e.g., 35" className="h-8 text-sm" type="number" data-testid="input-mf-total" />
+                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
+                        <span className="text-xs text-muted-foreground">Risk Level</span>
+                        <span className={`text-xs font-medium ${
+                          perf.stdDeviation != null
+                            ? perf.stdDeviation < 12 ? "text-emerald-600" : perf.stdDeviation < 20 ? "text-amber-600" : "text-red-500"
+                            : ""
+                        }`}>
+                          {perf.stdDeviation != null
+                            ? perf.stdDeviation < 12 ? "Low" : perf.stdDeviation < 20 ? "Medium" : "High"
+                            : "—"}
+                        </span>
                       </div>
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Benchmark 1Y Return (%)</label>
-                      <Input placeholder="e.g., 12.5" className="h-8 text-sm" type="number" step="0.01"
-                        onChange={(e) => setProfileForm({...profileForm, ...(e.target.value ? {} : {})})}
-                        data-testid="input-mf-bench-1y"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Category Outlook</label>
-                      <Textarea value={profileForm.categoryOutlook} onChange={(e) => setProfileForm({...profileForm, categoryOutlook: e.target.value})} placeholder="Your view on this fund category's future prospects..." rows={3} data-testid="textarea-mf-outlook" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Future Prospects / Why This Fund</label>
-                      <Textarea value={profileForm.prospectNotes} onChange={(e) => setProfileForm({...profileForm, prospectNotes: e.target.value})} placeholder="Why this fund over alternatives? What's its edge?" rows={3} data-testid="textarea-mf-prospects" />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {profileForm.categoryRank && profileForm.categoryTotal ? (
-                      <div className="p-3 rounded-lg bg-muted/30 border">
-                        <div className="flex items-baseline gap-1 mb-2">
-                          <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
-                          <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
-                          <span className="text-xs text-muted-foreground ml-2">
-                            (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
+                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
+                        <span className="text-xs text-muted-foreground">Risk-Adjusted</span>
+                        <span className={`text-xs font-medium ${
+                          perf.sharpeRatio != null
+                            ? perf.sharpeRatio > 1 ? "text-emerald-600" : perf.sharpeRatio > 0.5 ? "text-amber-600" : "text-red-500"
+                            : ""
+                        }`}>
+                          {perf.sharpeRatio != null
+                            ? perf.sharpeRatio > 1 ? "Good" : perf.sharpeRatio > 0.5 ? "Fair" : "Poor"
+                            : "—"}
+                          {perf.sharpeRatio != null && <span className="text-[10px] text-muted-foreground ml-1">(SR: {fmtNum(perf.sharpeRatio)})</span>}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between py-1.5">
+                        <span className="text-xs text-muted-foreground">Consistency</span>
+                        {perf.return1y != null && perf.return3y != null ? (
+                          <span className={`text-xs font-medium ${
+                            Math.abs(perf.return1y - perf.return3y) < 5 ? "text-emerald-600" : "text-amber-600"
+                          }`}>
+                            {Math.abs(perf.return1y - perf.return3y) < 5 ? "Consistent" : "Variable"}
                           </span>
+                        ) : <span className="text-xs text-muted-foreground">—</span>}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking & Outlook</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {editProfile ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs text-muted-foreground">Category Rank</label>
+                          <Input value={profileForm.categoryRank} onChange={(e) => setProfileForm({...profileForm, categoryRank: e.target.value})} placeholder="e.g., 3" className="h-8 text-sm" type="number" data-testid="input-mf-rank" />
                         </div>
-                        <div className="h-2 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
-                            style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
-                          />
+                        <div>
+                          <label className="text-xs text-muted-foreground">Total in Category</label>
+                          <Input value={profileForm.categoryTotal} onChange={(e) => setProfileForm({...profileForm, categoryTotal: e.target.value})} placeholder="e.g., 35" className="h-8 text-sm" type="number" data-testid="input-mf-total" />
                         </div>
                       </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
-                    )}
-
-                    {profileForm.categoryOutlook ? (
                       <div>
-                        <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
-                        <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                        <label className="text-xs text-muted-foreground">Category Outlook</label>
+                        <Textarea value={profileForm.categoryOutlook} onChange={(e) => setProfileForm({...profileForm, categoryOutlook: e.target.value})} placeholder="Your view on this fund category's future prospects..." rows={3} data-testid="textarea-mf-outlook" />
                       </div>
-                    ) : null}
-
-                    {profileForm.prospectNotes ? (
                       <div>
-                        <p className="text-xs font-medium text-muted-foreground mb-1">Future Prospects</p>
-                        <p className="text-sm whitespace-pre-wrap">{profileForm.prospectNotes}</p>
+                        <label className="text-xs text-muted-foreground">Future Prospects / Why This Fund</label>
+                        <Textarea value={profileForm.prospectNotes} onChange={(e) => setProfileForm({...profileForm, prospectNotes: e.target.value})} placeholder="Why this fund over alternatives? What's its edge?" rows={3} data-testid="textarea-mf-prospects" />
                       </div>
-                    ) : null}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {profileForm.categoryRank && profileForm.categoryTotal ? (
+                        <div className="p-3 rounded-lg bg-muted/30 border">
+                          <div className="flex items-baseline gap-1 mb-2">
+                            <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
+                            <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
+                            <span className="text-xs text-muted-foreground ml-2">
+                              (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
+                            </span>
+                          </div>
+                          <div className="h-2 bg-muted rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                              style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
+                      )}
+                      {profileForm.categoryOutlook && (
+                        <div>
+                          <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
+                          <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                        </div>
+                      )}
+                      {profileForm.prospectNotes && (
+                        <div>
+                          <p className="text-xs font-medium text-muted-foreground mb-1">Future Prospects</p>
+                          <p className="text-sm whitespace-pre-wrap">{profileForm.prospectNotes}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </TabsContent>
 
-                    {!profileForm.categoryOutlook && !profileForm.prospectNotes && !profileForm.categoryRank && (
-                      <p className="text-xs text-muted-foreground text-center py-4">Click Edit to add category ranking and outlook notes.</p>
-                    )}
+        <TabsContent value="compare" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <GitCompare className="size-4" /> Compare with Alternatives
+              </CardTitle>
+              <CardDescription>Search and add peer funds to compare side-by-side. Helps decide whether to stay or switch.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2">
+                <Input
+                  value={compareSearch}
+                  onChange={(e) => setCompareSearch(e.target.value)}
+                  placeholder="Search fund to compare (e.g., HDFC Flexi Cap)..."
+                  className="flex-1"
+                  onKeyDown={(e) => e.key === "Enter" && searchCompare()}
+                  data-testid="input-compare-search"
+                />
+                <Button size="sm" onClick={searchCompare} disabled={compareSearching} data-testid="button-compare-search">
+                  {compareSearching ? <Loader2 className="size-3.5 animate-spin mr-1" /> : <Search className="size-3.5 mr-1" />}
+                  Search
+                </Button>
+              </div>
+
+              {compareSearchResults.length > 0 && (
+                <div className="max-h-[200px] overflow-y-auto space-y-1 border rounded-lg p-2">
+                  {compareSearchResults.map((r: any) => (
+                    <button
+                      key={r.schemeCode}
+                      className="w-full text-left p-2 rounded hover:bg-muted/50 transition-colors flex items-center justify-between"
+                      onClick={() => addToCompare(String(r.schemeCode), r.schemeName)}
+                      disabled={compareSchemeCodes.includes(String(r.schemeCode))}
+                      data-testid={`button-add-compare-${r.schemeCode}`}
+                    >
+                      <div>
+                        <p className="text-xs font-medium">{r.schemeName}</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">Code: {r.schemeCode}</p>
+                      </div>
+                      <Plus className="size-3.5 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {compareSchemeCodes.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {compareData.map((d: any) => (
+                    <Badge key={d.schemeCode} variant="secondary" className="text-xs gap-1 py-1">
+                      {d.schemeName?.split(" - ")[0]?.substring(0, 30) || d.schemeCode}
+                      <button onClick={() => removeFromCompare(d.schemeCode)} className="ml-1 hover:text-destructive" data-testid={`button-remove-compare-${d.schemeCode}`}>
+                        <X className="size-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {compareLoading && (
+            <div className="flex items-center justify-center py-8 gap-2 text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              <span className="text-sm">Loading comparison data...</span>
+            </div>
+          )}
+
+          {!compareLoading && compareData.length > 0 && (
+            <>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Returns Comparison</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="text-xs min-w-[180px]">Scheme</TableHead>
+                          <TableHead className="text-xs text-right">NAV</TableHead>
+                          <TableHead className="text-xs text-right">6M</TableHead>
+                          <TableHead className="text-xs text-right">1Y</TableHead>
+                          <TableHead className="text-xs text-right">3Y CAGR</TableHead>
+                          <TableHead className="text-xs text-right">5Y CAGR</TableHead>
+                          <TableHead className="text-xs text-right">Sharpe</TableHead>
+                          <TableHead className="text-xs text-right">Std Dev</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {hasPerf && (
+                          <TableRow className="bg-primary/5 font-medium">
+                            <TableCell className="text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <Trophy className="size-3 text-amber-500" />
+                                <span className="font-semibold">{company.name.substring(0, 35)}</span>
+                                <Badge variant="outline" className="text-[9px] px-1 py-0">Current</Badge>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-xs text-right font-mono">₹{perf.navLatest?.toFixed(2)}</TableCell>
+                            <CompareCell value={perf.return6m} allValues={compareData.map((d: any) => d.return6m)} />
+                            <CompareCell value={perf.return1y} allValues={compareData.map((d: any) => d.return1y)} />
+                            <CompareCell value={perf.return3y} allValues={compareData.map((d: any) => d.return3y)} />
+                            <CompareCell value={perf.return5y} allValues={compareData.map((d: any) => d.return5y)} />
+                            <CompareCell value={perf.sharpeRatio} allValues={compareData.map((d: any) => d.sharpeRatio)} isSharpe />
+                            <TableCell className="text-xs text-right font-mono">{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</TableCell>
+                          </TableRow>
+                        )}
+                        {compareData.map((d: any) => {
+                          const allReturn3y = [perf?.return3y, ...compareData.map((c: any) => c.return3y)].filter(v => v != null) as number[];
+                          const best3y = allReturn3y.length > 0 ? Math.max(...allReturn3y) : null;
+                          return (
+                            <TableRow key={d.schemeCode}>
+                              <TableCell className="text-xs">
+                                <div>
+                                  <p className="font-medium">{d.schemeName?.substring(0, 40)}</p>
+                                  <p className="text-[10px] text-muted-foreground">{d.fundHouse}</p>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
+                              <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
+                              <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
+                              <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
+                              <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
+                              <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
+                              <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
                   </div>
-                )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                    <Target className="size-3.5" /> Stay or Switch Analysis
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-3">
+                    {compareData.map((d: any) => {
+                      const currentReturn3y = perf?.return3y;
+                      const peerReturn3y = d.return3y;
+                      const currentSharpe = perf?.sharpeRatio;
+                      const peerSharpe = d.sharpeRatio;
+
+                      let verdict: "stay" | "consider_switch" | "neutral" = "neutral";
+                      let reason = "";
+
+                      if (currentReturn3y != null && peerReturn3y != null) {
+                        const returnDiff = currentReturn3y - peerReturn3y;
+                        const sharpeDiff = currentSharpe != null && peerSharpe != null ? currentSharpe - peerSharpe : 0;
+
+                        if (returnDiff > 3 && sharpeDiff >= -0.2) {
+                          verdict = "stay";
+                          reason = `Current fund outperforms by ${fmtNum(returnDiff)} pp on 3Y CAGR with comparable risk.`;
+                        } else if (returnDiff < -3 && sharpeDiff <= 0.2) {
+                          verdict = "consider_switch";
+                          reason = `Alternative outperforms by ${fmtNum(Math.abs(returnDiff))} pp on 3Y CAGR with comparable risk.`;
+                        } else if (returnDiff > 0) {
+                          verdict = "stay";
+                          reason = `Current fund leads by ${fmtNum(returnDiff)} pp on 3Y CAGR.`;
+                        } else if (returnDiff < -1) {
+                          verdict = "consider_switch";
+                          reason = `Alternative leads by ${fmtNum(Math.abs(returnDiff))} pp on 3Y CAGR.`;
+                        } else {
+                          verdict = "neutral";
+                          reason = "Performance is similar. Consider other factors like fund manager track record, consistency.";
+                        }
+                      } else if (currentReturn3y == null && peerReturn3y != null) {
+                        verdict = "neutral";
+                        reason = "Current fund lacks 3Y data. Compare on other metrics.";
+                      } else {
+                        verdict = "neutral";
+                        reason = "Insufficient data for comparison.";
+                      }
+
+                      return (
+                        <div key={d.schemeCode} className={`p-4 rounded-lg border ${
+                          verdict === "stay" ? "border-emerald-500/30 bg-emerald-500/5" :
+                          verdict === "consider_switch" ? "border-amber-500/30 bg-amber-500/5" :
+                          "border-border bg-muted/20"
+                        }`} data-testid={`compare-verdict-${d.schemeCode}`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex-1">
+                              <div className="flex items-center gap-2 mb-1">
+                                {verdict === "stay" ? (
+                                  <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px]">Stay</Badge>
+                                ) : verdict === "consider_switch" ? (
+                                  <Badge className="bg-amber-500/10 text-amber-700 border-amber-500/30 text-[10px]">
+                                    <AlertTriangle className="size-2.5 mr-0.5" /> Consider Switch
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="secondary" className="text-[10px]">Neutral</Badge>
+                                )}
+                                <span className="text-xs font-medium">vs {d.schemeName?.split(" - ")[0]?.substring(0, 35)}</span>
+                              </div>
+                              <p className="text-xs text-muted-foreground">{reason}</p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              {peerReturn3y != null && (
+                                <div>
+                                  <p className="text-[10px] text-muted-foreground">3Y CAGR</p>
+                                  <p className="text-sm font-mono font-semibold">{fmtPct(peerReturn3y)}</p>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+
+          {!compareLoading && compareData.length === 0 && (
+            <Card>
+              <CardContent className="py-12 text-center space-y-2">
+                <GitCompare className="size-8 mx-auto text-muted-foreground/40" />
+                <p className="text-sm text-muted-foreground">Search and add peer funds above to compare returns, risk, and decide whether to stay or switch.</p>
+                <p className="text-xs text-muted-foreground">Tip: Compare with the Direct plan equivalent, index fund alternatives, or top funds in the same category.</p>
               </CardContent>
             </Card>
-          </div>
+          )}
         </TabsContent>
 
         <TabsContent value="risk" className="mt-4 space-y-4">
