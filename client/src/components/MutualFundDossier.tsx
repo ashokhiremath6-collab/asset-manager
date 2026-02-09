@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
   ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
-  Calendar, Pencil, Check
+  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -84,6 +84,142 @@ function MetricRow({ label, value, hint }: { label: string; value: string; hint?
         {hint && <span className="text-[9px] text-muted-foreground/60 ml-1">({hint})</span>}
       </div>
       <span className="text-sm font-mono font-medium">{value}</span>
+    </div>
+  );
+}
+
+function deriveSubCategory(category: string | null): string {
+  if (!category) return "";
+  const match = category.match(/(?:Equity Scheme|Debt Scheme|Hybrid Scheme|Other Scheme)\s*-\s*(.+)/i);
+  return match ? match[1].trim() : "";
+}
+
+function deriveInvestmentStyle(category: string | null, schemeName: string | null): string {
+  const text = `${category || ""} ${schemeName || ""}`.toLowerCase();
+  if (text.includes("value")) return "Value";
+  if (text.includes("growth")) return "Growth";
+  if (text.includes("focused")) return "Focused";
+  if (text.includes("momentum")) return "Momentum";
+  if (text.includes("dividend yield")) return "Value";
+  if (text.includes("contra")) return "Value";
+  if (text.includes("flexi") || text.includes("multi")) return "Blend";
+  if (text.includes("large cap") || text.includes("large & mid")) return "Blend";
+  if (text.includes("small cap") || text.includes("mid cap")) return "Growth";
+  if (text.includes("elss") || text.includes("tax")) return "Blend";
+  return "";
+}
+
+interface FundAssessment {
+  compositeScore: number;
+  alphaScore: number;
+  riskScore: number;
+  consistencyScore: number;
+  downsideScore: number;
+  grade: string;
+  gradeColor: string;
+  strengths: string[];
+  watchouts: string[];
+}
+
+function computeFundAssessment(perf: any): FundAssessment | null {
+  if (!perf || !perf.navLatest) return null;
+
+  const bm = perf.benchmark;
+  const alpha1y = (perf.return1y != null && bm?.return1y != null) ? perf.return1y - bm.return1y : null;
+  const alpha3y = (perf.return3y != null && bm?.return3y != null) ? perf.return3y - bm.return3y : null;
+  const alpha5y = (perf.return5y != null && bm?.return5y != null) ? perf.return5y - bm.return5y : null;
+
+  let alphaScore = 50;
+  const alphaValues = [alpha1y, alpha3y, alpha5y].filter((v): v is number => v != null);
+  if (alphaValues.length > 0) {
+    const weightedAlpha = alpha5y != null ? alpha5y * 0.4 + (alpha3y ?? alpha5y) * 0.35 + (alpha1y ?? alpha3y ?? alpha5y) * 0.25
+      : alpha3y != null ? alpha3y * 0.6 + (alpha1y ?? alpha3y) * 0.4
+      : alpha1y ?? 0;
+    alphaScore = Math.max(0, Math.min(100, 50 + weightedAlpha * 5));
+  }
+
+  let riskScore = 50;
+  if (perf.stdDeviation != null) {
+    riskScore = perf.stdDeviation < 8 ? 95
+      : perf.stdDeviation < 12 ? 80
+      : perf.stdDeviation < 16 ? 60
+      : perf.stdDeviation < 20 ? 40
+      : 20;
+  }
+
+  let consistencyScore = 50;
+  const returns = [perf.return1y, perf.return3y, perf.return5y].filter((v): v is number => v != null);
+  if (returns.length >= 2) {
+    const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+    const spread = Math.max(...returns) - Math.min(...returns);
+    const cv = mean > 0 ? spread / mean : 1;
+    consistencyScore = cv < 0.2 ? 90 : cv < 0.4 ? 75 : cv < 0.6 ? 55 : cv < 1 ? 35 : 15;
+  }
+
+  let downsideScore = 50;
+  if (perf.maxDrawdown != null) {
+    const dd = Math.abs(perf.maxDrawdown);
+    downsideScore = dd < 5 ? 95
+      : dd < 10 ? 80
+      : dd < 15 ? 60
+      : dd < 25 ? 40
+      : 20;
+  }
+
+  const compositeScore = Math.round(
+    alphaScore * 0.35 +
+    riskScore * 0.20 +
+    consistencyScore * 0.20 +
+    downsideScore * 0.25
+  );
+
+  const grade = compositeScore >= 80 ? "A" : compositeScore >= 65 ? "B" : compositeScore >= 50 ? "C" : compositeScore >= 35 ? "D" : "F";
+  const gradeColor = compositeScore >= 80 ? "text-emerald-600" : compositeScore >= 65 ? "text-blue-600" : compositeScore >= 50 ? "text-amber-600" : "text-red-500";
+
+  const strengths: string[] = [];
+  const watchouts: string[] = [];
+
+  if (alpha3y != null && alpha3y > 2) strengths.push(`Consistent alpha generator (${alpha3y > 0 ? "+" : ""}${alpha3y.toFixed(1)}% over benchmark on 3Y)`);
+  else if (alpha1y != null && alpha1y > 3) strengths.push(`Strong recent alpha (${alpha1y > 0 ? "+" : ""}${alpha1y.toFixed(1)}% vs benchmark)`);
+
+  if (perf.sharpeRatio != null && perf.sharpeRatio > 1) strengths.push(`Excellent risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
+  else if (perf.sharpeRatio != null && perf.sharpeRatio > 0.7) strengths.push(`Good risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
+
+  if (perf.stdDeviation != null && perf.stdDeviation < 12) strengths.push("Low volatility fund");
+  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) < 8) strengths.push(`Strong downside protection (Max DD: ${perf.maxDrawdown.toFixed(1)}%)`);
+
+  if (consistencyScore >= 75 && returns.length >= 2) strengths.push("Consistent performance across time periods");
+
+  if (perf.return3y != null && perf.return3y > 18) strengths.push(`Strong 3Y return of ${perf.return3y.toFixed(1)}% CAGR`);
+  if (perf.sortinoRatio != null && perf.sortinoRatio > 1.5) strengths.push(`Excellent downside-adjusted returns (Sortino: ${perf.sortinoRatio.toFixed(2)})`);
+
+  if (alpha3y != null && alpha3y < -2) watchouts.push(`Underperforming benchmark by ${Math.abs(alpha3y).toFixed(1)}% on 3Y basis`);
+  else if (alpha1y != null && alpha1y < -3) watchouts.push(`Recent underperformance vs benchmark (${alpha1y.toFixed(1)}% alpha)`);
+
+  if (perf.sharpeRatio != null && perf.sharpeRatio < 0.3) watchouts.push(`Poor risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
+  if (perf.stdDeviation != null && perf.stdDeviation > 18) watchouts.push(`High volatility (${perf.stdDeviation.toFixed(1)}% annualized)`);
+  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) > 15) watchouts.push(`Significant drawdown risk (${perf.maxDrawdown.toFixed(1)}%)`);
+  if (consistencyScore < 40) watchouts.push("Inconsistent performance across time periods");
+  if (perf.return1y != null && perf.return3y != null && perf.return1y < perf.return3y - 8) watchouts.push("Recent returns deteriorating vs long-term average");
+
+  return { compositeScore, alphaScore: Math.round(alphaScore), riskScore: Math.round(riskScore), consistencyScore: Math.round(consistencyScore), downsideScore: Math.round(downsideScore), grade, gradeColor, strengths, watchouts };
+}
+
+function ScoreBar({ label, score, icon }: { label: string; score: number; icon: React.ReactNode }) {
+  const color = score >= 70 ? "bg-emerald-500" : score >= 50 ? "bg-amber-500" : "bg-red-500";
+  const textColor = score >= 70 ? "text-emerald-600" : score >= 50 ? "text-amber-600" : "text-red-500";
+  return (
+    <div className="space-y-1" data-testid={`score-bar-${label.toLowerCase().replace(/\s/g, '-')}`}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5">
+          {icon}
+          <span className="text-[11px] text-muted-foreground">{label}</span>
+        </div>
+        <span className={`text-xs font-mono font-semibold ${textColor}`}>{score}</span>
+      </div>
+      <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+        <div className={`h-full rounded-full transition-all duration-500 ${color}`} style={{ width: `${score}%` }} />
+      </div>
     </div>
   );
 }
@@ -181,14 +317,16 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   });
 
   useEffect(() => {
+    const cat = mfData?.category || performance?.category || "";
+    const sName = performance?.schemeName || null;
     if (mfData) {
       setProfileForm({
-        category: mfData.category || performance?.category || "",
-        subCategory: mfData.subCategory || "",
+        category: cat,
+        subCategory: mfData.subCategory || deriveSubCategory(cat),
         fundHouse: mfData.fundHouse || performance?.fundHouse || "",
         fundManager: mfData.fundManager || "",
-        benchmark: mfData.benchmark || "",
-        investmentStyle: mfData.investmentStyle || "",
+        benchmark: mfData.benchmark || (performance?.benchmark?.label ? performance.benchmark.label : "Nifty 500 TRI"),
+        investmentStyle: mfData.investmentStyle || deriveInvestmentStyle(cat, sName),
         expenseRatio: mfData.expenseRatio?.toString() || "",
         exitLoad: mfData.exitLoad || "",
         categoryRank: mfData.categoryRank?.toString() || "",
@@ -199,8 +337,11 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     } else if (performance) {
       setProfileForm(prev => ({
         ...prev,
-        category: performance.category || prev.category,
+        category: cat || prev.category,
+        subCategory: prev.subCategory || deriveSubCategory(cat),
         fundHouse: performance.fundHouse || prev.fundHouse,
+        benchmark: prev.benchmark || (performance.benchmark?.label ? performance.benchmark.label : "Nifty 500 TRI"),
+        investmentStyle: prev.investmentStyle || deriveInvestmentStyle(cat, sName),
       }));
     }
   }, [mfData, performance]);
@@ -617,208 +758,336 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             </div>
           )}
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">Fund Details</CardTitle>
-                  <Button size="sm" variant="ghost" onClick={() => setEditProfile(!editProfile)} data-testid="button-edit-profile">
-                    {editProfile ? "Cancel" : "Edit"}
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {editProfile ? (
-                  <div className="space-y-3">
-                    <div>
-                      <label className="text-xs text-muted-foreground">Category</label>
-                      <Input value={profileForm.category} onChange={(e) => setProfileForm({...profileForm, category: e.target.value})} placeholder="e.g., Equity - Large Cap" className="h-8 text-sm" data-testid="input-mf-category" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Sub-Category</label>
-                      <Input value={profileForm.subCategory} onChange={(e) => setProfileForm({...profileForm, subCategory: e.target.value})} placeholder="e.g., Flexi Cap Fund" className="h-8 text-sm" data-testid="input-mf-subcategory" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Fund House / AMC</label>
-                      <Input value={profileForm.fundHouse} onChange={(e) => setProfileForm({...profileForm, fundHouse: e.target.value})} className="h-8 text-sm" data-testid="input-mf-fund-house" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Fund Manager</label>
-                      <Input value={profileForm.fundManager} onChange={(e) => setProfileForm({...profileForm, fundManager: e.target.value})} placeholder="e.g., Rajeev Thakkar" className="h-8 text-sm" data-testid="input-mf-fund-manager" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Benchmark Index</label>
-                      <Input value={profileForm.benchmark} onChange={(e) => setProfileForm({...profileForm, benchmark: e.target.value})} placeholder="e.g., Nifty 500 TRI" className="h-8 text-sm" data-testid="input-mf-benchmark" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground">Investment Style</label>
-                      <Select value={profileForm.investmentStyle} onValueChange={(v) => setProfileForm({...profileForm, investmentStyle: v})}>
-                        <SelectTrigger className="h-8 text-sm" data-testid="select-mf-style"><SelectValue placeholder="Select style..." /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Growth">Growth</SelectItem>
-                          <SelectItem value="Value">Value</SelectItem>
-                          <SelectItem value="Blend">Blend</SelectItem>
-                          <SelectItem value="Quality">Quality</SelectItem>
-                          <SelectItem value="Momentum">Momentum</SelectItem>
-                          <SelectItem value="GARP">GARP</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs text-muted-foreground">Expense Ratio (%)</label>
-                        <Input value={profileForm.expenseRatio} onChange={(e) => setProfileForm({...profileForm, expenseRatio: e.target.value})} placeholder="0.50" className="h-8 text-sm" type="number" step="0.01" data-testid="input-mf-expense" />
+          {(() => {
+            const assessment = hasPerf ? computeFundAssessment(perf) : null;
+            const bm = perf.benchmark;
+            const alpha1y = (perf.return1y != null && bm?.return1y != null) ? perf.return1y - bm.return1y : null;
+            const alpha3y = (perf.return3y != null && bm?.return3y != null) ? perf.return3y - bm.return3y : null;
+            const alpha5y = (perf.return5y != null && bm?.return5y != null) ? perf.return5y - bm.return5y : null;
+
+            return (
+              <>
+                {assessment && (
+                  <Card className="border-l-4" style={{ borderLeftColor: assessment.compositeScore >= 70 ? '#10b981' : assessment.compositeScore >= 50 ? '#f59e0b' : '#ef4444' }}>
+                    <CardContent className="pt-5">
+                      <div className="grid gap-5 md:grid-cols-[200px_1fr]">
+                        <div className="flex flex-col items-center justify-center text-center p-4 rounded-xl bg-muted/30" data-testid="composite-score-card">
+                          <p className="text-[10px] text-muted-foreground uppercase tracking-widest mb-1">Fund Quality Score</p>
+                          <div className="relative">
+                            <svg viewBox="0 0 120 120" className="size-24">
+                              <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="6" className="text-muted/30" />
+                              <circle cx="60" cy="60" r="50" fill="none" strokeWidth="6" strokeLinecap="round"
+                                className={assessment.compositeScore >= 70 ? "text-emerald-500" : assessment.compositeScore >= 50 ? "text-amber-500" : "text-red-500"}
+                                stroke="currentColor"
+                                strokeDasharray={`${assessment.compositeScore * 3.14} 314`}
+                                transform="rotate(-90 60 60)" />
+                            </svg>
+                            <div className="absolute inset-0 flex flex-col items-center justify-center">
+                              <span className={`text-2xl font-bold font-mono ${assessment.gradeColor}`}>{assessment.compositeScore}</span>
+                              <span className="text-[10px] text-muted-foreground">/ 100</span>
+                            </div>
+                          </div>
+                          <Badge variant="outline" className={`mt-2 text-xs font-mono ${assessment.gradeColor} border-current`} data-testid="fund-grade">
+                            Grade {assessment.grade}
+                          </Badge>
+                        </div>
+
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+                            <ScoreBar label="Alpha Generation" score={assessment.alphaScore} icon={<Zap className="size-3 text-amber-500" />} />
+                            <ScoreBar label="Risk Management" score={assessment.riskScore} icon={<ShieldCheck className="size-3 text-blue-500" />} />
+                            <ScoreBar label="Consistency" score={assessment.consistencyScore} icon={<Activity className="size-3 text-purple-500" />} />
+                            <ScoreBar label="Downside Protection" score={assessment.downsideScore} icon={<Shield className="size-3 text-emerald-500" />} />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border/40">
+                            {assessment.strengths.length > 0 && (
+                              <div data-testid="fund-strengths">
+                                <div className="flex items-center gap-1 mb-1.5">
+                                  <ThumbsUp className="size-3 text-emerald-500" />
+                                  <span className="text-[10px] font-medium text-emerald-600 uppercase tracking-wider">Strengths</span>
+                                </div>
+                                <ul className="space-y-1">
+                                  {assessment.strengths.map((s, i) => (
+                                    <li key={i} className="text-[11px] text-foreground/80 flex items-start gap-1">
+                                      <span className="text-emerald-500 mt-0.5 shrink-0">+</span>
+                                      <span>{s}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {assessment.watchouts.length > 0 && (
+                              <div data-testid="fund-watchouts">
+                                <div className="flex items-center gap-1 mb-1.5">
+                                  <ThumbsDown className="size-3 text-amber-500" />
+                                  <span className="text-[10px] font-medium text-amber-600 uppercase tracking-wider">Watch Points</span>
+                                </div>
+                                <ul className="space-y-1">
+                                  {assessment.watchouts.map((w, i) => (
+                                    <li key={i} className="text-[11px] text-foreground/80 flex items-start gap-1">
+                                      <span className="text-amber-500 mt-0.5 shrink-0">!</span>
+                                      <span>{w}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {assessment.strengths.length === 0 && assessment.watchouts.length === 0 && (
+                              <p className="text-xs text-muted-foreground col-span-2">Insufficient data for detailed assessment.</p>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-xs text-muted-foreground">Exit Load</label>
-                        <Input value={profileForm.exitLoad} onChange={(e) => setProfileForm({...profileForm, exitLoad: e.target.value})} placeholder="1% for <1yr" className="h-8 text-sm" data-testid="input-mf-exit-load" />
-                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {hasPerf && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-sharpe">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Sharpe Ratio</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        perf.sharpeRatio != null ? perf.sharpeRatio > 1 ? "text-emerald-600" : perf.sharpeRatio > 0.5 ? "text-amber-600" : "text-red-500" : ""
+                      }`}>{perf.sharpeRatio != null ? fmtNum(perf.sharpeRatio) : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">{perf.sharpeRatio != null ? perf.sharpeRatio > 1 ? "Excellent" : perf.sharpeRatio > 0.5 ? "Fair" : "Poor" : ""}</p>
                     </div>
-                    <Button size="sm" className="w-full" onClick={handleSaveProfile} disabled={saveProfileMut.isPending} data-testid="button-save-mf-profile">
-                      {saveProfileMut.isPending ? "Saving..." : "Save Profile"}
-                    </Button>
-                  </div>
-                ) : (
-                  <div>
-                    <MetricRow label="Category" value={profileForm.category || "—"} />
-                    <MetricRow label="Sub-Category" value={profileForm.subCategory || "—"} />
-                    <MetricRow label="Fund House" value={profileForm.fundHouse || "—"} />
-                    <MetricRow label="Fund Manager" value={profileForm.fundManager || "—"} />
-                    <MetricRow label="Benchmark" value={profileForm.benchmark || "—"} />
-                    <MetricRow label="Investment Style" value={profileForm.investmentStyle || "—"} />
-                    <MetricRow label="Expense Ratio" value={profileForm.expenseRatio ? `${profileForm.expenseRatio}%` : "—"} />
-                    <MetricRow label="Exit Load" value={profileForm.exitLoad || "—"} />
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-sortino">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Sortino Ratio</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        perf.sortinoRatio != null ? perf.sortinoRatio > 1.5 ? "text-emerald-600" : perf.sortinoRatio > 0.8 ? "text-amber-600" : "text-red-500" : ""
+                      }`}>{perf.sortinoRatio != null ? fmtNum(perf.sortinoRatio) : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">{perf.sortinoRatio != null ? perf.sortinoRatio > 1.5 ? "Excellent" : perf.sortinoRatio > 0.8 ? "Fair" : "Poor" : ""}</p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-volatility">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Volatility</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        perf.stdDeviation != null ? perf.stdDeviation < 12 ? "text-emerald-600" : perf.stdDeviation < 18 ? "text-amber-600" : "text-red-500" : ""
+                      }`}>{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">{perf.stdDeviation != null ? perf.stdDeviation < 12 ? "Low" : perf.stdDeviation < 18 ? "Medium" : "High" : ""}</p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-drawdown">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Max Drawdown</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-600" : Math.abs(perf.maxDrawdown) < 20 ? "text-amber-600" : "text-red-500" : ""
+                      }`}>{perf.maxDrawdown != null ? `${fmtNum(perf.maxDrawdown)}%` : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">1Y peak-to-trough</p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-alpha-3y">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Alpha (3Y)</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        alpha3y != null ? alpha3y > 0 ? "text-emerald-600" : "text-red-500" : ""
+                      }`}>{alpha3y != null ? fmtPct(alpha3y, 1) : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">vs Nifty 500 TRI</p>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-alpha-1y">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Alpha (1Y)</p>
+                      <p className={`text-lg font-mono font-bold mt-0.5 ${
+                        alpha1y != null ? alpha1y > 0 ? "text-emerald-600" : "text-red-500" : ""
+                      }`}>{alpha1y != null ? fmtPct(alpha1y, 1) : "—"}</p>
+                      <p className="text-[9px] text-muted-foreground">vs Nifty 500 TRI</p>
+                    </div>
                   </div>
                 )}
-              </CardContent>
-            </Card>
 
-            <div className="space-y-4">
-              {hasPerf && (
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">Quick Assessment</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
-                        <span className="text-xs text-muted-foreground">Returns Quality</span>
-                        <div className="flex items-center gap-1.5">
-                          {perf.return3y != null ? (
-                            <>
-                              <span className={`text-xs font-medium ${perf.return3y > 15 ? "text-emerald-600" : perf.return3y > 10 ? "text-amber-600" : "text-red-500"}`}>
-                                {perf.return3y > 15 ? "Strong" : perf.return3y > 10 ? "Moderate" : "Weak"}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">({fmtPct(perf.return3y)} 3Y)</span>
-                            </>
-                          ) : <span className="text-xs text-muted-foreground">—</span>}
-                        </div>
+                {hasPerf && bm && (
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
+                        <Target className="size-3.5" /> Benchmark Comparison — {bm.label}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b border-border/50">
+                              <th className="text-left py-2 text-muted-foreground font-medium">Period</th>
+                              <th className="text-right py-2 text-muted-foreground font-medium">Fund Return</th>
+                              <th className="text-right py-2 text-muted-foreground font-medium">{bm.label}</th>
+                              <th className="text-right py-2 text-muted-foreground font-medium">Alpha</th>
+                              <th className="text-right py-2 text-muted-foreground font-medium">Verdict</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[
+                              { label: "6 Months", fund: perf.return6m, bench: bm.return6m },
+                              { label: "1 Year", fund: perf.return1y, bench: bm.return1y },
+                              { label: "3 Years", fund: perf.return3y, bench: bm.return3y },
+                              { label: "5 Years", fund: perf.return5y, bench: bm.return5y },
+                            ].map(row => {
+                              const alpha = (row.fund != null && row.bench != null) ? row.fund - row.bench : null;
+                              return (
+                                <tr key={row.label} className="border-b border-border/30" data-testid={`benchmark-row-${row.label.replace(/\s/g, '-').toLowerCase()}`}>
+                                  <td className="py-2 font-medium">{row.label}</td>
+                                  <td className="text-right font-mono py-2">{row.fund != null ? fmtPct(row.fund) : "—"}</td>
+                                  <td className="text-right font-mono py-2 text-muted-foreground">{row.bench != null ? fmtPct(row.bench) : "—"}</td>
+                                  <td className={`text-right font-mono font-semibold py-2 ${alpha != null ? alpha >= 0 ? "text-emerald-600" : "text-red-500" : ""}`}>
+                                    {alpha != null ? `${alpha >= 0 ? "+" : ""}${alpha.toFixed(2)}%` : "—"}
+                                  </td>
+                                  <td className="text-right py-2">
+                                    {alpha != null && (
+                                      <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${alpha >= 2 ? "border-emerald-500/40 text-emerald-600" : alpha >= 0 ? "border-blue-500/40 text-blue-600" : alpha >= -2 ? "border-amber-500/40 text-amber-600" : "border-red-500/40 text-red-500"}`}>
+                                        {alpha >= 2 ? "Outperform" : alpha >= 0 ? "Inline" : alpha >= -2 ? "Lag" : "Underperform"}
+                                      </Badge>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
-                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
-                        <span className="text-xs text-muted-foreground">Risk Level</span>
-                        <span className={`text-xs font-medium ${
-                          perf.stdDeviation != null
-                            ? perf.stdDeviation < 12 ? "text-emerald-600" : perf.stdDeviation < 20 ? "text-amber-600" : "text-red-500"
-                            : ""
-                        }`}>
-                          {perf.stdDeviation != null
-                            ? perf.stdDeviation < 12 ? "Low" : perf.stdDeviation < 20 ? "Medium" : "High"
-                            : "—"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between py-1.5 border-b border-border/50">
-                        <span className="text-xs text-muted-foreground">Risk-Adjusted</span>
-                        <span className={`text-xs font-medium ${
-                          perf.sharpeRatio != null
-                            ? perf.sharpeRatio > 1 ? "text-emerald-600" : perf.sharpeRatio > 0.5 ? "text-amber-600" : "text-red-500"
-                            : ""
-                        }`}>
-                          {perf.sharpeRatio != null
-                            ? perf.sharpeRatio > 1 ? "Good" : perf.sharpeRatio > 0.5 ? "Fair" : "Poor"
-                            : "—"}
-                          {perf.sharpeRatio != null && <span className="text-[10px] text-muted-foreground ml-1">(SR: {fmtNum(perf.sharpeRatio)})</span>}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between py-1.5">
-                        <span className="text-xs text-muted-foreground">Consistency</span>
-                        {perf.return1y != null && perf.return3y != null ? (
-                          <span className={`text-xs font-medium ${
-                            Math.abs(perf.return1y - perf.return3y) < 5 ? "text-emerald-600" : "text-amber-600"
-                          }`}>
-                            {Math.abs(perf.return1y - perf.return3y) < 5 ? "Consistent" : "Variable"}
-                          </span>
-                        ) : <span className="text-xs text-muted-foreground">—</span>}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
+                    </CardContent>
+                  </Card>
+                )}
 
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking & Outlook</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {editProfile ? (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="text-xs text-muted-foreground">Category Rank</label>
-                          <Input value={profileForm.categoryRank} onChange={(e) => setProfileForm({...profileForm, categoryRank: e.target.value})} placeholder="e.g., 3" className="h-8 text-sm" type="number" data-testid="input-mf-rank" />
-                        </div>
-                        <div>
-                          <label className="text-xs text-muted-foreground">Total in Category</label>
-                          <Input value={profileForm.categoryTotal} onChange={(e) => setProfileForm({...profileForm, categoryTotal: e.target.value})} placeholder="e.g., 35" className="h-8 text-sm" type="number" data-testid="input-mf-total" />
-                        </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <div className="flex items-center justify-between">
+                        <CardTitle className="text-sm font-medium text-muted-foreground">Fund Details</CardTitle>
+                        <Button size="sm" variant="ghost" onClick={() => setEditProfile(!editProfile)} data-testid="button-edit-profile">
+                          {editProfile ? "Cancel" : "Edit"}
+                        </Button>
                       </div>
-                      <div>
-                        <label className="text-xs text-muted-foreground">Category Outlook</label>
-                        <Textarea value={profileForm.categoryOutlook} onChange={(e) => setProfileForm({...profileForm, categoryOutlook: e.target.value})} placeholder="Your view on this fund category's future prospects..." rows={3} data-testid="textarea-mf-outlook" />
-                      </div>
-                      <div>
-                        <label className="text-xs text-muted-foreground">Future Prospects / Why This Fund</label>
-                        <Textarea value={profileForm.prospectNotes} onChange={(e) => setProfileForm({...profileForm, prospectNotes: e.target.value})} placeholder="Why this fund over alternatives? What's its edge?" rows={3} data-testid="textarea-mf-prospects" />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {profileForm.categoryRank && profileForm.categoryTotal ? (
-                        <div className="p-3 rounded-lg bg-muted/30 border">
-                          <div className="flex items-baseline gap-1 mb-2">
-                            <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
-                            <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
-                            <span className="text-xs text-muted-foreground ml-2">
-                              (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
-                            </span>
+                    </CardHeader>
+                    <CardContent>
+                      {editProfile ? (
+                        <div className="space-y-3">
+                          <div>
+                            <label className="text-xs text-muted-foreground">Category</label>
+                            <Input value={profileForm.category} onChange={(e) => setProfileForm({...profileForm, category: e.target.value})} placeholder="e.g., Equity - Large Cap" className="h-8 text-sm" data-testid="input-mf-category" />
                           </div>
-                          <div className="h-2 bg-muted rounded-full overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
-                              style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
-                            />
+                          <div>
+                            <label className="text-xs text-muted-foreground">Sub-Category</label>
+                            <Input value={profileForm.subCategory} onChange={(e) => setProfileForm({...profileForm, subCategory: e.target.value})} placeholder="e.g., Flexi Cap Fund" className="h-8 text-sm" data-testid="input-mf-subcategory" />
                           </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Fund House / AMC</label>
+                            <Input value={profileForm.fundHouse} onChange={(e) => setProfileForm({...profileForm, fundHouse: e.target.value})} className="h-8 text-sm" data-testid="input-mf-fund-house" />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Fund Manager</label>
+                            <Input value={profileForm.fundManager} onChange={(e) => setProfileForm({...profileForm, fundManager: e.target.value})} placeholder="e.g., Rajeev Thakkar" className="h-8 text-sm" data-testid="input-mf-fund-manager" />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Benchmark Index</label>
+                            <Input value={profileForm.benchmark} onChange={(e) => setProfileForm({...profileForm, benchmark: e.target.value})} placeholder="e.g., Nifty 500 TRI" className="h-8 text-sm" data-testid="input-mf-benchmark" />
+                          </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">Investment Style</label>
+                            <Select value={profileForm.investmentStyle} onValueChange={(v) => setProfileForm({...profileForm, investmentStyle: v})}>
+                              <SelectTrigger className="h-8 text-sm" data-testid="select-mf-style"><SelectValue placeholder="Select style..." /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="Growth">Growth</SelectItem>
+                                <SelectItem value="Value">Value</SelectItem>
+                                <SelectItem value="Blend">Blend</SelectItem>
+                                <SelectItem value="Quality">Quality</SelectItem>
+                                <SelectItem value="Momentum">Momentum</SelectItem>
+                                <SelectItem value="GARP">GARP</SelectItem>
+                                <SelectItem value="Focused">Focused</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="text-xs text-muted-foreground">Expense Ratio (%)</label>
+                              <Input value={profileForm.expenseRatio} onChange={(e) => setProfileForm({...profileForm, expenseRatio: e.target.value})} placeholder="0.50" className="h-8 text-sm" type="number" step="0.01" data-testid="input-mf-expense" />
+                            </div>
+                            <div>
+                              <label className="text-xs text-muted-foreground">Exit Load</label>
+                              <Input value={profileForm.exitLoad} onChange={(e) => setProfileForm({...profileForm, exitLoad: e.target.value})} placeholder="1% for <1yr" className="h-8 text-sm" data-testid="input-mf-exit-load" />
+                            </div>
+                          </div>
+                          <Button size="sm" className="w-full" onClick={handleSaveProfile} disabled={saveProfileMut.isPending} data-testid="button-save-mf-profile">
+                            {saveProfileMut.isPending ? "Saving..." : "Save Profile"}
+                          </Button>
                         </div>
                       ) : (
-                        <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
-                      )}
-                      {profileForm.categoryOutlook && (
                         <div>
-                          <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
-                          <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                          <MetricRow label="Category" value={profileForm.category || "—"} />
+                          <MetricRow label="Sub-Category" value={profileForm.subCategory || "—"} />
+                          <MetricRow label="Fund House" value={profileForm.fundHouse || "—"} />
+                          <MetricRow label="Fund Manager" value={profileForm.fundManager || "—"} />
+                          <MetricRow label="Benchmark" value={profileForm.benchmark || "—"} />
+                          <MetricRow label="Investment Style" value={profileForm.investmentStyle || "—"} />
+                          <MetricRow label="Expense Ratio" value={profileForm.expenseRatio ? `${profileForm.expenseRatio}%` : "—"} />
+                          <MetricRow label="Exit Load" value={profileForm.exitLoad || "—"} />
                         </div>
                       )}
-                      {profileForm.prospectNotes && (
-                        <div>
-                          <p className="text-xs font-medium text-muted-foreground mb-1">Future Prospects</p>
-                          <p className="text-sm whitespace-pre-wrap">{profileForm.prospectNotes}</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          </div>
+                    </CardContent>
+                  </Card>
+
+                  <div className="space-y-4">
+                    <Card>
+                      <CardHeader className="pb-2">
+                        <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking & Outlook</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        {editProfile ? (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="text-xs text-muted-foreground">Category Rank</label>
+                                <Input value={profileForm.categoryRank} onChange={(e) => setProfileForm({...profileForm, categoryRank: e.target.value})} placeholder="e.g., 3" className="h-8 text-sm" type="number" data-testid="input-mf-rank" />
+                              </div>
+                              <div>
+                                <label className="text-xs text-muted-foreground">Total in Category</label>
+                                <Input value={profileForm.categoryTotal} onChange={(e) => setProfileForm({...profileForm, categoryTotal: e.target.value})} placeholder="e.g., 35" className="h-8 text-sm" type="number" data-testid="input-mf-total" />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="text-xs text-muted-foreground">Category Outlook</label>
+                              <Textarea value={profileForm.categoryOutlook} onChange={(e) => setProfileForm({...profileForm, categoryOutlook: e.target.value})} placeholder="Your view on this fund category's future prospects..." rows={3} data-testid="textarea-mf-outlook" />
+                            </div>
+                            <div>
+                              <label className="text-xs text-muted-foreground">Future Prospects / Why This Fund</label>
+                              <Textarea value={profileForm.prospectNotes} onChange={(e) => setProfileForm({...profileForm, prospectNotes: e.target.value})} placeholder="Why this fund over alternatives? What's its edge?" rows={3} data-testid="textarea-mf-prospects" />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {profileForm.categoryRank && profileForm.categoryTotal ? (
+                              <div className="p-3 rounded-lg bg-muted/30 border">
+                                <div className="flex items-baseline gap-1 mb-2">
+                                  <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
+                                  <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
+                                  <span className="text-xs text-muted-foreground ml-2">
+                                    (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
+                                  </span>
+                                </div>
+                                <div className="h-2 bg-muted rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                                    style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
+                            )}
+                            {profileForm.categoryOutlook && (
+                              <div>
+                                <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
+                                <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                              </div>
+                            )}
+                            {profileForm.prospectNotes && (
+                              <div>
+                                <p className="text-xs font-medium text-muted-foreground mb-1">Future Prospects</p>
+                                <p className="text-sm whitespace-pre-wrap">{profileForm.prospectNotes}</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </TabsContent>
 
         <TabsContent value="compare" className="mt-4 space-y-4">

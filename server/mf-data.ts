@@ -146,6 +146,7 @@ export interface MfPerformance {
   navLatest: number | null;
   navDate: string | null;
   sharpeRatio: number | null;
+  sortinoRatio: number | null;
   stdDeviation: number | null;
   maxDrawdown: number | null;
   navHistory: { date: string; nav: number }[];
@@ -242,6 +243,7 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
 
   let stdDeviation: number | null = null;
   let sharpeRatio: number | null = null;
+  let sortinoRatio: number | null = null;
   if (dailyReturns.length > 20) {
     const mean = dailyReturns.reduce((a, b) => a + b, 0) / dailyReturns.length;
     const variance = dailyReturns.reduce((a, b) => a + (b - mean) ** 2, 0) / dailyReturns.length;
@@ -249,6 +251,12 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     stdDeviation = dailyStd * Math.sqrt(252) * 100;
     const riskFreeRate = 0.065 / 252;
     sharpeRatio = dailyStd > 0 ? ((mean - riskFreeRate) / dailyStd) * Math.sqrt(252) : null;
+    const downsideReturns = dailyReturns.filter(r => r < riskFreeRate);
+    if (downsideReturns.length > 5) {
+      const downsideVariance = downsideReturns.reduce((a, b) => a + (b - riskFreeRate) ** 2, 0) / downsideReturns.length;
+      const downsideStd = Math.sqrt(downsideVariance);
+      sortinoRatio = downsideStd > 0 ? ((mean - riskFreeRate) / downsideStd) * Math.sqrt(252) : null;
+    }
   }
 
   let maxDrawdown: number | null = null;
@@ -291,6 +299,7 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     navLatest: latestNav,
     navDate: latestDate,
     sharpeRatio,
+    sortinoRatio,
     stdDeviation,
     maxDrawdown,
     navHistory,
