@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -370,6 +370,9 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   const [compareSchemeCodes, setCompareSchemeCodes] = useState<string[]>([]);
   const [compareData, setCompareData] = useState<any[]>([]);
   const [compareLoading, setCompareLoading] = useState(false);
+  const [peerSuggestions, setPeerSuggestions] = useState<any[]>([]);
+  const [peerSuggestionsLoading, setPeerSuggestionsLoading] = useState(false);
+  const [peerSuggestionsFetched, setPeerSuggestionsFetched] = useState(false);
 
   const searchCompare = async () => {
     if (!compareSearch.trim()) return;
@@ -416,6 +419,26 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
       toast({ title: "Compare error", description: err.message, variant: "destructive" });
     } finally {
       setCompareLoading(false);
+    }
+  };
+
+  const peerCategoryRef = React.useRef<string | null>(null);
+
+  const fetchPeerSuggestions = async () => {
+    const cat = mfData?.category || perf?.category;
+    const sc = mfData?.schemeCode;
+    if (!cat) return;
+    if (peerSuggestionsFetched && peerCategoryRef.current === cat) return;
+    setPeerSuggestionsLoading(true);
+    setPeerSuggestionsFetched(true);
+    peerCategoryRef.current = cat;
+    try {
+      const results = await api.suggestPeerFunds(cat, sc || "");
+      setPeerSuggestions(results);
+    } catch (err: any) {
+      console.error("Peer suggestion error:", err);
+    } finally {
+      setPeerSuggestionsLoading(false);
     }
   };
 
@@ -1090,7 +1113,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
           })()}
         </TabsContent>
 
-        <TabsContent value="compare" className="mt-4 space-y-4">
+        <TabsContent value="compare" className="mt-4 space-y-4" onFocus={fetchPeerSuggestions} onMouseEnter={fetchPeerSuggestions}>
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
@@ -1106,6 +1129,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   placeholder="Search fund to compare (e.g., HDFC Flexi Cap)..."
                   className="flex-1"
                   onKeyDown={(e) => e.key === "Enter" && searchCompare()}
+                  onFocus={fetchPeerSuggestions}
                   data-testid="input-compare-search"
                 />
                 <Button size="sm" onClick={searchCompare} disabled={compareSearching} data-testid="button-compare-search">
@@ -1146,6 +1170,32 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   ))}
                 </div>
               )}
+
+              {compareSchemeCodes.length === 0 && peerSuggestions.length > 0 && (
+                <div data-testid="peer-suggestions">
+                  <p className="text-[11px] text-muted-foreground mb-2 flex items-center gap-1">
+                    <Star className="size-3 text-amber-500" />
+                    Suggested peers in the same category — click to add:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {peerSuggestions.slice(0, 10).map((s: any) => (
+                      <button
+                        key={s.schemeCode}
+                        className="text-[11px] px-2 py-1 rounded-md border border-border/60 bg-muted/30 hover:bg-muted/60 hover:border-primary/30 transition-colors"
+                        onClick={() => addToCompare(String(s.schemeCode), s.schemeName)}
+                        data-testid={`button-suggest-${s.schemeCode}`}
+                      >
+                        {s.schemeName?.split(" - ")[0]?.replace(/MUTUAL FUND/gi, "MF").substring(0, 35)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {peerSuggestionsLoading && (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
+                  <Loader2 className="size-3 animate-spin" /> Finding peer funds in the same category...
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -1160,7 +1210,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             <>
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">Returns Comparison</CardTitle>
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Returns & Risk Comparison</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="overflow-x-auto">
@@ -1174,7 +1224,9 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           <TableHead className="text-xs text-right">3Y CAGR</TableHead>
                           <TableHead className="text-xs text-right">5Y CAGR</TableHead>
                           <TableHead className="text-xs text-right">Sharpe</TableHead>
-                          <TableHead className="text-xs text-right">Std Dev</TableHead>
+                          <TableHead className="text-xs text-right">Sortino</TableHead>
+                          <TableHead className="text-xs text-right">Volatility</TableHead>
+                          <TableHead className="text-xs text-right">Max DD</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1188,84 +1240,177 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-right font-mono">₹{perf.navLatest?.toFixed(2)}</TableCell>
-                            <CompareCell value={perf.return6m} allValues={compareData.map((d: any) => d.return6m)} />
-                            <CompareCell value={perf.return1y} allValues={compareData.map((d: any) => d.return1y)} />
-                            <CompareCell value={perf.return3y} allValues={compareData.map((d: any) => d.return3y)} />
-                            <CompareCell value={perf.return5y} allValues={compareData.map((d: any) => d.return5y)} />
-                            <CompareCell value={perf.sharpeRatio} allValues={compareData.map((d: any) => d.sharpeRatio)} isSharpe />
+                            <CompareCell value={perf.return6m} allValues={[perf.return6m, ...compareData.map((d: any) => d.return6m)]} />
+                            <CompareCell value={perf.return1y} allValues={[perf.return1y, ...compareData.map((d: any) => d.return1y)]} />
+                            <CompareCell value={perf.return3y} allValues={[perf.return3y, ...compareData.map((d: any) => d.return3y)]} />
+                            <CompareCell value={perf.return5y} allValues={[perf.return5y, ...compareData.map((d: any) => d.return5y)]} />
+                            <CompareCell value={perf.sharpeRatio} allValues={[perf.sharpeRatio, ...compareData.map((d: any) => d.sharpeRatio)]} isSharpe />
+                            <CompareCell value={perf.sortinoRatio} allValues={[perf.sortinoRatio, ...compareData.map((d: any) => d.sortinoRatio)]} isSharpe />
                             <TableCell className="text-xs text-right font-mono">{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</TableCell>
+                            <TableCell className={`text-xs text-right font-mono ${perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-600" : "text-red-500" : ""}`}>
+                              {perf.maxDrawdown != null ? `${fmtNum(perf.maxDrawdown)}%` : "—"}
+                            </TableCell>
                           </TableRow>
                         )}
-                        {compareData.map((d: any) => {
-                          const allReturn3y = [perf?.return3y, ...compareData.map((c: any) => c.return3y)].filter(v => v != null) as number[];
-                          const best3y = allReturn3y.length > 0 ? Math.max(...allReturn3y) : null;
-                          return (
-                            <TableRow key={d.schemeCode}>
-                              <TableCell className="text-xs">
-                                <div>
-                                  <p className="font-medium">{d.schemeName?.substring(0, 40)}</p>
-                                  <p className="text-[10px] text-muted-foreground">{d.fundHouse}</p>
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
-                              <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
-                              <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
-                              <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
-                              <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
-                              <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
-                              <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
-                            </TableRow>
-                          );
-                        })}
+                        {compareData.map((d: any) => (
+                          <TableRow key={d.schemeCode}>
+                            <TableCell className="text-xs">
+                              <div>
+                                <p className="font-medium">{d.schemeName?.substring(0, 40)}</p>
+                                <p className="text-[10px] text-muted-foreground">{d.fundHouse}</p>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
+                            <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
+                            <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
+                            <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
+                            <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
+                            <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
+                            <CompareCell value={d.sortinoRatio} allValues={[perf?.sortinoRatio, ...compareData.map((c: any) => c.sortinoRatio)]} isSharpe />
+                            <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
+                            <TableCell className={`text-xs text-right font-mono ${d.maxDrawdown != null ? Math.abs(d.maxDrawdown) < 10 ? "text-emerald-600" : "text-red-500" : ""}`}>
+                              {d.maxDrawdown != null ? `${fmtNum(d.maxDrawdown)}%` : "—"}
+                            </TableCell>
+                          </TableRow>
+                        ))}
                       </TableBody>
                     </Table>
                   </div>
                 </CardContent>
               </Card>
 
+              {(() => {
+                const allFunds = [
+                  ...(hasPerf ? [{ name: company.name.substring(0, 25), return3y: perf.return3y, stdDev: perf.stdDeviation, sharpe: perf.sharpeRatio, isCurrent: true }] : []),
+                  ...compareData.map((d: any) => ({ name: d.schemeName?.split(" - ")[0]?.substring(0, 25) || d.schemeCode, return3y: d.return3y, stdDev: d.stdDeviation, sharpe: d.sharpeRatio, isCurrent: false }))
+                ].filter(f => f.return3y != null && f.stdDev != null);
+
+                if (allFunds.length < 2) return null;
+
+                const minRisk = Math.min(...allFunds.map(f => f.stdDev!));
+                const maxRisk = Math.max(...allFunds.map(f => f.stdDev!));
+                const minReturn = Math.min(...allFunds.map(f => f.return3y!));
+                const maxReturn = Math.max(...allFunds.map(f => f.return3y!));
+                const riskRange = maxRisk - minRisk || 1;
+                const returnRange = maxReturn - minReturn || 1;
+                const padding = 0.15;
+
+                return (
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
+                        <Activity className="size-3.5" /> Risk vs Return Map
+                      </CardTitle>
+                      <CardDescription className="text-[11px]">Ideal position: top-left (high returns, low risk). Each dot represents a fund.</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="relative w-full h-[260px] border rounded-lg bg-gradient-to-br from-emerald-500/5 via-transparent to-red-500/5 overflow-hidden" data-testid="risk-return-scatter">
+                        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] text-muted-foreground">Risk (Volatility) →</div>
+                        <div className="absolute left-2 top-1/2 -translate-y-1/2 -rotate-90 text-[10px] text-muted-foreground whitespace-nowrap">← Returns (3Y CAGR)</div>
+
+                        {allFunds.map((f, i) => {
+                          const x = padding + ((f.stdDev! - minRisk) / riskRange) * (1 - 2 * padding);
+                          const y = 1 - (padding + ((f.return3y! - minReturn) / returnRange) * (1 - 2 * padding));
+                          return (
+                            <div
+                              key={i}
+                              className="absolute group"
+                              style={{ left: `${x * 100}%`, top: `${y * 100}%`, transform: 'translate(-50%, -50%)' }}
+                            >
+                              <div className={`size-4 rounded-full border-2 transition-transform hover:scale-150 ${
+                                f.isCurrent
+                                  ? "bg-primary border-primary shadow-lg shadow-primary/30 size-5"
+                                  : "bg-muted-foreground/60 border-muted-foreground/40"
+                              }`} />
+                              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-popover border shadow-lg rounded-md px-2 py-1.5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10 whitespace-nowrap">
+                                <p className="text-[10px] font-semibold">{f.name}</p>
+                                <p className="text-[9px] text-muted-foreground">Return: {fmtPct(f.return3y)} | Risk: {fmtNum(f.stdDev)}%</p>
+                                {f.sharpe != null && <p className="text-[9px] text-muted-foreground">Sharpe: {fmtNum(f.sharpe)}</p>}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <div className="absolute top-2 left-8 text-[9px] text-emerald-600/60 font-medium">High Return / Low Risk</div>
+                        <div className="absolute bottom-6 right-4 text-[9px] text-red-500/60 font-medium">Low Return / High Risk</div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                    <Target className="size-3.5" /> Stay or Switch Analysis
+                    <Target className="size-3.5" /> Stay or Switch Recommendation
                   </CardTitle>
+                  <CardDescription className="text-[11px]">Multi-factor analysis considering returns, risk, consistency, and downside protection.</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3">
                     {compareData.map((d: any) => {
-                      const currentReturn3y = perf?.return3y;
-                      const peerReturn3y = d.return3y;
-                      const currentSharpe = perf?.sharpeRatio;
-                      const peerSharpe = d.sharpeRatio;
+                      const curr = { r1y: perf?.return1y, r3y: perf?.return3y, r5y: perf?.return5y, sharpe: perf?.sharpeRatio, sortino: perf?.sortinoRatio, vol: perf?.stdDeviation, dd: perf?.maxDrawdown };
+                      const peer = { r1y: d.return1y, r3y: d.return3y, r5y: d.return5y, sharpe: d.sharpeRatio, sortino: d.sortinoRatio, vol: d.stdDeviation, dd: d.maxDrawdown };
+
+                      let score = 0;
+                      let factors: string[] = [];
+                      let factorCount = 0;
+
+                      if (curr.r3y != null && peer.r3y != null) {
+                        const diff = curr.r3y - peer.r3y;
+                        score += diff > 3 ? 2 : diff > 1 ? 1 : diff > -1 ? 0 : diff > -3 ? -1 : -2;
+                        factors.push(`3Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(1)} pp)`);
+                        factorCount++;
+                      }
+                      if (curr.r5y != null && peer.r5y != null) {
+                        const diff = curr.r5y - peer.r5y;
+                        score += diff > 2 ? 1 : diff < -2 ? -1 : 0;
+                        factors.push(`5Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(1)} pp)`);
+                        factorCount++;
+                      }
+                      if (curr.sharpe != null && peer.sharpe != null) {
+                        const diff = curr.sharpe - peer.sharpe;
+                        score += diff > 0.3 ? 1.5 : diff > 0.1 ? 0.5 : diff > -0.1 ? 0 : diff > -0.3 ? -0.5 : -1.5;
+                        factors.push(`Sharpe: ${diff > 0.1 ? "Current better" : diff < -0.1 ? "Alternative better" : "Similar"} (${curr.sharpe.toFixed(2)} vs ${peer.sharpe.toFixed(2)})`);
+                        factorCount++;
+                      }
+                      if (curr.dd != null && peer.dd != null) {
+                        const currDD = Math.abs(curr.dd);
+                        const peerDD = Math.abs(peer.dd);
+                        const diff = peerDD - currDD;
+                        score += diff > 3 ? 1 : diff < -3 ? -1 : 0;
+                        factors.push(`Drawdown: ${diff > 0 ? "Current safer" : diff < 0 ? "Alternative safer" : "Similar"} (${curr.dd.toFixed(1)}% vs ${peer.dd.toFixed(1)}%)`);
+                        factorCount++;
+                      }
+                      if (curr.vol != null && peer.vol != null) {
+                        const diff = peer.vol - curr.vol;
+                        score += diff > 2 ? 0.5 : diff < -2 ? -0.5 : 0;
+                        factorCount++;
+                      }
+                      if (curr.r1y != null && peer.r1y != null) {
+                        const diff = curr.r1y - peer.r1y;
+                        score += diff > 3 ? 0.5 : diff < -3 ? -0.5 : 0;
+                        factorCount++;
+                      }
 
                       let verdict: "stay" | "consider_switch" | "neutral" = "neutral";
-                      let reason = "";
-
-                      if (currentReturn3y != null && peerReturn3y != null) {
-                        const returnDiff = currentReturn3y - peerReturn3y;
-                        const sharpeDiff = currentSharpe != null && peerSharpe != null ? currentSharpe - peerSharpe : 0;
-
-                        if (returnDiff > 3 && sharpeDiff >= -0.2) {
-                          verdict = "stay";
-                          reason = `Current fund outperforms by ${fmtNum(returnDiff)} pp on 3Y CAGR with comparable risk.`;
-                        } else if (returnDiff < -3 && sharpeDiff <= 0.2) {
-                          verdict = "consider_switch";
-                          reason = `Alternative outperforms by ${fmtNum(Math.abs(returnDiff))} pp on 3Y CAGR with comparable risk.`;
-                        } else if (returnDiff > 0) {
-                          verdict = "stay";
-                          reason = `Current fund leads by ${fmtNum(returnDiff)} pp on 3Y CAGR.`;
-                        } else if (returnDiff < -1) {
-                          verdict = "consider_switch";
-                          reason = `Alternative leads by ${fmtNum(Math.abs(returnDiff))} pp on 3Y CAGR.`;
-                        } else {
-                          verdict = "neutral";
-                          reason = "Performance is similar. Consider other factors like fund manager track record, consistency.";
-                        }
-                      } else if (currentReturn3y == null && peerReturn3y != null) {
-                        verdict = "neutral";
-                        reason = "Current fund lacks 3Y data. Compare on other metrics.";
+                      let summary = "";
+                      if (factorCount === 0) {
+                        summary = "Insufficient data for comparison.";
+                      } else if (score >= 2) {
+                        verdict = "stay";
+                        summary = "Current fund is clearly better across multiple factors.";
+                      } else if (score >= 0.5) {
+                        verdict = "stay";
+                        summary = "Current fund has an edge. No compelling reason to switch.";
+                      } else if (score <= -2) {
+                        verdict = "consider_switch";
+                        summary = "Alternative fund is significantly better across multiple factors.";
+                      } else if (score <= -0.5) {
+                        verdict = "consider_switch";
+                        summary = "Alternative fund shows better characteristics. Worth evaluating.";
                       } else {
-                        verdict = "neutral";
-                        reason = "Insufficient data for comparison.";
+                        summary = "Performance is comparable. Consider qualitative factors like fund manager, AMC reputation, and portfolio overlap.";
                       }
 
                       return (
@@ -1274,30 +1419,47 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           verdict === "consider_switch" ? "border-amber-500/30 bg-amber-500/5" :
                           "border-border bg-muted/20"
                         }`} data-testid={`compare-verdict-${d.schemeCode}`}>
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start justify-between gap-3 mb-3">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-1">
                                 {verdict === "stay" ? (
-                                  <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px]">Stay</Badge>
+                                  <Badge className="bg-emerald-500/10 text-emerald-700 border-emerald-500/30 text-[10px]">
+                                    <ShieldCheck className="size-2.5 mr-0.5" /> Stay
+                                  </Badge>
                                 ) : verdict === "consider_switch" ? (
                                   <Badge className="bg-amber-500/10 text-amber-700 border-amber-500/30 text-[10px]">
                                     <AlertTriangle className="size-2.5 mr-0.5" /> Consider Switch
                                   </Badge>
                                 ) : (
-                                  <Badge variant="secondary" className="text-[10px]">Neutral</Badge>
+                                  <Badge variant="secondary" className="text-[10px]">
+                                    <Minus className="size-2.5 mr-0.5" /> Neutral
+                                  </Badge>
                                 )}
                                 <span className="text-xs font-medium">vs {d.schemeName?.split(" - ")[0]?.substring(0, 35)}</span>
                               </div>
-                              <p className="text-xs text-muted-foreground">{reason}</p>
+                              <p className="text-xs text-muted-foreground">{summary}</p>
                             </div>
-                            <div className="text-right shrink-0">
-                              {peerReturn3y != null && (
+                            <div className="text-right shrink-0 space-y-1">
+                              {peer.r3y != null && (
                                 <div>
                                   <p className="text-[10px] text-muted-foreground">3Y CAGR</p>
-                                  <p className="text-sm font-mono font-semibold">{fmtPct(peerReturn3y)}</p>
+                                  <p className="text-sm font-mono font-semibold">{fmtPct(peer.r3y)}</p>
+                                </div>
+                              )}
+                              {peer.sharpe != null && (
+                                <div>
+                                  <p className="text-[10px] text-muted-foreground">Sharpe</p>
+                                  <p className="text-sm font-mono font-semibold">{fmtNum(peer.sharpe)}</p>
                                 </div>
                               )}
                             </div>
+                          </div>
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 border-t border-border/30">
+                            {factors.slice(0, 4).map((f, i) => (
+                              <div key={i} className="text-[10px] text-muted-foreground">
+                                <span className={f.includes("Current") ? "text-emerald-600" : f.includes("Alternative") ? "text-amber-600" : ""}>{f}</span>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       );
@@ -1308,7 +1470,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             </>
           )}
 
-          {!compareLoading && compareData.length === 0 && (
+          {!compareLoading && compareData.length === 0 && !peerSuggestionsLoading && peerSuggestions.length === 0 && (
             <Card>
               <CardContent className="py-12 text-center space-y-2">
                 <GitCompare className="size-8 mx-auto text-muted-foreground/40" />

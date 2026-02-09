@@ -181,6 +181,7 @@ export interface MfComparisonEntry {
   navLatest: number | null;
   navDate: string | null;
   sharpeRatio: number | null;
+  sortinoRatio: number | null;
   stdDeviation: number | null;
   maxDrawdown: number | null;
 }
@@ -555,6 +556,7 @@ export async function calculateMfComparison(schemeCodes: string[]): Promise<MfCo
         navLatest: perf.navLatest,
         navDate: perf.navDate,
         sharpeRatio: perf.sharpeRatio,
+        sortinoRatio: perf.sortinoRatio,
         stdDeviation: perf.stdDeviation,
         maxDrawdown: perf.maxDrawdown,
       });
@@ -562,6 +564,62 @@ export async function calculateMfComparison(schemeCodes: string[]): Promise<MfCo
   });
   await Promise.all(promises);
   return results;
+}
+
+const CATEGORY_PEER_SEARCHES: Record<string, string[]> = {
+  "flexi cap": ["HDFC Flexi Cap", "Parag Parikh Flexi Cap", "Kotak Flexi Cap", "UTI Flexi Cap", "PGIM India Flexi Cap", "JM Flexi Cap", "Franklin India Flexi Cap", "Quant Flexi Cap"],
+  "large cap": ["ICICI Pru Bluechip", "Mirae Asset Large Cap", "Axis Bluechip", "Canara Robeco Bluechip", "SBI Bluechip", "Nippon India Large Cap", "HDFC Top 100"],
+  "mid cap": ["HDFC Mid-Cap Opportunities", "Kotak Emerging Equity", "Axis Midcap", "Motilal Oswal Midcap", "Quant Mid Cap", "SBI Magnum Midcap", "Nippon India Growth"],
+  "small cap": ["Nippon India Small Cap", "Quant Small Cap", "HDFC Small Cap", "SBI Small Cap", "Axis Small Cap", "Kotak Small Cap", "ICICI Pru Smallcap"],
+  "large & mid cap": ["HDFC Large and Mid Cap", "Mirae Asset Emerging Bluechip", "Canara Robeco Large Mid Cap", "SBI Large & Midcap", "Kotak Equity Opportunities", "Tata Large & Mid Cap"],
+  "value": ["ICICI Pru Value Discovery", "Nippon India Value", "HDFC Capital Builder Value", "Tata Equity P/E", "UTI Value Opportunities", "Templeton India Value"],
+  "elss": ["Quant ELSS", "Mirae Asset ELSS Tax Saver", "Canara Robeco ELSS Tax Saver", "SBI Long Term Equity", "Axis ELSS", "HDFC ELSS Tax Saver"],
+  "focused": ["ICICI Pru Focused Equity", "SBI Focused Equity", "Axis Focused 25", "HDFC Focused 30", "Nippon India Focused Equity"],
+  "sectoral": ["ICICI Pru Technology", "SBI Technology Opportunities", "ICICI Pru Banking & Financial", "Nippon India Pharma", "SBI Healthcare"],
+  "contra": ["SBI Contra", "Invesco India Contra", "Kotak India EQ Contra"],
+  "multi cap": ["HDFC Multi Cap", "Nippon India Multi Cap", "ICICI Pru Multicap", "Kotak Multicap", "ITI Multi Cap"],
+  "dividend yield": ["ICICI Pru Dividend Yield", "Templeton India Equity Income", "UTI Dividend Yield"],
+};
+
+export async function suggestPeerFunds(category: string, currentSchemeCode: string): Promise<MfSearchResult[]> {
+  const catLower = category.toLowerCase();
+  let searchTerms: string[] = [];
+
+  for (const [key, terms] of Object.entries(CATEGORY_PEER_SEARCHES)) {
+    if (catLower.includes(key)) {
+      searchTerms = terms;
+      break;
+    }
+  }
+
+  if (searchTerms.length === 0) {
+    const catParts = catLower.match(/(?:equity scheme|debt scheme|hybrid scheme|other scheme)\s*-\s*(.+)/i);
+    if (catParts) {
+      const sub = catParts[1].trim();
+      searchTerms = [sub];
+    } else {
+      searchTerms = [category];
+    }
+  }
+
+  const allResults: MfSearchResult[] = [];
+  const seen = new Set<number>();
+  const searchPromises = searchTerms.slice(0, 6).map(term => searchMutualFunds(term));
+  const searchResults = await Promise.all(searchPromises);
+
+  for (const results of searchResults) {
+    for (const r of results) {
+      if (!seen.has(r.schemeCode) && String(r.schemeCode) !== currentSchemeCode) {
+        const name = r.schemeName.toLowerCase();
+        if (name.includes("regular") && name.includes("growth") && !name.includes("direct") && !name.includes("dividend") && !name.includes("idcw") && !name.includes("bonus")) {
+          seen.add(r.schemeCode);
+          allResults.push(r);
+        }
+      }
+    }
+  }
+
+  return allResults.slice(0, 15);
 }
 
 const AMC_ABBREVIATIONS_ORDERED: [string, string][] = [

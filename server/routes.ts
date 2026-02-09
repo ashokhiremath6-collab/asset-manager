@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1848,6 +1848,21 @@ export async function registerRoutes(
       res.json({ success: true, manualPurchaseDate: purchaseDate || null });
     } catch (err: any) {
       console.error("MF purchase date error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/mf/suggest-peers", async (req: Request, res: Response) => {
+    try {
+      const { category, currentSchemeCode } = req.body;
+      if (!category) {
+        res.status(400).json({ message: "category required" });
+        return;
+      }
+      const suggestions = await suggestPeerFunds(category, currentSchemeCode || "");
+      res.json(suggestions);
+    } catch (err: any) {
+      console.error("MF peer suggestion error:", err);
       res.status(500).json({ message: err.message });
     }
   });
