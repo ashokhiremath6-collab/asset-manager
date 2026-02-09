@@ -25,7 +25,7 @@ export interface ParseResult {
   errors: string[];
 }
 
-const HEADER_KEYWORDS = [
+const PMS_HEADER_KEYWORDS = [
   "Allocation",
   "Quantity",
   "Average",
@@ -35,38 +35,73 @@ const HEADER_KEYWORDS = [
   "Un-realized",
 ];
 
-export function parseExcelBuffer(buffer: Buffer): ParseResult {
-  const workbook = XLSX.read(buffer, { type: "buffer" });
-  const sheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[sheetName];
+const MF_HEADER_KEYWORDS = [
+  "Scheme",
+  "Folio",
+  "Units",
+  "NAV",
+  "Value",
+  "Cost",
+  "Amount",
+  "Current",
+  "Market",
+  "Invested",
+];
 
-  const rawRows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+function normalizeHeader(h: string): string {
+  return h.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
 
-  const errors: string[] = [];
-  let headerRowIndex = -1;
-  let headers: string[] = [];
+function findCol(headers: string[], ...patterns: string[]): number {
+  for (const pat of patterns) {
+    const idx = headers.findIndex((h) => h && normalizeHeader(h).includes(pat));
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
 
-  for (let i = 0; i < Math.min(rawRows.length, 30); i++) {
+function findColExact(headers: string[], ...patterns: string[]): number {
+  for (const pat of patterns) {
+    const idx = headers.findIndex(
+      (h) => h && h.toLowerCase().includes(pat.toLowerCase())
+    );
+    if (idx >= 0) return idx;
+  }
+  return -1;
+}
+
+function detectHeaderRow(
+  rawRows: any[][],
+  keywords: string[],
+  minMatches: number
+): { headerRowIndex: number; headers: string[] } {
+  for (let i = 0; i < Math.min(rawRows.length, 50); i++) {
     const row = rawRows[i];
     if (!row) continue;
     const matchCount = row.filter(
       (cell: any) =>
         typeof cell === "string" &&
-        HEADER_KEYWORDS.some((k) => cell.includes(k))
+        keywords.some((k) => cell.toLowerCase().includes(k.toLowerCase()))
     ).length;
 
-    if (matchCount >= 3) {
-      headerRowIndex = i;
-      headers = Array.from({ length: row.length }, (_, idx) => row[idx] != null ? String(row[idx]) : "");
-      break;
+    if (matchCount >= minMatches) {
+      const headers = Array.from(
+        { length: row.length },
+        (_, idx) => (row[idx] != null ? String(row[idx]) : "")
+      );
+      return { headerRowIndex: i, headers };
     }
   }
+  return { headerRowIndex: -1, headers: [] };
+}
 
-  if (headerRowIndex === -1) {
-    return { holdings: [], asOfDate: null, errors: ["Could not detect header row in the uploaded file."] };
-  }
+function parsePmsFormat(
+  rawRows: any[][],
+  headerRowIndex: number,
+  headers: string[]
+): ParseResult {
+  const errors: string[] = [];
 
-  // Column mapping
   const colMap = {
     holdingText: 0,
     allocation: headers.findIndex((h) => h && h.includes("Allocation")),
@@ -75,7 +110,9 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     avgCost: headers.findIndex(
       (h) => h && h.includes("Average") && h.includes("Cost")
     ),
-    marketPrice: headers.findIndex((h) => h && h.startsWith("Market Price on")),
+    marketPrice: headers.findIndex(
+      (h) => h && h.startsWith("Market Price on")
+    ),
     purchaseValue: headers.findIndex(
       (h) => h && h.includes("Purchase") && h.includes("Value")
     ),
@@ -90,7 +127,6 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     ),
   };
 
-  // Infer as_of_date from "Market Price on <DATE>" header
   let asOfDate: string | null = null;
   if (colMap.marketPrice >= 0) {
     const match = headers[colMap.marketPrice].match(
@@ -113,10 +149,6 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     const holdingText = row[colMap.holdingText];
     if (!holdingText || typeof holdingText !== "string") continue;
 
-    // Parse holding text
-    // Try multiple patterns for entity block:
-    // Pattern 1: Parenthesized (Entity:Account:Currency)
-    // Pattern 2: Newline-separated Entity\nAccount\nCurrency or Entity:Account:Currency on new line
     const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
     const matches: RegExpExecArray[] = [];
     let m: RegExpExecArray | null;
@@ -143,7 +175,6 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
         needsReview = true;
       }
     } else {
-      // Try newline-separated format: "Company Name\nEntity:Account:Currency"
       const lines = holdingText.split(/\n/);
       if (lines.length >= 2) {
         const lastLine = lines[lines.length - 1].trim();
@@ -154,18 +185,15 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
           currency = colonParts[2].trim();
           companyName = lines.slice(0, -1).join(" ").trim();
         } else if (colonParts.length === 2) {
-          // Maybe entity:account on one line, check second-to-last for more
           entityName = colonParts[0].trim();
           accountId = colonParts[1].trim();
           companyName = lines.slice(0, -1).join(" ").trim();
           needsReview = true;
         } else {
           needsReview = true;
-          console.log("[excel-parser] No entity pattern found:", JSON.stringify(holdingText));
         }
       } else {
         needsReview = true;
-        console.log("[excel-parser] Single line, no entity:", JSON.stringify(holdingText));
       }
     }
 
@@ -191,10 +219,19 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
     const currentValue = getNum(colMap.currentValue);
     let gainValue = getNum(colMap.unrealizedGainVal);
 
-    if (gainValue === null && purchaseValue !== null && currentValue !== null) {
+    if (
+      gainValue === null &&
+      purchaseValue !== null &&
+      currentValue !== null
+    ) {
       gainValue = currentValue - purchaseValue;
     }
-    if (gainPct === null && gainValue !== null && purchaseValue !== null && purchaseValue > 0) {
+    if (
+      gainPct === null &&
+      gainValue !== null &&
+      purchaseValue !== null &&
+      purchaseValue > 0
+    ) {
       gainPct = (gainValue / purchaseValue) * 100;
     }
 
@@ -224,4 +261,228 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
   }
 
   return { holdings, asOfDate, errors };
+}
+
+function parseMfFormat(
+  rawRows: any[][],
+  headerRowIndex: number,
+  headers: string[]
+): ParseResult {
+  const errors: string[] = [];
+
+  const colScheme = findColExact(headers, "Scheme Name", "Scheme", "Fund Name", "Fund", "Mutual Fund");
+  const colFolio = findColExact(headers, "Folio", "Folio No", "Folio Number", "Account");
+  const colUnits = findColExact(headers, "Units", "Quantity", "Balance Units", "Bal. Units", "Unit Balance");
+  const colNav = findColExact(headers, "NAV", "Nav", "Market Price", "Current NAV", "Latest NAV");
+  const colCurrentValue = findColExact(
+    headers,
+    "Current Value",
+    "Market Value",
+    "Present Value",
+    "Value at NAV",
+    "Valuation"
+  );
+  const colCostValue = findColExact(
+    headers,
+    "Cost Value",
+    "Invested Value",
+    "Invested Amount",
+    "Purchase Value",
+    "Amount Invested",
+    "Total Cost",
+    "Cost"
+  );
+  const colAvgCost = findColExact(headers, "Avg. Cost", "Average Cost", "Avg Cost", "Cost/Unit", "Avg NAV", "Purchase NAV");
+  const colGainValue = findColExact(headers, "Gain", "Profit", "Unrealized", "P&L", "Returns", "Abs. Return", "Gain/Loss");
+  const colGainPct = findColExact(headers, "Return %", "Returns %", "Gain %", "Abs. Return %", "XIRR", "Abs Return");
+  const colInvestor = findColExact(headers, "Investor", "Investor Name", "Holder", "Name", "Applicant");
+  const colAllocation = findColExact(headers, "Allocation", "Weight", "% of Portfolio");
+  const colCurrency = findColExact(headers, "Currency", "Ccy");
+
+  if (colScheme < 0) {
+    return {
+      holdings: [],
+      asOfDate: null,
+      errors: ["Could not find 'Scheme Name' column in the uploaded file."],
+    };
+  }
+  if (colUnits < 0 && colCurrentValue < 0) {
+    return {
+      holdings: [],
+      asOfDate: null,
+      errors: ["Could not find 'Units/Quantity' or 'Current Value' column in the uploaded file."],
+    };
+  }
+
+  if (colCurrentValue < 0 && colCostValue < 0) {
+    errors.push("Warning: Neither 'Current Value' nor 'Cost Value' column detected. Values may be incomplete.");
+  }
+
+  let asOfDate: string | null = null;
+  if (colNav >= 0) {
+    const navHeader = headers[colNav];
+    const dateMatch = navHeader.match(
+      /(?:on|as\s+(?:on|of))\s+(.+)/i
+    );
+    if (dateMatch) {
+      asOfDate = dateMatch[1].trim();
+    }
+  }
+  if (!asOfDate && colCurrentValue >= 0) {
+    const valHeader = headers[colCurrentValue];
+    const dateMatch = valHeader.match(
+      /(?:on|as\s+(?:on|of))\s+(.+)/i
+    );
+    if (dateMatch) {
+      asOfDate = dateMatch[1].trim();
+    }
+  }
+
+  const holdings: ParsedHolding[] = [];
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+
+    const getNum = (idx: number): number | null => {
+      if (idx < 0) return null;
+      const val = row[idx];
+      if (typeof val === "number") return val;
+      if (typeof val === "string") {
+        let cleaned = val.replace(/[₹$€£,\s]/g, "");
+        let negative = false;
+        if (cleaned.startsWith("(") && cleaned.endsWith(")")) {
+          cleaned = cleaned.slice(1, -1);
+          negative = true;
+        }
+        if (cleaned.startsWith("-")) {
+          cleaned = cleaned.slice(1);
+          negative = true;
+        }
+        const n = parseFloat(cleaned);
+        if (isNaN(n)) return null;
+        return negative ? -n : n;
+      }
+      return null;
+    };
+
+    const getString = (idx: number): string => {
+      if (idx < 0) return "";
+      const val = row[idx];
+      return val != null ? String(val).trim() : "";
+    };
+
+    let qty = getNum(colUnits);
+    if (qty === null || qty <= 0) {
+      if (colCurrentValue >= 0 && getNum(colCurrentValue) !== null && getNum(colCurrentValue)! > 0) {
+        qty = 1;
+      } else {
+        continue;
+      }
+    }
+
+    const schemeName = getString(colScheme);
+    if (!schemeName) continue;
+
+    const folio = getString(colFolio);
+    const investorName = getString(colInvestor);
+    const rowCurrency = getString(colCurrency) || "INR";
+
+    const nav = getNum(colNav);
+    const currentValue = getNum(colCurrentValue);
+    const costValue = getNum(colCostValue);
+    const avgCost = getNum(colAvgCost);
+    let gainValue = getNum(colGainValue);
+    let gainPct = getNum(colGainPct);
+
+    if (gainValue === null && currentValue !== null && costValue !== null) {
+      gainValue = currentValue - costValue;
+    }
+    if (gainPct === null && gainValue !== null && costValue !== null && costValue > 0) {
+      gainPct = (gainValue / costValue) * 100;
+    }
+    if (gainPct !== null && Math.abs(gainPct) > 0 && Math.abs(gainPct) < 1) {
+      gainPct = gainPct * 100;
+    }
+
+    let allocationPct = getNum(colAllocation);
+    if (allocationPct !== null && allocationPct > 0 && allocationPct < 1) {
+      allocationPct = allocationPct * 100;
+    }
+
+    const rawRowJson: Record<string, any> = {};
+    headers.forEach((h, idx) => {
+      if (h && row[idx] != null) rawRowJson[h] = row[idx];
+    });
+
+    holdings.push({
+      companyName: schemeName,
+      entityName: investorName,
+      accountId: folio,
+      currency: rowCurrency,
+      quantity: qty,
+      lotSize: null,
+      avgCost: avgCost,
+      allocationPct,
+      purchaseValue: costValue,
+      marketPrice: nav,
+      currentValue,
+      gainValue,
+      gainPct,
+      needsReview: !investorName,
+      rawHoldingText: schemeName,
+      rawRowJson,
+    });
+  }
+
+  return { holdings, asOfDate, errors };
+}
+
+function parseGenericFormat(rawRows: any[][]): ParseResult {
+  for (let i = 0; i < Math.min(rawRows.length, 50); i++) {
+    const row = rawRows[i];
+    if (!row || row.length < 3) continue;
+    const headers = Array.from(
+      { length: row.length },
+      (_, idx) => (row[idx] != null ? String(row[idx]).trim() : "")
+    );
+    const headerLower = headers.map((h) => h.toLowerCase());
+    const hasScheme = headerLower.some((h) => h.includes("scheme") || h.includes("fund"));
+    const hasUnits = headerLower.some((h) => h.includes("unit") || h.includes("quantity") || h.includes("qty"));
+    const hasValue = headerLower.some((h) => h.includes("value") || h.includes("amount") || h.includes("nav"));
+
+    if (hasScheme && (hasUnits || hasValue)) {
+      return parseMfFormat(rawRows, i, headers);
+    }
+  }
+
+  return {
+    holdings: [],
+    asOfDate: null,
+    errors: [
+      "Could not detect header row in the uploaded file. Expected columns like 'Scheme Name', 'Units/Quantity', 'NAV', 'Current Value', etc.",
+    ],
+  };
+}
+
+export function parseExcelBuffer(buffer: Buffer): ParseResult {
+  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const sheetName = workbook.SheetNames[0];
+  const sheet = workbook.Sheets[sheetName];
+
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+  const pms = detectHeaderRow(rawRows, PMS_HEADER_KEYWORDS, 3);
+  if (pms.headerRowIndex >= 0) {
+    const result = parsePmsFormat(rawRows, pms.headerRowIndex, pms.headers);
+    if (result.holdings.length > 0) return result;
+  }
+
+  const mf = detectHeaderRow(rawRows, MF_HEADER_KEYWORDS, 3);
+  if (mf.headerRowIndex >= 0) {
+    const result = parseMfFormat(rawRows, mf.headerRowIndex, mf.headers);
+    if (result.holdings.length > 0) return result;
+  }
+
+  return parseGenericFormat(rawRows);
 }

@@ -348,7 +348,91 @@ export async function registerRoutes(
     }
   });
 
-  // ─── Bulk MF Import ─────────────────────────────────
+  // ─── Bulk MF Excel Import ──────────────────────────
+  app.post("/api/mutual-funds/bulk-import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No file uploaded" });
+        return;
+      }
+
+      const file = files[0];
+      let excelBuffer = file.buffer;
+      const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
+
+      if (isPdf) {
+        try {
+          const pdfPassword = req.body?.password || undefined;
+          let pdfResult;
+          if (pdfPassword) {
+            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
+          } else {
+            try {
+              pdfResult = await convertPdfToExcelBuffer(file.buffer);
+            } catch (firstErr: any) {
+              if (firstErr.code === "PASSWORD_REQUIRED") {
+                const allEntities = await storage.getEntities();
+                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
+                let unlocked = false;
+                for (const pan of panNumbers) {
+                  try {
+                    pdfResult = await convertPdfToExcelBuffer(file.buffer, pan);
+                    unlocked = true;
+                    break;
+                  } catch { continue; }
+                }
+                if (!unlocked) throw firstErr;
+              } else {
+                throw firstErr;
+              }
+            }
+          }
+          excelBuffer = pdfResult!.excelBuffer;
+        } catch (pdfErr: any) {
+          res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
+          return;
+        }
+      }
+
+      const result = parseExcelBuffer(excelBuffer);
+
+      if (result.holdings.length === 0) {
+        res.status(400).json({ message: result.errors.join(", ") || "No holdings found in the uploaded file" });
+        return;
+      }
+
+      const entityGroups: Record<string, typeof result.holdings> = {};
+      for (const h of result.holdings) {
+        const key = (h.entityName || "Unknown").trim();
+        if (!entityGroups[key]) entityGroups[key] = [];
+        entityGroups[key].push(h);
+      }
+
+      const parsedTotalValue = result.holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
+
+      res.json({
+        entityGroups,
+        asOfDate: result.asOfDate,
+        errors: result.errors,
+        totalHoldings: result.holdings.length,
+        entityCount: Object.keys(entityGroups).length,
+        verification: {
+          sourceTotalValue: null,
+          sourceTotalCount: null,
+          parsedTotalValue,
+          parsedTotalCount: result.holdings.length,
+          valueDifference: null,
+          countDifference: null,
+        },
+      });
+    } catch (err: any) {
+      console.error("[bulk-mf-import-excel] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  // ─── Bulk MF Screenshot Import ────────────────────
   app.post("/api/mutual-funds/bulk-import", upload.array("file", 10), async (req: Request, res: Response) => {
     try {
       const files = req.files as Express.Multer.File[] | undefined;
@@ -407,7 +491,7 @@ export async function registerRoutes(
 
   app.post("/api/mutual-funds/bulk-confirm", async (req: Request, res: Response) => {
     try {
-      const { entityGroups, asOfDate } = req.body;
+      const { entityGroups, asOfDate, sourceName: reqSourceName } = req.body;
       if (!entityGroups || typeof entityGroups !== "object") {
         res.status(400).json({ message: "No entity groups provided" });
         return;
@@ -452,7 +536,7 @@ export async function registerRoutes(
 
         const snapshot = await storage.createSnapshot({
           asOfDate: asOfDate || new Date().toISOString().split("T")[0],
-          sourceName: `MF Screenshot Import`,
+          sourceName: reqSourceName || `MF Import`,
           totalValue: totalValue || null,
           portfolioId: portfolio.id,
         });

@@ -161,6 +161,19 @@ export const api = {
     }
     return res.json();
   },
+  bulkMfImportExcel: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/mutual-funds/bulk-import-excel`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
   bulkMfConfirm: (data: any) =>
     fetchAPI("/mutual-funds/bulk-confirm", { method: "POST", body: JSON.stringify(data) }),
 

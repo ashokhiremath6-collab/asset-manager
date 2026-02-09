@@ -12,12 +12,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet } from "lucide-react";
 
 export default function MutualFunds() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const excelInputRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newFund, setNewFund] = useState({
     name: "",
@@ -33,6 +34,7 @@ export default function MutualFunds() {
   const [showBulkPreview, setShowBulkPreview] = useState(false);
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
+  const [importSource, setImportSource] = useState<string>("MF Import");
 
   const { data: allPortfolios, isLoading } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -74,6 +76,7 @@ export default function MutualFunds() {
       const result = await api.bulkMfImport(allFiles);
       setBulkPreview(result);
       setShowBulkPreview(true);
+      setImportSource("MF Screenshot Import");
       const allKeys = new Set<string>(Object.keys(result.entityGroups || {}));
       setExpandedEntities(allKeys);
     } catch (err: any) {
@@ -84,6 +87,25 @@ export default function MutualFunds() {
     }
   };
 
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const result = await api.bulkMfImportExcel(files[0]);
+      setBulkPreview(result);
+      setShowBulkPreview(true);
+      setImportSource("MF Excel Import");
+      const allKeys = new Set<string>(Object.keys(result.entityGroups || {}));
+      setExpandedEntities(allKeys);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse file", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (excelInputRef.current) excelInputRef.current.value = "";
+    }
+  };
+
   const handleBulkConfirm = async () => {
     if (!bulkPreview) return;
     setConfirming(true);
@@ -91,6 +113,7 @@ export default function MutualFunds() {
       const result = await api.bulkMfConfirm({
         entityGroups: bulkPreview.entityGroups,
         asOfDate: bulkPreview.asOfDate,
+        sourceName: importSource,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -167,6 +190,14 @@ export default function MutualFunds() {
         </div>
         <div className="flex gap-2">
           <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv,.pdf"
+            className="hidden"
+            onChange={handleExcelUpload}
+            data-testid="input-mf-excel-upload"
+          />
+          <input
             ref={fileInputRef}
             type="file"
             accept=".png,.jpg,.jpeg,.webp"
@@ -175,6 +206,23 @@ export default function MutualFunds() {
             onChange={handleScreenshotUpload}
             data-testid="input-mf-screenshot-upload"
           />
+          <Button
+            variant="outline"
+            onClick={() => excelInputRef.current?.click()}
+            disabled={uploading}
+            data-testid="button-import-mf-excel"
+          >
+            {uploading ? (
+              <>
+                <div className="size-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                Parsing...
+              </>
+            ) : (
+              <>
+                <FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF
+              </>
+            )}
+          </Button>
           <Button
             variant="outline"
             onClick={() => fileInputRef.current?.click()}
@@ -297,8 +345,11 @@ export default function MutualFunds() {
               You can import holdings from screenshots or add them manually.
             </p>
             <div className="flex gap-2">
+              <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-mf-excel-empty">
+                <FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF
+              </Button>
               <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-import-mf-empty">
-                <Camera className="size-4 mr-2" /> Import from Screenshots
+                <Camera className="size-4 mr-2" /> Import Screenshots
               </Button>
               <Button data-testid="button-add-mf-empty" onClick={() => setShowCreate(true)}>
                 <Plus className="size-4 mr-2" /> Add Manually
