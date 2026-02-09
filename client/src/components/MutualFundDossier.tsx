@@ -302,10 +302,18 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             {fundCategory && <Badge variant="secondary" className="text-xs">{fundCategory}</Badge>}
             {fundHouse && <span className="text-xs text-muted-foreground">{fundHouse}</span>}
             {hasPerf && (
-              <span className="font-mono text-sm font-semibold ml-2">
-                NAV ₹{perf.navLatest?.toFixed(2)}
-                {perf.navDate && <span className="text-[10px] text-muted-foreground ml-1">({perf.navDate})</span>}
-              </span>
+              <div className="ml-2 flex flex-col">
+                <span className="font-mono text-sm font-semibold">
+                  NAV ₹{perf.navLatest?.toFixed(2)}
+                  {perf.navDate && <span className="text-[10px] text-muted-foreground ml-1">({perf.navDate})</span>}
+                </span>
+                {perf.purchaseNav != null && (
+                  <span className="font-mono text-[11px] text-emerald-600">
+                    Purchase NAV ₹{perf.purchaseNav.toFixed(2)}
+                    {perf.purchaseDate && <span className="text-[10px] text-muted-foreground ml-1">(~{perf.purchaseDate})</span>}
+                  </span>
+                )}
+              </div>
             )}
             {schemeCode && <Badge variant="outline" className="text-[10px] font-mono ml-auto">AMFI: {schemeCode}</Badge>}
           </div>
@@ -382,37 +390,71 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                 </Card>
               )}
 
-              {perf.navHistory && perf.navHistory.length > 0 && (
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">NAV History</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="h-[280px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={perf.navHistory} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                          <XAxis
-                            dataKey="date"
-                            tick={{ fontSize: 10 }}
-                            tickFormatter={(d: string) => {
-                              const parts = d.split("-");
-                              return parts.length >= 2 ? `${parts[1]}-${parts[2]?.slice(-2) || ""}` : d;
-                            }}
-                            interval="preserveStartEnd"
-                          />
-                          <YAxis tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
-                          <Tooltip
-                            contentStyle={{ fontSize: 12, backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--border))" }}
-                            formatter={(value: number) => [`₹${value.toFixed(2)}`, "NAV"]}
-                          />
-                          <Line type="monotone" dataKey="nav" stroke="#6366f1" strokeWidth={1.5} dot={false} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
+              {perf.navHistory && perf.navHistory.length > 0 && (() => {
+                const purchaseDateStr = perf.purchaseDate;
+                const purchaseNav = perf.purchaseNav;
+                const chartData = perf.navHistory.map((entry: any) => ({
+                  ...entry,
+                  purchaseDot: purchaseDateStr && entry.date === purchaseDateStr ? purchaseNav : undefined,
+                }));
+                return (
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                        NAV History
+                        {purchaseDateStr && (
+                          <span className="text-[10px] font-normal text-emerald-600 flex items-center gap-1">
+                            <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
+                            Purchase Date
+                          </span>
+                        )}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="h-[280px] w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                            <XAxis
+                              dataKey="date"
+                              tick={{ fontSize: 10 }}
+                              tickFormatter={(d: string) => {
+                                const parts = d.split("-");
+                                return parts.length >= 2 ? `${parts[1]}-${parts[2]?.slice(-2) || ""}` : d;
+                              }}
+                              interval="preserveStartEnd"
+                            />
+                            <YAxis tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
+                            <Tooltip
+                              contentStyle={{ fontSize: 12, backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--border))" }}
+                              formatter={(value: number, name: string) => {
+                                if (name === "purchaseDot") return [`₹${value.toFixed(2)}`, "Purchase NAV"];
+                                return [`₹${value.toFixed(2)}`, "NAV"];
+                              }}
+                            />
+                            {purchaseDateStr && (
+                              <ReferenceLine x={purchaseDateStr} stroke="#22c55e" strokeDasharray="4 4" strokeWidth={1.5} />
+                            )}
+                            <Line type="monotone" dataKey="nav" stroke="#6366f1" strokeWidth={1.5} dot={false} />
+                            {purchaseDateStr && (
+                              <Line
+                                type="monotone"
+                                dataKey="purchaseDot"
+                                stroke="#22c55e"
+                                strokeWidth={0}
+                                dot={{ r: 6, fill: "#22c55e", stroke: "#fff", strokeWidth: 2 }}
+                                activeDot={{ r: 8, fill: "#22c55e", stroke: "#fff", strokeWidth: 2 }}
+                                connectNulls={false}
+                                isAnimationActive={false}
+                              />
+                            )}
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })()}
 
               {mfData?.categoryRank && mfData?.categoryTotal && (
                 <Card>

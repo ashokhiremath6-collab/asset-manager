@@ -102,6 +102,8 @@ export interface MfPerformance {
   schemeType: string | null;
   inceptionDate: string | null;
   fundAge: string | null;
+  purchaseNav: number | null;
+  purchaseDate: string | null;
 }
 
 export interface MfComparisonEntry {
@@ -200,11 +202,13 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     maxDrawdown = -maxDd * 100;
   }
 
-  const navHistory = entries
+  const navHistorySlice = entries
     .slice(0, Math.min(756, entries.length))
     .filter((_: any, i: number) => i % 5 === 0)
     .map((e: NavEntry) => ({ date: e.date, nav: parseFloat(e.nav) }))
     .reverse();
+
+  const navHistory = navHistorySlice;
 
   const inceptionDate = entries.length > 0 ? entries[entries.length - 1].date : null;
   let fundAge: string | null = null;
@@ -233,7 +237,86 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     schemeType: data.meta?.scheme_type || null,
     inceptionDate,
     fundAge,
+    purchaseNav: null,
+    purchaseDate: null,
   };
+}
+
+export async function findPurchaseDateFromScheme(schemeCode: string, purchaseNav: number, chartNavHistory: { date: string; nav: number }[]): Promise<{ purchaseDate: string | null; chartDate: string | null; extendedHistory: { date: string; nav: number }[] | null }> {
+  if (!purchaseNav || purchaseNav <= 0) return { purchaseDate: null, chartDate: null, extendedHistory: null };
+  const data = await fetchNavHistory(schemeCode);
+  if (!data || !data.data || data.data.length === 0) return { purchaseDate: null, chartDate: null, extendedHistory: null };
+
+  let closestDate: string | null = null;
+  let closestDiff = Infinity;
+  for (const entry of data.data) {
+    const nav = parseFloat(entry.nav);
+    const diff = Math.abs(nav - purchaseNav);
+    if (diff < closestDiff) {
+      closestDiff = diff;
+      closestDate = entry.date;
+    }
+  }
+  const tolerance = purchaseNav * 0.05;
+  if (closestDiff > tolerance) closestDate = null;
+  const purchaseDate = closestDate;
+
+  let chartDate: string | null = null;
+  let extendedHistory: { date: string; nav: number }[] | null = null;
+
+  if (purchaseDate && chartNavHistory.length > 0) {
+    const purchaseParsed = parseNavDate(purchaseDate);
+    let minTimeDiff = Infinity;
+    for (const entry of chartNavHistory) {
+      const entryParsed = parseNavDate(entry.date);
+      const timeDiff = Math.abs(entryParsed.getTime() - purchaseParsed.getTime());
+      if (timeDiff < minTimeDiff) {
+        minTimeDiff = timeDiff;
+        chartDate = entry.date;
+      }
+    }
+    const maxChartDiff = 30 * 24 * 60 * 60 * 1000;
+    if (minTimeDiff > maxChartDiff) {
+      chartDate = null;
+      const purchaseIdx = data.data.findIndex((e: NavEntry) => e.date === purchaseDate);
+      if (purchaseIdx >= 0) {
+        const allEntries = data.data
+          .map((e: NavEntry) => ({ date: e.date, nav: parseFloat(e.nav) }))
+          .reverse();
+        const chartStartTime = parseNavDate(chartNavHistory[0].date).getTime();
+        const purchaseTime = purchaseParsed.getTime();
+        const sampled: { date: string; nav: number }[] = [];
+        const seenDates = new Set<string>();
+        let includedPurchase = false;
+        for (let i = 0; i < allEntries.length; i++) {
+          const entryTime = parseNavDate(allEntries[i].date).getTime();
+          if (entryTime >= chartStartTime) break;
+          if (allEntries[i].date === purchaseDate) {
+            sampled.push(allEntries[i]);
+            seenDates.add(allEntries[i].date);
+            includedPurchase = true;
+          } else if (i % 7 === 0 && !seenDates.has(allEntries[i].date)) {
+            sampled.push(allEntries[i]);
+            seenDates.add(allEntries[i].date);
+          }
+        }
+        if (!includedPurchase) {
+          const pe = allEntries.find(e => e.date === purchaseDate);
+          if (pe) sampled.push(pe);
+        }
+        sampled.sort((a, b) => parseNavDate(a.date).getTime() - parseNavDate(b.date).getTime());
+        for (const entry of chartNavHistory) {
+          if (!seenDates.has(entry.date)) {
+            sampled.push(entry);
+            seenDates.add(entry.date);
+          }
+        }
+        extendedHistory = sampled;
+      }
+    }
+  }
+
+  return { purchaseDate, chartDate, extendedHistory };
 }
 
 export async function calculateMfComparison(schemeCodes: string[]): Promise<MfComparisonEntry[]> {

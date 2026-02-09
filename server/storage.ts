@@ -45,6 +45,7 @@ export interface IStorage {
   deleteSnapshot(id: string): Promise<void>;
   // Holdings
   getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
+  getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
   createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
   createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
   updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined>;
@@ -179,6 +180,29 @@ export class DatabaseStorage implements IStorage {
   // ─── Holdings ───────────────────────────────────────
   async getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]> {
     return db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+  }
+
+  async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {
+    const allPortfolios = await db.select().from(portfolios);
+    const mfPortfolios = allPortfolios.filter(p => p.type === "MUTUAL_FUND");
+    if (mfPortfolios.length === 0) return [];
+
+    const results: EquityHolding[] = [];
+    for (const portfolio of mfPortfolios) {
+      const snaps = await db.select().from(snapshots)
+        .where(eq(snapshots.portfolioId, portfolio.id))
+        .orderBy(desc(snapshots.createdAt))
+        .limit(1);
+      if (snaps.length > 0) {
+        const holdings = await db.select().from(equityHoldings)
+          .where(and(
+            eq(equityHoldings.snapshotId, snaps[0].id),
+            eq(equityHoldings.companyName, companyName)
+          ));
+        results.push(...holdings);
+      }
+    }
+    return results;
   }
   async createHolding(holding: InsertEquityHolding): Promise<EquityHolding> {
     const [created] = await db.insert(equityHoldings).values(holding).returning();

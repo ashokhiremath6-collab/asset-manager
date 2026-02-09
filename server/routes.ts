@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1547,6 +1547,25 @@ export async function registerRoutes(
       if (!perf) {
         res.json({ error: "no_data", message: "Could not fetch NAV data for this scheme." });
         return;
+      }
+
+      const company = await storage.getCompany(companyId);
+      if (company) {
+        const holdings = await storage.getHoldingsByCompanyName(company.name);
+        if (holdings.length > 0) {
+          const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
+          const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
+          const weightedAvgCost = totalQty > 0 ? totalCost / totalQty : null;
+          if (weightedAvgCost && weightedAvgCost > 0) {
+            perf.purchaseNav = Math.round(weightedAvgCost * 100) / 100;
+            const { purchaseDate, chartDate, extendedHistory } = await findPurchaseDateFromScheme(schemeCode, weightedAvgCost, perf.navHistory);
+            perf.purchaseDate = chartDate || purchaseDate;
+            if (!chartDate && extendedHistory && extendedHistory.length > 0) {
+              perf.navHistory = extendedHistory;
+              perf.purchaseDate = purchaseDate;
+            }
+          }
+        }
       }
 
     await storage.upsertMutualFundData({
