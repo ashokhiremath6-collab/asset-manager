@@ -296,6 +296,7 @@ export const mutualFundData = pgTable("mutual_fund_data", {
   alpha: real("alpha"),
   navLatest: real("nav_latest"),
   navDate: text("nav_date"),
+  manualPurchaseDate: text("manual_purchase_date"),
   prospectNotes: text("prospect_notes"),
   categoryOutlook: text("category_outlook"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

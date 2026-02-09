@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1549,20 +1549,36 @@ export async function registerRoutes(
         return;
       }
 
-      const company = await storage.getCompany(companyId);
-      if (company) {
-        const holdings = await storage.getHoldingsByCompanyName(company.name);
-        if (holdings.length > 0) {
-          const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
-          const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
-          const weightedAvgCost = totalQty > 0 ? totalCost / totalQty : null;
-          if (weightedAvgCost && weightedAvgCost > 0) {
-            perf.purchaseNav = Math.round(weightedAvgCost * 100) / 100;
-            const { purchaseDate, chartDate, extendedHistory } = await findPurchaseDateFromScheme(schemeCode, weightedAvgCost, perf.navHistory);
-            perf.purchaseDate = chartDate || purchaseDate;
-            if (!chartDate && extendedHistory && extendedHistory.length > 0) {
-              perf.navHistory = extendedHistory;
-              perf.purchaseDate = purchaseDate;
+      const mfData = await storage.getMutualFundData(companyId);
+      const manualDate = mfData?.manualPurchaseDate;
+
+      if (manualDate && schemeCode) {
+        perf.manualPurchaseDate = manualDate;
+        const result = await findNavOnDate(schemeCode, manualDate, perf.navHistory);
+        if (result) {
+          perf.purchaseNav = result.purchaseNav;
+          perf.purchaseDate = result.chartDate || result.purchaseDate;
+          if (!result.chartDate && result.extendedHistory && result.extendedHistory.length > 0) {
+            perf.navHistory = result.extendedHistory;
+            perf.purchaseDate = result.purchaseDate;
+          }
+        }
+      } else {
+        const company = await storage.getCompany(companyId);
+        if (company) {
+          const holdings = await storage.getHoldingsByCompanyName(company.name);
+          if (holdings.length > 0) {
+            const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
+            const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
+            const weightedAvgCost = totalQty > 0 ? totalCost / totalQty : null;
+            if (weightedAvgCost && weightedAvgCost > 0) {
+              perf.purchaseNav = Math.round(weightedAvgCost * 100) / 100;
+              const { purchaseDate, chartDate, extendedHistory } = await findPurchaseDateFromScheme(schemeCode, weightedAvgCost, perf.navHistory);
+              perf.purchaseDate = chartDate || purchaseDate;
+              if (!chartDate && extendedHistory && extendedHistory.length > 0) {
+                perf.navHistory = extendedHistory;
+                perf.purchaseDate = purchaseDate;
+              }
             }
           }
         }
@@ -1617,6 +1633,38 @@ export async function registerRoutes(
 
     const saved = await storage.upsertMutualFundData(data);
     res.json({ saved, performance: perf });
+  });
+
+  app.post("/api/companies/:id/mf-purchase-date", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "id");
+      const { purchaseDate } = req.body;
+      const existing = await storage.getMutualFundData(companyId);
+      if (!existing) {
+        res.status(404).json({ message: "No mutual fund data found for this company" });
+        return;
+      }
+      if (purchaseDate && !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate)) {
+        res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
+        return;
+      }
+      if (purchaseDate) {
+        const d = new Date(purchaseDate);
+        if (isNaN(d.getTime()) || d > new Date()) {
+          res.status(400).json({ message: "Invalid or future date." });
+          return;
+        }
+      }
+      await storage.upsertMutualFundData({
+        companyId,
+        schemeCode: existing.schemeCode,
+        manualPurchaseDate: purchaseDate || null,
+      });
+      res.json({ success: true, manualPurchaseDate: purchaseDate || null });
+    } catch (err: any) {
+      console.error("MF purchase date error:", err);
+      res.status(500).json({ message: err.message });
+    }
   });
 
   app.post("/api/mf/compare", async (req: Request, res: Response) => {

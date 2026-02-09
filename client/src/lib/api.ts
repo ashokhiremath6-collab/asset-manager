@@ -187,4 +187,6 @@ export const api = {
     fetchAPI(`/companies/${companyId}/mf-link-scheme`, { method: "POST", body: JSON.stringify(data) }),
   compareMfSchemes: (schemeCodes: string[]) =>
     fetchAPI("/mf/compare", { method: "POST", body: JSON.stringify({ schemeCodes }) }),
+  saveMfPurchaseDate: (companyId: string, purchaseDate: string | null) =>
+    fetchAPI(`/companies/${companyId}/mf-purchase-date`, { method: "POST", body: JSON.stringify({ purchaseDate }) }),
 };

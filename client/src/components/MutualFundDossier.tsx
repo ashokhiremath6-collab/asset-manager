@@ -13,7 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
-  ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle
+  ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
+  Calendar, Pencil, Check
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -265,6 +266,39 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     }
   };
 
+  const [editingPurchaseDate, setEditingPurchaseDate] = useState(false);
+  const [purchaseDateInput, setPurchaseDateInput] = useState("");
+
+  const savePurchaseDateMut = useMutation({
+    mutationFn: (date: string | null) => api.saveMfPurchaseDate(company.id, date),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-performance", company.id] });
+      setEditingPurchaseDate(false);
+      toast({ title: "Purchase date saved" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Error saving purchase date", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const handleSavePurchaseDate = () => {
+    if (!purchaseDateInput.trim()) {
+      savePurchaseDateMut.mutate(null);
+    } else {
+      savePurchaseDateMut.mutate(purchaseDateInput);
+    }
+  };
+
+  const handleEditPurchaseDate = () => {
+    const manualDate = perf.manualPurchaseDate;
+    if (manualDate) {
+      setPurchaseDateInput(manualDate);
+    } else {
+      setPurchaseDateInput("");
+    }
+    setEditingPurchaseDate(true);
+  };
+
   const [showDecisionForm, setShowDecisionForm] = useState(false);
   const [decisionType, setDecisionType] = useState("Watch");
   const [decisionRationale, setDecisionRationale] = useState("");
@@ -307,12 +341,68 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   NAV ₹{perf.navLatest?.toFixed(2)}
                   {perf.navDate && <span className="text-[10px] text-muted-foreground ml-1">({perf.navDate})</span>}
                 </span>
-                {perf.purchaseNav != null && (
-                  <span className="font-mono text-[11px] text-emerald-600">
-                    Purchase NAV ₹{perf.purchaseNav.toFixed(2)}
-                    {perf.purchaseDate && <span className="text-[10px] text-muted-foreground ml-1">(~{perf.purchaseDate})</span>}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {perf.purchaseNav != null ? (
+                    <span className="font-mono text-[11px] text-emerald-600">
+                      Purchase NAV ₹{perf.purchaseNav.toFixed(2)}
+                      {perf.purchaseDate && (
+                        <span className="text-[10px] text-muted-foreground ml-1">
+                          ({perf.manualPurchaseDate ? "" : "~"}{perf.purchaseDate})
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-muted-foreground">No purchase date</span>
+                  )}
+                  {!editingPurchaseDate ? (
+                    <button
+                      onClick={handleEditPurchaseDate}
+                      className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+                      data-testid="button-edit-purchase-date"
+                      title="Set purchase date"
+                    >
+                      <Calendar className="size-3" />
+                      <Pencil className="size-2.5" />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1" data-testid="purchase-date-editor">
+                      <input
+                        type="date"
+                        value={purchaseDateInput}
+                        onChange={(e) => setPurchaseDateInput(e.target.value)}
+                        className="h-5 text-[11px] font-mono bg-background border border-input rounded px-1.5 w-[120px]"
+                        data-testid="input-purchase-date"
+                      />
+                      <button
+                        onClick={handleSavePurchaseDate}
+                        disabled={savePurchaseDateMut.isPending}
+                        className="inline-flex items-center justify-center size-5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 transition-colors"
+                        data-testid="button-save-purchase-date"
+                        title="Save"
+                      >
+                        {savePurchaseDateMut.isPending ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                      </button>
+                      <button
+                        onClick={() => setEditingPurchaseDate(false)}
+                        className="inline-flex items-center justify-center size-5 rounded bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
+                        data-testid="button-cancel-purchase-date"
+                        title="Cancel"
+                      >
+                        <X className="size-3" />
+                      </button>
+                      {perf.purchaseNav != null && (
+                        <button
+                          onClick={() => { setPurchaseDateInput(""); savePurchaseDateMut.mutate(null); }}
+                          className="text-[10px] text-red-500 hover:text-red-600 transition-colors ml-0.5"
+                          data-testid="button-clear-purchase-date"
+                          title="Clear manual date"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
             {schemeCode && <Badge variant="outline" className="text-[10px] font-mono ml-auto">AMFI: {schemeCode}</Badge>}
