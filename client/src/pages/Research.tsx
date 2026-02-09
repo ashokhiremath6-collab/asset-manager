@@ -453,6 +453,12 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
     staleTime: 5 * 60 * 1000,
   });
 
+  const { data: benchmarkData } = useQuery({
+    queryKey: ["mf-benchmark"],
+    queryFn: api.getMfBenchmark,
+    staleTime: 30 * 60 * 1000,
+  });
+
   const mfMap = new Map<string, any>();
   if (bulkMfData) {
     for (const d of bulkMfData) {
@@ -551,6 +557,9 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
           />
         </div>
         <Badge variant="secondary" className="text-xs">{filtered.length} funds</Badge>
+        {benchmarkData && (
+          <Badge variant="outline" className="text-[10px] text-muted-foreground">α vs {benchmarkData.label}</Badge>
+        )}
         {missingCount > 0 && !isRefreshing && (
           <Badge variant="outline" className="text-xs text-amber-600">{missingCount} missing data</Badge>
         )}
@@ -623,13 +632,34 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                           {mf?.navLatest ? `₹${mf.navLatest.toFixed(2)}` : "—"}
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return1y)}`}>
-                          {fmtPct(mf?.return1y)}
+                          <div className="flex flex-col items-end">
+                            <span>{fmtPct(mf?.return1y)}</span>
+                            {mf?.return1y != null && benchmarkData?.return1y != null && (
+                              <span className={`text-[9px] ${(mf.return1y - benchmarkData.return1y) >= 0 ? "text-emerald-600" : "text-red-400"}`}>
+                                {(mf.return1y - benchmarkData.return1y) >= 0 ? "+" : ""}{(mf.return1y - benchmarkData.return1y).toFixed(1)}α
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return3y)}`}>
-                          {fmtPct(mf?.return3y)}
+                          <div className="flex flex-col items-end">
+                            <span>{fmtPct(mf?.return3y)}</span>
+                            {mf?.return3y != null && benchmarkData?.return3y != null && (
+                              <span className={`text-[9px] ${(mf.return3y - benchmarkData.return3y) >= 0 ? "text-emerald-600" : "text-red-400"}`}>
+                                {(mf.return3y - benchmarkData.return3y) >= 0 ? "+" : ""}{(mf.return3y - benchmarkData.return3y).toFixed(1)}α
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return5y)}`}>
-                          {fmtPct(mf?.return5y)}
+                          <div className="flex flex-col items-end">
+                            <span>{fmtPct(mf?.return5y)}</span>
+                            {mf?.return5y != null && benchmarkData?.return5y != null && (
+                              <span className={`text-[9px] ${(mf.return5y - benchmarkData.return5y) >= 0 ? "text-emerald-600" : "text-red-400"}`}>
+                                {(mf.return5y - benchmarkData.return5y) >= 0 ? "+" : ""}{(mf.return5y - benchmarkData.return5y).toFixed(1)}α
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.returnSinceInception)}`}>
                           <div className="flex flex-col items-end">

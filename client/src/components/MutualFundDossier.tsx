@@ -29,7 +29,7 @@ function fmtNum(val: number | null | undefined, decimals = 2): string {
   return val.toFixed(decimals);
 }
 
-function ReturnBadge({ value, label }: { value: number | null | undefined; label: string }) {
+function ReturnBadge({ value, label, benchmarkValue }: { value: number | null | undefined; label: string; benchmarkValue?: number | null }) {
   if (value === null || value === undefined) return (
     <div className="text-center p-3 rounded-lg bg-muted/30">
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
@@ -37,6 +37,8 @@ function ReturnBadge({ value, label }: { value: number | null | undefined; label
     </div>
   );
   const isPositive = value >= 0;
+  const alpha = benchmarkValue != null ? value - benchmarkValue : null;
+  const alphaPositive = alpha != null && alpha >= 0;
   return (
     <div className={`text-center p-3 rounded-lg ${isPositive ? "bg-emerald-500/5 border border-emerald-500/20" : "bg-red-500/5 border border-red-500/20"}`}>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
@@ -46,6 +48,16 @@ function ReturnBadge({ value, label }: { value: number | null | undefined; label
           {fmtPct(value)}
         </p>
       </div>
+      {benchmarkValue != null && (
+        <div className="mt-1.5 pt-1.5 border-t border-border/30">
+          <p className="text-[9px] text-muted-foreground">N500: {fmtPct(benchmarkValue)}</p>
+          {alpha != null && (
+            <p className={`text-[10px] font-mono font-medium ${alphaPositive ? "text-emerald-600" : "text-red-500"}`}>
+              {alphaPositive ? "+" : ""}{alpha.toFixed(1)}% α
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -446,11 +458,11 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
           ) : (
             <>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                <ReturnBadge value={perf.return6m} label="6 Months" />
-                <ReturnBadge value={perf.return1y} label="1 Year" />
-                <ReturnBadge value={perf.return3y} label="3Y CAGR" />
-                <ReturnBadge value={perf.return5y} label="5Y CAGR" />
-                <ReturnBadge value={perf.returnSinceInception} label={perf.manualPurchaseDate ? `Since ${new Date(perf.manualPurchaseDate).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}` : "Since Inv."} />
+                <ReturnBadge value={perf.return6m} label="6 Months" benchmarkValue={perf.benchmark?.return6m} />
+                <ReturnBadge value={perf.return1y} label="1 Year" benchmarkValue={perf.benchmark?.return1y} />
+                <ReturnBadge value={perf.return3y} label="3Y CAGR" benchmarkValue={perf.benchmark?.return3y} />
+                <ReturnBadge value={perf.return5y} label="5Y CAGR" benchmarkValue={perf.benchmark?.return5y} />
+                <ReturnBadge value={perf.returnSinceInception} label={perf.manualPurchaseDate ? `Since ${new Date(perf.manualPurchaseDate).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}` : "Since Inv."} benchmarkValue={perf.benchmark?.returnSinceDate} />
               </div>
 
               {mfData?.benchReturn1y != null && (

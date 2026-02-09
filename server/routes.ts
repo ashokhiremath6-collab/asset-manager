@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1514,6 +1514,16 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/mf-data/benchmark", async (_req: Request, res: Response) => {
+    try {
+      const benchmark = await calculateBenchmarkReturns();
+      res.json(benchmark);
+    } catch (err: any) {
+      console.error("Benchmark fetch error:", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.post("/api/mf-data/bulk-refresh", async (_req: Request, res: Response) => {
     try {
       const allPortfolios = await storage.getPortfolios();
@@ -1741,6 +1751,21 @@ export async function registerRoutes(
     if (effectivePurchaseDate && schemeCode && perf.navLatest) {
       const sinceInception = await calculateReturnSinceInceptionAsync(schemeCode, effectivePurchaseDate, perf.navLatest);
       perf.returnSinceInception = sinceInception;
+    }
+
+    try {
+      const benchmarkData = await calculateBenchmarkReturns(effectivePurchaseDate);
+      perf.benchmark = {
+        label: benchmarkData.label,
+        return6m: benchmarkData.return6m,
+        return1y: benchmarkData.return1y,
+        return3y: benchmarkData.return3y,
+        return5y: benchmarkData.return5y,
+        returnSinceDate: benchmarkData.returnSinceDate,
+      };
+    } catch (benchErr: any) {
+      console.error("Benchmark fetch failed, continuing without:", benchErr.message);
+      perf.benchmark = null;
     }
 
     await storage.upsertMutualFundData({

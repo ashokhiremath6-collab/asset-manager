@@ -30,6 +30,7 @@ Equity Decision Desk is a professional equity portfolio management application d
     - **Multi-currency Support**: Comprehensive currency detection, formatting, and live conversion for portfolios spanning different markets (INR, USD, EUR, GBP, SGD).
     - **Classification**: Dynamic market cap and industry classification using Yahoo Finance data, adaptable for different market thresholds.
     - **Deduplication**: Systemic deduplication for holdings during snapshot confirmation to prevent redundant entries.
+    - **Benchmark Comparison**: All mutual fund returns (6M, 1Y, 3Y, 5Y, Since Inception) compared against NIFTY 500 TRI using Motilal Oswal Nifty 500 Index Fund (AMFI: 147625) as proxy, with 1-hour cached benchmark data and per-fund alpha (α) display.
 
 ## External Dependencies
 - **Financial Data APIs**:

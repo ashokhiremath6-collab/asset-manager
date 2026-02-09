@@ -25,6 +25,58 @@ interface MfSearchResult {
 const navCache = new Map<string, { data: MfApiResponse; ts: number }>();
 const NAV_CACHE_TTL = 30 * 60 * 1000;
 
+const NIFTY_500_TRI_SCHEME = "147625";
+let benchmarkCache: { data: BenchmarkReturns; ts: number } | null = null;
+const BENCHMARK_CACHE_TTL = 60 * 60 * 1000;
+
+export interface BenchmarkReturns {
+  return6m: number | null;
+  return1y: number | null;
+  return3y: number | null;
+  return5y: number | null;
+  label: string;
+}
+
+export async function calculateBenchmarkReturns(sinceDate?: string | null): Promise<BenchmarkReturns & { returnSinceDate: number | null }> {
+  let base: BenchmarkReturns;
+  if (benchmarkCache && Date.now() - benchmarkCache.ts < BENCHMARK_CACHE_TTL) {
+    base = benchmarkCache.data;
+  } else {
+    const perf = await calculateMfPerformance(NIFTY_500_TRI_SCHEME);
+    base = {
+      return6m: perf?.return6m ?? null,
+      return1y: perf?.return1y ?? null,
+      return3y: perf?.return3y ?? null,
+      return5y: perf?.return5y ?? null,
+      label: "Nifty 500 TRI",
+    };
+    benchmarkCache = { data: base, ts: Date.now() };
+  }
+
+  let returnSinceDate: number | null = null;
+  if (sinceDate) {
+    const data = await fetchNavHistory(NIFTY_500_TRI_SCHEME);
+    if (data?.data?.length) {
+      const purchaseDate = new Date(sinceDate);
+      if (!isNaN(purchaseDate.getTime())) {
+        const latestNav = parseFloat(data.data[0].nav);
+        const purchaseNav = getNavOnOrBefore(data.data, purchaseDate);
+        if (purchaseNav && purchaseNav > 0 && latestNav > 0) {
+          const now = new Date();
+          const years = (now.getTime() - purchaseDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+          if (years > 0) {
+            returnSinceDate = years <= 1
+              ? ((latestNav - purchaseNav) / purchaseNav) * 100
+              : (Math.pow(latestNav / purchaseNav, 1 / years) - 1) * 100;
+          }
+        }
+      }
+    }
+  }
+
+  return { ...base, returnSinceDate };
+}
+
 export async function searchMutualFunds(query: string): Promise<MfSearchResult[]> {
   try {
     const res = await fetch(`${MF_API_BASE}/search?q=${encodeURIComponent(query)}`);
@@ -106,6 +158,14 @@ export interface MfPerformance {
   purchaseNav: number | null;
   purchaseDate: string | null;
   manualPurchaseDate: string | null;
+  benchmark: {
+    label: string;
+    return6m: number | null;
+    return1y: number | null;
+    return3y: number | null;
+    return5y: number | null;
+    returnSinceDate: number | null;
+  } | null;
 }
 
 export interface MfComparisonEntry {
@@ -243,6 +303,7 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     purchaseNav: null,
     purchaseDate: null,
     manualPurchaseDate: null,
+    benchmark: null,
   };
 }
 
