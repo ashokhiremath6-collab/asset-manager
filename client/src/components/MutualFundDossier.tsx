@@ -1129,94 +1129,16 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
         </TabsContent>
 
         <TabsContent value="compare" className="mt-4 space-y-4" onFocus={fetchPeerSuggestions} onMouseEnter={fetchPeerSuggestions}>
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <GitCompare className="size-4" /> Compare with Alternatives
-              </CardTitle>
-              <CardDescription>Search and add peer funds to compare side-by-side. Helps decide whether to stay or switch.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex gap-2">
-                <Input
-                  value={compareSearch}
-                  onChange={(e) => setCompareSearch(e.target.value)}
-                  placeholder="Search fund to compare (e.g., HDFC Flexi Cap)..."
-                  className="flex-1"
-                  onKeyDown={(e) => e.key === "Enter" && searchCompare()}
-                  onFocus={fetchPeerSuggestions}
-                  data-testid="input-compare-search"
-                />
-                <Button size="sm" onClick={searchCompare} disabled={compareSearching} data-testid="button-compare-search">
-                  {compareSearching ? <Loader2 className="size-3.5 animate-spin mr-1" /> : <Search className="size-3.5 mr-1" />}
-                  Search
-                </Button>
-              </div>
-
-              {compareSearchResults.length > 0 && (
-                <div className="max-h-[200px] overflow-y-auto space-y-1 border rounded-lg p-2">
-                  {compareSearchResults.map((r: any) => (
-                    <button
-                      key={r.schemeCode}
-                      className="w-full text-left p-2 rounded hover:bg-muted/50 transition-colors flex items-center justify-between"
-                      onClick={() => addToCompare(String(r.schemeCode), r.schemeName)}
-                      disabled={compareSchemeCodes.includes(String(r.schemeCode))}
-                      data-testid={`button-add-compare-${r.schemeCode}`}
-                    >
-                      <div>
-                        <p className="text-xs font-medium">{r.schemeName}</p>
-                        <p className="text-[10px] text-muted-foreground font-mono">Code: {r.schemeCode}</p>
-                      </div>
-                      <Plus className="size-3.5 text-muted-foreground" />
-                    </button>
-                  ))}
+          {peerSuggestionsLoading && (
+            <Card>
+              <CardContent className="py-8">
+                <div className="flex items-center justify-center gap-2 text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span className="text-sm">Auto-selecting top peer funds in the same category...</span>
                 </div>
-              )}
-
-              {compareSchemeCodes.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {compareData.map((d: any) => (
-                    <Badge key={d.schemeCode} variant="secondary" className="text-xs gap-1 py-1">
-                      {d.schemeName?.split(" - ")[0]?.substring(0, 30) || d.schemeCode}
-                      <button onClick={() => removeFromCompare(d.schemeCode)} className="ml-1 hover:text-destructive" data-testid={`button-remove-compare-${d.schemeCode}`}>
-                        <X className="size-3" />
-                      </button>
-                    </Badge>
-                  ))}
-                </div>
-              )}
-
-              {peerSuggestions.length > 0 && (() => {
-                const remaining = peerSuggestions.filter((s: any) => !compareSchemeCodes.includes(String(s.schemeCode))).slice(0, 8);
-                if (remaining.length === 0) return null;
-                return (
-                  <div data-testid="peer-suggestions">
-                    <p className="text-[11px] text-muted-foreground mb-2 flex items-center gap-1">
-                      <Star className="size-3 text-amber-500" />
-                      {compareSchemeCodes.length > 0 ? "Add more peers:" : "Suggested peers in the same category — click to add:"}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {remaining.map((s: any) => (
-                        <button
-                          key={s.schemeCode}
-                          className="text-[11px] px-2 py-1 rounded-md border border-border/60 bg-muted/30 hover:bg-muted/60 hover:border-primary/30 transition-colors"
-                          onClick={() => addToCompare(String(s.schemeCode), s.schemeName)}
-                          data-testid={`button-suggest-${s.schemeCode}`}
-                        >
-                          {s.schemeName?.split(" - ")[0]?.replace(/MUTUAL FUND/gi, "MF").substring(0, 35)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-              {peerSuggestionsLoading && (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
-                  <Loader2 className="size-3 animate-spin" /> Finding peer funds in the same category...
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
 
           {compareLoading && (
             <div className="flex items-center justify-center py-8 gap-2 text-muted-foreground">
@@ -1230,6 +1152,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm font-medium text-muted-foreground">Returns & Risk Comparison</CardTitle>
+                  <CardDescription className="text-[11px] flex items-center gap-1">
+                    <Info className="size-3 shrink-0" />
+                    Top-performing regular-growth funds from the same SEBI category ({mfData?.category || perf?.category || "—"}) are auto-selected for comparison.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="overflow-x-auto">
@@ -1320,31 +1246,33 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                       <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
                         <Activity className="size-3.5" /> Risk vs Return Map
                       </CardTitle>
-                      <CardDescription className="text-[11px]">Ideal position: top-left (high returns, low risk). Each dot represents a fund.</CardDescription>
+                      <CardDescription className="text-[11px]">Ideal position: top-left (high returns, low risk). Your fund is highlighted in blue.</CardDescription>
                     </CardHeader>
                     <CardContent>
-                      <div className="relative w-full h-[260px] border rounded-lg bg-gradient-to-br from-emerald-500/5 via-transparent to-red-500/5 overflow-hidden" data-testid="risk-return-scatter">
+                      <div className="relative w-full h-[320px] border rounded-lg bg-gradient-to-br from-emerald-500/5 via-transparent to-red-500/5 overflow-hidden" data-testid="risk-return-scatter">
                         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] text-muted-foreground">Risk (Volatility) →</div>
                         <div className="absolute left-2 top-1/2 -translate-y-1/2 -rotate-90 text-[10px] text-muted-foreground whitespace-nowrap">← Returns (3Y CAGR)</div>
 
                         {allFunds.map((f, i) => {
                           const x = padding + ((f.stdDev! - minRisk) / riskRange) * (1 - 2 * padding);
                           const y = 1 - (padding + ((f.return3y! - minReturn) / returnRange) * (1 - 2 * padding));
+                          const labelAbove = y > 0.3;
                           return (
                             <div
                               key={i}
-                              className="absolute group"
+                              className="absolute"
                               style={{ left: `${x * 100}%`, top: `${y * 100}%`, transform: 'translate(-50%, -50%)' }}
                             >
-                              <div className={`size-4 rounded-full border-2 transition-transform hover:scale-150 ${
+                              <div className={`rounded-full border-2 ${
                                 f.isCurrent
-                                  ? "bg-primary border-primary shadow-lg shadow-primary/30 size-5"
-                                  : "bg-muted-foreground/60 border-muted-foreground/40"
+                                  ? "size-5 bg-primary border-primary shadow-lg shadow-primary/30"
+                                  : "size-3.5 bg-muted-foreground/60 border-muted-foreground/40"
                               }`} />
-                              <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-popover border shadow-lg rounded-md px-2 py-1.5 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-10 whitespace-nowrap">
-                                <p className="text-[10px] font-semibold">{f.name}</p>
-                                <p className="text-[9px] text-muted-foreground">Return: {fmtPct(f.return3y)} | Risk: {fmtNum(f.stdDev)}%</p>
-                                {f.sharpe != null && <p className="text-[9px] text-muted-foreground">Sharpe: {fmtNum(f.sharpe)}</p>}
+                              <div className={`absolute left-1/2 -translate-x-1/2 pointer-events-none z-10 whitespace-nowrap ${labelAbove ? "bottom-7" : "top-5"}`}>
+                                <p className={`text-[9px] font-semibold text-center ${f.isCurrent ? "text-primary" : "text-muted-foreground"}`}>
+                                  {f.name}
+                                </p>
+                                <p className="text-[8px] text-muted-foreground/70 text-center">{fmtPct(f.return3y)}</p>
                               </div>
                             </div>
                           );
@@ -1489,12 +1417,12 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             </>
           )}
 
-          {!compareLoading && compareData.length === 0 && !peerSuggestionsLoading && peerSuggestions.length === 0 && (
+          {!compareLoading && !peerSuggestionsLoading && compareData.length === 0 && peerSuggestions.length === 0 && (
             <Card>
               <CardContent className="py-12 text-center space-y-2">
                 <GitCompare className="size-8 mx-auto text-muted-foreground/40" />
-                <p className="text-sm text-muted-foreground">Search and add peer funds above to compare returns, risk, and decide whether to stay or switch.</p>
-                <p className="text-xs text-muted-foreground">Tip: Compare with the Direct plan equivalent, index fund alternatives, or top funds in the same category.</p>
+                <p className="text-sm text-muted-foreground">No peer funds found in this category. This fund may not have a linked SEBI category yet.</p>
+                <p className="text-xs text-muted-foreground">Link a scheme on the Performance tab or update the category in the Profile tab.</p>
               </CardContent>
             </Card>
           )}
