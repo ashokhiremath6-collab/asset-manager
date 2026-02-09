@@ -308,6 +308,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     fundManager: "",
     benchmark: "",
     investmentStyle: "",
+    aum: "",
     expenseRatio: "",
     exitLoad: "",
     categoryRank: "",
@@ -327,6 +328,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
         fundManager: mfData.fundManager || "",
         benchmark: mfData.benchmark || (performance?.benchmark?.label ? performance.benchmark.label : "Nifty 500 TRI"),
         investmentStyle: mfData.investmentStyle || deriveInvestmentStyle(cat, sName),
+        aum: mfData.aum?.toString() || "",
         expenseRatio: mfData.expenseRatio?.toString() || "",
         exitLoad: mfData.exitLoad || "",
         categoryRank: mfData.categoryRank?.toString() || "",
@@ -358,6 +360,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   const handleSaveProfile = () => {
     saveProfileMut.mutate({
       ...profileForm,
+      aum: profileForm.aum ? parseFloat(profileForm.aum) : null,
       expenseRatio: profileForm.expenseRatio ? parseFloat(profileForm.expenseRatio) : null,
       categoryRank: profileForm.categoryRank ? parseInt(profileForm.categoryRank) : null,
       categoryTotal: profileForm.categoryTotal ? parseInt(profileForm.categoryTotal) : null,
@@ -1028,6 +1031,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                               </SelectContent>
                             </Select>
                           </div>
+                          <div>
+                            <label className="text-xs text-muted-foreground">AUM (₹ Crores)</label>
+                            <Input value={profileForm.aum} onChange={(e) => setProfileForm({...profileForm, aum: e.target.value})} placeholder="e.g., 35000" className="h-8 text-sm" type="number" data-testid="input-mf-aum" />
+                          </div>
                           <div className="grid grid-cols-2 gap-3">
                             <div>
                               <label className="text-xs text-muted-foreground">Expense Ratio (%)</label>
@@ -1149,6 +1156,37 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
 
           {!compareLoading && compareData.length > 0 && (
             <>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Fund Details — {company.name.substring(0, 40)}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5">Fund Manager</p>
+                      <p className="text-xs font-medium">{mfData?.fundManager || <span className="text-muted-foreground italic">Not set</span>}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5">AUM</p>
+                      <p className="text-xs font-medium">{mfData?.aum ? `₹${mfData.aum.toLocaleString("en-IN")} Cr` : <span className="text-muted-foreground italic">Not set</span>}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5">Expense Ratio</p>
+                      <p className="text-xs font-medium">{mfData?.expenseRatio ? `${mfData.expenseRatio}%` : <span className="text-muted-foreground italic">Not set</span>}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-muted-foreground mb-0.5">Exit Load</p>
+                      <p className="text-xs font-medium">{mfData?.exitLoad || <span className="text-muted-foreground italic">Not set</span>}</p>
+                    </div>
+                  </div>
+                  {(!mfData?.fundManager || !mfData?.aum || !mfData?.expenseRatio || !mfData?.exitLoad) && (
+                    <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1">
+                      <Info className="size-2.5" /> Fill in missing details on the Profile tab.
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm font-medium text-muted-foreground">Returns & Risk Comparison</CardTitle>
