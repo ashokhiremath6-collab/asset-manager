@@ -23,6 +23,8 @@ export interface ScreenshotParseResult {
   holdings: ParsedHolding[];
   asOfDate: string | null;
   errors: string[];
+  sourceTotalValue: number | null;
+  sourceTotalCount: number | null;
 }
 
 const EXTRACTION_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of a stock portfolio / holdings statement and extract all holdings data into structured JSON.
@@ -44,6 +46,8 @@ Extract EVERY stock/company/fund holding visible in the image. For each holding,
 
 Also extract:
 - asOfDate: The date the portfolio data is as of (format: "DD-MMM-YYYY" or however shown)
+- sourceTotalValue: The grand total / header total value shown in the screenshot (e.g. if the header shows "Value on 08-Feb-2026: 28,37,39,081.40", extract 283739081.40). This is the source-of-truth total for verification.
+- sourceTotalCount: Total number of individual holding rows visible in the screenshot (count every data row)
 
 CRITICAL RULES for MUTUAL FUND screenshots:
 1. Each fund row often has a sub-line showing entity/holder name and folio number, e.g. "(Ashok Hiremath:1016967059:INR)" or "(Chitra Hiremath:9043735975:INR)" or "(Cellular Family Trust:432243186:INR)"
@@ -78,6 +82,8 @@ Other rules:
 Respond with ONLY valid JSON in this exact format:
 {
   "asOfDate": "string or null",
+  "sourceTotalValue": number or null,
+  "sourceTotalCount": number or null,
   "holdings": [
     {
       "companyName": "string",
@@ -132,6 +138,8 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
       holdings: [],
       asOfDate: null,
       errors: [`AI processing failed: ${err.message}`],
+      sourceTotalValue: null,
+      sourceTotalCount: null,
     };
   }
 
@@ -143,6 +151,8 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
         holdings: [],
         asOfDate: null,
         errors: ["Could not extract structured data from the screenshot. Please try a clearer image."],
+        sourceTotalValue: null,
+        sourceTotalCount: null,
       };
     }
     parsed = JSON.parse(jsonMatch[0]);
@@ -153,6 +163,8 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
       holdings: [],
       asOfDate: null,
       errors: ["Failed to parse AI response. Please try again with a clearer screenshot."],
+      sourceTotalValue: null,
+      sourceTotalCount: null,
     };
   }
 
@@ -162,6 +174,8 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
       holdings: [],
       asOfDate: parsed.asOfDate || null,
       errors: ["No holdings found in the screenshot. Make sure the image shows a portfolio/holdings table."],
+      sourceTotalValue: parsed.sourceTotalValue != null ? Number(parsed.sourceTotalValue) : null,
+      sourceTotalCount: parsed.sourceTotalCount != null ? Number(parsed.sourceTotalCount) : null,
     };
   }
 
@@ -216,6 +230,8 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
     holdings: validHoldings,
     asOfDate: parsed.asOfDate || null,
     errors,
+    sourceTotalValue: parsed.sourceTotalValue != null ? Number(parsed.sourceTotalValue) : null,
+    sourceTotalCount: parsed.sourceTotalCount != null ? Number(parsed.sourceTotalCount) : null,
   };
 }
 
@@ -225,6 +241,8 @@ export async function parseMultipleScreenshots(
   const allHoldings: ParsedHolding[] = [];
   const allErrors: string[] = [];
   let asOfDate: string | null = null;
+  let sourceTotalValue: number | null = null;
+  let sourceTotalCount: number | null = null;
 
   for (const img of images) {
     const result = await parseScreenshot(img.buffer, img.mimeType);
@@ -233,12 +251,20 @@ export async function parseMultipleScreenshots(
     if (!asOfDate && result.asOfDate) {
       asOfDate = result.asOfDate;
     }
+    if (result.sourceTotalValue != null) {
+      sourceTotalValue = Math.max(sourceTotalValue || 0, result.sourceTotalValue);
+    }
+    if (result.sourceTotalCount != null) {
+      sourceTotalCount = Math.max(sourceTotalCount || 0, result.sourceTotalCount);
+    }
   }
 
   const seen = new Map<string, ParsedHolding>();
   for (const h of allHoldings) {
     const nameKey = h.companyName.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const key = `${nameKey}|${h.quantity}|${h.currentValue ?? ""}|${h.marketPrice ?? ""}`;
+    const entityKey = (h.entityName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const acctKey = (h.accountId || "").trim();
+    const key = `${nameKey}|${entityKey}|${acctKey}|${h.quantity}|${h.currentValue ?? ""}`;
     if (!seen.has(key)) {
       seen.set(key, h);
     }
@@ -249,5 +275,7 @@ export async function parseMultipleScreenshots(
     holdings: deduplicated,
     asOfDate,
     errors: allErrors,
+    sourceTotalValue,
+    sourceTotalCount,
   };
 }

@@ -382,12 +382,22 @@ export async function registerRoutes(
         entityGroups[key].push(h);
       }
 
+      const parsedTotalValue = result.holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
+
       res.json({
         entityGroups,
         asOfDate: result.asOfDate,
         errors: result.errors,
         totalHoldings: result.holdings.length,
         entityCount: Object.keys(entityGroups).length,
+        verification: {
+          sourceTotalValue: result.sourceTotalValue,
+          sourceTotalCount: result.sourceTotalCount,
+          parsedTotalValue,
+          parsedTotalCount: result.holdings.length,
+          valueDifference: result.sourceTotalValue != null ? parsedTotalValue - result.sourceTotalValue : null,
+          countDifference: result.sourceTotalCount != null ? result.holdings.length - result.sourceTotalCount : null,
+        },
       });
     } catch (err: any) {
       console.error("[bulk-mf-import] Error:", err);

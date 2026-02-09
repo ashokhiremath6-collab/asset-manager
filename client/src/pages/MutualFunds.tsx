@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle } from "lucide-react";
 
 export default function MutualFunds() {
   const { toast } = useToast();
@@ -105,6 +105,41 @@ export default function MutualFunds() {
     } finally {
       setConfirming(false);
     }
+  };
+
+  const removeHoldingFromPreview = (entityName: string, holdingIndex: number) => {
+    if (!bulkPreview) return;
+    const newEntityGroups = { ...bulkPreview.entityGroups };
+    const entityHoldings = [...(newEntityGroups[entityName] || [])];
+    entityHoldings.splice(holdingIndex, 1);
+
+    if (entityHoldings.length === 0) {
+      delete newEntityGroups[entityName];
+    } else {
+      newEntityGroups[entityName] = entityHoldings;
+    }
+
+    const allHoldings = Object.values(newEntityGroups).flat() as any[];
+    const newTotalHoldings = allHoldings.length;
+    const newParsedValue = allHoldings.reduce((sum: number, h: any) => sum + (h.currentValue || 0), 0);
+
+    const newVerification = bulkPreview.verification ? {
+      ...bulkPreview.verification,
+      parsedTotalValue: newParsedValue,
+      parsedTotalCount: newTotalHoldings,
+      valueDifference: bulkPreview.verification.sourceTotalValue != null
+        ? newParsedValue - bulkPreview.verification.sourceTotalValue : null,
+      countDifference: bulkPreview.verification.sourceTotalCount != null
+        ? newTotalHoldings - bulkPreview.verification.sourceTotalCount : null,
+    } : null;
+
+    setBulkPreview({
+      ...bulkPreview,
+      entityGroups: newEntityGroups,
+      totalHoldings: newTotalHoldings,
+      entityCount: Object.keys(newEntityGroups).length,
+      verification: newVerification,
+    });
   };
 
   const toggleEntity = (name: string) => {
@@ -290,6 +325,104 @@ export default function MutualFunds() {
 
           {bulkPreview && (
             <div className="space-y-4">
+              {bulkPreview.verification && (
+                <Card className="border-2" data-testid="card-verification">
+                  <CardContent className="pt-4 pb-3">
+                    <div className="flex items-center gap-2 mb-3">
+                      <CheckCircle className="size-4 text-blue-500" />
+                      <h3 className="font-semibold text-sm">Cross-Verification</h3>
+                    </div>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                      <div className="bg-muted/50 rounded-lg p-2.5">
+                        <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Source Total</p>
+                        <p className="font-bold text-sm mt-0.5" data-testid="text-source-total">
+                          {bulkPreview.verification.sourceTotalValue != null
+                            ? formatCurrency(bulkPreview.verification.sourceTotalValue)
+                            : "Not detected"}
+                        </p>
+                      </div>
+                      <div className="bg-muted/50 rounded-lg p-2.5">
+                        <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Parsed Total</p>
+                        <p className="font-bold text-sm mt-0.5" data-testid="text-parsed-total">
+                          {formatCurrency(bulkPreview.verification.parsedTotalValue)}
+                        </p>
+                      </div>
+                      <div className="bg-muted/50 rounded-lg p-2.5">
+                        <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Source Count</p>
+                        <p className="font-bold text-sm mt-0.5" data-testid="text-source-count">
+                          {bulkPreview.verification.sourceTotalCount ?? "Not detected"}
+                        </p>
+                      </div>
+                      <div className="bg-muted/50 rounded-lg p-2.5">
+                        <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Parsed Count</p>
+                        <p className="font-bold text-sm mt-0.5" data-testid="text-parsed-count">
+                          {bulkPreview.verification.parsedTotalCount}
+                        </p>
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const v = bulkPreview.verification;
+                      const hasSourceValue = v.sourceTotalValue != null && v.sourceTotalValue > 0;
+                      const hasSourceCount = v.sourceTotalCount != null && v.sourceTotalCount > 0;
+                      const valuePctDiff = hasSourceValue ? Math.abs(v.valueDifference!) / v.sourceTotalValue! : 0;
+                      const hasValueIssue = hasSourceValue && Math.abs(v.valueDifference!) > 1000;
+                      const hasCountIssue = hasSourceCount && v.countDifference !== 0;
+                      const allGood = hasSourceValue && hasSourceCount && !hasValueIssue && !hasCountIssue;
+
+                      if (!hasSourceValue && !hasSourceCount) {
+                        return (
+                          <div className="mt-3 flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-muted text-muted-foreground">
+                            <AlertTriangle className="size-3.5 shrink-0" />
+                            <span>Source totals could not be detected from screenshots. Please verify the data manually before confirming.</span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="mt-3 space-y-1">
+                          {hasValueIssue && (
+                            <div className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded ${
+                              valuePctDiff > 0.05
+                                ? "bg-red-500/10 text-red-600 dark:text-red-400"
+                                : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                            }`}>
+                              <AlertTriangle className="size-3.5 shrink-0" />
+                              <span>
+                                Value difference: {v.valueDifference! > 0 ? "+" : ""}
+                                {formatCurrency(Math.abs(v.valueDifference!))}
+                                {" "}({(valuePctDiff * 100).toFixed(1)}%)
+                                {valuePctDiff > 0.05
+                                  ? " — significant discrepancy, please review individual holdings below"
+                                  : " — minor, likely rounding"}
+                              </span>
+                            </div>
+                          )}
+                          {hasCountIssue && (
+                            <div className="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                              <AlertTriangle className="size-3.5 shrink-0" />
+                              <span>
+                                Count difference: {v.countDifference! > 0 ? "+" : ""}
+                                {v.countDifference} schemes
+                                {v.countDifference! < 0
+                                  ? " — some holdings may not have been captured"
+                                  : " — some extra entries may have been parsed"}
+                              </span>
+                            </div>
+                          )}
+                          {allGood && (
+                            <div className="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                              <CheckCircle className="size-3.5 shrink-0" />
+                              <span>Verification passed — totals and count match the source</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </CardContent>
+                </Card>
+              )}
+
               <div className="flex items-center gap-4 text-sm">
                 <Badge variant="outline" className="gap-1">
                   <Users className="size-3" />
@@ -349,6 +482,7 @@ export default function MutualFunds() {
                             <Table>
                               <TableHeader>
                                 <TableRow className="text-xs">
+                                  <TableHead className="w-8"></TableHead>
                                   <TableHead className="min-w-[220px]">Scheme</TableHead>
                                   <TableHead className="text-right">Qty</TableHead>
                                   <TableHead className="text-right">Avg Cost</TableHead>
@@ -360,7 +494,18 @@ export default function MutualFunds() {
                               </TableHeader>
                               <TableBody>
                                 {(holdings as any[]).map((h: any, i: number) => (
-                                  <TableRow key={i} className="text-xs">
+                                  <TableRow key={i} className="text-xs group">
+                                    <TableCell className="p-1">
+                                      <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="size-6 opacity-30 group-hover:opacity-100 transition-opacity"
+                                        onClick={() => removeHoldingFromPreview(entityName, i)}
+                                        data-testid={`button-remove-holding-${i}`}
+                                      >
+                                        <Trash2 className="size-3 text-destructive" />
+                                      </Button>
+                                    </TableCell>
                                     <TableCell className="font-medium max-w-[250px] truncate" title={h.companyName}>
                                       {h.companyName}
                                     </TableCell>
