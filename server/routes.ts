@@ -348,6 +348,157 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Bulk MF Import ─────────────────────────────────
+  app.post("/api/mutual-funds/bulk-import", upload.array("file", 10), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No files uploaded" });
+        return;
+      }
+
+      const imageFiles = files.filter(f =>
+        f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || "")
+      );
+
+      if (imageFiles.length === 0) {
+        res.status(400).json({ message: "No image files found. Please upload screenshots." });
+        return;
+      }
+
+      const result = await parseMultipleScreenshots(
+        imageFiles.map(f => ({ buffer: f.buffer, mimeType: f.mimetype || "image/png" }))
+      );
+
+      if (result.holdings.length === 0) {
+        res.status(400).json({ message: result.errors.join(", ") || "No holdings found in screenshots" });
+        return;
+      }
+
+      const entityGroups: Record<string, typeof result.holdings> = {};
+      for (const h of result.holdings) {
+        const key = (h.entityName || "Unknown").trim();
+        if (!entityGroups[key]) entityGroups[key] = [];
+        entityGroups[key].push(h);
+      }
+
+      res.json({
+        entityGroups,
+        asOfDate: result.asOfDate,
+        errors: result.errors,
+        totalHoldings: result.holdings.length,
+        entityCount: Object.keys(entityGroups).length,
+      });
+    } catch (err: any) {
+      console.error("[bulk-mf-import] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse screenshots" });
+    }
+  });
+
+  app.post("/api/mutual-funds/bulk-confirm", async (req: Request, res: Response) => {
+    try {
+      const { entityGroups, asOfDate } = req.body;
+      if (!entityGroups || typeof entityGroups !== "object") {
+        res.status(400).json({ message: "No entity groups provided" });
+        return;
+      }
+
+      const allEntities = await storage.getEntities();
+      const allPortfolios = await storage.getPortfolios();
+      const results: Array<{ entityName: string; portfolioId: string; portfolioName: string; holdingsCount: number }> = [];
+
+      for (const [entityName, holdings] of Object.entries(entityGroups) as [string, any[]][]) {
+        if (!holdings || holdings.length === 0) continue;
+
+        const { entityId } = await resolveEntityId(entityName);
+
+        let portfolio = allPortfolios.find(
+          (p: any) => p.type === "MUTUAL_FUND" && p.entityId === entityId && entityId
+        );
+
+        if (!portfolio) {
+          const entityObj = entityId ? allEntities.find(e => e.id === entityId) : null;
+          const portfolioName = entityObj
+            ? `Equity MFs — ${entityObj.name}`
+            : `Equity MFs — ${entityName}`;
+
+          const detectedCurrency = holdings[0]?.currency || "INR";
+          const detectedMarket = detectedCurrency === "USD" ? "US" : detectedCurrency === "INR" ? "India" : "Global";
+
+          portfolio = await storage.createPortfolio({
+            name: portfolioName,
+            type: "MUTUAL_FUND",
+            market: detectedMarket,
+            currency: detectedCurrency,
+            entityId: entityId || null,
+          });
+          allPortfolios.push(portfolio);
+        }
+
+        let totalValue = 0;
+        for (const h of holdings) {
+          if (h.currentValue) totalValue += Number(h.currentValue);
+        }
+
+        const snapshot = await storage.createSnapshot({
+          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+          sourceName: `MF Screenshot Import`,
+          totalValue: totalValue || null,
+          portfolioId: portfolio.id,
+        });
+
+        const safeNum = (v: any): number | null => {
+          if (v == null) return null;
+          const n = Number(v);
+          return isNaN(n) ? null : n;
+        };
+
+        const holdingsToInsert = [];
+        for (const h of holdings) {
+          const qty = safeNum(h.quantity);
+          if (!h.companyName || !qty || qty <= 0) continue;
+          holdingsToInsert.push({
+            snapshotId: snapshot.id,
+            entityId: entityId,
+            companyName: String(h.companyName).trim(),
+            ticker: null,
+            exchange: null,
+            market: (h.currency && h.currency !== "INR") ? (h.currency === "USD" ? "US" : "Global") : "India",
+            currency: h.currency || "INR",
+            accountId: h.accountId || null,
+            quantity: qty,
+            lotSize: null,
+            avgCost: safeNum(h.avgCost),
+            allocationPct: safeNum(h.allocationPct),
+            purchaseValue: safeNum(h.purchaseValue),
+            marketPrice: safeNum(h.marketPrice),
+            currentValue: safeNum(h.currentValue),
+            gainValue: safeNum(h.gainValue),
+            gainPct: safeNum(h.gainPct),
+            needsReview: false,
+            rawHoldingText: h.companyName || "",
+            rawRowJson: h.rawRowJson || null,
+          });
+        }
+
+        await storage.createHoldings(holdingsToInsert);
+        results.push({
+          entityName,
+          portfolioId: portfolio.id,
+          portfolioName: portfolio.name,
+          holdingsCount: holdings.length,
+        });
+      }
+
+      seedCompaniesFromHoldings().catch(() => {});
+
+      res.json({ results, totalPortfolios: results.length });
+    } catch (err: any) {
+      console.error("[bulk-mf-confirm] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to save MF holdings" });
+    }
+  });
+
   // ─── Snapshots ──────────────────────────────────────
   app.get("/api/snapshots", async (_req: Request, res: Response) => {
     const data = await storage.getSnapshots();

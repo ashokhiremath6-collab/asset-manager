@@ -147,6 +147,23 @@ export const api = {
   // Security Search
   searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
 
+  // Bulk MF Import
+  bulkMfImport: async (files: File[]) => {
+    const formData = new FormData();
+    for (const f of files) formData.append("file", f);
+    const res = await fetch(`${API_BASE}/mutual-funds/bulk-import`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
+  bulkMfConfirm: (data: any) =>
+    fetchAPI("/mutual-funds/bulk-confirm", { method: "POST", body: JSON.stringify(data) }),
+
   // Mutual Fund Data
   searchMutualFunds: (q: string) => fetchAPI(`/mf/search?q=${encodeURIComponent(q)}`),
   getMfData: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-data`),

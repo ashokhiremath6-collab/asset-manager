@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -7,14 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2 } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight } from "lucide-react";
 
 export default function MutualFunds() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newFund, setNewFund] = useState({
     name: "",
@@ -24,6 +27,12 @@ export default function MutualFunds() {
     currency: "INR",
     entityId: "",
   });
+
+  const [uploading, setUploading] = useState(false);
+  const [bulkPreview, setBulkPreview] = useState<any>(null);
+  const [showBulkPreview, setShowBulkPreview] = useState(false);
+  const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
 
   const { data: allPortfolios, isLoading } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -56,6 +65,64 @@ export default function MutualFunds() {
     },
   });
 
+  const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const allFiles = Array.from(files);
+    setUploading(true);
+    try {
+      const result = await api.bulkMfImport(allFiles);
+      setBulkPreview(result);
+      setShowBulkPreview(true);
+      const allKeys = new Set<string>(Object.keys(result.entityGroups || {}));
+      setExpandedEntities(allKeys);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse screenshots", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleBulkConfirm = async () => {
+    if (!bulkPreview) return;
+    setConfirming(true);
+    try {
+      const result = await api.bulkMfConfirm({
+        entityGroups: bulkPreview.entityGroups,
+        asOfDate: bulkPreview.asOfDate,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({
+        title: "Import successful",
+        description: `Created ${result.totalPortfolios} portfolio(s) with ${bulkPreview.totalHoldings} fund schemes`,
+      });
+      setShowBulkPreview(false);
+      setBulkPreview(null);
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const toggleEntity = (name: string) => {
+    setExpandedEntities(prev => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const formatCurrency = (val: number | null | undefined) => {
+    if (val == null) return "--";
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${val.toLocaleString("en-IN")}`;
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -63,96 +130,124 @@ export default function MutualFunds() {
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-mf-title">Mutual Funds</h1>
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your mutual fund investments</p>
         </div>
-        <Dialog open={showCreate} onOpenChange={setShowCreate}>
-          <DialogTrigger asChild>
-            <Button data-testid="button-add-mf">
-              <Plus className="size-4 mr-2" /> Add Fund
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Add Mutual Fund Portfolio</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 mt-4">
-              <div>
-                <Label>Portfolio Name *</Label>
-                <Input
-                  data-testid="input-mf-name"
-                  placeholder="e.g., PPFAS Flexi Cap, Axis Small Cap"
-                  value={newFund.name}
-                  onChange={(e) => setNewFund({ ...newFund, name: e.target.value })}
-                />
-              </div>
-              <div>
-                <Label>Investing Entity *</Label>
-                <Select value={newFund.entityId} onValueChange={(v) => setNewFund({ ...newFund, entityId: v })}>
-                  <SelectTrigger data-testid="select-mf-entity">
-                    <SelectValue placeholder="Select entity..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(entities || []).map((e: any) => (
-                      <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>AMC / Fund House</Label>
-                <Input
-                  data-testid="input-mf-manager"
-                  placeholder="e.g., PPFAS Asset Management, Axis AMC"
-                  value={newFund.manager}
-                  onChange={(e) => setNewFund({ ...newFund, manager: e.target.value })}
-                />
-              </div>
-              <div>
-                <Label>Description</Label>
-                <Textarea
-                  data-testid="input-mf-description"
-                  placeholder="Brief description of the fund strategy"
-                  value={newFund.description}
-                  onChange={(e) => setNewFund({ ...newFund, description: e.target.value })}
-                  rows={2}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <Label>Market</Label>
-                  <Select value={newFund.market} onValueChange={(v) => setNewFund({ ...newFund, market: v })}>
-                    <SelectTrigger data-testid="select-mf-market">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="India">India</SelectItem>
-                      <SelectItem value="US">US</SelectItem>
-                      <SelectItem value="Global">Global</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label>Currency</Label>
-                  <Select value={newFund.currency} onValueChange={(v) => setNewFund({ ...newFund, currency: v })}>
-                    <SelectTrigger data-testid="select-mf-currency">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="INR">INR</SelectItem>
-                      <SelectItem value="USD">USD</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <Button
-                data-testid="button-create-mf"
-                className="w-full"
-                disabled={!newFund.name.trim() || !newFund.entityId || createMutation.isPending}
-                onClick={() => createMutation.mutate(newFund)}
-              >
-                {createMutation.isPending ? "Creating..." : "Create Mutual Fund Portfolio"}
+        <div className="flex gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".png,.jpg,.jpeg,.webp"
+            multiple
+            className="hidden"
+            onChange={handleScreenshotUpload}
+            data-testid="input-mf-screenshot-upload"
+          />
+          <Button
+            variant="outline"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            data-testid="button-import-mf-screenshots"
+          >
+            {uploading ? (
+              <>
+                <div className="size-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                Parsing...
+              </>
+            ) : (
+              <>
+                <Camera className="size-4 mr-2" /> Import Screenshots
+              </>
+            )}
+          </Button>
+          <Dialog open={showCreate} onOpenChange={setShowCreate}>
+            <DialogTrigger asChild>
+              <Button data-testid="button-add-mf">
+                <Plus className="size-4 mr-2" /> Add Fund
               </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Add Mutual Fund Portfolio</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 mt-4">
+                <div>
+                  <Label>Portfolio Name *</Label>
+                  <Input
+                    data-testid="input-mf-name"
+                    placeholder="e.g., PPFAS Flexi Cap, Axis Small Cap"
+                    value={newFund.name}
+                    onChange={(e) => setNewFund({ ...newFund, name: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>Investing Entity *</Label>
+                  <Select value={newFund.entityId} onValueChange={(v) => setNewFund({ ...newFund, entityId: v })}>
+                    <SelectTrigger data-testid="select-mf-entity">
+                      <SelectValue placeholder="Select entity..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(entities || []).map((e: any) => (
+                        <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>AMC / Fund House</Label>
+                  <Input
+                    data-testid="input-mf-manager"
+                    placeholder="e.g., PPFAS Asset Management, Axis AMC"
+                    value={newFund.manager}
+                    onChange={(e) => setNewFund({ ...newFund, manager: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>Description</Label>
+                  <Textarea
+                    data-testid="input-mf-description"
+                    placeholder="Brief description of the fund strategy"
+                    value={newFund.description}
+                    onChange={(e) => setNewFund({ ...newFund, description: e.target.value })}
+                    rows={2}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label>Market</Label>
+                    <Select value={newFund.market} onValueChange={(v) => setNewFund({ ...newFund, market: v })}>
+                      <SelectTrigger data-testid="select-mf-market">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="India">India</SelectItem>
+                        <SelectItem value="US">US</SelectItem>
+                        <SelectItem value="Global">Global</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Currency</Label>
+                    <Select value={newFund.currency} onValueChange={(v) => setNewFund({ ...newFund, currency: v })}>
+                      <SelectTrigger data-testid="select-mf-currency">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="INR">INR</SelectItem>
+                        <SelectItem value="USD">USD</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <Button
+                  data-testid="button-create-mf"
+                  className="w-full"
+                  disabled={!newFund.name.trim() || !newFund.entityId || createMutation.isPending}
+                  onClick={() => createMutation.mutate(newFund)}
+                >
+                  {createMutation.isPending ? "Creating..." : "Create Mutual Fund Portfolio"}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       {isLoading ? (
@@ -164,11 +259,16 @@ export default function MutualFunds() {
             <h3 className="text-lg font-semibold mb-2">No mutual fund portfolios yet</h3>
             <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
               Add your mutual fund holdings to track them alongside your other investments.
-              You can import holdings from CAMS/KFintech statements or add them manually.
+              You can import holdings from screenshots or add them manually.
             </p>
-            <Button data-testid="button-add-mf-empty" onClick={() => setShowCreate(true)}>
-              <Plus className="size-4 mr-2" /> Add Your First Mutual Fund
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-import-mf-empty">
+                <Camera className="size-4 mr-2" /> Import from Screenshots
+              </Button>
+              <Button data-testid="button-add-mf-empty" onClick={() => setShowCreate(true)}>
+                <Plus className="size-4 mr-2" /> Add Manually
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : (
@@ -178,6 +278,144 @@ export default function MutualFunds() {
           ))}
         </div>
       )}
+
+      <Dialog open={showBulkPreview} onOpenChange={(open) => { if (!open) { setShowBulkPreview(false); setBulkPreview(null); } }}>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Upload className="size-5" />
+              Mutual Fund Import Preview
+            </DialogTitle>
+          </DialogHeader>
+
+          {bulkPreview && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4 text-sm">
+                <Badge variant="outline" className="gap-1">
+                  <Users className="size-3" />
+                  {bulkPreview.entityCount} {bulkPreview.entityCount === 1 ? "entity" : "entities"}
+                </Badge>
+                <Badge variant="outline">
+                  {bulkPreview.totalHoldings} fund schemes
+                </Badge>
+                {bulkPreview.asOfDate && (
+                  <Badge variant="secondary">As of {bulkPreview.asOfDate}</Badge>
+                )}
+              </div>
+
+              {bulkPreview.errors && bulkPreview.errors.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-sm text-amber-700 dark:text-amber-400">
+                  {bulkPreview.errors.join(", ")}
+                </div>
+              )}
+
+              <p className="text-sm text-muted-foreground">
+                A separate mutual fund portfolio will be created for each entity below. Review the extracted data and confirm to import.
+              </p>
+
+              <div className="space-y-3">
+                {Object.entries(bulkPreview.entityGroups || {}).map(([entityName, holdings]: [string, any]) => {
+                  const isExpanded = expandedEntities.has(entityName);
+                  const totalValue = (holdings as any[]).reduce((sum: number, h: any) => sum + (h.currentValue || 0), 0);
+                  const totalPurchase = (holdings as any[]).reduce((sum: number, h: any) => sum + (h.purchaseValue || 0), 0);
+                  const totalGain = totalValue - totalPurchase;
+                  const gainPct = totalPurchase > 0 ? ((totalGain / totalPurchase) * 100) : 0;
+
+                  return (
+                    <Card key={entityName} className="overflow-hidden">
+                      <div
+                        className="flex items-center justify-between p-4 cursor-pointer hover:bg-muted/30 transition-colors"
+                        onClick={() => toggleEntity(entityName)}
+                        data-testid={`toggle-entity-${entityName}`}
+                      >
+                        <div className="flex items-center gap-3">
+                          {isExpanded ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
+                          <div>
+                            <h3 className="font-semibold text-sm">{entityName}</h3>
+                            <p className="text-xs text-muted-foreground">{(holdings as any[]).length} schemes</p>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <p className="font-semibold text-sm">{formatCurrency(totalValue)}</p>
+                          <p className={`text-xs ${totalGain >= 0 ? "text-emerald-500" : "text-red-500"}`}>
+                            {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(1)}%)
+                          </p>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t">
+                          <div className="overflow-x-auto">
+                            <Table>
+                              <TableHeader>
+                                <TableRow className="text-xs">
+                                  <TableHead className="min-w-[220px]">Scheme</TableHead>
+                                  <TableHead className="text-right">Qty</TableHead>
+                                  <TableHead className="text-right">Avg Cost</TableHead>
+                                  <TableHead className="text-right">NAV</TableHead>
+                                  <TableHead className="text-right">Purchase</TableHead>
+                                  <TableHead className="text-right">Value</TableHead>
+                                  <TableHead className="text-right">Gain/Loss</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {(holdings as any[]).map((h: any, i: number) => (
+                                  <TableRow key={i} className="text-xs">
+                                    <TableCell className="font-medium max-w-[250px] truncate" title={h.companyName}>
+                                      {h.companyName}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono">
+                                      {h.quantity != null ? Number(h.quantity).toFixed(h.quantity % 1 ? 3 : 0) : "--"}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono">
+                                      {h.avgCost != null ? `₹${Number(h.avgCost).toFixed(2)}` : "--"}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono">
+                                      {h.marketPrice != null ? `₹${Number(h.marketPrice).toFixed(2)}` : "--"}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono">
+                                      {formatCurrency(h.purchaseValue)}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono">
+                                      {formatCurrency(h.currentValue)}
+                                    </TableCell>
+                                    <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-500" : "text-red-500"}`}>
+                                      {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${Number(h.gainPct).toFixed(1)}%` : "--"}
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" onClick={() => { setShowBulkPreview(false); setBulkPreview(null); }}>
+              Cancel
+            </Button>
+            <Button onClick={handleBulkConfirm} disabled={confirming} data-testid="button-confirm-mf-import">
+              {confirming ? (
+                <>
+                  <div className="size-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                  Importing...
+                </>
+              ) : (
+                <>
+                  <CheckCircle className="size-4 mr-2" />
+                  Confirm Import ({bulkPreview?.totalHoldings || 0} schemes)
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -27,15 +27,15 @@ export interface ScreenshotParseResult {
 
 const EXTRACTION_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of a stock portfolio / holdings statement and extract all holdings data into structured JSON.
 
-Extract EVERY stock/company holding visible in the image. For each holding, extract as many of these fields as you can find:
+Extract EVERY stock/company/fund holding visible in the image. For each holding, extract as many of these fields as you can find:
 
-- companyName: The company/stock name (clean it up, remove codes/IDs)
-- entityName: The account holder / entity name if visible (e.g. "CELLULAR FAMILY TRUST")
+- companyName: The company/stock/fund scheme name (clean it up, remove codes/IDs)
+- entityName: The account holder / entity name if visible (e.g. "CELLULAR FAMILY TRUST", "Ashok Hiremath")
 - accountId: Account/folio number if visible
 - currency: Currency code (INR, USD, SGD, EUR, GBP, etc.) - infer from symbols like ₹, $, S$, €, £ or column headers
-- quantity: Number of shares/units (integer)
-- avgCost: Average purchase cost per share
-- marketPrice: Current market price per share  
+- quantity: Number of shares/units (can be decimal for mutual fund units)
+- avgCost: Average purchase cost per share/unit
+- marketPrice: Current market price per share / current NAV for mutual funds
 - purchaseValue: Total cost/investment value
 - currentValue: Current market value (use the primary currency value, e.g. USD market value, not the reference currency like SGD)
 - allocationPct: Portfolio allocation percentage
@@ -45,7 +45,16 @@ Extract EVERY stock/company holding visible in the image. For each holding, extr
 Also extract:
 - asOfDate: The date the portfolio data is as of (format: "DD-MMM-YYYY" or however shown)
 
-CRITICAL RULES for company name extraction:
+CRITICAL RULES for MUTUAL FUND screenshots:
+1. Each fund row often has a sub-line showing entity/holder name and folio number, e.g. "(Ashok Hiremath:1016967059:INR)" or "(Chitra Hiremath:9043735975:INR)" or "(Cellular Family Trust:432243186:INR)"
+2. Extract the entity/holder name from this sub-line as entityName (e.g. "Ashok Hiremath", "Chitra Hiremath", "Cellular Family Trust")
+3. Extract the folio/account number from this sub-line as accountId (e.g. "1016967059", "9043735975", "432243186")
+4. The same fund scheme may appear MULTIPLE TIMES with DIFFERENT entity names — these are SEPARATE holdings, extract each one as a separate entry
+5. For mutual fund names, keep the full scheme name including plan type like "(G)", "Direct Plan", "Regular Growth" etc.
+6. The "quantity" for mutual funds represents units and CAN be decimal (e.g. 11557.78, 2444.29, 80827.68)
+7. If the screenshot header shows a family/account name like "Ashok Hiremath Family" and individual rows don't have entity info, use the header name
+
+CRITICAL RULES for STOCK/EQUITY screenshots:
 1. For brokerage formats like "Participation Certificate, Issuer: ASML Holding NV, (..." → extract companyName as "ASML Holding NV"
 2. For formats like "Ordinary Share, Issuer: Apple Inc; Custodian: Bank of..." → extract companyName as "Apple Inc". The custodian (e.g. Bank of America, Bank of New York) is NOT a separate holding.
 3. For formats like "Ordinary Share, Issuer: Advanced Micro Devices Inc; C..." → extract as "Advanced Micro Devices Inc"
@@ -54,7 +63,7 @@ CRITICAL RULES for company name extraction:
 6. "Cash and cash investment" entries should be extracted with companyName "Cash" if they have a value
 
 Other rules:
-1. Extract ALL rows, not just a sample
+1. Extract ALL rows, not just a sample — every single row must be captured
 2. Numbers should be plain numbers without commas or currency symbols
 3. Negative gains should be negative numbers
 4. If a field is not visible, use null
