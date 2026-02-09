@@ -31,6 +31,8 @@ Equity Decision Desk is a professional equity portfolio management application d
     - **Classification**: Dynamic market cap and industry classification using Yahoo Finance data, adaptable for different market thresholds.
     - **Deduplication**: Systemic deduplication for holdings during snapshot confirmation to prevent redundant entries.
     - **Benchmark Comparison**: All mutual fund returns (6M, 1Y, 3Y, 5Y, Since Inception) compared against NIFTY 500 TRI using Motilal Oswal Nifty 500 Index Fund (AMFI: 147625) as proxy, with 1-hour cached benchmark data and per-fund alpha (α) display.
+    - **Fund Quality Assessment**: Composite scoring system (0-100) for mutual funds computed from alpha generation (35%), risk management (20%), consistency (20%), and downside protection (25%). Includes letter grading (A-F), automated strengths/watchouts, KPI tiles (Sharpe, Sortino, Volatility, Max Drawdown, Alpha), and benchmark comparison table with verdicts. Sortino ratio computed server-side from daily returns.
+    - **Profile Auto-Population**: Sub-category derived from SEBI category string, investment style inferred from category/scheme name keywords, benchmark defaulted to "Nifty 500 TRI". Manual edits always take priority over derived values.
 
 ## External Dependencies
 - **Financial Data APIs**:
