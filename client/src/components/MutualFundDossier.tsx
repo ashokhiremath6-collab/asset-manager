@@ -314,7 +314,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     if (autoPopulateRef.current === company.id) return;
     if (mfData === undefined) return;
 
-    const needsPopulation = !mfData?.fundManager || !mfData?.aum || !mfData?.expenseRatio || !mfData?.exitLoad;
+    const needsPopulation = !mfData?.fundManager || !mfData?.aum || !mfData?.expenseRatio || !mfData?.exitLoad || !mfData?.categoryRank;
     if (needsPopulation) {
       autoPopulateRef.current = company.id;
       autoPopulateMut.mutate();
@@ -1130,21 +1130,28 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           </div>
                         ) : (
                           <div className="space-y-3">
-                            {profileForm.categoryRank && profileForm.categoryTotal ? (
+                            {profileForm.categoryRank ? (
                               <div className="p-3 rounded-lg bg-muted/30 border">
                                 <div className="flex items-baseline gap-1 mb-2">
-                                  <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
-                                  <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
-                                  <span className="text-xs text-muted-foreground ml-2">
-                                    (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
-                                  </span>
+                                  <span className="text-2xl font-bold font-mono">#{profileForm.categoryRank}</span>
+                                  {profileForm.categoryTotal && (
+                                    <>
+                                      <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
+                                      <span className="text-xs text-muted-foreground ml-2">
+                                        (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
+                                      </span>
+                                    </>
+                                  )}
+                                  <span className="text-xs text-muted-foreground ml-1">in category (1Y)</span>
                                 </div>
-                                <div className="h-2 bg-muted rounded-full overflow-hidden">
-                                  <div
-                                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
-                                    style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
-                                  />
-                                </div>
+                                {profileForm.categoryTotal && (
+                                  <div className="h-2 bg-muted rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                                      style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
+                                    />
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
@@ -1152,7 +1159,19 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                             {profileForm.categoryOutlook && (
                               <div>
                                 <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
-                                <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                                {profileForm.categoryOutlook.split("\n").map((line, i) => {
+                                  if (line.startsWith("1Y Rank:") || line.startsWith("Strengths:") || line.startsWith("Watchouts:")) {
+                                    const label = line.split(":")[0] + ":";
+                                    const rest = line.substring(label.length).trim();
+                                    return (
+                                      <div key={i} className="mb-1.5">
+                                        <span className={`text-xs font-semibold ${line.startsWith("Strengths") ? "text-emerald-600" : line.startsWith("Watchouts") ? "text-amber-600" : "text-blue-600"}`}>{label}</span>
+                                        <span className="text-sm ml-1">{rest}</span>
+                                      </div>
+                                    );
+                                  }
+                                  return <p key={i} className="text-sm">{line}</p>;
+                                })}
                               </div>
                             )}
                             {profileForm.prospectNotes && (

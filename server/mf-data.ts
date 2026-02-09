@@ -18,6 +18,17 @@ export interface GrowwFundDetails {
   growwRating: number | null;
   searchId: string | null;
   schemeCode: string | null;
+  categoryRank1y: number | null;
+  categoryRank3y: number | null;
+  categoryRank5y: number | null;
+  categoryAvgReturn1y: number | null;
+  categoryAvgReturn3y: number | null;
+  categoryAvgReturn5y: number | null;
+  fundReturn1y: number | null;
+  fundReturn3y: number | null;
+  fundReturn5y: number | null;
+  analysisPros: string[];
+  analysisCons: string[];
 }
 
 async function growwFetch(url: string): Promise<any> {
@@ -34,7 +45,7 @@ async function growwFetch(url: string): Promise<any> {
 export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: string): Promise<GrowwFundDetails | null> {
   const cacheKey = schemeCode || schemeName;
   const cached = growwCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < GROWW_CACHE_TTL) return cached.data;
+  if (cached && Date.now() - cached.ts < GROWW_CACHE_TTL && cached.data.analysisPros !== undefined) return cached.data;
 
   try {
     let searchId: string | null = null;
@@ -63,6 +74,43 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
     const detailRes = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
     if (!detailRes) return null;
 
+    let categoryRank1y: number | null = null;
+    let categoryRank3y: number | null = null;
+    let categoryRank5y: number | null = null;
+    let categoryAvgReturn1y: number | null = null;
+    let categoryAvgReturn3y: number | null = null;
+    let categoryAvgReturn5y: number | null = null;
+    let fundReturn1y: number | null = null;
+    let fundReturn3y: number | null = null;
+    let fundReturn5y: number | null = null;
+
+    if (Array.isArray(detailRes.stats)) {
+      for (const stat of detailRes.stats) {
+        if (stat.type === "RANK_WITHIN_CATEGORY") {
+          categoryRank1y = stat.stat_1y ?? null;
+          categoryRank3y = stat.stat_3y ?? null;
+          categoryRank5y = stat.stat_5y ?? null;
+        } else if (stat.type === "CATEGORY_AVG_RETURN") {
+          categoryAvgReturn1y = stat.stat_1y != null ? Math.round(stat.stat_1y * 100) / 100 : null;
+          categoryAvgReturn3y = stat.stat_3y != null ? Math.round(stat.stat_3y * 100) / 100 : null;
+          categoryAvgReturn5y = stat.stat_5y != null ? Math.round(stat.stat_5y * 100) / 100 : null;
+        } else if (stat.type === "FUND_RETURN") {
+          fundReturn1y = stat.stat_1y ?? null;
+          fundReturn3y = stat.stat_3y ?? null;
+          fundReturn5y = stat.stat_5y ?? null;
+        }
+      }
+    }
+
+    const analysisPros: string[] = [];
+    const analysisCons: string[] = [];
+    if (Array.isArray(detailRes.analysis)) {
+      for (const a of detailRes.analysis) {
+        if (a.analysis_type === "PROS" && a.analysis_desc) analysisPros.push(a.analysis_desc);
+        if (a.analysis_type === "CONS" && a.analysis_desc) analysisCons.push(a.analysis_desc);
+      }
+    }
+
     const details: GrowwFundDetails = {
       fundManager: detailRes.fund_manager || null,
       aum: detailRes.aum ? Math.round(detailRes.aum * 100) / 100 : null,
@@ -76,6 +124,17 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       growwRating: detailRes.groww_rating || null,
       searchId: searchId,
       schemeCode: detailRes.scheme_code || schemeCode || null,
+      categoryRank1y,
+      categoryRank3y,
+      categoryRank5y,
+      categoryAvgReturn1y,
+      categoryAvgReturn3y,
+      categoryAvgReturn5y,
+      fundReturn1y,
+      fundReturn3y,
+      fundReturn5y,
+      analysisPros,
+      analysisCons,
     };
 
     growwCache.set(cacheKey, { data: details, ts: Date.now() });

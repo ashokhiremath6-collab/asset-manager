@@ -34,13 +34,14 @@ Equity Decision Desk is a professional equity portfolio management application d
     - **Fund Quality Assessment**: Composite scoring system (0-100) for mutual funds computed from alpha generation (35%), risk management (20%), consistency (20%), and downside protection (25%). Includes letter grading (A-F), automated strengths/watchouts, KPI tiles (Sharpe, Sortino, Volatility, Max Drawdown, Alpha), and benchmark comparison table with verdicts. Sortino ratio computed server-side from daily returns.
     - **Profile Auto-Population**: Sub-category derived from SEBI category string, investment style inferred from category/scheme name keywords, benchmark defaulted to "Nifty 500 TRI". Manual edits always take priority over derived values.
     - **Fund Details Auto-Fetch**: AUM, expense ratio, exit load, fund manager, benchmark, category, sub-category, and launch date auto-populated from Groww API (via entity search → scheme details). Data cached for 1 hour. Auto-triggers on dossier open when fields are missing. Manual edits always take priority.
+    - **Category Ranking Auto-Fetch**: Category ranking (1Y/3Y/5Y rank within category) and analysis (strengths/watchouts) auto-populated from Groww API stats and analysis fields. Displayed in Category Ranking & Outlook section with color-coded formatting. Bulk refresh also auto-populates Groww data for all funds missing ranking.
 
 ## External Dependencies
 - **Financial Data APIs**:
     - `yahoo-finance2`: For live market metrics (P/E, ROE, margins, etc.), news, security search, peer recommendations, and FX rates.
     - `Screener.in`: Supplementary data source for Indian stocks, particularly for filling gaps in ROCE/ROE/P/E for small-caps and for peer auto-population.
     - `AMFI/mfapi.in`: For mutual fund NAV history, return calculations, and risk metrics.
-    - `Groww API`: For auto-populating mutual fund details (AUM, expense ratio, exit load, fund manager, benchmark, category). Uses entity search + scheme details endpoints.
+    - `Groww API`: For auto-populating mutual fund details (AUM, expense ratio, exit load, fund manager, benchmark, category). Uses entity search + scheme details endpoints. Also provides category ranking (1Y/3Y/5Y) and analysis (pros/cons).
 - **AI Integrations**:
     - `OpenAI (via Replit AI Integrations)`: Utilized for screenshot parsing with GPT-4o vision to extract holdings data from images.
 - **News Aggregation**:

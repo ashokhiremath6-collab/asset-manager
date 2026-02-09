@@ -1637,6 +1637,52 @@ export async function registerRoutes(
       }
 
       const refreshedMfData = await storage.getAllMutualFundData();
+
+      const needsGrowwPopulation = refreshedMfData.filter((d: any) =>
+        d.companyId && mfCompanyIds.has(d.companyId) && (!d.categoryRank || !d.fundManager)
+      );
+      for (let i = 0; i < needsGrowwPopulation.length; i += BATCH_SIZE) {
+        const batch = needsGrowwPopulation.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (d: any) => {
+          try {
+            const company = allCompanies.find((c: any) => c.id === d.companyId);
+            if (!company) return;
+            const growwDetails = await fetchGrowwFundDetails(company.name, d.schemeCode || undefined);
+            if (!growwDetails) return;
+
+            const updateData: any = { companyId: d.companyId };
+            if (growwDetails.fundManager && !d.fundManager) updateData.fundManager = growwDetails.fundManager;
+            if (growwDetails.aum != null) updateData.aum = growwDetails.aum;
+            if (growwDetails.expenseRatio != null && !d.expenseRatio) updateData.expenseRatio = growwDetails.expenseRatio;
+            if (growwDetails.exitLoad && !d.exitLoad) updateData.exitLoad = growwDetails.exitLoad;
+            if (growwDetails.fundHouse && !d.fundHouse) updateData.fundHouse = growwDetails.fundHouse;
+            if (growwDetails.category && !d.category) updateData.category = growwDetails.category;
+            if (growwDetails.subCategory && !d.subCategory) updateData.subCategory = growwDetails.subCategory;
+            if (growwDetails.benchmark && !d.benchmark) updateData.benchmark = growwDetails.benchmark;
+            if (growwDetails.launchDate && !d.launchDate) updateData.launchDate = growwDetails.launchDate;
+            if (growwDetails.categoryRank1y != null) updateData.categoryRank = growwDetails.categoryRank1y;
+
+            const outlookParts: string[] = [];
+            if (growwDetails.categoryRank1y != null) {
+              outlookParts.push(`1Y Rank: #${growwDetails.categoryRank1y}${growwDetails.categoryRank3y != null ? ` | 3Y Rank: #${growwDetails.categoryRank3y}` : ""}${growwDetails.categoryRank5y != null ? ` | 5Y Rank: #${growwDetails.categoryRank5y}` : ""}`);
+            }
+            if (growwDetails.analysisPros.length > 0) {
+              outlookParts.push("Strengths: " + growwDetails.analysisPros.join("; "));
+            }
+            if (growwDetails.analysisCons.length > 0) {
+              outlookParts.push("Watchouts: " + growwDetails.analysisCons.join("; "));
+            }
+            if (outlookParts.length > 0 && !d.categoryOutlook) {
+              updateData.categoryOutlook = outlookParts.join("\n");
+            }
+
+            await storage.upsertMutualFundData(updateData);
+          } catch (err: any) {
+            console.error(`[mf-bulk-refresh] Groww populate error for ${d.companyId}:`, err.message);
+          }
+        }));
+      }
+
       const needsInceptionCalc = refreshedMfData.filter((d: any) =>
         d.schemeCode && d.manualPurchaseDate && d.navLatest && d.returnSinceInception == null
       );
@@ -1728,6 +1774,22 @@ export async function registerRoutes(
       if (details.subCategory && !existing?.subCategory) updateData.subCategory = details.subCategory;
       if (details.benchmark && !existing?.benchmark) updateData.benchmark = details.benchmark;
       if (details.launchDate && !existing?.launchDate) updateData.launchDate = details.launchDate;
+
+      if (details.categoryRank1y != null) updateData.categoryRank = details.categoryRank1y;
+
+      const outlookParts: string[] = [];
+      if (details.categoryRank1y != null) {
+        outlookParts.push(`1Y Rank: #${details.categoryRank1y}${details.categoryRank3y != null ? ` | 3Y Rank: #${details.categoryRank3y}` : ""}${details.categoryRank5y != null ? ` | 5Y Rank: #${details.categoryRank5y}` : ""}`);
+      }
+      if (details.analysisPros.length > 0) {
+        outlookParts.push("Strengths: " + details.analysisPros.join("; "));
+      }
+      if (details.analysisCons.length > 0) {
+        outlookParts.push("Watchouts: " + details.analysisCons.join("; "));
+      }
+      if (outlookParts.length > 0 && !existing?.categoryOutlook) {
+        updateData.categoryOutlook = outlookParts.join("\n");
+      }
 
       const saved = await storage.upsertMutualFundData(updateData);
       res.json({ saved, fetched: details });
