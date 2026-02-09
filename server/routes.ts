@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1678,6 +1678,63 @@ export async function registerRoutes(
     const companyId = param(req, "id");
     const data = await storage.upsertMutualFundData({ ...req.body, companyId });
     res.json(data);
+  });
+
+  app.get("/api/companies/:id/mf-fund-details", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "id");
+      const company = await storage.getCompany(companyId);
+      if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+
+      const existing = await storage.getMutualFundData(companyId);
+      const schemeCode = existing?.schemeCode || undefined;
+      const schemeName = company.name;
+
+      const details = await fetchGrowwFundDetails(schemeName, schemeCode);
+      if (!details) {
+        res.json({ error: "not_found", message: "Could not find fund details" });
+        return;
+      }
+
+      res.json(details);
+    } catch (err) {
+      console.error("Fund details fetch error:", err);
+      res.status(500).json({ message: "Failed to fetch fund details" });
+    }
+  });
+
+  app.post("/api/companies/:id/mf-auto-populate", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "id");
+      const company = await storage.getCompany(companyId);
+      if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+
+      const existing = await storage.getMutualFundData(companyId);
+      const schemeCode = existing?.schemeCode || undefined;
+
+      const details = await fetchGrowwFundDetails(company.name, schemeCode);
+      if (!details) {
+        res.json({ error: "not_found", message: "Could not find fund details online" });
+        return;
+      }
+
+      const updateData: any = { companyId };
+      if (details.fundManager && !existing?.fundManager) updateData.fundManager = details.fundManager;
+      if (details.aum != null) updateData.aum = details.aum;
+      if (details.expenseRatio != null && !existing?.expenseRatio) updateData.expenseRatio = details.expenseRatio;
+      if (details.exitLoad && !existing?.exitLoad) updateData.exitLoad = details.exitLoad;
+      if (details.fundHouse && !existing?.fundHouse) updateData.fundHouse = details.fundHouse;
+      if (details.category && !existing?.category) updateData.category = details.category;
+      if (details.subCategory && !existing?.subCategory) updateData.subCategory = details.subCategory;
+      if (details.benchmark && !existing?.benchmark) updateData.benchmark = details.benchmark;
+      if (details.launchDate && !existing?.launchDate) updateData.launchDate = details.launchDate;
+
+      const saved = await storage.upsertMutualFundData(updateData);
+      res.json({ saved, fetched: details });
+    } catch (err) {
+      console.error("Auto-populate error:", err);
+      res.status(500).json({ message: "Failed to auto-populate fund details" });
+    }
   });
 
   app.get("/api/companies/:id/mf-performance", async (req: Request, res: Response) => {

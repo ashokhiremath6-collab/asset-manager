@@ -1,4 +1,90 @@
 const MF_API_BASE = "https://api.mfapi.in/mf";
+const GROWW_SEARCH_API = "https://groww.in/v1/api/search/v1/entity";
+const GROWW_SCHEME_API = "https://groww.in/v1/api/data/mf/web/v4/scheme/search";
+
+const growwCache = new Map<string, { data: GrowwFundDetails; ts: number }>();
+const GROWW_CACHE_TTL = 60 * 60 * 1000;
+
+export interface GrowwFundDetails {
+  fundManager: string | null;
+  aum: number | null;
+  expenseRatio: number | null;
+  exitLoad: string | null;
+  category: string | null;
+  subCategory: string | null;
+  fundHouse: string | null;
+  benchmark: string | null;
+  launchDate: string | null;
+  growwRating: number | null;
+  searchId: string | null;
+  schemeCode: string | null;
+}
+
+async function growwFetch(url: string): Promise<any> {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Accept": "application/json",
+    },
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: string): Promise<GrowwFundDetails | null> {
+  const cacheKey = schemeCode || schemeName;
+  const cached = growwCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < GROWW_CACHE_TTL) return cached.data;
+
+  try {
+    let searchId: string | null = null;
+
+    const searchQuery = schemeName
+      .replace(/\s*-\s*(Direct|Regular)\s*(Plan)?\s*/i, " Direct ")
+      .replace(/\s*-?\s*(Growth|IDCW|Dividend)\s*$/i, "")
+      .trim();
+
+    const searchRes = await growwFetch(
+      `${GROWW_SEARCH_API}?app=false&entity_type=scheme&page=0&q=${encodeURIComponent(searchQuery)}&size=5`
+    );
+
+    if (searchRes?.content?.length > 0) {
+      const results = searchRes.content;
+      if (schemeCode) {
+        const exact = results.find((r: any) => r.scheme_code === schemeCode);
+        searchId = exact?.search_id || results[0]?.search_id;
+      } else {
+        searchId = results[0]?.search_id;
+      }
+    }
+
+    if (!searchId) return null;
+
+    const detailRes = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
+    if (!detailRes) return null;
+
+    const details: GrowwFundDetails = {
+      fundManager: detailRes.fund_manager || null,
+      aum: detailRes.aum ? Math.round(detailRes.aum * 100) / 100 : null,
+      expenseRatio: detailRes.expense_ratio ? parseFloat(detailRes.expense_ratio) : null,
+      exitLoad: detailRes.exit_load || null,
+      category: detailRes.category || null,
+      subCategory: detailRes.sub_category || null,
+      fundHouse: detailRes.fund_house || null,
+      benchmark: detailRes.benchmark_name || detailRes.benchmark || null,
+      launchDate: detailRes.launch_date || null,
+      growwRating: detailRes.groww_rating || null,
+      searchId: searchId,
+      schemeCode: detailRes.scheme_code || schemeCode || null,
+    };
+
+    growwCache.set(cacheKey, { data: details, ts: Date.now() });
+    return details;
+  } catch (err) {
+    console.error("Groww fund details fetch error:", err);
+    return null;
+  }
+}
 
 interface NavEntry {
   date: string;

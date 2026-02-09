@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -299,6 +299,27 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
       toast({ title: "Scheme linked successfully" });
     },
   });
+
+  const autoPopulateRef = useRef<string | null>(null);
+  const autoPopulateMut = useMutation({
+    mutationFn: () => api.autoPopulateMfData(company.id),
+    onSuccess: (result: any) => {
+      if (result && !result.error) {
+        queryClient.invalidateQueries({ queryKey: ["mf-data", company.id] });
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (autoPopulateRef.current === company.id) return;
+    if (mfData === undefined) return;
+
+    const needsPopulation = !mfData?.fundManager || !mfData?.aum || !mfData?.expenseRatio || !mfData?.exitLoad;
+    if (needsPopulation) {
+      autoPopulateRef.current = company.id;
+      autoPopulateMut.mutate();
+    }
+  }, [mfData, company.id]);
 
   const [editProfile, setEditProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -1057,8 +1078,24 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           <MetricRow label="Fund Manager" value={profileForm.fundManager || "—"} />
                           <MetricRow label="Benchmark" value={profileForm.benchmark || "—"} />
                           <MetricRow label="Investment Style" value={profileForm.investmentStyle || "—"} />
+                          <MetricRow label="AUM" value={profileForm.aum ? `₹${parseFloat(profileForm.aum).toLocaleString("en-IN")} Cr` : "—"} />
                           <MetricRow label="Expense Ratio" value={profileForm.expenseRatio ? `${profileForm.expenseRatio}%` : "—"} />
                           <MetricRow label="Exit Load" value={profileForm.exitLoad || "—"} />
+                          {(!profileForm.fundManager || !profileForm.aum || !profileForm.expenseRatio) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="w-full mt-2 text-xs"
+                              disabled={autoPopulateMut.isPending}
+                              onClick={() => {
+                                autoPopulateRef.current = null;
+                                autoPopulateMut.mutate();
+                              }}
+                              data-testid="button-refresh-fund-details"
+                            >
+                              {autoPopulateMut.isPending ? "Fetching..." : "Fetch Fund Details"}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </CardContent>
@@ -1181,7 +1218,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   </div>
                   {(!mfData?.fundManager || !mfData?.aum || !mfData?.expenseRatio || !mfData?.exitLoad) && (
                     <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1">
-                      <Info className="size-2.5" /> Fill in missing details on the Profile tab.
+                      <Info className="size-2.5" /> {autoPopulateMut.isPending ? "Fetching fund details..." : "Some details may auto-populate shortly, or edit on the Profile tab."}
                     </p>
                   )}
                 </CardContent>

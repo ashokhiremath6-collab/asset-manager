@@ -191,6 +191,9 @@ export const api = {
     fetchAPI("/mf/suggest-peers", { method: "POST", body: JSON.stringify({ category, currentSchemeCode }) }),
   saveMfPurchaseDate: (companyId: string, purchaseDate: string | null) =>
     fetchAPI(`/companies/${companyId}/mf-purchase-date`, { method: "POST", body: JSON.stringify({ purchaseDate }) }),
+  getMfFundDetails: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-fund-details`),
+  autoPopulateMfData: (companyId: string) =>
+    fetchAPI(`/companies/${companyId}/mf-auto-populate`, { method: "POST" }),
   getBulkMfData: () => fetchAPI("/mf-data/bulk"),
   getMfBenchmark: () => fetchAPI("/mf-data/benchmark"),
   bulkRefreshMfData: () => fetchAPI("/mf-data/bulk-refresh", { method: "POST" }),
