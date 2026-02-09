@@ -17,6 +17,7 @@ import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookO
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
+import MutualFundDossier from "@/components/MutualFundDossier";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
   if (val === null || val === undefined || isNaN(val)) return "—";
@@ -260,8 +261,16 @@ export default function Research() {
     }
   }, [activeTab, foreignGroups.length]);
 
+  const isMutualFundCompany = (companyId: string) => {
+    return (mfGroups || []).some(g => g.companyIds.includes(companyId));
+  };
+
   if (selectedCompany) {
-    return <CompanyDossier company={selectedCompany} onBack={() => { setSelectedCompany(null); setLocation("/research"); }} />;
+    const onBack = () => { setSelectedCompany(null); setLocation("/research"); };
+    if (isMutualFundCompany(selectedCompany.id)) {
+      return <MutualFundDossier company={selectedCompany} onBack={onBack} />;
+    }
+    return <CompanyDossier company={selectedCompany} onBack={onBack} />;
   }
 
   const displayCompanies = !activeTab ? []

@@ -265,3 +265,42 @@ export const themeSources = pgTable("theme_sources", {
 export const insertThemeSourceSchema = createInsertSchema(themeSources).omit({ id: true });
 export type ThemeSource = typeof themeSources.$inferSelect;
 export type InsertThemeSource = z.infer<typeof insertThemeSourceSchema>;
+
+// ─── Mutual Fund Data ─────────────────────────────────
+export const mutualFundData = pgTable("mutual_fund_data", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  schemeCode: text("scheme_code"),
+  category: text("category"),
+  subCategory: text("sub_category"),
+  fundHouse: text("fund_house"),
+  fundManager: text("fund_manager"),
+  benchmark: text("benchmark"),
+  investmentStyle: text("investment_style"),
+  aum: real("aum"),
+  expenseRatio: real("expense_ratio"),
+  exitLoad: text("exit_load"),
+  launchDate: text("launch_date"),
+  return6m: real("return_6m"),
+  return1y: real("return_1y"),
+  return3y: real("return_3y"),
+  return5y: real("return_5y"),
+  benchReturn1y: real("bench_return_1y"),
+  benchReturn3y: real("bench_return_3y"),
+  categoryRank: integer("category_rank"),
+  categoryTotal: integer("category_total"),
+  sharpeRatio: real("sharpe_ratio"),
+  stdDeviation: real("std_deviation"),
+  maxDrawdown: real("max_drawdown"),
+  beta: real("beta"),
+  alpha: real("alpha"),
+  navLatest: real("nav_latest"),
+  navDate: text("nav_date"),
+  prospectNotes: text("prospect_notes"),
+  categoryOutlook: text("category_outlook"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertMutualFundDataSchema = createInsertSchema(mutualFundData).omit({ id: true, updatedAt: true });
+export type MutualFundData = typeof mutualFundData.$inferSelect;
+export type InsertMutualFundData = z.infer<typeof insertMutualFundDataSchema>;

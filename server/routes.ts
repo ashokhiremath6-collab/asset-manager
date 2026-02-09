@@ -9,6 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1249,6 +1250,109 @@ export async function registerRoutes(
       portfolioCount: allPortfolios.length,
       fxRates,
     });
+  });
+
+  // ─── Mutual Fund Data ────────────────────────────────
+  app.get("/api/mf/search", async (req: Request, res: Response) => {
+    const q = (req.query.q as string) || "";
+    if (!q.trim()) { res.json([]); return; }
+    const results = await searchMutualFunds(q);
+    res.json(results);
+  });
+
+  app.get("/api/companies/:id/mf-data", async (req: Request, res: Response) => {
+    const companyId = param(req, "id");
+    const data = await storage.getMutualFundData(companyId);
+    res.json(data || null);
+  });
+
+  app.post("/api/companies/:id/mf-data", async (req: Request, res: Response) => {
+    const companyId = param(req, "id");
+    const data = await storage.upsertMutualFundData({ ...req.body, companyId });
+    res.json(data);
+  });
+
+  app.get("/api/companies/:id/mf-performance", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "id");
+      const existing = await storage.getMutualFundData(companyId);
+      let schemeCode = existing?.schemeCode;
+
+      if (!schemeCode) {
+        const company = await storage.getCompany(companyId);
+        if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+        const match = await searchAndMatchScheme(company.name);
+        if (match) {
+          schemeCode = String(match.schemeCode);
+          await storage.upsertMutualFundData({
+            companyId,
+            schemeCode,
+            fundHouse: null,
+            category: null,
+          });
+        }
+      }
+
+      if (!schemeCode) {
+        res.json({ error: "no_scheme", message: "Could not find matching scheme code. Please search and link manually." });
+        return;
+      }
+
+      const perf = await calculateMfPerformance(schemeCode);
+      if (!perf) {
+        res.json({ error: "no_data", message: "Could not fetch NAV data for this scheme." });
+        return;
+      }
+
+    await storage.upsertMutualFundData({
+      companyId,
+      schemeCode,
+      return6m: perf.return6m,
+      return1y: perf.return1y,
+      return3y: perf.return3y,
+      return5y: perf.return5y,
+      navLatest: perf.navLatest,
+      navDate: perf.navDate,
+      sharpeRatio: perf.sharpeRatio,
+      stdDeviation: perf.stdDeviation,
+      maxDrawdown: perf.maxDrawdown,
+      fundHouse: perf.fundHouse || existing?.fundHouse || null,
+      category: perf.category || existing?.category || null,
+    });
+
+    res.json(perf);
+    } catch (err: any) {
+      console.error("MF performance error:", err);
+      res.json({ error: "fetch_error", message: err.message || "Failed to fetch MF performance" });
+    }
+  });
+
+  app.post("/api/companies/:id/mf-link-scheme", async (req: Request, res: Response) => {
+    const companyId = param(req, "id");
+    const { schemeCode, schemeName } = req.body;
+    if (!schemeCode) { res.status(400).json({ message: "schemeCode required" }); return; }
+
+    const perf = await calculateMfPerformance(String(schemeCode));
+    const data: any = {
+      companyId,
+      schemeCode: String(schemeCode),
+    };
+    if (perf) {
+      data.return6m = perf.return6m;
+      data.return1y = perf.return1y;
+      data.return3y = perf.return3y;
+      data.return5y = perf.return5y;
+      data.navLatest = perf.navLatest;
+      data.navDate = perf.navDate;
+      data.sharpeRatio = perf.sharpeRatio;
+      data.stdDeviation = perf.stdDeviation;
+      data.maxDrawdown = perf.maxDrawdown;
+      data.fundHouse = perf.fundHouse;
+      data.category = perf.category;
+    }
+
+    const saved = await storage.upsertMutualFundData(data);
+    res.json({ saved, performance: perf });
   });
 
   return httpServer;

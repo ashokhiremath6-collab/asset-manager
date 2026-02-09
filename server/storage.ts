@@ -16,6 +16,7 @@ import {
   themes, type Theme, type InsertTheme,
   themeCompanies, type ThemeCompany, type InsertThemeCompany,
   themeSources, type ThemeSource, type InsertThemeSource,
+  mutualFundData, type MutualFundData, type InsertMutualFundData,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -89,6 +90,8 @@ export interface IStorage {
   createThemeCompany(tc: InsertThemeCompany): Promise<ThemeCompany>;
   getThemeSources(themeId: string): Promise<ThemeSource[]>;
   createThemeSource(ts: InsertThemeSource): Promise<ThemeSource>;
+  getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
+  upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -334,6 +337,19 @@ export class DatabaseStorage implements IStorage {
   }
   async createThemeSource(ts: InsertThemeSource): Promise<ThemeSource> {
     const [created] = await db.insert(themeSources).values(ts).returning();
+    return created;
+  }
+  async getMutualFundData(companyId: string): Promise<MutualFundData | undefined> {
+    const [data] = await db.select().from(mutualFundData).where(eq(mutualFundData.companyId, companyId));
+    return data;
+  }
+  async upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData> {
+    const existing = await this.getMutualFundData(data.companyId);
+    if (existing) {
+      const [updated] = await db.update(mutualFundData).set({ ...data, updatedAt: new Date() }).where(eq(mutualFundData.id, existing.id)).returning();
+      return updated;
+    }
+    const [created] = await db.insert(mutualFundData).values(data).returning();
     return created;
   }
 }

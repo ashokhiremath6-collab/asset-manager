@@ -1,0 +1,810 @@
+import { useState, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
+  ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight
+} from "lucide-react";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
+import { useToast } from "@/hooks/use-toast";
+
+function fmtPct(val: number | null | undefined, decimals = 2): string {
+  if (val === null || val === undefined || isNaN(val)) return "—";
+  return `${val >= 0 ? "+" : ""}${val.toFixed(decimals)}%`;
+}
+
+function fmtNum(val: number | null | undefined, decimals = 2): string {
+  if (val === null || val === undefined || isNaN(val)) return "—";
+  return val.toFixed(decimals);
+}
+
+function ReturnBadge({ value, label }: { value: number | null | undefined; label: string }) {
+  if (value === null || value === undefined) return (
+    <div className="text-center p-3 rounded-lg bg-muted/30">
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
+      <p className="text-lg font-mono font-semibold text-muted-foreground">—</p>
+    </div>
+  );
+  const isPositive = value >= 0;
+  return (
+    <div className={`text-center p-3 rounded-lg ${isPositive ? "bg-emerald-500/5 border border-emerald-500/20" : "bg-red-500/5 border border-red-500/20"}`}>
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
+      <div className="flex items-center justify-center gap-1">
+        {isPositive ? <ArrowUpRight className="size-3.5 text-emerald-500" /> : <ArrowDownRight className="size-3.5 text-red-500" />}
+        <p className={`text-lg font-mono font-semibold ${isPositive ? "text-emerald-600" : "text-red-500"}`}>
+          {fmtPct(value)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function MetricRow({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="flex justify-between py-1.5 border-b border-border/50 last:border-0">
+      <div>
+        <span className="text-xs text-muted-foreground">{label}</span>
+        {hint && <span className="text-[9px] text-muted-foreground/60 ml-1">({hint})</span>}
+      </div>
+      <span className="text-sm font-mono font-medium">{value}</span>
+    </div>
+  );
+}
+
+export default function MutualFundDossier({ company, onBack }: { company: any; onBack: () => void }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const { data: mfData, isLoading: mfDataLoading } = useQuery({
+    queryKey: ["mf-data", company.id],
+    queryFn: () => api.getMfData(company.id),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: performance, isLoading: perfLoading, refetch: refetchPerf } = useQuery({
+    queryKey: ["mf-performance", company.id],
+    queryFn: () => api.getMfPerformance(company.id),
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const { data: notesData } = useQuery({
+    queryKey: ["notes", company.id],
+    queryFn: () => api.getCompanyNotes(company.id),
+  });
+
+  const { data: decisions } = useQuery({
+    queryKey: ["company-decisions", company.id],
+    queryFn: () => api.getCompanyDecisions(company.id),
+  });
+
+  const [thesis, setThesis] = useState("");
+  const [bullCase, setBullCase] = useState("");
+  const [baseCase, setBaseCase] = useState("");
+  const [bearCase, setBearCase] = useState("");
+
+  useEffect(() => {
+    if (notesData) {
+      setThesis(notesData.thesis || "");
+      setBullCase(notesData.bullCase || "");
+      setBaseCase(notesData.baseCase || "");
+      setBearCase(notesData.bearCase || "");
+    }
+  }, [notesData]);
+
+  const saveNotesMut = useMutation({
+    mutationFn: (data: any) => api.upsertCompanyNotes(company.id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["notes", company.id] });
+      toast({ title: "Notes saved" });
+    },
+  });
+
+  const [showSchemeSearch, setShowSchemeSearch] = useState(false);
+  const [schemeQuery, setSchemeQuery] = useState("");
+  const [schemeResults, setSchemeResults] = useState<any[]>([]);
+  const [searchingSchemes, setSearchingSchemes] = useState(false);
+
+  const searchSchemes = async () => {
+    if (!schemeQuery.trim()) return;
+    setSearchingSchemes(true);
+    try {
+      const results = await api.searchMutualFunds(schemeQuery);
+      setSchemeResults(results);
+    } catch (err: any) {
+      toast({ title: "Search error", description: err.message, variant: "destructive" });
+    } finally {
+      setSearchingSchemes(false);
+    }
+  };
+
+  const linkSchemeMut = useMutation({
+    mutationFn: (data: { schemeCode: number; schemeName: string }) => api.linkMfScheme(company.id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-data", company.id] });
+      queryClient.invalidateQueries({ queryKey: ["mf-performance", company.id] });
+      setShowSchemeSearch(false);
+      toast({ title: "Scheme linked successfully" });
+    },
+  });
+
+  const [editProfile, setEditProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    category: "",
+    subCategory: "",
+    fundHouse: "",
+    fundManager: "",
+    benchmark: "",
+    investmentStyle: "",
+    expenseRatio: "",
+    exitLoad: "",
+    categoryRank: "",
+    categoryTotal: "",
+    prospectNotes: "",
+    categoryOutlook: "",
+  });
+
+  useEffect(() => {
+    if (mfData) {
+      setProfileForm({
+        category: mfData.category || performance?.category || "",
+        subCategory: mfData.subCategory || "",
+        fundHouse: mfData.fundHouse || performance?.fundHouse || "",
+        fundManager: mfData.fundManager || "",
+        benchmark: mfData.benchmark || "",
+        investmentStyle: mfData.investmentStyle || "",
+        expenseRatio: mfData.expenseRatio?.toString() || "",
+        exitLoad: mfData.exitLoad || "",
+        categoryRank: mfData.categoryRank?.toString() || "",
+        categoryTotal: mfData.categoryTotal?.toString() || "",
+        prospectNotes: mfData.prospectNotes || "",
+        categoryOutlook: mfData.categoryOutlook || "",
+      });
+    } else if (performance) {
+      setProfileForm(prev => ({
+        ...prev,
+        category: performance.category || prev.category,
+        fundHouse: performance.fundHouse || prev.fundHouse,
+      }));
+    }
+  }, [mfData, performance]);
+
+  const saveProfileMut = useMutation({
+    mutationFn: (data: any) => api.saveMfData(company.id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-data", company.id] });
+      setEditProfile(false);
+      toast({ title: "Fund profile saved" });
+    },
+  });
+
+  const handleSaveProfile = () => {
+    saveProfileMut.mutate({
+      ...profileForm,
+      expenseRatio: profileForm.expenseRatio ? parseFloat(profileForm.expenseRatio) : null,
+      categoryRank: profileForm.categoryRank ? parseInt(profileForm.categoryRank) : null,
+      categoryTotal: profileForm.categoryTotal ? parseInt(profileForm.categoryTotal) : null,
+    });
+  };
+
+  const [showDecisionForm, setShowDecisionForm] = useState(false);
+  const [decisionType, setDecisionType] = useState("Watch");
+  const [decisionRationale, setDecisionRationale] = useState("");
+  const [decisionConfidence, setDecisionConfidence] = useState("3");
+  const [decisionSizing, setDecisionSizing] = useState("Medium");
+  const [decisionWrong, setDecisionWrong] = useState("");
+
+  const addDecisionMut = useMutation({
+    mutationFn: (data: any) => api.createDecision(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["company-decisions", company.id] });
+      queryClient.invalidateQueries({ queryKey: ["decisions"] });
+      setShowDecisionForm(false);
+      setDecisionRationale("");
+    },
+  });
+
+  const perf = performance || {};
+  const hasPerf = perf.navLatest && !perf.error;
+  const isLoading = perfLoading && !performance;
+  const schemeCode = mfData?.schemeCode || null;
+  const fundCategory = mfData?.category || perf.category || null;
+  const fundHouse = mfData?.fundHouse || perf.fundHouse || null;
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-300">
+      <div className="flex items-center gap-4">
+        <Button variant="ghost" size="sm" onClick={onBack} data-testid="button-back-mf">
+          <ArrowLeft className="mr-1 h-4 w-4" /> Back
+        </Button>
+        <div className="flex-1">
+          <h2 className="text-2xl font-bold tracking-tight">{company.name}</h2>
+          <div className="flex items-center gap-2 mt-1 flex-wrap">
+            <Badge variant="outline" className="text-xs bg-amber-500/10 border-amber-500/30 text-amber-700">Mutual Fund</Badge>
+            {fundCategory && <Badge variant="secondary" className="text-xs">{fundCategory}</Badge>}
+            {fundHouse && <span className="text-xs text-muted-foreground">{fundHouse}</span>}
+            {hasPerf && (
+              <span className="font-mono text-sm font-semibold ml-2">
+                NAV ₹{perf.navLatest?.toFixed(2)}
+                {perf.navDate && <span className="text-[10px] text-muted-foreground ml-1">({perf.navDate})</span>}
+              </span>
+            )}
+            {schemeCode && <Badge variant="outline" className="text-[10px] font-mono ml-auto">AMFI: {schemeCode}</Badge>}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => setShowSchemeSearch(true)} data-testid="button-link-scheme">
+            <Link2 className="mr-1 h-3.5 w-3.5" /> Link Scheme
+          </Button>
+          <Button size="sm" onClick={() => setShowDecisionForm(true)} data-testid="button-new-decision">
+            <Plus className="mr-1 h-4 w-4" /> Decision
+          </Button>
+        </div>
+      </div>
+
+      <Tabs defaultValue="performance" className="w-full">
+        <TabsList className="grid w-full grid-cols-5">
+          <TabsTrigger value="performance"><TrendingUp className="size-3.5 mr-1.5" />Performance</TabsTrigger>
+          <TabsTrigger value="profile"><BarChart3 className="size-3.5 mr-1.5" />Profile</TabsTrigger>
+          <TabsTrigger value="risk"><Shield className="size-3.5 mr-1.5" />Risk</TabsTrigger>
+          <TabsTrigger value="notes"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
+          <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="performance" className="mt-4 space-y-4">
+          {isLoading ? (
+            <div className="space-y-4">
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-[300px] w-full" />
+            </div>
+          ) : perf.error ? (
+            <Card>
+              <CardContent className="py-8 text-center space-y-3">
+                <p className="text-sm text-muted-foreground">{perf.message || "Could not fetch performance data."}</p>
+                <Button size="sm" variant="outline" onClick={() => setShowSchemeSearch(true)} data-testid="button-link-scheme-cta">
+                  <Search className="mr-1.5 h-3.5 w-3.5" /> Search & Link AMFI Scheme
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <ReturnBadge value={perf.return6m} label="6 Months" />
+                <ReturnBadge value={perf.return1y} label="1 Year" />
+                <ReturnBadge value={perf.return3y} label="3Y CAGR" />
+                <ReturnBadge value={perf.return5y} label="5Y CAGR" />
+              </div>
+
+              {mfData?.benchReturn1y != null && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-muted-foreground">vs Benchmark ({mfData.benchmark || "Index"})</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-xs text-muted-foreground">1Y Alpha</p>
+                        <p className={`text-lg font-mono font-semibold ${(perf.return1y || 0) - (mfData.benchReturn1y || 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                          {fmtPct((perf.return1y || 0) - (mfData.benchReturn1y || 0))}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return1y)} | Bench: {fmtPct(mfData.benchReturn1y)}</p>
+                      </div>
+                      {mfData.benchReturn3y != null && perf.return3y != null && (
+                        <div>
+                          <p className="text-xs text-muted-foreground">3Y Alpha</p>
+                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) - (mfData.benchReturn3y || 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            {fmtPct((perf.return3y || 0) - (mfData.benchReturn3y || 0))}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return3y)} | Bench: {fmtPct(mfData.benchReturn3y)}</p>
+                        </div>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {perf.navHistory && perf.navHistory.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-muted-foreground">NAV History</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="h-[280px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={perf.navHistory} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                          <XAxis
+                            dataKey="date"
+                            tick={{ fontSize: 10 }}
+                            tickFormatter={(d: string) => {
+                              const parts = d.split("-");
+                              return parts.length >= 2 ? `${parts[1]}-${parts[2]?.slice(-2) || ""}` : d;
+                            }}
+                            interval="preserveStartEnd"
+                          />
+                          <YAxis tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
+                          <Tooltip
+                            contentStyle={{ fontSize: 12, backgroundColor: "hsl(var(--popover))", border: "1px solid hsl(var(--border))" }}
+                            formatter={(value: number) => [`₹${value.toFixed(2)}`, "NAV"]}
+                          />
+                          <Line type="monotone" dataKey="nav" stroke="#6366f1" strokeWidth={1.5} dot={false} />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {mfData?.categoryRank && mfData?.categoryTotal && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex items-center gap-4">
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-3xl font-bold font-mono">{mfData.categoryRank}</span>
+                        <span className="text-sm text-muted-foreground">/ {mfData.categoryTotal}</span>
+                      </div>
+                      <div className="flex-1">
+                        <div className="h-2 bg-muted rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                            style={{ width: `${((mfData.categoryTotal - mfData.categoryRank + 1) / mfData.categoryTotal) * 100}%` }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          Top {((mfData.categoryRank / mfData.categoryTotal) * 100).toFixed(0)}% in {mfData.category || "category"}
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              <div className="flex justify-end">
+                <Button size="sm" variant="ghost" onClick={() => refetchPerf()} data-testid="button-refresh-mf-perf">
+                  <RefreshCw className="size-3.5 mr-1.5" /> Refresh Performance
+                </Button>
+              </div>
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="profile" className="mt-4 space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Fund Details</CardTitle>
+                  <Button size="sm" variant="ghost" onClick={() => setEditProfile(!editProfile)} data-testid="button-edit-profile">
+                    {editProfile ? "Cancel" : "Edit"}
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {editProfile ? (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="text-xs text-muted-foreground">Category</label>
+                      <Input value={profileForm.category} onChange={(e) => setProfileForm({...profileForm, category: e.target.value})} placeholder="e.g., Equity - Large Cap" className="h-8 text-sm" data-testid="input-mf-category" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Sub-Category</label>
+                      <Input value={profileForm.subCategory} onChange={(e) => setProfileForm({...profileForm, subCategory: e.target.value})} placeholder="e.g., Flexi Cap Fund" className="h-8 text-sm" data-testid="input-mf-subcategory" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Fund House / AMC</label>
+                      <Input value={profileForm.fundHouse} onChange={(e) => setProfileForm({...profileForm, fundHouse: e.target.value})} className="h-8 text-sm" data-testid="input-mf-fund-house" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Fund Manager</label>
+                      <Input value={profileForm.fundManager} onChange={(e) => setProfileForm({...profileForm, fundManager: e.target.value})} placeholder="e.g., Rajeev Thakkar" className="h-8 text-sm" data-testid="input-mf-fund-manager" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Benchmark Index</label>
+                      <Input value={profileForm.benchmark} onChange={(e) => setProfileForm({...profileForm, benchmark: e.target.value})} placeholder="e.g., Nifty 500 TRI" className="h-8 text-sm" data-testid="input-mf-benchmark" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Investment Style</label>
+                      <Select value={profileForm.investmentStyle} onValueChange={(v) => setProfileForm({...profileForm, investmentStyle: v})}>
+                        <SelectTrigger className="h-8 text-sm" data-testid="select-mf-style"><SelectValue placeholder="Select style..." /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Growth">Growth</SelectItem>
+                          <SelectItem value="Value">Value</SelectItem>
+                          <SelectItem value="Blend">Blend</SelectItem>
+                          <SelectItem value="Quality">Quality</SelectItem>
+                          <SelectItem value="Momentum">Momentum</SelectItem>
+                          <SelectItem value="GARP">GARP</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs text-muted-foreground">Expense Ratio (%)</label>
+                        <Input value={profileForm.expenseRatio} onChange={(e) => setProfileForm({...profileForm, expenseRatio: e.target.value})} placeholder="0.50" className="h-8 text-sm" type="number" step="0.01" data-testid="input-mf-expense" />
+                      </div>
+                      <div>
+                        <label className="text-xs text-muted-foreground">Exit Load</label>
+                        <Input value={profileForm.exitLoad} onChange={(e) => setProfileForm({...profileForm, exitLoad: e.target.value})} placeholder="1% for <1yr" className="h-8 text-sm" data-testid="input-mf-exit-load" />
+                      </div>
+                    </div>
+                    <Button size="sm" className="w-full" onClick={handleSaveProfile} disabled={saveProfileMut.isPending} data-testid="button-save-mf-profile">
+                      {saveProfileMut.isPending ? "Saving..." : "Save Profile"}
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <MetricRow label="Category" value={profileForm.category || "—"} />
+                    <MetricRow label="Sub-Category" value={profileForm.subCategory || "—"} />
+                    <MetricRow label="Fund House" value={profileForm.fundHouse || "—"} />
+                    <MetricRow label="Fund Manager" value={profileForm.fundManager || "—"} />
+                    <MetricRow label="Benchmark" value={profileForm.benchmark || "—"} />
+                    <MetricRow label="Investment Style" value={profileForm.investmentStyle || "—"} />
+                    <MetricRow label="Expense Ratio" value={profileForm.expenseRatio ? `${profileForm.expenseRatio}%` : "—"} />
+                    <MetricRow label="Exit Load" value={profileForm.exitLoad || "—"} />
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">Category Ranking & Outlook</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {editProfile ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs text-muted-foreground">Category Rank</label>
+                        <Input value={profileForm.categoryRank} onChange={(e) => setProfileForm({...profileForm, categoryRank: e.target.value})} placeholder="e.g., 3" className="h-8 text-sm" type="number" data-testid="input-mf-rank" />
+                      </div>
+                      <div>
+                        <label className="text-xs text-muted-foreground">Total in Category</label>
+                        <Input value={profileForm.categoryTotal} onChange={(e) => setProfileForm({...profileForm, categoryTotal: e.target.value})} placeholder="e.g., 35" className="h-8 text-sm" type="number" data-testid="input-mf-total" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Benchmark 1Y Return (%)</label>
+                      <Input placeholder="e.g., 12.5" className="h-8 text-sm" type="number" step="0.01"
+                        onChange={(e) => setProfileForm({...profileForm, ...(e.target.value ? {} : {})})}
+                        data-testid="input-mf-bench-1y"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Category Outlook</label>
+                      <Textarea value={profileForm.categoryOutlook} onChange={(e) => setProfileForm({...profileForm, categoryOutlook: e.target.value})} placeholder="Your view on this fund category's future prospects..." rows={3} data-testid="textarea-mf-outlook" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-muted-foreground">Future Prospects / Why This Fund</label>
+                      <Textarea value={profileForm.prospectNotes} onChange={(e) => setProfileForm({...profileForm, prospectNotes: e.target.value})} placeholder="Why this fund over alternatives? What's its edge?" rows={3} data-testid="textarea-mf-prospects" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {profileForm.categoryRank && profileForm.categoryTotal ? (
+                      <div className="p-3 rounded-lg bg-muted/30 border">
+                        <div className="flex items-baseline gap-1 mb-2">
+                          <span className="text-2xl font-bold font-mono">{profileForm.categoryRank}</span>
+                          <span className="text-sm text-muted-foreground">/ {profileForm.categoryTotal}</span>
+                          <span className="text-xs text-muted-foreground ml-2">
+                            (Top {((parseInt(profileForm.categoryRank) / parseInt(profileForm.categoryTotal)) * 100).toFixed(0)}%)
+                          </span>
+                        </div>
+                        <div className="h-2 bg-muted rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-500"
+                            style={{ width: `${((parseInt(profileForm.categoryTotal) - parseInt(profileForm.categoryRank) + 1) / parseInt(profileForm.categoryTotal)) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No category ranking data. Click Edit to add.</p>
+                    )}
+
+                    {profileForm.categoryOutlook ? (
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground mb-1">Category Outlook</p>
+                        <p className="text-sm whitespace-pre-wrap">{profileForm.categoryOutlook}</p>
+                      </div>
+                    ) : null}
+
+                    {profileForm.prospectNotes ? (
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground mb-1">Future Prospects</p>
+                        <p className="text-sm whitespace-pre-wrap">{profileForm.prospectNotes}</p>
+                      </div>
+                    ) : null}
+
+                    {!profileForm.categoryOutlook && !profileForm.prospectNotes && !profileForm.categoryRank && (
+                      <p className="text-xs text-muted-foreground text-center py-4">Click Edit to add category ranking and outlook notes.</p>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="risk" className="mt-4 space-y-4">
+          {!hasPerf ? (
+            <Card>
+              <CardContent className="py-8 text-center text-muted-foreground text-sm">
+                Link an AMFI scheme to see risk metrics calculated from NAV history.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-3">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Volatility</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MetricRow label="Std. Deviation (annualized)" value={perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"} hint="lower is smoother" />
+                  <MetricRow label="Max Drawdown (1Y)" value={perf.maxDrawdown != null ? `${fmtNum(perf.maxDrawdown)}%` : "—"} hint="worst peak-to-trough" />
+                  <div className="mt-4 p-3 rounded-lg bg-muted/30 border">
+                    <p className="text-xs font-medium mb-1">Interpretation</p>
+                    {perf.stdDeviation != null && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {perf.stdDeviation < 10 ? "Low volatility — suitable for conservative investors."
+                          : perf.stdDeviation < 18 ? "Moderate volatility — typical for diversified equity funds."
+                          : perf.stdDeviation < 25 ? "High volatility — expect larger NAV swings."
+                          : "Very high volatility — aggressive risk profile."}
+                      </p>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Risk-Adjusted Returns</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <MetricRow label="Sharpe Ratio" value={fmtNum(perf.sharpeRatio)} hint="higher is better" />
+                  <MetricRow label="Beta" value={mfData?.beta != null ? fmtNum(mfData.beta) : "—"} hint="vs benchmark" />
+                  <MetricRow label="Alpha" value={mfData?.alpha != null ? `${fmtNum(mfData.alpha)}%` : "—"} hint="excess returns" />
+                  <div className="mt-4 p-3 rounded-lg bg-muted/30 border">
+                    <p className="text-xs font-medium mb-1">Sharpe Ratio Guide</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {perf.sharpeRatio != null && perf.sharpeRatio > 1.5 ? "Excellent risk-adjusted returns."
+                        : perf.sharpeRatio != null && perf.sharpeRatio > 1 ? "Good risk-adjusted returns."
+                        : perf.sharpeRatio != null && perf.sharpeRatio > 0.5 ? "Acceptable but room for improvement."
+                        : perf.sharpeRatio != null ? "Poor risk-adjusted returns."
+                        : "Link a scheme to calculate."}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium text-muted-foreground">Performance Consistency</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {perf.return1y != null && perf.return3y != null ? (
+                    <div className="space-y-3">
+                      <div className="p-3 rounded-lg border bg-muted/20">
+                        <p className="text-xs text-muted-foreground">1Y vs 3Y CAGR Spread</p>
+                        <p className={`text-lg font-mono font-semibold ${Math.abs((perf.return1y || 0) - (perf.return3y || 0)) < 5 ? "text-emerald-600" : "text-amber-600"}`}>
+                          {fmtNum(Math.abs((perf.return1y || 0) - (perf.return3y || 0)))} pp
+                        </p>
+                        <p className="text-[10px] text-muted-foreground">
+                          {Math.abs((perf.return1y || 0) - (perf.return3y || 0)) < 5
+                            ? "Consistent performance across timeframes."
+                            : "Divergence between short and long-term returns."}
+                        </p>
+                      </div>
+                      {perf.return5y != null && (
+                        <div className="p-3 rounded-lg border bg-muted/20">
+                          <p className="text-xs text-muted-foreground">5Y CAGR Trajectory</p>
+                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) > (perf.return5y || 0) ? "text-emerald-600" : "text-amber-600"}`}>
+                            {(perf.return3y || 0) > (perf.return5y || 0) ? "Improving" : "Declining"}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground">
+                            3Y CAGR ({fmtPct(perf.return3y)}) vs 5Y CAGR ({fmtPct(perf.return5y)})
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground text-center py-4">Need at least 3 years of data for consistency analysis.</p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="notes" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Investment Thesis & Notes</CardTitle>
+              <CardDescription>Why hold this fund? What's the conviction?</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">Main Thesis</label>
+                <Textarea value={thesis} onChange={(e) => setThesis(e.target.value)} placeholder="Why this fund? What's the investment rationale?" rows={3} data-testid="textarea-mf-thesis" />
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                <div>
+                  <label className="text-sm font-medium mb-1.5 block text-emerald-600">Bull Case</label>
+                  <Textarea value={bullCase} onChange={(e) => setBullCase(e.target.value)} placeholder="Best case scenario for this fund..." rows={3} data-testid="textarea-mf-bull" />
+                </div>
+                <div>
+                  <label className="text-sm font-medium mb-1.5 block text-amber-600">Base Case</label>
+                  <Textarea value={baseCase} onChange={(e) => setBaseCase(e.target.value)} placeholder="Most likely outcome..." rows={3} data-testid="textarea-mf-base" />
+                </div>
+                <div>
+                  <label className="text-sm font-medium mb-1.5 block text-red-600">Bear Case</label>
+                  <Textarea value={bearCase} onChange={(e) => setBearCase(e.target.value)} placeholder="What could go wrong..." rows={3} data-testid="textarea-mf-bear" />
+                </div>
+              </div>
+              <Button onClick={() => saveNotesMut.mutate({ thesis, bullCase, baseCase, bearCase })} disabled={saveNotesMut.isPending} data-testid="button-save-mf-notes">
+                Save Notes
+              </Button>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="journal" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Decision Timeline</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                {(decisions || []).map((d: any) => (
+                  <div key={d.id} className="p-4 rounded-lg border border-border space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Badge>{d.decisionType}</Badge>
+                        <span className="text-xs text-muted-foreground">{new Date(d.createdAt).toLocaleDateString()}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[1,2,3,4,5].map(n => (
+                          <div key={n} className={`size-2 rounded-full ${n <= d.confidence ? "bg-primary" : "bg-muted"}`} />
+                        ))}
+                      </div>
+                    </div>
+                    <p className="text-sm">{d.rationale}</p>
+                    {d.whatWouldMakeMeWrong && (
+                      <p className="text-xs text-muted-foreground italic">What could go wrong: {d.whatWouldMakeMeWrong}</p>
+                    )}
+                  </div>
+                ))}
+                {(decisions || []).length === 0 && <p className="text-sm text-muted-foreground text-center py-4">No decisions recorded yet.</p>}
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={showSchemeSearch} onOpenChange={setShowSchemeSearch}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Link AMFI Scheme — {company.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <Input
+                value={schemeQuery}
+                onChange={(e) => setSchemeQuery(e.target.value)}
+                placeholder="Search by fund name..."
+                className="flex-1"
+                onKeyDown={(e) => e.key === "Enter" && searchSchemes()}
+                data-testid="input-scheme-search"
+              />
+              <Button size="sm" onClick={searchSchemes} disabled={searchingSchemes} data-testid="button-search-schemes">
+                <Search className="size-3.5 mr-1" /> {searchingSchemes ? "..." : "Search"}
+              </Button>
+            </div>
+            {schemeResults.length > 0 && (
+              <div className="max-h-[300px] overflow-y-auto space-y-1">
+                {schemeResults.map((r: any) => (
+                  <button
+                    key={r.schemeCode}
+                    className="w-full text-left p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                    onClick={() => linkSchemeMut.mutate({ schemeCode: r.schemeCode, schemeName: r.schemeName })}
+                    disabled={linkSchemeMut.isPending}
+                    data-testid={`button-link-scheme-${r.schemeCode}`}
+                  >
+                    <p className="text-sm font-medium">{r.schemeName}</p>
+                    <p className="text-[10px] text-muted-foreground font-mono">Code: {r.schemeCode}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+            {schemeResults.length === 0 && schemeQuery && !searchingSchemes && (
+              <p className="text-sm text-muted-foreground text-center py-4">No schemes found. Try a different search term.</p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showDecisionForm} onOpenChange={setShowDecisionForm}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>New Decision — {company.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">Decision Type</label>
+                <Select value={decisionType} onValueChange={setDecisionType}>
+                  <SelectTrigger data-testid="select-mf-decision-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {["Watch", "Initiate SIP", "Top-up", "Pause SIP", "Redeem Partial", "Redeem Full", "Switch", "Hold-Review"].map(t => (
+                      <SelectItem key={t} value={t}>{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-sm font-medium mb-1.5 block">Confidence (1-5)</label>
+                <Select value={decisionConfidence} onValueChange={setDecisionConfidence}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {["1","2","3","4","5"].map(n => (
+                      <SelectItem key={n} value={n}>{n}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div>
+              <label className="text-sm font-medium mb-1.5 block">Rationale</label>
+              <Textarea value={decisionRationale} onChange={(e) => setDecisionRationale(e.target.value)} placeholder="Why this decision now?" rows={3} data-testid="textarea-mf-decision-rationale" />
+            </div>
+            <div>
+              <label className="text-sm font-medium mb-1.5 block">What would make me wrong?</label>
+              <Textarea value={decisionWrong} onChange={(e) => setDecisionWrong(e.target.value)} placeholder="Pre-mortem: if this fails, it's because..." rows={2} data-testid="textarea-mf-decision-wrong" />
+            </div>
+            <div>
+              <label className="text-sm font-medium mb-1.5 block">Sizing</label>
+              <Select value={decisionSizing} onValueChange={setDecisionSizing}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Small SIP">Small SIP</SelectItem>
+                  <SelectItem value="Medium SIP">Medium SIP</SelectItem>
+                  <SelectItem value="Large SIP">Large SIP</SelectItem>
+                  <SelectItem value="Lumpsum - Small">Lumpsum - Small</SelectItem>
+                  <SelectItem value="Lumpsum - Large">Lumpsum - Large</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowDecisionForm(false)}>Cancel</Button>
+            <Button
+              onClick={() => addDecisionMut.mutate({
+                companyId: company.id,
+                companyName: company.name,
+                decisionType,
+                rationale: decisionRationale,
+                confidence: parseInt(decisionConfidence),
+                sizing: decisionSizing,
+                whatWouldMakeMeWrong: decisionWrong || null,
+              })}
+              disabled={!decisionRationale.trim() || addDecisionMut.isPending}
+              data-testid="button-save-mf-decision"
+            >
+              Save Decision
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

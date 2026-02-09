@@ -146,4 +146,13 @@ export const api = {
 
   // Security Search
   searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
+
+  // Mutual Fund Data
+  searchMutualFunds: (q: string) => fetchAPI(`/mf/search?q=${encodeURIComponent(q)}`),
+  getMfData: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-data`),
+  saveMfData: (companyId: string, data: any) =>
+    fetchAPI(`/companies/${companyId}/mf-data`, { method: "POST", body: JSON.stringify(data) }),
+  getMfPerformance: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-performance`),
+  linkMfScheme: (companyId: string, data: { schemeCode: number; schemeName: string }) =>
+    fetchAPI(`/companies/${companyId}/mf-link-scheme`, { method: "POST", body: JSON.stringify(data) }),
 };
