@@ -508,6 +508,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
       else if (sortKey === "return1y") { va = a.mf?.return1y; vb = b.mf?.return1y; }
       else if (sortKey === "return3y") { va = a.mf?.return3y; vb = b.mf?.return3y; }
       else if (sortKey === "return5y") { va = a.mf?.return5y; vb = b.mf?.return5y; }
+      else if (sortKey === "returnSI") { va = a.mf?.returnSinceInception; vb = b.mf?.returnSinceInception; }
       else if (sortKey === "sharpe") { va = a.mf?.sharpeRatio; vb = b.mf?.sharpeRatio; }
       else if (sortKey === "fundHouse") { va = a.mf?.fundHouse || ""; vb = b.mf?.fundHouse || ""; }
       else { va = a.name; vb = b.name; }
@@ -594,6 +595,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                     <SortHeader k="return1y" className="text-right min-w-[70px]">1Y</SortHeader>
                     <SortHeader k="return3y" className="text-right min-w-[70px]">3Y</SortHeader>
                     <SortHeader k="return5y" className="text-right min-w-[70px]">5Y</SortHeader>
+                    <SortHeader k="returnSI" className="text-right min-w-[80px]">Since Inv.</SortHeader>
                     <SortHeader k="sharpe" className="text-right min-w-[65px]">Sharpe</SortHeader>
                     <TableHead className="w-8"></TableHead>
                   </TableRow>
@@ -628,6 +630,16 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                         </TableCell>
                         <TableCell className={`text-right font-mono text-sm ${retColor(mf?.return5y)}`}>
                           {fmtPct(mf?.return5y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-sm ${retColor(mf?.returnSinceInception)}`}>
+                          <div className="flex flex-col items-end">
+                            <span>{fmtPct(mf?.returnSinceInception)}</span>
+                            {mf?.manualPurchaseDate && (
+                              <span className="text-[10px] text-muted-foreground">
+                                {new Date(mf.manualPurchaseDate).toLocaleDateString("en-IN", { month: "short", year: "2-digit" })}
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {mf?.sharpeRatio != null ? mf.sharpeRatio.toFixed(2) : "—"}

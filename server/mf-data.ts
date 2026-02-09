@@ -90,6 +90,7 @@ export interface MfPerformance {
   return1y: number | null;
   return3y: number | null;
   return5y: number | null;
+  returnSinceInception: number | null;
   navLatest: number | null;
   navDate: string | null;
   sharpeRatio: number | null;
@@ -226,6 +227,7 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     return1y,
     return3y,
     return5y,
+    returnSinceInception: null,
     navLatest: latestNav,
     navDate: latestDate,
     sharpeRatio,
@@ -242,6 +244,66 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     purchaseDate: null,
     manualPurchaseDate: null,
   };
+}
+
+export function calculateReturnSinceInception(schemeCode: string, purchaseDateStr: string, latestNav: number, navHistory: { date: string; nav: number }[]): number | null {
+  if (!purchaseDateStr || !latestNav || latestNav <= 0) return null;
+  const purchaseDate = new Date(purchaseDateStr);
+  if (isNaN(purchaseDate.getTime())) return null;
+
+  let purchaseNav: number | null = null;
+  for (const entry of navHistory) {
+    const d = new Date(entry.date.split("-").reverse().join("-"));
+    if (!isNaN(d.getTime()) && d <= purchaseDate) {
+      purchaseNav = entry.nav;
+      break;
+    }
+  }
+  if (!purchaseNav && navHistory.length > 0) {
+    for (let i = navHistory.length - 1; i >= 0; i--) {
+      const d = new Date(navHistory[i].date.split("-").reverse().join("-"));
+      if (!isNaN(d.getTime()) && d >= purchaseDate) {
+        purchaseNav = navHistory[i].nav;
+        break;
+      }
+    }
+  }
+
+  if (!purchaseNav || purchaseNav <= 0) return null;
+
+  const now = new Date();
+  const years = (now.getTime() - purchaseDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+
+  if (years <= 0) return null;
+  if (years <= 1) return ((latestNav - purchaseNav) / purchaseNav) * 100;
+  return (Math.pow(latestNav / purchaseNav, 1 / years) - 1) * 100;
+}
+
+export async function calculateReturnSinceInceptionAsync(schemeCode: string, purchaseDateStr: string, latestNav: number): Promise<number | null> {
+  if (!purchaseDateStr || !latestNav || latestNav <= 0) return null;
+  const data = await fetchNavHistory(schemeCode);
+  if (!data || !data.data || data.data.length === 0) return null;
+
+  const purchaseDate = new Date(purchaseDateStr);
+  if (isNaN(purchaseDate.getTime())) return null;
+
+  let purchaseNav: number | null = null;
+  for (const entry of data.data) {
+    const d = parseNavDate(entry.date);
+    if (d <= purchaseDate) {
+      purchaseNav = parseFloat(entry.nav);
+      break;
+    }
+  }
+
+  if (!purchaseNav || purchaseNav <= 0) return null;
+
+  const now = new Date();
+  const years = (now.getTime() - purchaseDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+
+  if (years <= 0) return null;
+  if (years <= 1) return ((latestNav - purchaseNav) / purchaseNav) * 100;
+  return (Math.pow(latestNav / purchaseNav, 1 / years) - 1) * 100;
 }
 
 export async function findPurchaseDateFromScheme(schemeCode: string, purchaseNav: number, chartNavHistory: { date: string; nav: number }[]): Promise<{ purchaseDate: string | null; chartDate: string | null; extendedHistory: { date: string; nav: number }[] | null }> {

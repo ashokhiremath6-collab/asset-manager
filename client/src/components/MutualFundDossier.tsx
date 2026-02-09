@@ -445,11 +445,12 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             </Card>
           ) : (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                 <ReturnBadge value={perf.return6m} label="6 Months" />
                 <ReturnBadge value={perf.return1y} label="1 Year" />
                 <ReturnBadge value={perf.return3y} label="3Y CAGR" />
                 <ReturnBadge value={perf.return5y} label="5Y CAGR" />
+                <ReturnBadge value={perf.returnSinceInception} label={perf.manualPurchaseDate ? `Since ${new Date(perf.manualPurchaseDate).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}` : "Since Inv."} />
               </div>
 
               {mfData?.benchReturn1y != null && (

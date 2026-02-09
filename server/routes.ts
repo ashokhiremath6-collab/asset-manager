@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1595,6 +1595,13 @@ export async function registerRoutes(
               return;
             }
 
+            let returnSinceInception: number | null = null;
+            const existingData = existingMap.get(item.id);
+            const purchaseDateForCalc = existingData?.manualPurchaseDate;
+            if (purchaseDateForCalc && perf.navLatest && schemeCode) {
+              returnSinceInception = await calculateReturnSinceInceptionAsync(schemeCode, purchaseDateForCalc, perf.navLatest);
+            }
+
             await storage.upsertMutualFundData({
               companyId: item.id,
               schemeCode,
@@ -1604,6 +1611,7 @@ export async function registerRoutes(
               return1y: perf.return1y,
               return3y: perf.return3y,
               return5y: perf.return5y,
+              returnSinceInception,
               sharpeRatio: perf.sharpeRatio,
               stdDeviation: perf.stdDeviation,
               maxDrawdown: perf.maxDrawdown,
@@ -1616,6 +1624,25 @@ export async function registerRoutes(
             results.push({ companyId: item.id, name: item.name, status: "error" });
           }
         }));
+      }
+
+      const refreshedMfData = await storage.getAllMutualFundData();
+      const needsInceptionCalc = refreshedMfData.filter((d: any) =>
+        d.schemeCode && d.manualPurchaseDate && d.navLatest && d.returnSinceInception == null
+      );
+      for (const d of needsInceptionCalc) {
+        try {
+          const sinceInception = await calculateReturnSinceInceptionAsync(d.schemeCode!, d.manualPurchaseDate!, d.navLatest!);
+          if (sinceInception !== null) {
+            await storage.upsertMutualFundData({
+              companyId: d.companyId,
+              schemeCode: d.schemeCode,
+              returnSinceInception: sinceInception,
+            });
+          }
+        } catch (err: any) {
+          console.error(`[mf-bulk-refresh] Inception calc error for ${d.companyId}:`, err.message);
+        }
       }
 
       const allMfDataFinal = await storage.getAllMutualFundData();
@@ -1710,6 +1737,12 @@ export async function registerRoutes(
         }
       }
 
+    const effectivePurchaseDate = perf.manualPurchaseDate || perf.purchaseDate;
+    if (effectivePurchaseDate && schemeCode && perf.navLatest) {
+      const sinceInception = await calculateReturnSinceInceptionAsync(schemeCode, effectivePurchaseDate, perf.navLatest);
+      perf.returnSinceInception = sinceInception;
+    }
+
     await storage.upsertMutualFundData({
       companyId,
       schemeCode,
@@ -1717,6 +1750,7 @@ export async function registerRoutes(
       return1y: perf.return1y,
       return3y: perf.return3y,
       return5y: perf.return5y,
+      returnSinceInception: perf.returnSinceInception,
       navLatest: perf.navLatest,
       navDate: perf.navDate,
       sharpeRatio: perf.sharpeRatio,
