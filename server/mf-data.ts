@@ -108,8 +108,12 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
   const entries = data.data;
   const latestNav = parseFloat(entries[0].nav);
   const latestDate = entries[0].date;
+  const latestParsed = parseNavDate(latestDate);
 
   const now = new Date();
+  const daysSinceLatest = Math.floor((now.getTime() - latestParsed.getTime()) / (1000 * 60 * 60 * 24));
+  const isStale = daysSinceLatest > 60;
+
   const sixMonthsAgo = new Date(now); sixMonthsAgo.setMonth(now.getMonth() - 6);
   const oneYearAgo = new Date(now); oneYearAgo.setFullYear(now.getFullYear() - 1);
   const threeYearsAgo = new Date(now); threeYearsAgo.setFullYear(now.getFullYear() - 3);
@@ -126,10 +130,24 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     return (Math.pow(latestNav / oldNav, 1 / years) - 1) * 100;
   };
 
-  const return6m = nav6m ? ((latestNav - nav6m) / nav6m) * 100 : null;
-  const return1y = calcReturn(nav1y, 1);
-  const return3y = calcReturn(nav3y, 3);
-  const return5y = calcReturn(nav5y, 5);
+  let return6m: number | null = null;
+  let return1y: number | null = null;
+  let return3y: number | null = null;
+  let return5y: number | null = null;
+
+  if (!isStale) {
+    return6m = nav6m ? ((latestNav - nav6m) / nav6m) * 100 : null;
+    return1y = calcReturn(nav1y, 1);
+    return3y = calcReturn(nav3y, 3);
+    return5y = calcReturn(nav5y, 5);
+  } else {
+    const fundStart = parseNavDate(entries[entries.length - 1].date);
+    const totalYears = (latestParsed.getTime() - fundStart.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (totalYears >= 5) {
+      const nav5yFromEnd = getNavOnOrBefore(entries, new Date(latestParsed.getTime() - 5 * 365.25 * 24 * 60 * 60 * 1000));
+      return5y = calcReturn(nav5yFromEnd, 5);
+    }
+  }
 
   const dailyReturns: number[] = [];
   const recentEntries = entries.slice(0, Math.min(252, entries.length));
@@ -186,42 +204,140 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
   };
 }
 
-export async function searchAndMatchScheme(fundName: string): Promise<MfSearchResult | null> {
-  const cleanName = fundName
-    .replace(/\b(direct|growth|dividend|plan|option|regular|idcw|reinvestment)\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
+const AMC_ABBREVIATIONS: Record<string, string> = {
+  "sl": "sun life",
+  "bsl": "birla sun life",
+  "absl": "aditya birla sun life",
+  "dsp": "dsp",
+  "hdfc": "hdfc",
+  "icici": "icici prudential",
+  "sbi": "sbi",
+  "uti": "uti",
+  "l&t": "l&t",
+  "ppfas": "ppfas",
+};
 
-  let results = await searchMutualFunds(cleanName);
-  if (results.length === 0) {
-    const shorter = cleanName.split(" ").slice(0, 3).join(" ");
-    results = await searchMutualFunds(shorter);
+function expandAbbreviations(name: string): string {
+  let result = name;
+  for (const [abbr, full] of Object.entries(AMC_ABBREVIATIONS)) {
+    const regex = new RegExp(`\\b${abbr}\\b`, "gi");
+    if (regex.test(result) && !result.toLowerCase().includes(full)) {
+      result = result.replace(new RegExp(`\\b${abbr}\\b`, "gi"), full);
+    }
+  }
+  return result;
+}
+
+function extractCoreFundName(name: string): string {
+  return name
+    .replace(/\(G\)|\(D\)|\(IDCW\)/gi, "")
+    .replace(/\b(direct|growth|dividend|plan|option|regular|idcw|reinvestment|reg|payout|reinvest|non-demat|non\s*demat)\b/gi, "")
+    .replace(/-+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+const STOP_WORDS = new Set(["fund", "the", "of", "and", "&", "a", "an", "in", "for", "to", "at", "on", "by", "with", "sun", "life", "mutual"]);
+const AMC_WORDS = new Set(["aditya", "birla", "hdfc", "icici", "prudential", "sbi", "uti", "kotak", "axis", "dsp", "mirae", "asset", "nippon", "india", "tata", "franklin", "templeton", "invesco", "canara", "robeco", "motilal", "oswal", "sundaram", "edelweiss", "ppfas", "parag", "parikh", "quant", "quantum", "mahindra", "manulife", "baroda", "bnp", "paribas", "pgim", "hsbc", "union", "iifl", "idbi", "jm", "financial", "bandhan"]);
+
+function getKeyWords(name: string): string[] {
+  return extractCoreFundName(name)
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !STOP_WORDS.has(w));
+}
+
+function getDistinctiveKeyWords(name: string): string[] {
+  return extractCoreFundName(name)
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP_WORDS.has(w) && !AMC_WORDS.has(w));
+}
+
+function isRegularPlan(name: string): boolean {
+  const n = name.toLowerCase();
+  return n.includes("(g)") || n.includes("reg") || (!n.includes("direct"));
+}
+
+const CLOSED_ENDED_INDICATORS = ["fixed term", "ftp", "series", "interval", "capital protection", "dual advantage"];
+
+function isClosedEndedScheme(name: string): boolean {
+  const n = name.toLowerCase();
+  return CLOSED_ENDED_INDICATORS.some((ind) => n.includes(ind));
+}
+
+export async function searchAndMatchScheme(fundName: string): Promise<MfSearchResult | null> {
+  const expandedName = expandAbbreviations(fundName);
+  const coreName = extractCoreFundName(expandedName);
+  const inputKeyWords = getKeyWords(expandedName);
+  const wantRegular = isRegularPlan(fundName);
+  const inputIsClosedEnded = isClosedEndedScheme(fundName);
+
+  const searchAttempts: string[] = [coreName];
+  const words = coreName.split(" ");
+  if (words.length > 4) searchAttempts.push(words.slice(0, 4).join(" "));
+  if (words.length > 3) searchAttempts.push(words.slice(0, 3).join(" "));
+
+  let results: MfSearchResult[] = [];
+  for (const attempt of searchAttempts) {
+    results = await searchMutualFunds(attempt);
+    if (results.length > 0) break;
   }
 
   if (results.length === 0) return null;
 
-  const nameWords = fundName.toLowerCase().split(/\s+/);
-  const directGrowth = results.find((r) => {
-    const sn = r.schemeName.toLowerCase();
-    return sn.includes("direct") && sn.includes("growth");
-  });
+  type Scored = MfSearchResult & { score: number };
+  const scored: Scored[] = [];
 
-  if (directGrowth) return directGrowth;
+  const inputDistinctive = getDistinctiveKeyWords(expandedName);
 
-  const directPlan = results.find((r) => r.schemeName.toLowerCase().includes("direct"));
-  if (directPlan) return directPlan;
-
-  let bestMatch: MfSearchResult | null = null;
-  let bestScore = 0;
   for (const r of results) {
-    const resultWords = r.schemeName.toLowerCase().split(/\s+/);
-    const overlap = nameWords.filter((w) => resultWords.includes(w)).length;
-    const score = overlap / Math.max(nameWords.length, resultWords.length);
-    if (score > bestScore) {
-      bestScore = score;
-      bestMatch = r;
+    const resultKeyWords = getKeyWords(r.schemeName);
+    const resultDistinctive = getDistinctiveKeyWords(r.schemeName);
+    const rLower = r.schemeName.toLowerCase();
+
+    const resultIsClosedEnded = isClosedEndedScheme(r.schemeName);
+    if (resultIsClosedEnded && !inputIsClosedEnded) continue;
+
+    const inputMatched = inputKeyWords.filter((w) =>
+      resultKeyWords.some((rw) => rw.includes(w) || w.includes(rw))
+    ).length;
+    const overlapScore = inputKeyWords.length > 0
+      ? inputMatched / inputKeyWords.length
+      : 0;
+
+    if (overlapScore < 0.4) continue;
+
+    if (inputDistinctive.length > 0) {
+      const distinctiveMatched = inputDistinctive.filter((w) =>
+        resultDistinctive.some((rw) => rw.includes(w) || w.includes(rw))
+      ).length;
+      const distinctiveOverlap = distinctiveMatched / inputDistinctive.length;
+      if (distinctiveOverlap < 0.5) continue;
     }
+
+    let planBonus = 0;
+    const isDirect = rLower.includes("direct");
+    const isGrowth = rLower.includes("growth");
+    if (wantRegular) {
+      if (!isDirect && isGrowth) planBonus = 0.2;
+      else if (!isDirect) planBonus = 0.1;
+      else if (isDirect && isGrowth) planBonus = 0.05;
+    } else {
+      if (isDirect && isGrowth) planBonus = 0.2;
+      else if (isDirect) planBonus = 0.1;
+    }
+
+    const lengthPenalty = Math.abs(inputKeyWords.length - resultKeyWords.length) * 0.05;
+
+    const score = overlapScore + planBonus - lengthPenalty;
+    scored.push({ ...r, score });
   }
 
-  return bestMatch;
+  if (scored.length === 0) return null;
+
+  scored.sort((a, b) => b.score - a.score);
+
+  if (scored[0].score < 0.5) return null;
+
+  return scored[0];
 }
