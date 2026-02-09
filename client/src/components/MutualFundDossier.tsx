@@ -423,6 +423,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   };
 
   const peerCategoryRef = React.useRef<string | null>(null);
+  const [autoCompareLoaded, setAutoCompareLoaded] = useState(false);
 
   const fetchPeerSuggestions = async () => {
     const cat = mfData?.category || perf?.category;
@@ -435,6 +436,20 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     try {
       const results = await api.suggestPeerFunds(cat, sc || "");
       setPeerSuggestions(results);
+      if (results.length > 0 && compareSchemeCodes.length === 0 && !autoCompareLoaded) {
+        setAutoCompareLoaded(true);
+        const topCodes = results.slice(0, 5).map((s: any) => String(s.schemeCode));
+        setCompareSchemeCodes(topCodes);
+        setCompareLoading(true);
+        try {
+          const compareResults = await api.compareMfSchemes(topCodes);
+          setCompareData(compareResults);
+        } catch (err: any) {
+          console.error("Auto-compare error:", err);
+        } finally {
+          setCompareLoading(false);
+        }
+      }
     } catch (err: any) {
       console.error("Peer suggestion error:", err);
     } finally {
@@ -1171,26 +1186,30 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                 </div>
               )}
 
-              {compareSchemeCodes.length === 0 && peerSuggestions.length > 0 && (
-                <div data-testid="peer-suggestions">
-                  <p className="text-[11px] text-muted-foreground mb-2 flex items-center gap-1">
-                    <Star className="size-3 text-amber-500" />
-                    Suggested peers in the same category — click to add:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {peerSuggestions.slice(0, 10).map((s: any) => (
-                      <button
-                        key={s.schemeCode}
-                        className="text-[11px] px-2 py-1 rounded-md border border-border/60 bg-muted/30 hover:bg-muted/60 hover:border-primary/30 transition-colors"
-                        onClick={() => addToCompare(String(s.schemeCode), s.schemeName)}
-                        data-testid={`button-suggest-${s.schemeCode}`}
-                      >
-                        {s.schemeName?.split(" - ")[0]?.replace(/MUTUAL FUND/gi, "MF").substring(0, 35)}
-                      </button>
-                    ))}
+              {peerSuggestions.length > 0 && (() => {
+                const remaining = peerSuggestions.filter((s: any) => !compareSchemeCodes.includes(String(s.schemeCode))).slice(0, 8);
+                if (remaining.length === 0) return null;
+                return (
+                  <div data-testid="peer-suggestions">
+                    <p className="text-[11px] text-muted-foreground mb-2 flex items-center gap-1">
+                      <Star className="size-3 text-amber-500" />
+                      {compareSchemeCodes.length > 0 ? "Add more peers:" : "Suggested peers in the same category — click to add:"}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {remaining.map((s: any) => (
+                        <button
+                          key={s.schemeCode}
+                          className="text-[11px] px-2 py-1 rounded-md border border-border/60 bg-muted/30 hover:bg-muted/60 hover:border-primary/30 transition-colors"
+                          onClick={() => addToCompare(String(s.schemeCode), s.schemeName)}
+                          data-testid={`button-suggest-${s.schemeCode}`}
+                        >
+                          {s.schemeName?.split(" - ")[0]?.replace(/MUTUAL FUND/gi, "MF").substring(0, 35)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
               {peerSuggestionsLoading && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
                   <Loader2 className="size-3 animate-spin" /> Finding peer funds in the same category...
