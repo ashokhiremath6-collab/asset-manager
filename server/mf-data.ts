@@ -581,7 +581,7 @@ const CATEGORY_PEER_SEARCHES: Record<string, string[]> = {
   "dividend yield": ["ICICI Pru Dividend Yield", "Templeton India Equity Income", "UTI Dividend Yield"],
 };
 
-export async function suggestPeerFunds(category: string, currentSchemeCode: string): Promise<MfSearchResult[]> {
+export async function suggestPeerFunds(category: string, currentSchemeCode: string): Promise<any[]> {
   const catLower = category.toLowerCase();
   let searchTerms: string[] = [];
 
@@ -604,7 +604,7 @@ export async function suggestPeerFunds(category: string, currentSchemeCode: stri
 
   const allResults: MfSearchResult[] = [];
   const seen = new Set<number>();
-  const searchPromises = searchTerms.slice(0, 6).map(term => searchMutualFunds(term));
+  const searchPromises = searchTerms.slice(0, 8).map(term => searchMutualFunds(term));
   const searchResults = await Promise.all(searchPromises);
 
   for (const results of searchResults) {
@@ -619,7 +619,27 @@ export async function suggestPeerFunds(category: string, currentSchemeCode: stri
     }
   }
 
-  return allResults.slice(0, 15);
+  const candidates = allResults.slice(0, 15);
+  if (candidates.length === 0) return [];
+
+  const perfPromises = candidates.map(async (r) => {
+    try {
+      const perf = await calculateMfPerformance(String(r.schemeCode));
+      return { ...r, return3y: perf?.return3y ?? null, return1y: perf?.return1y ?? null };
+    } catch {
+      return { ...r, return3y: null, return1y: null };
+    }
+  });
+  const withPerf = await Promise.all(perfPromises);
+
+  withPerf.sort((a, b) => {
+    if (a.return3y == null && b.return3y == null) return 0;
+    if (a.return3y == null) return 1;
+    if (b.return3y == null) return -1;
+    return b.return3y - a.return3y;
+  });
+
+  return withPerf.slice(0, 10);
 }
 
 const AMC_ABBREVIATIONS_ORDERED: [string, string][] = [

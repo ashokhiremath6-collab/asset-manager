@@ -1154,7 +1154,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   <CardTitle className="text-sm font-medium text-muted-foreground">Returns & Risk Comparison</CardTitle>
                   <CardDescription className="text-[11px] flex items-center gap-1">
                     <Info className="size-3 shrink-0" />
-                    Top-performing regular-growth funds from the same SEBI category ({mfData?.category || perf?.category || "—"}) are auto-selected for comparison.
+                    Well-known funds in the same SEBI category ({mfData?.category || perf?.category || "—"}), ranked by 3Y CAGR (best first).
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
