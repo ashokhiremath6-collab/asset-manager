@@ -10,6 +10,8 @@ import PMS from "@/pages/PMS";
 import PMSDetail from "@/pages/PMSDetail";
 import ForeignStocks from "@/pages/ForeignStocks";
 import ForeignStocksDetail from "@/pages/ForeignStocksDetail";
+import MutualFunds from "@/pages/MutualFunds";
+import MutualFundsDetail from "@/pages/MutualFundsDetail";
 import Research from "@/pages/Research";
 import Opportunities from "@/pages/Opportunities";
 import Watchlist from "@/pages/Watchlist";
@@ -27,6 +29,8 @@ function Router() {
         <Route path="/pms/:id" component={PMSDetail} />
         <Route path="/foreign-stocks" component={ForeignStocks} />
         <Route path="/foreign-stocks/:id" component={ForeignStocksDetail} />
+        <Route path="/mutual-funds" component={MutualFunds} />
+        <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/research" component={Research} />
         <Route path="/opportunities" component={Opportunities} />
         <Route path="/watchlist" component={Watchlist} />

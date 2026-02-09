@@ -31,7 +31,7 @@ const PORTFOLIO_TYPES = [
   { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
-  { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds", disabled: true },
+  { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments", disabled: true },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity", disabled: true },
 ];
@@ -58,7 +58,9 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
   const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
   const foreignPortfolios = (allPortfolios || []).filter((p: any) => p.type === "FOREIGN_STOCKS");
+  const mfPortfolios = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
   const [foreignExpanded, setForeignExpanded] = useState(false);
+  const [mfExpanded, setMfExpanded] = useState(false);
 
   const NavContent = () => (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
@@ -200,6 +202,59 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
                                 >
                                   <span className="size-1.5 rounded-full bg-current opacity-60" />
                                   <span className="truncate">{fp.name}{fp.entityName ? ` · ${fp.entityName}` : ""}</span>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (pt.type === "MUTUAL_FUND") {
+                  const isMfActive = location.startsWith("/mutual-funds");
+                  return (
+                    <div key={pt.type}>
+                      <div className="flex items-center">
+                        <Link href="/mutual-funds" className="flex-1">
+                          <div
+                            data-testid="nav-mutual-funds"
+                            className={cn(
+                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                              isMfActive
+                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                            )}
+                          >
+                            <pt.icon className={cn("size-3.5", isMfActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                            {pt.label}
+                          </div>
+                        </Link>
+                        {mfPortfolios.length > 0 && (
+                          <button onClick={() => setMfExpanded(!mfExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                            {mfExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                          </button>
+                        )}
+                      </div>
+                      {mfExpanded && mfPortfolios.length > 0 && (
+                        <div className="ml-5 mt-0.5 space-y-0.5">
+                          {mfPortfolios.map((mf: any) => {
+                            const mfHref = `/mutual-funds/${mf.id}`;
+                            const isSubActive = location === mfHref;
+                            return (
+                              <Link key={mf.id} href={mfHref}>
+                                <div
+                                  data-testid={`nav-mf-${mf.id}`}
+                                  className={cn(
+                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                                    isSubActive
+                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                                  )}
+                                >
+                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
+                                  <span className="truncate">{mf.name}{mf.entityName ? ` · ${mf.entityName}` : ""}</span>
                                 </div>
                               </Link>
                             );
