@@ -9,7 +9,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds } from "./mf-data";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -1516,39 +1516,8 @@ export async function registerRoutes(
 
   app.get("/api/mf-data/top-ranked", async (_req: Request, res: Response) => {
     try {
-      const allMfData = await storage.getAllMutualFundData();
-      const allCompanies = await storage.getCompanies();
-      const companyMap: Record<string, any> = {};
-      allCompanies.forEach((c: any) => { companyMap[c.id] = c; });
-
-      const allRanked = allMfData
-        .filter((mf: any) => mf.categoryRank != null && mf.categoryRank > 0)
-        .map((mf: any) => ({
-          companyId: mf.companyId,
-          name: companyMap[mf.companyId]?.name || "Unknown",
-          categoryRank: mf.categoryRank,
-          categoryTotal: mf.categoryTotal,
-          category: mf.category,
-          return1y: mf.return1y,
-          schemeCode: mf.schemeCode,
-        }))
-        .sort((a: any, b: any) => a.categoryRank - b.categoryRank);
-
-      const seen = new Set<string>();
-      const ranked: any[] = [];
-      for (const f of allRanked) {
-        const dedupKey = f.schemeCode || f.name;
-        if (seen.has(dedupKey)) continue;
-        seen.add(dedupKey);
-        if (f.schemeCode) seen.add(f.schemeCode);
-        const normName = f.name.toLowerCase().replace(/[-\s()\[\]]+/g, " ").replace(/direct|regular|plan|growth|option|cumulative/gi, "").trim();
-        if (seen.has(normName)) continue;
-        seen.add(normName);
-        ranked.push(f);
-        if (ranked.length >= 25) break;
-      }
-
-      res.json(ranked);
+      const topFunds = await fetchMarketTopFunds();
+      res.json(topFunds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

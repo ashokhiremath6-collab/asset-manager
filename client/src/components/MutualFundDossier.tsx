@@ -1196,48 +1196,45 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                         <CardHeader className="pb-2">
                           <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
                             <Trophy className="size-4" />
-                            Top 25 Funds by Category Rank (1Y)
+                            Top 25 Equity Funds — Market Wide (by 1Y Return)
                           </CardTitle>
+                          <p className="text-[10px] text-muted-foreground mt-1">Across all equity categories, sourced from market data. Cached for 6 hours.</p>
                         </CardHeader>
                         <CardContent>
-                          <div className="max-h-[400px] overflow-y-auto">
+                          <div className="max-h-[500px] overflow-y-auto">
                             <Table>
                               <TableHeader>
                                 <TableRow>
-                                  <TableHead className="w-12 text-xs">#</TableHead>
+                                  <TableHead className="w-10 text-xs">#</TableHead>
                                   <TableHead className="text-xs">Fund Name</TableHead>
                                   <TableHead className="text-xs">Category</TableHead>
-                                  <TableHead className="text-xs text-right">Rank</TableHead>
-                                  <TableHead className="text-xs text-right">1Y Return</TableHead>
+                                  <TableHead className="text-xs text-right">Cat. Rank</TableHead>
+                                  <TableHead className="text-xs text-right">1Y</TableHead>
+                                  <TableHead className="text-xs text-right">3Y</TableHead>
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {topRankedFunds.map((fund: any, idx: number) => {
-                                  const isCurrent = fund.companyId === company.id;
-                                  return (
-                                    <TableRow
-                                      key={fund.companyId}
-                                      className={`${isCurrent ? "bg-blue-50 dark:bg-blue-950/30 font-medium" : "cursor-pointer hover:bg-muted/50"}`}
-                                      onClick={() => {
-                                        if (!isCurrent) onBack();
-                                      }}
-                                      data-testid={`row-top-fund-${idx}`}
-                                    >
-                                      <TableCell className="text-xs text-muted-foreground font-mono">{idx + 1}</TableCell>
-                                      <TableCell className="text-xs">
-                                        <span className={isCurrent ? "text-blue-600 dark:text-blue-400" : ""}>
-                                          {fund.name.length > 40 ? fund.name.substring(0, 40) + "..." : fund.name}
-                                        </span>
-                                        {isCurrent && <Badge variant="outline" className="ml-2 text-[10px] py-0">Current</Badge>}
-                                      </TableCell>
-                                      <TableCell className="text-xs text-muted-foreground">{fund.category ? fund.category.replace("Equity Scheme - ", "").replace("Other Scheme - ", "") : "—"}</TableCell>
-                                      <TableCell className="text-xs text-right font-mono font-medium">#{fund.categoryRank}</TableCell>
-                                      <TableCell className={`text-xs text-right font-mono ${fund.return1y > 0 ? "text-emerald-600" : fund.return1y < 0 ? "text-red-600" : ""}`}>
-                                        {fund.return1y != null ? `${fund.return1y >= 0 ? "+" : ""}${Number(fund.return1y).toFixed(1)}%` : "—"}
-                                      </TableCell>
-                                    </TableRow>
-                                  );
-                                })}
+                                {topRankedFunds.map((fund: any, idx: number) => (
+                                  <TableRow
+                                    key={fund.searchId || idx}
+                                    className="hover:bg-muted/50"
+                                    data-testid={`row-top-fund-${idx}`}
+                                  >
+                                    <TableCell className="text-xs text-muted-foreground font-mono">{idx + 1}</TableCell>
+                                    <TableCell className="text-xs">
+                                      <div>{fund.name.length > 45 ? fund.name.substring(0, 45) + "..." : fund.name}</div>
+                                      <div className="text-[10px] text-muted-foreground">{fund.fundHouse}</div>
+                                    </TableCell>
+                                    <TableCell className="text-xs text-muted-foreground">{fund.subCategory || fund.category || "—"}</TableCell>
+                                    <TableCell className="text-xs text-right font-mono">{fund.categoryRank1y != null ? `#${fund.categoryRank1y}` : "—"}</TableCell>
+                                    <TableCell className={`text-xs text-right font-mono font-medium ${(fund.return1y || 0) > 0 ? "text-emerald-600" : (fund.return1y || 0) < 0 ? "text-red-600" : ""}`}>
+                                      {fund.return1y != null ? `${fund.return1y >= 0 ? "+" : ""}${Number(fund.return1y).toFixed(1)}%` : "—"}
+                                    </TableCell>
+                                    <TableCell className={`text-xs text-right font-mono ${(fund.return3y || 0) > 0 ? "text-emerald-600" : (fund.return3y || 0) < 0 ? "text-red-600" : ""}`}>
+                                      {fund.return3y != null ? `${fund.return3y >= 0 ? "+" : ""}${Number(fund.return3y).toFixed(1)}%` : "—"}
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
                               </TableBody>
                             </Table>
                           </div>

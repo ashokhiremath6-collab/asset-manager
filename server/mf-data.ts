@@ -145,6 +145,139 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
   }
 }
 
+export interface MarketTopFund {
+  searchId: string;
+  name: string;
+  category: string;
+  subCategory: string;
+  fundHouse: string;
+  return1y: number | null;
+  return3y: number | null;
+  categoryRank1y: number | null;
+  growwRating: number | null;
+  aum: number | null;
+  schemeCode: string | null;
+}
+
+let marketTopFundsCache: { data: MarketTopFund[]; ts: number } | null = null;
+const MARKET_TOP_CACHE_TTL = 6 * 60 * 60 * 1000;
+
+const TOP_FUND_SLUGS = [
+  "nippon-india-large-cap-fund-direct-growth",
+  "mirae-asset-large-cap-fund-direct-growth",
+  "tata-large-cap-fund-direct-growth",
+  "sbi-small-midcap-fund-direct-growth",
+  "nippon-india-small-cap-fund-direct-growth",
+  "quant-small-cap-fund-direct-plan-growth",
+  "axis-small-cap-fund-direct-growth",
+  "hdfc-small-cap-fund-direct-growth",
+  "canara-robeco-small-cap-fund-direct-growth",
+  "franklin-india-small-cap-fund-direct-growth",
+  "bandhan-small-cap-fund-direct-growth",
+  "hsbc-small-cap-fund-direct-growth",
+  "edelweiss-small-cap-fund-direct-growth",
+  "axis-midcap-fund-direct-growth",
+  "motilal-oswal-most-focused-midcap-30-fund-direct-growth",
+  "kotak-midcap-fund-direct-growth",
+  "hdfc-mid-cap-fund-direct-growth",
+  "quant-mid-cap-fund-direct-growth",
+  "parag-parikh-long-term-value-fund-direct-growth",
+  "hdfc-equity-fund-direct-growth",
+  "quant-flexi-cap-fund-direct-growth",
+  "sbi-flexicap-fund-direct-growth",
+  "pgim-india-flexi-cap-fund-direct-growth",
+  "icici-prudential-value-direct-growth",
+  "sbi-contra-fund-direct-growth",
+  "invesco-india-contra-fund-direct-growth",
+  "icici-prudential-india-opportunities-fund-direct-growth",
+  "hdfc-balanced-advantage-fund-direct-growth",
+  "sbi-magnum-balanced-fund-direct-growth",
+  "mirae-asset-large-midcap-fund-direct-growth",
+  "icici-prudential-top-100-fund-direct-growth",
+  "dsp-large-mid-cap-fund-direct-plan-growth",
+  "motilal-oswal-large-and-midcap-fund-direct-growth",
+  "nippon-india-multi-cap-fund-direct-growth",
+  "hdfc-multi-cap-fund-direct-growth",
+  "quant-elss-tax-saver-fund-direct-growth",
+  "mirae-asset-elss-tax-saver-fund-direct-growth",
+  "axis-elss-tax-saver-direct-plan-growth",
+  "axis-focused-direct-plan-growth",
+  "sbi-banking-financial-services-fund-direct-growth",
+  "icici-prudential-technology-fund-direct-growth",
+  "nippon-india-pharma-fund-direct-growth",
+  "hdfc-dividend-yield-fund-direct-growth",
+  "quant-quantamental-fund-direct-growth",
+  "quant-multi-asset-allocation-fund-direct-growth",
+  "nippon-india-nifty-50-value-20-index-fund-direct-growth",
+];
+
+async function fetchGrowwSchemeDetail(searchId: string): Promise<MarketTopFund | null> {
+  try {
+    const detail = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
+    if (!detail || !detail.scheme_name) return null;
+
+    let return1y: number | null = null;
+    let return3y: number | null = null;
+    let categoryRank1y: number | null = null;
+
+    if (Array.isArray(detail.stats)) {
+      for (const stat of detail.stats) {
+        if (stat.type === "FUND_RETURN") {
+          return1y = stat.stat_1y ?? null;
+          return3y = stat.stat_3y ?? null;
+        } else if (stat.type === "RANK_WITHIN_CATEGORY") {
+          categoryRank1y = stat.stat_1y ?? null;
+        }
+      }
+    }
+
+    return {
+      searchId,
+      name: detail.scheme_name,
+      category: detail.category || "Equity",
+      subCategory: detail.sub_category || "",
+      fundHouse: detail.fund_house || "",
+      return1y,
+      return3y,
+      categoryRank1y,
+      growwRating: detail.groww_rating || null,
+      aum: detail.aum ? Math.round(detail.aum * 100) / 100 : null,
+      schemeCode: detail.scheme_code || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMarketTopFunds(): Promise<MarketTopFund[]> {
+  if (marketTopFundsCache && Date.now() - marketTopFundsCache.ts < MARKET_TOP_CACHE_TTL) {
+    return marketTopFundsCache.data;
+  }
+
+  console.log(`[market-top-funds] Fetching ${TOP_FUND_SLUGS.length} funds via direct slugs...`);
+  const allFunds: MarketTopFund[] = [];
+
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < TOP_FUND_SLUGS.length; i += BATCH_SIZE) {
+    const batch = TOP_FUND_SLUGS.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(slug => fetchGrowwSchemeDetail(slug))
+    );
+    for (const r of results) {
+      if (r.status === "fulfilled" && r.value) allFunds.push(r.value);
+    }
+  }
+
+  const sorted = allFunds
+    .filter(f => f.return1y != null)
+    .sort((a, b) => (b.return1y || 0) - (a.return1y || 0))
+    .slice(0, 25);
+
+  marketTopFundsCache = { data: sorted, ts: Date.now() };
+  console.log(`[market-top-funds] Fetched ${allFunds.length} funds, returning top ${sorted.length}`);
+  return sorted;
+}
+
 interface NavEntry {
   date: string;
   nav: string;
