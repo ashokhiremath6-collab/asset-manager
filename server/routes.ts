@@ -1843,6 +1843,22 @@ export async function registerRoutes(
       const mfData = await storage.getMutualFundData(companyId);
       const manualDate = mfData?.manualPurchaseDate;
 
+      const company = await storage.getCompany(companyId);
+      if (company) {
+        const holdings = await storage.getHoldingsByCompanyName(company.name);
+        if (holdings.length > 0) {
+          const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
+          const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
+          const totalCurrentValue = holdings.reduce((s, h) => s + (h.currentValue || 0), 0);
+          if (totalCurrentValue > 0) {
+            (perf as any).investmentCurrentValue = Math.round(totalCurrentValue);
+            (perf as any).investmentCost = Math.round(totalCost);
+            (perf as any).investmentUnits = Math.round(totalQty * 100) / 100;
+            (perf as any).investmentCurrency = holdings[0]?.currency || "INR";
+          }
+        }
+      }
+
       if (manualDate && schemeCode) {
         perf.manualPurchaseDate = manualDate;
         const result = await findNavOnDate(schemeCode, manualDate, perf.navHistory);
@@ -1854,22 +1870,19 @@ export async function registerRoutes(
             perf.purchaseDate = result.purchaseDate;
           }
         }
-      } else {
-        const company = await storage.getCompany(companyId);
-        if (company) {
-          const holdings = await storage.getHoldingsByCompanyName(company.name);
-          if (holdings.length > 0) {
-            const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
-            const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
-            const weightedAvgCost = totalQty > 0 ? totalCost / totalQty : null;
-            if (weightedAvgCost && weightedAvgCost > 0) {
-              perf.purchaseNav = Math.round(weightedAvgCost * 100) / 100;
-              const { purchaseDate, chartDate, extendedHistory } = await findPurchaseDateFromScheme(schemeCode, weightedAvgCost, perf.navHistory);
-              perf.purchaseDate = chartDate || purchaseDate;
-              if (!chartDate && extendedHistory && extendedHistory.length > 0) {
-                perf.navHistory = extendedHistory;
-                perf.purchaseDate = purchaseDate;
-              }
+      } else if (company) {
+        const holdings = await storage.getHoldingsByCompanyName(company.name);
+        if (holdings.length > 0) {
+          const totalQty = holdings.reduce((s, h) => s + (h.quantity || 0), 0);
+          const totalCost = holdings.reduce((s, h) => s + (h.purchaseValue || 0), 0);
+          const weightedAvgCost = totalQty > 0 ? totalCost / totalQty : null;
+          if (weightedAvgCost && weightedAvgCost > 0) {
+            perf.purchaseNav = Math.round(weightedAvgCost * 100) / 100;
+            const { purchaseDate, chartDate, extendedHistory } = await findPurchaseDateFromScheme(schemeCode, weightedAvgCost, perf.navHistory);
+            perf.purchaseDate = chartDate || purchaseDate;
+            if (!chartDate && extendedHistory && extendedHistory.length > 0) {
+              perf.navHistory = extendedHistory;
+              perf.purchaseDate = purchaseDate;
             }
           }
         }

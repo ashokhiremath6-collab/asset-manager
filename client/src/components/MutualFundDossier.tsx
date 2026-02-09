@@ -628,6 +628,36 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
             )}
             {schemeCode && <Badge variant="outline" className="text-[10px] font-mono ml-auto">AMFI: {schemeCode}</Badge>}
           </div>
+          {hasPerf && perf.investmentCurrentValue > 0 && (
+            <div className="flex items-center gap-4 mt-2 pt-2 border-t border-border/50">
+              <div data-testid="text-investment-value">
+                <span className="text-[10px] text-muted-foreground block">Current Value</span>
+                <span className="font-mono text-sm font-semibold">
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCurrentValue / (perf.investmentCurrentValue >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCurrentValue >= 10000000 ? "Cr" : "L"}
+                </span>
+              </div>
+              <div data-testid="text-invested-cost">
+                <span className="text-[10px] text-muted-foreground block">Invested</span>
+                <span className="font-mono text-sm text-muted-foreground">
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCost / (perf.investmentCost >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCost >= 10000000 ? "Cr" : "L"}
+                </span>
+              </div>
+              {perf.investmentCurrentValue && perf.investmentCost && perf.investmentCost > 0 && (
+                <div data-testid="text-investment-gain">
+                  <span className="text-[10px] text-muted-foreground block">Gain</span>
+                  <span className={`font-mono text-sm font-medium ${(perf.investmentCurrentValue - perf.investmentCost) >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                    {((perf.investmentCurrentValue - perf.investmentCost) / perf.investmentCost * 100).toFixed(1)}%
+                  </span>
+                </div>
+              )}
+              {perf.investmentUnits > 0 && (
+                <div data-testid="text-investment-units">
+                  <span className="text-[10px] text-muted-foreground block">Units</span>
+                  <span className="font-mono text-xs text-muted-foreground">{perf.investmentUnits.toLocaleString("en-IN")}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => setShowSchemeSearch(true)} data-testid="button-link-scheme">
