@@ -64,8 +64,10 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
   await seedEntities();
-  await seedCompaniesFromHoldings();
   await seedDefaultPortfolios();
+  seedCompaniesFromHoldings().catch((err) => {
+    console.error("[seed] Background seeding error:", err.message);
+  });
 
   // ─── Portfolios ────────────────────────────────────
   app.get("/api/portfolios", async (_req: Request, res: Response) => {
