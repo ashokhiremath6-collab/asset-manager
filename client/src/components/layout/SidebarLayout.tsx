@@ -358,7 +358,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
       </div>
 
       <main className="flex-1 h-full overflow-y-auto w-full min-w-0">
-        <div className="min-h-full p-4 md:p-8 max-w-7xl mx-auto space-y-8">
+        <div className="min-h-full p-4 pt-16 md:p-8 md:pt-8 max-w-7xl mx-auto space-y-8">
           {children}
         </div>
       </main>
