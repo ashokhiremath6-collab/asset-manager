@@ -66,13 +66,14 @@ export async function convertPdfToExcelBuffer(pdfBuffer: Buffer, password?: stri
   const accountInfo = extractAccountInfo(rawText);
   let rows = extractHoldingsFromText(rawText);
 
-  const badQuality = rows.length === 0 || checkBadQuality(rows);
+  const pageCount = rawText.split(/-- \d+ of \d+ --|\f/).length;
+  const badQuality = rows.length === 0 || checkBadQuality(rows, rawText.length, pageCount);
 
   if (badQuality) {
-    console.log("[pdf-parser] Text parser produced bad results (" + rows.length + " rows, badQuality=" + badQuality + "). Trying AI fallback...");
+    console.log("[pdf-parser] Text parser produced bad results (" + rows.length + " rows, pages=" + pageCount + ", textLen=" + rawText.length + "). Trying AI fallback...");
     try {
       const aiResult = await parseWithAI(rawText);
-      if (aiResult.rows.length > 0 && !checkBadQuality(aiResult.rows)) {
+      if (aiResult.rows.length > rows.length && !checkBadQuality(aiResult.rows, rawText.length, pageCount)) {
         console.log("[pdf-parser] AI fallback extracted", aiResult.rows.length, "holdings");
         rows = aiResult.rows;
         if (aiResult.entityName && !accountInfo.entityName) {
@@ -380,16 +381,42 @@ function isEndOfHoldings(line: string): boolean {
   );
 }
 
-function checkBadQuality(rows: any[][]): boolean {
+function checkBadQuality(rows: any[][], textLength?: number, pageCount?: number): boolean {
   if (rows.length === 0) return true;
-  let numericNameCount = 0;
+  let badNameCount = 0;
   for (const row of rows) {
     const name = String(row[0] || "").trim();
     if (/^[\d.,\-\s%]+$/.test(name) || name.length <= 2) {
-      numericNameCount++;
+      badNameCount++;
+    }
+    if (/^(years?|dividend|interest|receivable|accrued)/i.test(name)) {
+      badNameCount++;
     }
   }
-  return numericNameCount > rows.length * 0.5;
+  if (badNameCount > rows.length * 0.3) return true;
+  if (textLength && textLength > 10000 && rows.length < 5) return true;
+  if (pageCount && pageCount > 5 && rows.length < 10) return true;
+  return false;
+}
+
+function extractHoldingsSection(text: string): string {
+  const markers = [
+    /PORTFOLIO\s+APPRAISAL/i,
+    /By\s+Asset\s+Class/i,
+    /portfolio\s+holdings/i,
+    /security\s+quantity\s+unit\s*cost/i,
+  ];
+  let startIdx = -1;
+  for (const m of markers) {
+    const match = text.search(m);
+    if (match >= 0 && (startIdx < 0 || match < startIdx)) {
+      startIdx = match;
+      break;
+    }
+  }
+  if (startIdx < 0) return "";
+  const headerContext = text.substring(0, Math.min(500, startIdx));
+  return headerContext + "\n...\n" + text.substring(startIdx);
 }
 
 const AI_PDF_PROMPT = `You are a financial data extraction expert. Analyze this raw text extracted from a PDF portfolio/holdings statement and extract all holdings data into structured JSON.
@@ -412,13 +439,16 @@ Also extract:
 
 CRITICAL RULES:
 1. Company names must be actual company/stock names (e.g. "HDFC Bank Ltd", "Reliance Industries"), NOT numbers or codes
-2. Extract ALL holdings rows, not just a sample
+2. Extract ALL holdings rows, not just a sample - there may be dozens across multiple pages
 3. Numbers should be plain numbers without commas or currency symbols
 4. Negative gains should be negative numbers
 5. If a field is not visible, use null
 6. For "Cash" or "Cash and Cash Equivalents" entries, use companyName "Cash"
 7. Skip total/summary rows
 8. For percentage fields, use the number (e.g. 5.2 not "5.2%")
+9. IMPORTANT: PDF text extraction often merges adjacent columns. Numbers like "602,2371,404" may be TWO values merged together (e.g. gain=602,237 and quantity=1,404). Use context and column headers to separate them correctly.
+10. Look for column headers like "Security Quantity Unit Cost Cost Price Market Value Gain/Loss" to understand the data layout
+11. If text appears across multiple pages with repeated headers, extract holdings from ALL pages
 
 Respond with ONLY valid JSON:
 {
@@ -441,7 +471,9 @@ Respond with ONLY valid JSON:
 }`;
 
 async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName: string; accountId: string; dateStr: string }> {
-  const truncated = rawText.length > 15000 ? rawText.slice(0, 15000) : rawText;
+  const holdingsSection = extractHoldingsSection(rawText);
+  const textToSend = holdingsSection || rawText;
+  const truncated = textToSend.length > 60000 ? textToSend.slice(0, 60000) : textToSend;
 
   const response = await openai.chat.completions.create({
     model: "gpt-4o",
@@ -449,7 +481,7 @@ async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName
       { role: "system", content: AI_PDF_PROMPT },
       { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },
     ],
-    max_tokens: 4096,
+    max_tokens: 8192,
     temperature: 0,
   });
 
