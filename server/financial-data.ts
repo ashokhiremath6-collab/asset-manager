@@ -3,6 +3,28 @@ import { parseStringPromise } from "xml2js";
 const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinance = new YahooFinance();
 
+const metricsCache: Map<string, { data: StockMetrics; ts: number }> = new Map();
+const METRICS_CACHE_TTL = 5 * 60 * 1000;
+
+function getCachedMetrics(ticker: string): StockMetrics | null {
+  const entry = metricsCache.get(ticker);
+  if (entry && Date.now() - entry.ts < METRICS_CACHE_TTL) return entry.data;
+  return null;
+}
+function setCachedMetrics(ticker: string, data: StockMetrics) {
+  metricsCache.set(ticker, { data, ts: Date.now() });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T | null> {
+  return Promise.race([
+    promise,
+    new Promise<null>((resolve) => setTimeout(() => {
+      console.warn(`[timeout] ${label} timed out after ${ms}ms`);
+      resolve(null);
+    }, ms)),
+  ]);
+}
+
 export interface StockMetrics {
   marketCap: number | null;
   trailingPE: number | null;
@@ -98,7 +120,8 @@ export async function resolveYahooTicker(ticker: string, companyName?: string, m
 
   for (const searchQuery of searchQueries) {
     try {
-      const result = await yahooFinance.search(searchQuery);
+      const result = await withTimeout(yahooFinance.search(searchQuery), 10000, `search(${searchQuery})`);
+      if (!result) continue;
       const quotes = (result as any)?.quotes || [];
       if (quotes.length > 0) {
         console.log(`[ticker-resolve] Search "${searchQuery}" returned ${quotes.length} quotes:`, 
@@ -183,7 +206,13 @@ export async function resolveYahooTicker(ticker: string, companyName?: string, m
 async function fetchYahooQuoteSummary(ticker: string, modules: string[], companyName?: string, market?: string | null): Promise<any> {
   const yahooTicker = toYahooTicker(ticker, market);
   try {
-    return await yahooFinance.quoteSummary(yahooTicker, { modules });
+    const result = await withTimeout(
+      yahooFinance.quoteSummary(yahooTicker, { modules }),
+      15000,
+      `quoteSummary(${yahooTicker})`
+    );
+    if (result === null) return null;
+    return result;
   } catch (err: any) {
     const msg = err.message || "";
     if (msg.includes("Quote not found") || msg.includes("Not Found") || msg.includes("no fundamentalData")) {
@@ -192,7 +221,12 @@ async function fetchYahooQuoteSummary(ticker: string, modules: string[], company
       if (resolved && resolved !== yahooTicker) {
         console.log(`[ticker-resolve] Retrying with resolved ticker: ${resolved}`);
         try {
-          return await yahooFinance.quoteSummary(resolved, { modules });
+          const retryResult = await withTimeout(
+            yahooFinance.quoteSummary(resolved, { modules }),
+            15000,
+            `quoteSummary-retry(${resolved})`
+          );
+          return retryResult;
         } catch (retryErr: any) {
           console.error(`[financial-data] Retry also failed for ${resolved}:`, retryErr.message);
           return null;
@@ -207,6 +241,9 @@ async function fetchYahooQuoteSummary(ticker: string, modules: string[], company
 }
 
 export async function getStockMetrics(ticker: string, screenerTicker?: string, companyName?: string, market?: string | null): Promise<StockMetrics> {
+  const cached = getCachedMetrics(ticker);
+  if (cached) return cached;
+
   const isIndian = detectMarket(ticker, market) === "India";
   const [yahooData, screenerData] = await Promise.all([
     fetchYahooQuoteSummary(ticker, ["summaryDetail", "defaultKeyStatistics", "financialData", "price"], companyName, market),
@@ -278,6 +315,10 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     if (!metrics.fiftyTwoWeekHigh && screenerData.high) metrics.fiftyTwoWeekHigh = screenerData.high;
     if (!metrics.fiftyTwoWeekLow && screenerData.low) metrics.fiftyTwoWeekLow = screenerData.low;
     if (!metrics.marketCap && screenerData.marketCap) metrics.marketCap = screenerData.marketCap * 1e7;
+  }
+
+  if (metrics.currentPrice != null) {
+    setCachedMetrics(ticker, metrics);
   }
 
   return metrics;
@@ -426,18 +467,37 @@ export async function getMultipleStockMetrics(
 ): Promise<Record<string, StockMetrics>> {
   const results: Record<string, StockMetrics> = {};
   const BATCH_SIZE = 5;
+  const BATCH_DELAY = 300;
   for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
-      const screenerTicker = screenerTickerMap?.[ticker];
-      const companyName = companyNameMap?.[ticker];
-      const perTickerMarket = marketMap?.[ticker] || market;
-      const tickerMarket = detectMarket(ticker, perTickerMarket);
-      results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName, tickerMarket);
+      try {
+        const screenerTicker = screenerTickerMap?.[ticker];
+        const companyName = companyNameMap?.[ticker];
+        const perTickerMarket = marketMap?.[ticker] || market;
+        const tickerMarket = detectMarket(ticker, perTickerMarket);
+        results[ticker] = await getStockMetrics(ticker, screenerTicker, companyName, tickerMarket);
+      } catch (err: any) {
+        console.error(`[bulk-metrics] Failed for ${ticker}:`, err.message);
+        results[ticker] = emptyMetrics();
+      }
     });
     await Promise.all(promises);
+    if (i + BATCH_SIZE < tickers.length) {
+      await new Promise(r => setTimeout(r, BATCH_DELAY));
+    }
   }
   return results;
+}
+
+function emptyMetrics(): StockMetrics {
+  return {
+    marketCap: null, trailingPE: null, forwardPE: null, evToEbitda: null,
+    priceToBook: null, roe: null, roce: null, operatingMargin: null,
+    netMargin: null, epsGrowth: null, currentPrice: null, fiftyTwoWeekHigh: null,
+    fiftyTwoWeekLow: null, dividendYield: null, beta: null, debtToEquity: null,
+    revenueGrowth: null, currency: null,
+  };
 }
 
 export interface StockProfile {
@@ -453,20 +513,29 @@ export async function getMultipleStockProfiles(
 ): Promise<Record<string, StockProfile>> {
   const results: Record<string, StockProfile> = {};
   const BATCH_SIZE = 5;
+  const BATCH_DELAY = 300;
   for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
     const batch = tickers.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (ticker) => {
-      const companyName = companyNameMap?.[ticker];
-      const perTickerMarket = marketMap?.[ticker] || market;
-      const tickerMarket = detectMarket(ticker, perTickerMarket);
-      const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName, tickerMarket);
-      const profile = (data as any)?.assetProfile || {};
-      results[ticker] = {
-        industry: profile.industry || null,
-        sector: profile.sector || null,
-      };
+      try {
+        const companyName = companyNameMap?.[ticker];
+        const perTickerMarket = marketMap?.[ticker] || market;
+        const tickerMarket = detectMarket(ticker, perTickerMarket);
+        const data = await fetchYahooQuoteSummary(ticker, ["assetProfile"], companyName, tickerMarket);
+        const profile = (data as any)?.assetProfile || {};
+        results[ticker] = {
+          industry: profile.industry || null,
+          sector: profile.sector || null,
+        };
+      } catch (err: any) {
+        console.error(`[bulk-profiles] Failed for ${ticker}:`, err.message);
+        results[ticker] = { industry: null, sector: null };
+      }
     });
     await Promise.all(promises);
+    if (i + BATCH_SIZE < tickers.length) {
+      await new Promise(r => setTimeout(r, BATCH_DELAY));
+    }
   }
   return results;
 }
