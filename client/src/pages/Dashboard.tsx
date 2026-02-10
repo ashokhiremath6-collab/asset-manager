@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
 import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +38,7 @@ const SECTOR_COLORS = [
 
 
 export default function Dashboard() {
+  const [showBreakup, setShowBreakup] = useState(false);
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard"],
     queryFn: api.getDashboard,
@@ -114,16 +117,71 @@ export default function Dashboard() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5">
+        <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Investments</CardTitle>
             <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono tracking-tight">{formatCurrency(data.totalValue)}</div>
-            <p className="text-xs text-muted-foreground mt-1">{data.holdingsCount} positions across {data.portfolioCount} portfolios</p>
+            <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-total-value">{formatCurrency(data.totalValue)}</div>
+            <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
+            <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
           </CardContent>
         </Card>
+
+        <Dialog open={showBreakup} onOpenChange={setShowBreakup}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle data-testid="text-breakup-title">Total Investments Breakup</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between py-2 border-b">
+                <span className="text-sm font-medium">Grand Total</span>
+                <span className="text-lg font-bold font-mono" data-testid="text-breakup-grand-total">{formatCurrency(data.totalValue)}</span>
+              </div>
+              <div className="space-y-2">
+                {Object.entries(data.typeBreakdown || {})
+                  .sort(([, a], [, b]) => (b as number) - (a as number))
+                  .map(([type, value]) => (
+                    <div key={type} className="flex items-center justify-between py-2" data-testid={`row-breakup-${type.toLowerCase().replace(/\s+/g, "-")}`}>
+                      <div className="flex items-center gap-2">
+                        <div className="size-3 rounded-sm" style={{ backgroundColor: TYPE_COLORS[type] || "#94a3b8" }} />
+                        <span className="text-sm">{type}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-sm font-mono font-medium">{formatCurrency(value as number)}</span>
+                        <span className="text-xs text-muted-foreground ml-2">
+                          ({(((value as number) / (data.totalValue || 1)) * 100).toFixed(1)}%)
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              <div className="h-3 rounded-full overflow-hidden flex bg-muted mt-2">
+                {Object.entries(data.typeBreakdown || {})
+                  .sort(([, a], [, b]) => (b as number) - (a as number))
+                  .map(([type, value]) => (
+                    <div
+                      key={type}
+                      className="h-full"
+                      style={{
+                        width: `${(((value as number) / (data.totalValue || 1)) * 100)}%`,
+                        backgroundColor: TYPE_COLORS[type] || "#94a3b8",
+                      }}
+                    />
+                  ))}
+              </div>
+              <div className="flex flex-wrap gap-3 mt-2">
+                {Object.entries(data.typeBreakdown || {}).sort(([, a], [, b]) => (b as number) - (a as number)).map(([type]) => (
+                  <div key={type} className="flex items-center gap-1.5 text-xs">
+                    <div className="size-2 rounded-full" style={{ backgroundColor: TYPE_COLORS[type] || "#94a3b8" }} />
+                    <span>{type}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <Card data-testid="card-portfolios">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
