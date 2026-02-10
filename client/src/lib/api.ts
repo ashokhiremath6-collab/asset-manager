@@ -199,6 +199,21 @@ export const api = {
   bulkRefreshMfData: () => fetchAPI("/mf-data/bulk-refresh", { method: "POST" }),
 
   // Private Investments
+  importPrivateInvestmentsExcel: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/private-investments/import-excel`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
+  bulkCreatePrivateInvestments: (investments: any[]) =>
+    fetchAPI("/private-investments/bulk-create", { method: "POST", body: JSON.stringify({ investments }) }),
   getPrivateInvestments: () => fetchAPI("/private-investments"),
   getPrivateInvestmentsSummary: () => fetchAPI("/private-investments/summary"),
   getPrivateInvestment: (id: string) => fetchAPI(`/private-investments/${id}`),

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { entityShortName } from "@/lib/entity-utils";
@@ -13,11 +13,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Landmark, Trash2, Pencil, TrendingUp, TrendingDown,
   IndianRupee, ChevronDown, ChevronRight, Building2, CircleDollarSign,
-  ArrowUpRight, ArrowDownRight, AlertTriangle
+  ArrowUpRight, ArrowDownRight, AlertTriangle, Upload, FileSpreadsheet,
+  Loader2, Check
 } from "lucide-react";
 
 const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
@@ -85,6 +87,11 @@ export default function PrivateInvestments() {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [showImport, setShowImport] = useState(false);
+  const [importParsing, setImportParsing] = useState(false);
+  const [importData, setImportData] = useState<any>(null);
+  const [importSelected, setImportSelected] = useState<Set<number>>(new Set());
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: summary, isLoading } = useQuery({
     queryKey: ["private-investments-summary"],
@@ -133,6 +140,64 @@ export default function PrivateInvestments() {
       toast({ title: "Investment deleted" });
     },
   });
+
+  const importMutation = useMutation({
+    mutationFn: (investments: any[]) => api.bulkCreatePrivateInvestments(investments),
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["private-investments"] });
+      queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
+      setShowImport(false);
+      setImportData(null);
+      setImportSelected(new Set());
+      toast({ title: `Imported ${data.imported} investments` });
+    },
+    onError: (err: any) => toast({ title: "Import failed", description: err.message, variant: "destructive" }),
+  });
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportParsing(true);
+    setShowImport(true);
+    try {
+      const result = await api.importPrivateInvestmentsExcel(file);
+      setImportData(result);
+      setImportSelected(new Set(result.investments.map((_: any, i: number) => i)));
+    } catch (err: any) {
+      toast({ title: "Parse failed", description: err.message, variant: "destructive" });
+      setShowImport(false);
+    } finally {
+      setImportParsing(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleConfirmImport = () => {
+    if (!importData?.investments) return;
+    const selected = importData.investments.filter((_: any, i: number) => importSelected.has(i));
+    if (selected.length === 0) {
+      toast({ title: "No investments selected", variant: "destructive" });
+      return;
+    }
+    importMutation.mutate(selected);
+  };
+
+  const toggleImportSelect = (idx: number) => {
+    setImportSelected(prev => {
+      const next = new Set(prev);
+      next.has(idx) ? next.delete(idx) : next.add(idx);
+      return next;
+    });
+  };
+
+  const toggleAllImport = () => {
+    if (!importData?.investments) return;
+    if (importSelected.size === importData.investments.length) {
+      setImportSelected(new Set());
+    } else {
+      setImportSelected(new Set(importData.investments.map((_: any, i: number) => i)));
+    }
+  };
 
   const handleSubmit = () => {
     const payload: any = {
@@ -226,6 +291,22 @@ export default function PrivateInvestments() {
             Track unlisted, pre-IPO, and startup investments
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={handleFileUpload}
+            data-testid="input-pi-import-file"
+          />
+          <Button
+            variant="outline"
+            onClick={() => fileInputRef.current?.click()}
+            data-testid="button-import-pi"
+          >
+            <Upload className="size-4 mr-2" /> Import Excel
+          </Button>
         <Dialog open={showCreate} onOpenChange={(open) => { setShowCreate(open); if (!open) { setEditingId(null); setForm({ ...EMPTY_FORM }); } }}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-pi">
@@ -412,7 +493,109 @@ export default function PrivateInvestments() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
+
+      {/* Import Preview Dialog */}
+      <Dialog open={showImport} onOpenChange={(open) => { if (!open) { setShowImport(false); setImportData(null); setImportSelected(new Set()); } }}>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileSpreadsheet className="size-5" />
+              Import Private Investments
+            </DialogTitle>
+          </DialogHeader>
+          {importParsing ? (
+            <div className="flex flex-col items-center justify-center py-12 gap-3">
+              <Loader2 className="size-8 animate-spin text-primary" />
+              <p className="text-sm text-muted-foreground">Parsing Excel file...</p>
+            </div>
+          ) : importData ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-muted-foreground">
+                  Found <span className="font-semibold text-foreground">{importData.count}</span> private investments
+                  {importData.asOfDate && <span> as of {importData.asOfDate}</span>}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {importSelected.size} of {importData.count} selected
+                </p>
+              </div>
+              <div className="border rounded-lg overflow-hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="text-xs">
+                      <TableHead className="w-10 pl-3">
+                        <Checkbox
+                          checked={importSelected.size === importData.investments.length}
+                          onCheckedChange={toggleAllImport}
+                          data-testid="checkbox-import-all"
+                        />
+                      </TableHead>
+                      <TableHead>Company</TableHead>
+                      <TableHead>Entity</TableHead>
+                      <TableHead className="text-right">Invested</TableHead>
+                      <TableHead className="text-right">Current Value</TableHead>
+                      <TableHead className="text-right">MOIC</TableHead>
+                      <TableHead className="text-right">IRR %</TableHead>
+                      <TableHead>Currency</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {importData.investments.map((inv: any, idx: number) => (
+                      <TableRow key={idx} className={importSelected.has(idx) ? "" : "opacity-40"}>
+                        <TableCell className="pl-3">
+                          <Checkbox
+                            checked={importSelected.has(idx)}
+                            onCheckedChange={() => toggleImportSelect(idx)}
+                            data-testid={`checkbox-import-${idx}`}
+                          />
+                        </TableCell>
+                        <TableCell className="font-medium text-sm">{inv.companyName}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">{inv.entityName || "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {inv.amountInvested ? fmtCurrency(inv.amountInvested, inv.currency || "INR") : "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {inv.currentValuation ? fmtCurrency(inv.currentValuation, inv.currency || "INR") : "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {inv.moic ? `${inv.moic.toFixed(2)}x` : "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-sm">
+                          {inv.irr != null ? `${inv.irr.toFixed(1)}%` : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="text-[10px]">{inv.currency || "INR"}</Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Existing investments with matching company name and entity will be updated with latest valuations.
+              </p>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => { setShowImport(false); setImportData(null); }}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleConfirmImport}
+                  disabled={importSelected.size === 0 || importMutation.isPending}
+                  data-testid="button-confirm-import"
+                >
+                  {importMutation.isPending ? (
+                    <><Loader2 className="size-4 mr-2 animate-spin" /> Importing...</>
+                  ) : (
+                    <><Check className="size-4 mr-2" /> Import {importSelected.size} Investments</>
+                  )}
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

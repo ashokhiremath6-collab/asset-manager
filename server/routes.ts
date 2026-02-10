@@ -2079,6 +2079,213 @@ export async function registerRoutes(
   });
 
   // ─── Private Investments ────────────────────────────
+  app.post("/api/private-investments/import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No file uploaded" });
+        return;
+      }
+      const file = files[0];
+      let buffer = file.buffer;
+      if (file.originalname.toLowerCase().endsWith(".pdf")) {
+        buffer = await convertPdfToExcelBuffer(buffer);
+      }
+      const XLSX = await import("xlsx");
+      const workbook = XLSX.read(buffer, { type: "buffer" });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rawRows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+
+      const headers = rawRows[3] || [];
+      const colIRR = 1;
+      const colAllocation = 2;
+      const colQuantity = 3;
+      const colAvgCost = 5;
+      const colMarketPrice = 6;
+      const colValuationDate = 7;
+      const colPurchaseValue = 8;
+      const colCurrentValue = 9;
+
+      let asOfDate: string | null = null;
+      if (typeof headers[colMarketPrice] === "string") {
+        const match = headers[colMarketPrice].match(/on\s+(.+)/i);
+        if (match) asOfDate = match[1].trim();
+      }
+
+      let inPrivateSection = false;
+      const parsed: any[] = [];
+
+      for (let i = 4; i < rawRows.length; i++) {
+        const row = rawRows[i];
+        if (!row || row.length === 0) continue;
+        const firstCell = row[0];
+        if (!firstCell || typeof firstCell !== "string") continue;
+        const cellLower = firstCell.toLowerCase().trim();
+
+        if (cellLower === "private investments") {
+          inPrivateSection = true;
+          continue;
+        }
+        if (cellLower === "total" && inPrivateSection) {
+          break;
+        }
+        if (!inPrivateSection) continue;
+
+        const qty = row[colQuantity];
+        if (typeof qty !== "number" || qty <= 0) continue;
+
+        const holdingText = firstCell;
+        const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
+        const matches: RegExpExecArray[] = [];
+        let m: RegExpExecArray | null;
+        while ((m = entityRegex.exec(holdingText)) !== null) matches.push(m);
+
+        let companyName = holdingText;
+        let entityName = "";
+        let currency = "INR";
+
+        if (matches.length > 0) {
+          const match = matches[matches.length - 1];
+          companyName = holdingText.replace(match[0], "").replace(/\n/g, " ").trim();
+          const parts = match[1].split(":");
+          if (parts.length >= 3) {
+            entityName = parts[0].trim();
+            currency = parts[2].trim();
+          }
+        } else {
+          const lines = holdingText.split(/\n/);
+          if (lines.length >= 2) {
+            const lastLine = lines[lines.length - 1].trim();
+            const colonParts = lastLine.split(":");
+            if (colonParts.length >= 3) {
+              entityName = colonParts[0].trim();
+              currency = colonParts[2].trim();
+            }
+            companyName = lines[0].trim();
+          }
+        }
+
+        companyName = companyName.replace(/\s*-\d+$/, "").trim();
+
+        const getNum = (idx: number): number | null => {
+          const val = row[idx];
+          return typeof val === "number" ? val : null;
+        };
+
+        const purchaseValue = getNum(colPurchaseValue);
+        const currentValue = getNum(colCurrentValue);
+        const irr = getNum(colIRR);
+        const avgCost = getNum(colAvgCost);
+        const marketPrice = getNum(colMarketPrice);
+        const valuationDate = row[colValuationDate] || null;
+
+        let moic: number | null = null;
+        if (purchaseValue && currentValue && purchaseValue > 0) {
+          moic = currentValue / purchaseValue;
+        }
+
+        const { entityId } = await resolveEntityId(entityName);
+
+        parsed.push({
+          companyName,
+          entityName,
+          entityId,
+          currency: currency || "INR",
+          quantity: qty,
+          avgCost,
+          marketPrice,
+          investmentDate: typeof valuationDate === "string" ? valuationDate : null,
+          amountInvested: purchaseValue,
+          currentValuation: currentValue,
+          irr: typeof irr === "number" ? irr : null,
+          moic,
+          instrumentType: "Equity",
+          status: "Active",
+        });
+      }
+
+      if (parsed.length === 0) {
+        const result = parseExcelBuffer(buffer);
+        if (result.holdings.length > 0) {
+          for (const h of result.holdings) {
+            const { entityId } = await resolveEntityId(h.entityName);
+            let moic: number | null = null;
+            if (h.purchaseValue && h.currentValue && h.purchaseValue > 0) {
+              moic = h.currentValue / h.purchaseValue;
+            }
+            parsed.push({
+              companyName: h.companyName,
+              entityName: h.entityName,
+              entityId,
+              currency: h.currency || "INR",
+              quantity: h.quantity,
+              avgCost: h.avgCost,
+              marketPrice: h.marketPrice,
+              investmentDate: null,
+              amountInvested: h.purchaseValue,
+              currentValuation: h.currentValue,
+              irr: null,
+              moic,
+              instrumentType: "Equity",
+              status: "Active",
+            });
+          }
+        }
+      }
+
+      res.json({ investments: parsed, asOfDate, count: parsed.length });
+    } catch (err: any) {
+      console.error("[pi-import-excel] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/private-investments/bulk-create", async (req: Request, res: Response) => {
+    try {
+      const { investments } = req.body;
+      if (!Array.isArray(investments) || investments.length === 0) {
+        res.status(400).json({ message: "No investments to import" });
+        return;
+      }
+      const created: any[] = [];
+      for (const inv of investments) {
+        if (!inv.companyName) continue;
+        const existing = (await storage.getPrivateInvestments()).find(
+          (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
+        );
+        if (existing) {
+          const updated = await storage.updatePrivateInvestment(existing.id, {
+            currentValuation: inv.currentValuation ?? existing.currentValuation,
+            amountInvested: inv.amountInvested ?? existing.amountInvested,
+            moic: inv.moic ?? existing.moic,
+            irr: inv.irr ?? existing.irr,
+            currency: inv.currency || existing.currency,
+          });
+          created.push({ ...updated, action: "updated" });
+        } else {
+          const data: any = {
+            companyName: inv.companyName,
+            entityId: inv.entityId || null,
+            currency: inv.currency || "INR",
+            instrumentType: inv.instrumentType || "Equity",
+            investmentDate: inv.investmentDate || null,
+            amountInvested: inv.amountInvested,
+            currentValuation: inv.currentValuation,
+            moic: inv.moic,
+            irr: inv.irr,
+            status: inv.status || "Active",
+          };
+          const c = await storage.createPrivateInvestment(data);
+          created.push({ ...c, action: "created" });
+        }
+      }
+      res.json({ imported: created.length, investments: created });
+    } catch (err: any) {
+      console.error("[pi-bulk-create] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/private-investments", async (_req: Request, res: Response) => {
     try {
       const investments = await storage.getPrivateInvestments();
