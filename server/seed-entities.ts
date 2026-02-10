@@ -109,6 +109,20 @@ const TICKER_MAP: Record<string, { ticker: string; screenerTicker?: string; sect
   "ZOTA HEALTH CARE LIMITED": { ticker: "ZOTA.NS", sector: "Healthcare" },
   "AWFIS SPACE SOLUTIONS LTD": { ticker: "AWFIS.NS", sector: "Real Estate" },
   "ENTERO HEALTHCARE SOLUTIONS LTD": { ticker: "ENTERO.NS", sector: "Healthcare" },
+  "Alphabet Inc. - Class A": { ticker: "GOOGL", sector: "Technology" },
+  "Apple Inc.": { ticker: "AAPL", sector: "Technology" },
+  "Amazon.com Inc.": { ticker: "AMZN", sector: "Consumer Cyclical" },
+  "Block Inc.": { ticker: "SQ", sector: "Technology" },
+  "Meta Platforms Inc.": { ticker: "META", sector: "Communication Services" },
+  "NVIDIA Corp.": { ticker: "NVDA", sector: "Technology" },
+  "Wix.com Ltd.": { ticker: "WIX", sector: "Technology" },
+  "Advanced Micro Devices Inc": { ticker: "AMD", sector: "Technology" },
+  "ASML Holding NV": { ticker: "ASML", sector: "Technology" },
+  "Azure Power Global Ltd": { ticker: "AZREF", sector: "Utilities" },
+  "Crowdstrike Holdings Inc": { ticker: "CRWD", sector: "Technology" },
+  "Taiwan Semiconductor": { ticker: "TSM", sector: "Technology" },
+  "Applied Materials Inc.": { ticker: "AMAT", sector: "Technology" },
+  "Snowflake Inc.": { ticker: "SNOW", sector: "Technology" },
 };
 
 export function getCompanyTickerMap(): Record<string, string> {
@@ -159,25 +173,32 @@ export async function seedCompaniesFromHoldings() {
 
     if (existing.length > 0) {
       if (mapping && existing[0].ticker !== mapping.ticker) {
+        const isUS = !mapping.ticker.includes(".NS") && !mapping.ticker.includes(".BO") && !mapping.ticker.includes(".");
+        const tickerExchange = isUS ? "US" : mapping.ticker.endsWith(".BO") ? "BSE" : "NSE";
+        const tickerMarket = isUS ? "US" : "India";
         await db.update(companies).set({
           ticker: mapping.ticker,
           sector: mapping.sector || existing[0].sector,
-          exchange: mapping.ticker.endsWith(".BO") ? "BSE" : "NSE",
+          exchange: tickerExchange,
+          market: tickerMarket,
+          currency: isUS ? "USD" : existing[0].currency || "INR",
         }).where(eq(companies.name, name));
-        console.log(`[seed] Updated ticker for ${name}: ${existing[0].ticker} -> ${mapping.ticker}`);
+        console.log(`[seed] Updated ticker for ${name}: ${existing[0].ticker} -> ${mapping.ticker} (${tickerMarket})`);
       }
       seeded++;
       continue;
     }
 
-    const exchange = mapping?.ticker?.endsWith(".BO") ? "BSE" : "NSE";
+    const isUS = mapping?.ticker && !mapping.ticker.includes(".NS") && !mapping.ticker.includes(".BO") && !mapping.ticker.includes(".");
+    const exchange = isUS ? "US" : mapping?.ticker?.endsWith(".BO") ? "BSE" : "NSE";
+    const market = isUS ? "US" : "India";
     await db.insert(companies).values({
       name,
       ticker: mapping?.ticker || null,
       sector: mapping?.sector || null,
       exchange: mapping ? exchange : null,
-      market: mapping ? "India" : null,
-      currency: "INR",
+      market: mapping ? market : null,
+      currency: isUS ? "USD" : "INR",
     });
     seeded++;
   }
