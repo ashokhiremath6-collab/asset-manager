@@ -2870,6 +2870,24 @@ RULES:
     }
   });
 
+  // ─── Simulation: Search stocks (must be before :id route) ──
+  app.get("/api/simulations/search-stock", async (req: Request, res: Response) => {
+    try {
+      const q = (req.query.q as string) || "";
+      if (!q || q.length < 2) { res.json([]); return; }
+      const results = await searchYahooFinance(q);
+      res.json(results.slice(0, 10).map((r: any) => ({
+        symbol: r.ticker,
+        name: r.name || r.ticker,
+        exchange: r.exchange || "",
+        market: r.market || "",
+        type: "EQUITY",
+      })));
+    } catch (err: any) {
+      res.json([]);
+    }
+  });
+
   // ─── Simulation Portfolios ──────────────────────────────
   app.get("/api/simulations", async (_req: Request, res: Response) => {
     try {
@@ -3007,7 +3025,7 @@ RULES:
           try {
             const results = await searchYahooFinance(companyName);
             if (results.length > 0) {
-              resolvedTicker = results[0].symbol;
+              resolvedTicker = results[0].ticker;
               resolvedExchange = results[0].exchange || null;
             }
           } catch (e) { }
@@ -3062,7 +3080,7 @@ RULES:
           try {
             const results = await searchYahooFinance(updateData.companyName);
             if (results.length > 0) {
-              updateData.ticker = results[0].symbol;
+              updateData.ticker = results[0].ticker;
               updateData.exchange = results[0].exchange || null;
             }
           } catch (e) { }
@@ -3085,23 +3103,6 @@ RULES:
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
-    }
-  });
-
-  // ─── Simulation: Search stocks ──────────────────────────
-  app.get("/api/simulations/search-stock", async (req: Request, res: Response) => {
-    try {
-      const q = (req.query.q as string) || "";
-      if (!q || q.length < 2) { res.json([]); return; }
-      const results = await searchYahooFinance(q);
-      res.json(results.slice(0, 10).map((r: any) => ({
-        symbol: r.symbol,
-        name: r.name || r.longname || r.shortname || r.symbol,
-        exchange: r.exchange || r.exchDisp || "",
-        type: r.quoteType || r.typeDisp || "",
-      })));
-    } catch (err: any) {
-      res.json([]);
     }
   });
 
