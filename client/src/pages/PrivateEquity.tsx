@@ -627,12 +627,12 @@ export default function PrivateEquity() {
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Called / NAV</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pe-called">
-                  {fmtCurrency(summary?.totalCalled)}
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Current NAV</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pe-nav">
+                  {fmtCurrency(summary?.totalNav)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  NAV: {fmtCurrency(summary?.totalNav)}
+                  Called: {fmtCurrency(summary?.totalCalled)}
                 </p>
                 {calledPct > 0 && (
                   <p className="text-xs text-blue-600 mt-0.5">
