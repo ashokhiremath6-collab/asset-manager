@@ -1519,6 +1519,22 @@ export async function registerRoutes(
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
     }
 
+    // Include private equity funds in aggregation (FX-normalized to INR)
+    const peFunds = await storage.getPrivateEquityFunds();
+    const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
+    for (const pe of activePe) {
+      const peCurrency = (pe.currency || "INR").toUpperCase();
+      if (peCurrency !== "INR" && !fxRates[peCurrency]) {
+        fxRates[peCurrency] = await getExchangeRate(peCurrency, "INR");
+      }
+      const peFxRate = fxRates[peCurrency] || 1;
+      const valInr = (pe.nav || 0) * peFxRate;
+      grandTotal += valInr;
+      typeBreakdown["Private Equity"] = (typeBreakdown["Private Equity"] || 0) + valInr;
+      const entityName = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
+    }
+
     const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist();
     const themes = await storage.getThemes();
@@ -1533,7 +1549,7 @@ export async function registerRoutes(
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0,
+      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0,
       totalValue: grandTotal,
       holdingsCount: allHoldings.length,
       portfolioBreakdown,

@@ -1,0 +1,638 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { entityShortName } from "@/lib/entity-utils";
+import { formatCurrency, type CurrencyCode } from "@/lib/utils";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Plus, Trash2, Pencil, TrendingUp,
+  IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
+  ArrowUpRight, Landmark, Briefcase
+} from "lucide-react";
+
+const STRATEGIES = [
+  "Buyout", "Growth Equity", "Venture Capital", "Distressed", "Mezzanine",
+  "Real Estate", "Infrastructure", "Secondaries", "Fund of Funds", "Co-Investment", "Other"
+];
+const STATUSES = ["Active", "Fully Realized", "Partially Realized", "Committed"];
+const CURRENCIES = ["INR", "USD", "EUR", "GBP", "SGD"];
+
+const EMPTY_FORM = {
+  fundName: "",
+  entityId: "",
+  fundManager: "",
+  strategy: "",
+  vintageYear: "",
+  committedCapital: "",
+  calledCapital: "",
+  distributions: "",
+  nav: "",
+  irr: "",
+  currency: "INR",
+  status: "Active",
+  investmentDate: "",
+  maturityDate: "",
+  notes: "",
+};
+
+function statusColor(status: string) {
+  switch (status) {
+    case "Active": return "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
+    case "Committed": return "bg-blue-500/10 text-blue-600 border-blue-500/20";
+    case "Partially Realized": return "bg-amber-500/10 text-amber-600 border-amber-500/20";
+    case "Fully Realized": return "bg-violet-500/10 text-violet-600 border-violet-500/20";
+    default: return "bg-muted text-muted-foreground";
+  }
+}
+
+function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
+  if (val == null) return "—";
+  return formatCurrency(val, currency as CurrencyCode);
+}
+
+function fmtMultiple(val: number | null | undefined) {
+  if (val == null || val === 0) return "—";
+  return `${val.toFixed(2)}x`;
+}
+
+function fmtPct(val: number | null | undefined) {
+  if (val == null) return "—";
+  return `${val >= 0 ? "+" : ""}${val.toFixed(1)}%`;
+}
+
+export default function PrivateEquity() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteName, setConfirmDeleteName] = useState("");
+  const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
+  const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  const { data: summary, isLoading } = useQuery({
+    queryKey: ["private-equity-summary"],
+    queryFn: api.getPrivateEquitySummary,
+  });
+
+  const { data: entities } = useQuery({
+    queryKey: ["entities"],
+    queryFn: api.getEntities,
+  });
+
+  const { data: allFunds } = useQuery({
+    queryKey: ["private-equity"],
+    queryFn: api.getPrivateEquityFunds,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data: any) => api.createPrivateEquityFund(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-equity"] });
+      queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
+      setShowCreate(false);
+      setForm({ ...EMPTY_FORM });
+      toast({ title: "Fund added" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: any }) => api.updatePrivateEquityFund(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-equity"] });
+      queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
+      setShowCreate(false);
+      setEditingId(null);
+      setForm({ ...EMPTY_FORM });
+      toast({ title: "Fund updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deletePrivateEquityFund(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-equity"] });
+      queryClient.invalidateQueries({ queryKey: ["private-equity-summary"] });
+      toast({ title: "Fund deleted" });
+    },
+  });
+
+  const filteredFunds = (allFunds || []).filter((f: any) =>
+    filterStatus === "all" || f.status === filterStatus
+  );
+
+  const entityGroups: Record<string, any[]> = {};
+  for (const fund of filteredFunds) {
+    const entity = entities?.find((e: any) => e.id === fund.entityId);
+    const key = entity ? entity.id : "unassigned";
+    if (!entityGroups[key]) entityGroups[key] = [];
+    entityGroups[key].push(fund);
+  }
+
+  const toggleEntity = (key: string) => {
+    setExpandedEntities(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  };
+
+  const openEdit = (fund: any) => {
+    setForm({
+      fundName: fund.fundName || "",
+      entityId: fund.entityId || "",
+      fundManager: fund.fundManager || "",
+      strategy: fund.strategy || "",
+      vintageYear: fund.vintageYear?.toString() || "",
+      committedCapital: fund.committedCapital?.toString() || "",
+      calledCapital: fund.calledCapital?.toString() || "",
+      distributions: fund.distributions?.toString() || "",
+      nav: fund.nav?.toString() || "",
+      irr: fund.irr?.toString() || "",
+      currency: fund.currency || "INR",
+      status: fund.status || "Active",
+      investmentDate: fund.investmentDate || "",
+      maturityDate: fund.maturityDate || "",
+      notes: fund.notes || "",
+    });
+    setEditingId(fund.id);
+    setShowCreate(true);
+  };
+
+  const handleSubmit = () => {
+    const payload: any = {
+      fundName: form.fundName.trim(),
+      entityId: form.entityId || null,
+      fundManager: form.fundManager.trim() || null,
+      strategy: form.strategy || null,
+      vintageYear: form.vintageYear ? parseInt(form.vintageYear) : null,
+      committedCapital: form.committedCapital ? parseFloat(form.committedCapital) : null,
+      calledCapital: form.calledCapital ? parseFloat(form.calledCapital) : null,
+      distributions: form.distributions ? parseFloat(form.distributions) : null,
+      nav: form.nav ? parseFloat(form.nav) : null,
+      irr: form.irr ? parseFloat(form.irr) : null,
+      currency: form.currency,
+      status: form.status,
+      investmentDate: form.investmentDate || null,
+      maturityDate: form.maturityDate || null,
+      notes: form.notes.trim() || null,
+    };
+    if (!payload.fundName) {
+      toast({ title: "Fund name is required", variant: "destructive" });
+      return;
+    }
+    if (editingId) {
+      updateMutation.mutate({ id: editingId, data: payload });
+    } else {
+      createMutation.mutate(payload);
+    }
+  };
+
+  const calledPct = summary?.totalCommitted > 0
+    ? ((summary.totalCalled / summary.totalCommitted) * 100)
+    : 0;
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 p-6">
+        <Skeleton className="h-8 w-48" />
+        <div className="grid grid-cols-4 gap-4">
+          {[1,2,3,4].map(i => <Skeleton key={i} className="h-28" />)}
+        </div>
+        <Skeleton className="h-64" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 p-6" data-testid="page-private-equity">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Private Equity</h1>
+          <p className="text-sm text-muted-foreground mt-1">LP commitments to PE/VC funds</p>
+        </div>
+        <Dialog open={showCreate} onOpenChange={(open) => {
+          if (!open) { setShowCreate(false); setEditingId(null); setForm({ ...EMPTY_FORM }); }
+          else setShowCreate(true);
+        }}>
+          <DialogTrigger asChild>
+            <Button size="sm" data-testid="button-add-pe-fund">
+              <Plus className="size-4 mr-1.5" /> Add Fund
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{editingId ? "Edit Fund" : "Add PE Fund"}</DialogTitle>
+            </DialogHeader>
+            <div className="grid grid-cols-2 gap-4 mt-4">
+              <div className="col-span-2">
+                <Label>Fund Name *</Label>
+                <Input
+                  value={form.fundName}
+                  onChange={e => setForm(f => ({ ...f, fundName: e.target.value }))}
+                  placeholder="e.g. India Value Fund V"
+                  data-testid="input-pe-fund-name"
+                />
+              </div>
+              <div>
+                <Label>Entity</Label>
+                <Select value={form.entityId} onValueChange={v => setForm(f => ({ ...f, entityId: v }))}>
+                  <SelectTrigger data-testid="select-pe-entity"><SelectValue placeholder="Select entity" /></SelectTrigger>
+                  <SelectContent>
+                    {(entities || []).map((e: any) => (
+                      <SelectItem key={e.id} value={e.id}>{entityShortName(e.name)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Fund Manager / GP</Label>
+                <Input
+                  value={form.fundManager}
+                  onChange={e => setForm(f => ({ ...f, fundManager: e.target.value }))}
+                  placeholder="e.g. KKR, Chrys Capital"
+                  data-testid="input-pe-manager"
+                />
+              </div>
+              <div>
+                <Label>Strategy</Label>
+                <Select value={form.strategy} onValueChange={v => setForm(f => ({ ...f, strategy: v }))}>
+                  <SelectTrigger data-testid="select-pe-strategy"><SelectValue placeholder="Select strategy" /></SelectTrigger>
+                  <SelectContent>
+                    {STRATEGIES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Vintage Year</Label>
+                <Input
+                  type="number"
+                  value={form.vintageYear}
+                  onChange={e => setForm(f => ({ ...f, vintageYear: e.target.value }))}
+                  placeholder="e.g. 2022"
+                  data-testid="input-pe-vintage"
+                />
+              </div>
+              <div>
+                <Label>Committed Capital</Label>
+                <Input
+                  type="number"
+                  value={form.committedCapital}
+                  onChange={e => setForm(f => ({ ...f, committedCapital: e.target.value }))}
+                  placeholder="Total commitment"
+                  data-testid="input-pe-committed"
+                />
+              </div>
+              <div>
+                <Label>Called Capital (Drawn)</Label>
+                <Input
+                  type="number"
+                  value={form.calledCapital}
+                  onChange={e => setForm(f => ({ ...f, calledCapital: e.target.value }))}
+                  placeholder="Capital called so far"
+                  data-testid="input-pe-called"
+                />
+              </div>
+              <div>
+                <Label>Distributions</Label>
+                <Input
+                  type="number"
+                  value={form.distributions}
+                  onChange={e => setForm(f => ({ ...f, distributions: e.target.value }))}
+                  placeholder="Total distributions received"
+                  data-testid="input-pe-distributions"
+                />
+              </div>
+              <div>
+                <Label>NAV (Current Value)</Label>
+                <Input
+                  type="number"
+                  value={form.nav}
+                  onChange={e => setForm(f => ({ ...f, nav: e.target.value }))}
+                  placeholder="Current fund NAV"
+                  data-testid="input-pe-nav"
+                />
+              </div>
+              <div>
+                <Label>IRR %</Label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  value={form.irr}
+                  onChange={e => setForm(f => ({ ...f, irr: e.target.value }))}
+                  placeholder="Fund-reported IRR"
+                  data-testid="input-pe-irr"
+                />
+              </div>
+              <div>
+                <Label>Currency</Label>
+                <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v }))}>
+                  <SelectTrigger data-testid="select-pe-currency"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {CURRENCIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Status</Label>
+                <Select value={form.status} onValueChange={v => setForm(f => ({ ...f, status: v }))}>
+                  <SelectTrigger data-testid="select-pe-status"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Investment Date</Label>
+                <Input
+                  type="date"
+                  value={form.investmentDate}
+                  onChange={e => setForm(f => ({ ...f, investmentDate: e.target.value }))}
+                  data-testid="input-pe-invest-date"
+                />
+              </div>
+              <div>
+                <Label>Maturity / End Date</Label>
+                <Input
+                  type="date"
+                  value={form.maturityDate}
+                  onChange={e => setForm(f => ({ ...f, maturityDate: e.target.value }))}
+                  data-testid="input-pe-maturity-date"
+                />
+              </div>
+              <div className="col-span-2">
+                <Label>Notes</Label>
+                <Textarea
+                  value={form.notes}
+                  onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
+                  placeholder="Fund thesis, co-investors, key terms..."
+                  rows={3}
+                  data-testid="input-pe-notes"
+                />
+              </div>
+            </div>
+            <DialogFooter className="mt-4">
+              <Button variant="outline" onClick={() => { setShowCreate(false); setEditingId(null); setForm({ ...EMPTY_FORM }); }}>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSubmit}
+                disabled={createMutation.isPending || updateMutation.isPending}
+                data-testid="button-pe-submit"
+              >
+                {editingId ? "Update Fund" : "Add Fund"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Total Committed</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pe-committed">
+                  {fmtCurrency(summary?.totalCommitted)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">{summary?.totalFunds || 0} funds</p>
+              </div>
+              <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                <Briefcase className="size-5 text-primary" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Called / NAV</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pe-called">
+                  {fmtCurrency(summary?.totalCalled)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  NAV: {fmtCurrency(summary?.totalNav)}
+                </p>
+                {calledPct > 0 && (
+                  <p className="text-xs text-blue-600 mt-0.5">
+                    {calledPct.toFixed(0)}% drawn
+                  </p>
+                )}
+              </div>
+              <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                <IndianRupee className="size-5 text-emerald-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">TVPI / DPI</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pe-tvpi">
+                  {fmtMultiple(summary?.overallTvpi)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  DPI: {fmtMultiple(summary?.overallDpi)}
+                </p>
+              </div>
+              <div className="size-10 rounded-lg bg-violet-500/10 flex items-center justify-center">
+                <CircleDollarSign className="size-5 text-violet-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Uncalled Capital</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pe-uncalled">
+                  {fmtCurrency(summary?.uncalledCapital)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Distributed: {fmtCurrency(summary?.totalDistributed)}
+                </p>
+              </div>
+              <div className="size-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                <ArrowUpRight className="size-5 text-amber-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Filter Row */}
+      <div className="flex items-center gap-3">
+        <span className="text-sm text-muted-foreground">Filter:</span>
+        {["all", ...STATUSES].map(s => (
+          <Button
+            key={s}
+            size="sm"
+            variant={filterStatus === s ? "default" : "outline"}
+            className="h-7 text-xs"
+            onClick={() => setFilterStatus(s)}
+            data-testid={`button-filter-pe-${s.toLowerCase().replace(/\s+/g, "-")}`}
+          >
+            {s === "all" ? "All" : s}
+          </Button>
+        ))}
+      </div>
+
+      {/* Funds by Entity */}
+      {filteredFunds.length === 0 ? (
+        <Card>
+          <CardContent className="py-16 text-center">
+            <Landmark className="size-12 mx-auto text-muted-foreground/40 mb-4" />
+            <p className="text-muted-foreground font-medium">No PE fund commitments yet</p>
+            <p className="text-sm text-muted-foreground mt-1">Click "Add Fund" to record your first LP commitment</p>
+          </CardContent>
+        </Card>
+      ) : (
+        Object.entries(entityGroups).map(([entityKey, funds]) => {
+          const entity = entities?.find((e: any) => e.id === entityKey);
+          const entityLabel = entity ? entityShortName(entity.name) : "Unassigned";
+          const isExpanded = expandedEntities.has("all") || expandedEntities.has(entityKey);
+          const entityCommitted = funds.reduce((s: number, f: any) => s + (f.committedCapital || 0), 0);
+          const entityNav = funds.reduce((s: number, f: any) => s + (f.nav || 0), 0);
+
+          return (
+            <Card key={entityKey} data-testid={`card-pe-entity-${entityKey}`}>
+              <div
+                className="flex items-center gap-3 px-6 py-3 cursor-pointer hover:bg-muted/30 transition-colors"
+                onClick={() => toggleEntity(entityKey)}
+              >
+                {isExpanded ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
+                <span className="font-semibold text-sm">{entityLabel}</span>
+                <Badge variant="outline" className="text-[10px]">{funds.length}</Badge>
+                <div className="ml-auto flex items-center gap-6 text-xs text-muted-foreground">
+                  <span>Committed: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityCommitted, funds[0]?.currency)}</span></span>
+                  <span>NAV: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityNav, funds[0]?.currency)}</span></span>
+                </div>
+              </div>
+              {isExpanded && (
+                <div className="border-t">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="text-xs">
+                        <TableHead className="pl-6">Fund</TableHead>
+                        <TableHead>Strategy</TableHead>
+                        <TableHead className="text-center">Vintage</TableHead>
+                        <TableHead className="text-right">Committed</TableHead>
+                        <TableHead className="text-right">Called</TableHead>
+                        <TableHead className="text-right">NAV</TableHead>
+                        <TableHead className="text-right">Distributions</TableHead>
+                        <TableHead className="text-right">TVPI</TableHead>
+                        <TableHead className="text-right">DPI</TableHead>
+                        <TableHead className="text-right">IRR %</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right pr-6">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {funds.map((fund: any) => (
+                        <TableRow key={fund.id} data-testid={`row-pe-${fund.id}`}>
+                          <TableCell className="pl-6">
+                            <div>
+                              <span className="font-medium text-sm">{fund.fundName}</span>
+                              {fund.fundManager && <span className="text-[10px] text-muted-foreground ml-1.5">{fund.fundManager}</span>}
+                            </div>
+                            {fund.investmentDate && (
+                              <span className="text-[10px] text-muted-foreground">{fund.investmentDate}</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {fund.strategy && <Badge variant="outline" className="text-[10px] font-normal">{fund.strategy}</Badge>}
+                          </TableCell>
+                          <TableCell className="text-center text-xs text-muted-foreground">{fund.vintageYear || "—"}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.committedCapital, fund.currency)}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.calledCapital, fund.currency)}</TableCell>
+                          <TableCell className="text-right font-mono text-xs font-medium">{fmtCurrency(fund.nav, fund.currency)}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.distributions, fund.currency)}</TableCell>
+                          <TableCell className="text-right font-mono text-xs font-medium">
+                            {fmtMultiple(fund.tvpi)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {fmtMultiple(fund.dpi)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs" data-testid={`text-pe-irr-${fund.id}`}>
+                            {fund.irr != null ? (
+                              <span className={fund.irr >= 0 ? "text-emerald-600" : "text-red-600"}>
+                                {fmtPct(fund.irr)}
+                              </span>
+                            ) : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <Badge className={`text-[10px] ${statusColor(fund.status)} border`} variant="outline">
+                              {fund.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right pr-6">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-7"
+                                onClick={() => openEdit(fund)}
+                                data-testid={`button-edit-pe-${fund.id}`}
+                              >
+                                <Pencil className="size-3" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-7 text-destructive hover:text-destructive"
+                                onClick={() => {
+                                  setConfirmDeleteId(fund.id);
+                                  setConfirmDeleteName(fund.fundName);
+                                }}
+                                data-testid={`button-delete-pe-${fund.id}`}
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </Card>
+          );
+        })
+      )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
+        title="Delete Fund"
+        description={`Are you sure you want to delete "${confirmDeleteName}"? This action cannot be undone.`}
+        onConfirm={() => {
+          if (confirmDeleteId) {
+            deleteMutation.mutate(confirmDeleteId);
+            setConfirmDeleteId(null);
+          }
+        }}
+      />
+    </div>
+  );
+}
