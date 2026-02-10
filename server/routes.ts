@@ -2514,6 +2514,227 @@ export async function registerRoutes(
     return metrics;
   }
 
+  app.post("/api/private-equity/import", upload.array("file", 5), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No file uploaded" });
+        return;
+      }
+      const file = files[0];
+      const isImage = file.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(file.originalname || "");
+      const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
+      const isExcel = /\.(xlsx|xls|csv)$/i.test(file.originalname || "");
+
+      const PE_EXTRACTION_PROMPT = `You are a financial data extraction expert specializing in private equity fund statements.
+Analyze this document and extract all PE/VC fund commitment data into structured JSON.
+
+For each fund, extract:
+- fundName: The fund name (e.g., "India Value Fund V", "KKR Asia Fund III")
+- fundManager: The GP/fund manager name (e.g., "KKR", "Chrys Capital")
+- strategy: One of: Buyout, Growth Equity, Venture Capital, Distressed, Mezzanine, Real Estate, Infrastructure, Secondaries, Fund of Funds, Co-Investment, Other
+- vintageYear: The vintage/inception year (number)
+- committedCapital: Total commitment amount (number, no commas/symbols)
+- calledCapital: Capital called/drawn so far (number)
+- distributions: Total distributions received (number)
+- nav: Current NAV/market value (number)
+- irr: Fund-reported IRR percentage (number, e.g., 18.5 for 18.5%)
+- currency: Currency code (INR, USD, EUR, GBP, SGD)
+- status: One of: Active, Fully Realized, Partially Realized, Committed
+- entityName: The investing entity/account holder name if visible
+- investmentDate: Date of initial investment if visible (YYYY-MM-DD)
+
+Also extract:
+- asOfDate: Report date if shown
+
+Return JSON: { "funds": [...], "asOfDate": "..." }
+
+RULES:
+- Extract ALL funds visible, even if some fields are missing
+- Convert all monetary amounts to plain numbers (no commas, no currency symbols)
+- If amounts are in lakhs/crores, convert to absolute numbers (1 Cr = 10000000, 1 L = 100000)
+- If IRR shows negative, keep it negative
+- Infer currency from symbols: ₹=INR, $=USD, €=EUR, £=GBP, S$=SGD`;
+
+      let parsed: any[] = [];
+      let asOfDate: string | null = null;
+
+      async function parseGptResponse(text: string): Promise<{ funds: any[]; asOfDate: string | null }> {
+        const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/) || text.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) return { funds: [], asOfDate: null };
+        try {
+          const data = JSON.parse(jsonMatch[1] || jsonMatch[0]);
+          return { funds: Array.isArray(data.funds) ? data.funds : [], asOfDate: data.asOfDate || null };
+        } catch {
+          return { funds: [], asOfDate: null };
+        }
+      }
+
+      if (isImage) {
+        const imageFiles = files.filter(f =>
+          f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || "")
+        );
+        const { openai } = await import("./replit_integrations/image/client");
+        const imageContent: any[] = [{ type: "text", text: PE_EXTRACTION_PROMPT }];
+        for (const img of imageFiles) {
+          const base64 = img.buffer.toString("base64");
+          const mimeType = img.mimetype || "image/png";
+          imageContent.push({ type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } });
+        }
+        const response = await openai.chat.completions.create({
+          model: "gpt-4o",
+          max_tokens: 4096,
+          messages: [{ role: "user", content: imageContent }],
+        });
+        const result = await parseGptResponse(response.choices[0]?.message?.content || "");
+        parsed = result.funds;
+        asOfDate = result.asOfDate;
+      } else if (isPdf || isExcel) {
+        let textContent = "";
+
+        if (isPdf) {
+          try {
+            const excelBuffer = await convertPdfToExcelBuffer(file.buffer);
+            const XLSX = await import("xlsx");
+            const workbook = XLSX.read(excelBuffer, { type: "buffer" });
+            for (const sheetName of workbook.SheetNames) {
+              const sheet = workbook.Sheets[sheetName];
+              const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+              textContent += rows.map(r => r.map(String).join("\t")).join("\n") + "\n";
+            }
+          } catch {
+            const pdfParse = await import("pdf-parse");
+            try {
+              const pdfData = await (pdfParse as any).default(file.buffer);
+              textContent = pdfData.text || "";
+            } catch {
+              textContent = "";
+            }
+          }
+        } else {
+          const XLSX = await import("xlsx");
+          const workbook = XLSX.read(file.buffer, { type: "buffer" });
+          for (const sheetName of workbook.SheetNames) {
+            const sheet = workbook.Sheets[sheetName];
+            const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+            textContent += rows.map(r => r.map(String).join("\t")).join("\n") + "\n";
+          }
+        }
+
+        if (textContent.length > 50) {
+          const { openai } = await import("./replit_integrations/image/client");
+          const response = await openai.chat.completions.create({
+            model: "gpt-4o",
+            max_tokens: 4096,
+            messages: [{
+              role: "user",
+              content: PE_EXTRACTION_PROMPT + "\n\nHere is the document content:\n\n" + textContent.substring(0, 60000),
+            }],
+          });
+          const result = await parseGptResponse(response.choices[0]?.message?.content || "");
+          parsed = result.funds;
+          asOfDate = result.asOfDate;
+        }
+      } else {
+        res.status(400).json({ message: "Unsupported file type. Please upload an Excel (.xlsx), PDF, or image file." });
+        return;
+      }
+
+      if (parsed.length === 0) {
+        res.status(400).json({ message: "Could not extract any PE fund data from the uploaded file. Try a different format or add funds manually." });
+        return;
+      }
+
+      const results: any[] = [];
+      for (const fund of parsed) {
+        const { entityId } = await resolveEntityId(fund.entityName || "");
+        const committed = fund.committedCapital ? parseFloat(String(fund.committedCapital)) : null;
+        const called = fund.calledCapital ? parseFloat(String(fund.calledCapital)) : null;
+        const distributed = fund.distributions ? parseFloat(String(fund.distributions)) : null;
+        const nav = fund.nav ? parseFloat(String(fund.nav)) : null;
+        results.push({
+          fundName: fund.fundName || "Unknown Fund",
+          fundManager: fund.fundManager || null,
+          strategy: fund.strategy || null,
+          vintageYear: fund.vintageYear ? parseInt(String(fund.vintageYear)) : null,
+          committedCapital: committed,
+          calledCapital: called,
+          distributions: distributed,
+          nav,
+          irr: fund.irr != null ? parseFloat(String(fund.irr)) : null,
+          currency: fund.currency || "INR",
+          status: fund.status || "Active",
+          entityName: fund.entityName || "",
+          entityId,
+          investmentDate: fund.investmentDate || null,
+        });
+      }
+
+      res.json({ funds: results, asOfDate, count: results.length });
+    } catch (err: any) {
+      console.error("[pe-import] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/private-equity/bulk-create", async (req: Request, res: Response) => {
+    try {
+      const { funds } = req.body;
+      if (!Array.isArray(funds) || funds.length === 0) {
+        res.status(400).json({ message: "No funds to import" });
+        return;
+      }
+      const created: any[] = [];
+      for (const fund of funds) {
+        if (!fund.fundName) continue;
+        const existing = (await storage.getPrivateEquityFunds()).find(
+          (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
+        );
+        if (existing) {
+          const mergeData: any = {};
+          if (fund.committedCapital != null) mergeData.committedCapital = fund.committedCapital;
+          if (fund.calledCapital != null) mergeData.calledCapital = fund.calledCapital;
+          if (fund.distributions != null) mergeData.distributions = fund.distributions;
+          if (fund.nav != null) mergeData.nav = fund.nav;
+          if (fund.irr != null) mergeData.irr = fund.irr;
+          if (fund.fundManager) mergeData.fundManager = fund.fundManager;
+          if (fund.strategy) mergeData.strategy = fund.strategy;
+          if (fund.vintageYear) mergeData.vintageYear = fund.vintageYear;
+          if (fund.currency) mergeData.currency = fund.currency;
+          if (fund.status) mergeData.status = fund.status;
+          if (fund.investmentDate) mergeData.investmentDate = fund.investmentDate;
+          const merged = { ...existing, ...mergeData };
+          const metrics = computePEMetrics(merged);
+          const updated = await storage.updatePrivateEquityFund(existing.id, { ...mergeData, ...metrics });
+          created.push({ ...updated, action: "updated" });
+        } else {
+          const data: any = {
+            fundName: fund.fundName,
+            entityId: fund.entityId || null,
+            fundManager: fund.fundManager || null,
+            strategy: fund.strategy || null,
+            vintageYear: fund.vintageYear || null,
+            committedCapital: fund.committedCapital || null,
+            calledCapital: fund.calledCapital || null,
+            distributions: fund.distributions || null,
+            nav: fund.nav || null,
+            irr: fund.irr || null,
+            currency: fund.currency || "INR",
+            status: fund.status || "Active",
+            investmentDate: fund.investmentDate || null,
+          };
+          const metrics = computePEMetrics(data);
+          const c = await storage.createPrivateEquityFund({ ...data, ...metrics });
+          created.push({ ...c, action: "created" });
+        }
+      }
+      res.json({ imported: created.length, funds: created });
+    } catch (err: any) {
+      console.error("[pe-bulk-create] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/private-equity", async (_req: Request, res: Response) => {
     try {
       const funds = await storage.getPrivateEquityFunds();

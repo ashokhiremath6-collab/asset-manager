@@ -225,6 +225,21 @@ export const api = {
     fetchAPI(`/private-investments/${id}`, { method: "DELETE" }),
 
   // Private Equity Funds
+  importPrivateEquity: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/private-equity/import`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
+  bulkCreatePrivateEquityFunds: (funds: any[]) =>
+    fetchAPI("/private-equity/bulk-create", { method: "POST", body: JSON.stringify({ funds }) }),
   getPrivateEquityFunds: () => fetchAPI("/private-equity"),
   getPrivateEquitySummary: () => fetchAPI("/private-equity/summary"),
   getPrivateEquityFund: (id: string) => fetchAPI(`/private-equity/${id}`),
