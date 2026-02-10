@@ -472,9 +472,48 @@ export async function getCompanyNews(
     }
   }
 
-  const industryNews = dedupe(
+  let industryNews = dedupe(
     industryResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
   ).slice(0, maxPerCategory).map(n => ({ ...n, category: "industry" as const }));
+
+  if (industryNews.length === 0) {
+    try {
+      const sectorETFs: Record<string, string> = {
+        "Technology": "XLK", "Communication Services": "XLC", "Consumer Cyclical": "XLY",
+        "Consumer Defensive": "XLP", "Healthcare": "XLV", "Financial Services": "XLF",
+        "Industrials": "XLI", "Energy": "XLE", "Utilities": "XLU", "Real Estate": "XLRE",
+        "Basic Materials": "XLB", "Chemicals": "XLB", "Banking": "XLF",
+      };
+      const sectorSearches: string[] = [];
+      const etfTicker = sector ? sectorETFs[sector] : null;
+      if (etfTicker) {
+        sectorSearches.push(etfTicker);
+      }
+      if (isUS) {
+        sectorSearches.push("SPY");
+      } else {
+        sectorSearches.push("^NSEI");
+      }
+      const yahooIndustryResults = await Promise.all(
+        sectorSearches.slice(0, 2).map(t => getStockNews(t, maxPerCategory, market))
+      );
+      const allIndustry = yahooIndustryResults.flat();
+      const indSeen = new Set<string>();
+      industryNews = allIndustry
+        .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+        .filter(item => {
+          const key = item.title.toLowerCase().slice(0, 60);
+          if (indSeen.has(key) || seen.has(key)) return false;
+          indSeen.add(key);
+          return true;
+        })
+        .slice(0, maxPerCategory)
+        .map(n => ({ ...n, category: "industry" as const }));
+      console.log(`[news] Google industry news empty, Yahoo fallback returned ${industryNews.length} items for sector ${sector}`);
+    } catch (e: any) {
+      console.error(`[news] Yahoo industry fallback failed:`, e.message);
+    }
+  }
 
   return { company: companyNews, industry: industryNews };
 }
