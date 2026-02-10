@@ -70,7 +70,14 @@ export function detectCurrencyFromTicker(ticker?: string | null, exchange?: stri
     const ex = exchange.toUpperCase();
     if (ex === "NSE" || ex === "BSE") return "INR";
     if (ex === "LSE") return "GBP";
+    if (ex === "US" || ex === "NYSE" || ex === "NASDAQ" || ex === "NMS" || ex === "NYQ" || ex === "NGM" || ex === "PCX" || ex === "AMEX") return "USD";
   }
-  if (!ticker.includes(".")) return "INR";
+  if (!ticker.includes(".")) {
+    if (exchange) {
+      const ex = exchange.toUpperCase();
+      if (ex !== "NSE" && ex !== "BSE") return "USD";
+    }
+    return "INR";
+  }
   return "USD";
 }
