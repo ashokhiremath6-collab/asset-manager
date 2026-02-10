@@ -843,6 +843,27 @@ export async function registerRoutes(
 
       allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name));
 
+      const foreignCompanyIds = new Set<string>();
+      try {
+        const allPortfolios = await storage.getPortfolios();
+        const foreignPortfolioIds = allPortfolios
+          .filter((p: any) => p.type === "FOREIGN_STOCKS")
+          .map((p: any) => p.id);
+        if (foreignPortfolioIds.length > 0) {
+          for (const pid of foreignPortfolioIds) {
+            const snaps = await storage.getSnapshotsByPortfolio(pid);
+            for (const snap of snaps) {
+              const holdings = await storage.getHoldingsBySnapshot(snap.id);
+              for (const h of holdings) {
+                foreignCompanyIds.add(h.companyId);
+              }
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn("[bulk-metrics] Could not determine foreign portfolios:", err.message);
+      }
+
       const noTicker = allCompanies.filter((c: any) => !c.ticker);
       if (noTicker.length > 0) {
         const tickerMap = getCompanyTickerMap();
@@ -851,7 +872,13 @@ export async function registerRoutes(
           const batch = noTicker.slice(i, i + BATCH);
           await Promise.all(batch.map(async (c: any) => {
             const fromMap = tickerMap[c.name];
-            const companyMarket = c.market || "India";
+            const isForeign = foreignCompanyIds.has(c.id);
+            const companyMarket = c.market || (isForeign ? "US" : "India");
+            if (isForeign && !c.market) {
+              await storage.updateCompany(c.id, { market: "US", exchange: "US" });
+              c.market = "US";
+              c.exchange = "US";
+            }
             const resolved = fromMap || await resolveYahooTicker(c.name, c.name, companyMarket);
             if (resolved) {
               const isIN = isIndianTicker(resolved);
