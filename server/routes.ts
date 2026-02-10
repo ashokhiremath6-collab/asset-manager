@@ -2254,13 +2254,28 @@ export async function registerRoutes(
           (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
         );
         if (existing) {
-          const updated = await storage.updatePrivateInvestment(existing.id, {
+          const mergedForIRR = {
+            ...existing,
             currentValuation: inv.currentValuation ?? existing.currentValuation,
             amountInvested: inv.amountInvested ?? existing.amountInvested,
-            moic: inv.moic ?? existing.moic,
-            irr: inv.irr ?? existing.irr,
+            investmentDate: inv.investmentDate ?? existing.investmentDate,
+            status: inv.status ?? existing.status,
+            exitDate: inv.exitDate ?? existing.exitDate,
+            exitAmount: inv.exitAmount ?? existing.exitAmount,
+          };
+          const updateData: any = {
+            currentValuation: mergedForIRR.currentValuation,
+            amountInvested: mergedForIRR.amountInvested,
+            moic: mergedForIRR.amountInvested && mergedForIRR.currentValuation && mergedForIRR.amountInvested > 0
+              ? mergedForIRR.currentValuation / mergedForIRR.amountInvested : (existing.moic ?? null),
+            irr: computePrivateInvestmentIRR(mergedForIRR) ?? (existing.irr ?? null),
             currency: inv.currency || existing.currency,
-          });
+          };
+          if (inv.investmentDate) updateData.investmentDate = inv.investmentDate;
+          if (inv.status) updateData.status = inv.status;
+          if (inv.exitDate) updateData.exitDate = inv.exitDate;
+          if (inv.exitAmount != null) updateData.exitAmount = inv.exitAmount;
+          const updated = await storage.updatePrivateInvestment(existing.id, updateData);
           created.push({ ...updated, action: "updated" });
         } else {
           const data: any = {
@@ -2271,8 +2286,9 @@ export async function registerRoutes(
             investmentDate: inv.investmentDate || null,
             amountInvested: inv.amountInvested,
             currentValuation: inv.currentValuation,
-            moic: inv.moic,
-            irr: inv.irr,
+            moic: inv.amountInvested && inv.currentValuation && inv.amountInvested > 0
+              ? inv.currentValuation / inv.amountInvested : (inv.moic ?? null),
+            irr: computePrivateInvestmentIRR(inv),
             status: inv.status || "Active",
           };
           const c = await storage.createPrivateInvestment(data);
@@ -2362,6 +2378,30 @@ export async function registerRoutes(
     }
   });
 
+  function computePrivateInvestmentIRR(inv: any): number | null {
+    const invested = inv.amountInvested;
+    if (!invested || invested <= 0) return null;
+
+    const endValue = inv.status === "Exited" && inv.exitAmount ? inv.exitAmount : inv.currentValuation;
+    if (!endValue || endValue <= 0) return null;
+
+    const startDateStr = inv.investmentDate;
+    if (!startDateStr) return null;
+
+    const endDateStr = inv.status === "Exited" && inv.exitDate ? inv.exitDate : null;
+    const startDate = new Date(startDateStr);
+    if (isNaN(startDate.getTime())) return null;
+
+    const endDate = endDateStr ? new Date(endDateStr) : new Date();
+    if (isNaN(endDate.getTime())) return null;
+
+    const years = (endDate.getTime() - startDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+    if (years <= 0.01) return null;
+
+    const irr = (Math.pow(endValue / invested, 1 / years) - 1) * 100;
+    return Math.round(irr * 100) / 100;
+  }
+
   app.post("/api/private-investments", async (req: Request, res: Response) => {
     try {
       const body = req.body;
@@ -2390,6 +2430,7 @@ export async function registerRoutes(
       if (data.amountInvested && data.currentValuation && data.amountInvested > 0) {
         data.moic = data.currentValuation / data.amountInvested;
       }
+      data.irr = computePrivateInvestmentIRR(data);
       const created = await storage.createPrivateInvestment(data);
       res.json(created);
     } catch (err: any) {
@@ -2424,6 +2465,8 @@ export async function registerRoutes(
       if (invested && valuation && invested > 0) {
         data.moic = valuation / invested;
       }
+      const merged = { ...existing, ...data };
+      data.irr = computePrivateInvestmentIRR(merged);
       const updated = await storage.updatePrivateInvestment(param(req, "id"), data);
       res.json(updated);
     } catch (err: any) {
