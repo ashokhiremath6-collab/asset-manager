@@ -747,6 +747,7 @@ export default function PrivateInvestments() {
                         <TableHead className="text-right">Current Value</TableHead>
                         <TableHead className="text-right">MOIC</TableHead>
                         <TableHead className="text-right">Gain %</TableHead>
+                        <TableHead className="text-right">IRR %</TableHead>
                         <TableHead className="text-right">Stake %</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="text-right pr-6">Actions</TableHead>
@@ -783,6 +784,13 @@ export default function PrivateInvestments() {
                               {gPct !== null ? (
                                 <span className={gPct >= 0 ? "text-emerald-600" : "text-red-600"}>
                                   {gPct >= 0 ? "+" : ""}{gPct.toFixed(1)}%
+                                </span>
+                              ) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs" data-testid={`text-pi-irr-${inv.id}`}>
+                              {inv.irr != null ? (
+                                <span className={inv.irr >= 0 ? "text-emerald-600" : "text-red-600"}>
+                                  {inv.irr >= 0 ? "+" : ""}{inv.irr.toFixed(1)}%
                                 </span>
                               ) : "—"}
                             </TableCell>
