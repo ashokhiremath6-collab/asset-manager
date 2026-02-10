@@ -62,9 +62,15 @@ export function detectCurrencyFromMarket(market?: string | null): CurrencyCode {
   return "INR";
 }
 
-export function detectCurrencyFromTicker(ticker?: string | null): CurrencyCode {
+export function detectCurrencyFromTicker(ticker?: string | null, exchange?: string | null): CurrencyCode {
   if (!ticker) return "INR";
   if (ticker.endsWith(".NS") || ticker.endsWith(".BO")) return "INR";
   if (ticker.endsWith(".L")) return "GBP";
+  if (exchange) {
+    const ex = exchange.toUpperCase();
+    if (ex === "NSE" || ex === "BSE") return "INR";
+    if (ex === "LSE") return "GBP";
+  }
+  if (!ticker.includes(".")) return "INR";
   return "USD";
 }

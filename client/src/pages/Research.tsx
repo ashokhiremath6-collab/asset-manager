@@ -830,8 +830,8 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                         <TableCell>
                           <Badge variant="outline" className="text-[10px] font-normal">{c.sector || "—"}</Badge>
                         </TableCell>
-                        <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice, detectCurrencyFromTicker(c.ticker))}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true, currency: detectCurrencyFromTicker(c.ticker) })}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice, detectCurrencyFromTicker(c.ticker, c.exchange))}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true, currency: detectCurrencyFromTicker(c.ticker, c.exchange) })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
                         <TableCell className={`text-right font-mono text-xs ${c.sectorPE && m.trailingPE ? (m.trailingPE < c.sectorPE ? "text-emerald-600" : m.trailingPE > c.sectorPE * 1.5 ? "text-red-500" : "text-amber-600") : ""}`}>
                           {c.sectorPE ? fmt(c.sectorPE, { decimals: 1 }) : "—"}
@@ -886,7 +886,7 @@ function MetricRow({ label, value }: { label: string; value: string }) {
 function CompanyDossier({ company, onBack }: { company: any; onBack: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const companyCurrency = detectCurrencyFromTicker(company.ticker);
+  const companyCurrency = detectCurrencyFromTicker(company.ticker, company.exchange);
 
   const { data: metrics, isLoading: metricsLoading } = useQuery({
     queryKey: ["metrics", company.id],
