@@ -1427,11 +1427,20 @@ export async function registerRoutes(
       stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
 
       const dashMarketMap: Record<string, string> = {};
-      const allDbCompanies = await storage.getCompanies();
       const dbCompanyMarket: Record<string, string> = {};
-      allDbCompanies.forEach((c: any) => {
+      const dbCompanySector: Record<string, string> = {};
+      const dbCompanyIndustry: Record<string, string> = {};
+      allCompanies.forEach((c: any) => {
         if (c.ticker && c.market) dbCompanyMarket[c.ticker] = c.market;
         if (c.name) dbCompanyMarket[c.name.toUpperCase()] = c.market || "India";
+        if (c.sector) {
+          if (c.ticker) dbCompanySector[c.ticker] = c.sector;
+          dbCompanySector[c.name.toUpperCase()] = c.sector;
+        }
+        if (c.industry) {
+          if (c.ticker) dbCompanyIndustry[c.ticker] = c.industry;
+          dbCompanyIndustry[c.name.toUpperCase()] = c.industry;
+        }
       });
       stockList.forEach(s => { 
         if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
@@ -1454,12 +1463,29 @@ export async function registerRoutes(
         const mcap = metrics?.marketCap || null;
         const tickerMarket = stock.ticker ? detectMarket(stock.ticker) : "India";
         const classification = classifyMarketCap(mcap, tickerMarket);
-        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
-        const industry = profile?.industry || "Other";
+        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) 
+          || profile?.sector 
+          || (stock.ticker ? dbCompanySector[stock.ticker] : null)
+          || dbCompanySector[stock.companyName.toUpperCase()]
+          || "Other";
+        const industry = profile?.industry 
+          || (stock.ticker ? dbCompanyIndustry[stock.ticker] : null)
+          || dbCompanyIndustry[stock.companyName.toUpperCase()]
+          || sector;
 
         mcapBreakdown[classification] = (mcapBreakdown[classification] || 0) + stock.totalValue;
         sectorBreakdown[sector] = (sectorBreakdown[sector] || 0) + stock.totalValue;
         industryBreakdown[industry] = (industryBreakdown[industry] || 0) + stock.totalValue;
+
+        if (sector !== "Other" && stock.ticker) {
+          const dbCompany = allCompanies.find((c: any) => c.ticker === stock.ticker);
+          if (dbCompany && !dbCompany.sector) {
+            storage.updateCompany(dbCompany.id, { 
+              sector, 
+              industry: industry !== sector ? industry : dbCompany.industry || null 
+            }).catch(() => {});
+          }
+        }
       }
 
       res.json({ mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue });
