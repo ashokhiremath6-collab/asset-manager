@@ -2483,5 +2483,100 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Private Equity Funds ────────────────────────────
+  function computePEMetrics(fund: any) {
+    const committed = fund.committedCapital || 0;
+    const called = fund.calledCapital || 0;
+    const distributed = fund.distributions || 0;
+    const nav = fund.nav || 0;
+    const metrics: any = {};
+    if (called > 0) {
+      metrics.dpi = distributed / called;
+      metrics.rvpi = nav / called;
+      metrics.tvpi = (distributed + nav) / called;
+    }
+    return metrics;
+  }
+
+  app.get("/api/private-equity", async (_req: Request, res: Response) => {
+    try {
+      const funds = await storage.getPrivateEquityFunds();
+      res.json(funds);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/private-equity/summary", async (_req: Request, res: Response) => {
+    try {
+      const funds = await storage.getPrivateEquityFunds();
+      const active = funds.filter(f => f.status === "Active");
+      const totalCommitted = funds.reduce((s, f) => s + (f.committedCapital || 0), 0);
+      const totalCalled = funds.reduce((s, f) => s + (f.calledCapital || 0), 0);
+      const totalDistributed = funds.reduce((s, f) => s + (f.distributions || 0), 0);
+      const totalNav = active.reduce((s, f) => s + (f.nav || 0), 0);
+      const overallTvpi = totalCalled > 0 ? (totalDistributed + totalNav) / totalCalled : null;
+      const overallDpi = totalCalled > 0 ? totalDistributed / totalCalled : null;
+      const uncalled = totalCommitted - totalCalled;
+      res.json({
+        totalFunds: funds.length,
+        activeFunds: active.length,
+        totalCommitted,
+        totalCalled,
+        totalDistributed,
+        totalNav,
+        uncalledCapital: uncalled,
+        overallTvpi,
+        overallDpi,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/private-equity/:id", async (req: Request, res: Response) => {
+    try {
+      const fund = await storage.getPrivateEquityFund(param(req, "id"));
+      if (!fund) return res.status(404).json({ message: "Fund not found" });
+      res.json(fund);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/private-equity", async (req: Request, res: Response) => {
+    try {
+      const data = req.body;
+      const metrics = computePEMetrics(data);
+      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics });
+      res.json(fund);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/private-equity/:id", async (req: Request, res: Response) => {
+    try {
+      const data = req.body;
+      const existing = await storage.getPrivateEquityFund(param(req, "id"));
+      if (!existing) return res.status(404).json({ message: "Fund not found" });
+      const merged = { ...existing, ...data };
+      const metrics = computePEMetrics(merged);
+      const updated = await storage.updatePrivateEquityFund(param(req, "id"), { ...data, ...metrics });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/private-equity/:id", async (req: Request, res: Response) => {
+    try {
+      await storage.deletePrivateEquityFund(param(req, "id"));
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   return httpServer;
 }

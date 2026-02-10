@@ -223,4 +223,15 @@ export const api = {
     fetchAPI(`/private-investments/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deletePrivateInvestment: (id: string) =>
     fetchAPI(`/private-investments/${id}`, { method: "DELETE" }),
+
+  // Private Equity Funds
+  getPrivateEquityFunds: () => fetchAPI("/private-equity"),
+  getPrivateEquitySummary: () => fetchAPI("/private-equity/summary"),
+  getPrivateEquityFund: (id: string) => fetchAPI(`/private-equity/${id}`),
+  createPrivateEquityFund: (data: any) =>
+    fetchAPI("/private-equity", { method: "POST", body: JSON.stringify(data) }),
+  updatePrivateEquityFund: (id: string, data: any) =>
+    fetchAPI(`/private-equity/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePrivateEquityFund: (id: string) =>
+    fetchAPI(`/private-equity/${id}`, { method: "DELETE" }),
 };

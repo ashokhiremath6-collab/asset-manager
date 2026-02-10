@@ -18,6 +18,7 @@ import {
   themeSources, type ThemeSource, type InsertThemeSource,
   mutualFundData, type MutualFundData, type InsertMutualFundData,
   privateInvestments, type PrivateInvestment, type InsertPrivateInvestment,
+  privateEquityFunds, type PrivateEquityFund, type InsertPrivateEquityFund,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -103,6 +104,13 @@ export interface IStorage {
   createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment>;
   updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
   deletePrivateInvestment(id: string): Promise<void>;
+  // Private Equity Funds
+  getPrivateEquityFunds(): Promise<PrivateEquityFund[]>;
+  getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined>;
+  getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]>;
+  createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
+  updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
+  deletePrivateEquityFund(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -414,6 +422,28 @@ export class DatabaseStorage implements IStorage {
   }
   async deletePrivateInvestment(id: string): Promise<void> {
     await db.delete(privateInvestments).where(eq(privateInvestments.id, id));
+  }
+  // ─── Private Equity Funds ─────────────────────────────
+  async getPrivateEquityFunds(): Promise<PrivateEquityFund[]> {
+    return db.select().from(privateEquityFunds).orderBy(desc(privateEquityFunds.createdAt));
+  }
+  async getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined> {
+    const [fund] = await db.select().from(privateEquityFunds).where(eq(privateEquityFunds.id, id));
+    return fund;
+  }
+  async getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]> {
+    return db.select().from(privateEquityFunds).where(eq(privateEquityFunds.entityId, entityId)).orderBy(desc(privateEquityFunds.createdAt));
+  }
+  async createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund> {
+    const [created] = await db.insert(privateEquityFunds).values(data).returning();
+    return created;
+  }
+  async updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined> {
+    const [updated] = await db.update(privateEquityFunds).set({ ...data, updatedAt: new Date() }).where(eq(privateEquityFunds.id, id)).returning();
+    return updated;
+  }
+  async deletePrivateEquityFund(id: string): Promise<void> {
+    await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
   }
 }
 
