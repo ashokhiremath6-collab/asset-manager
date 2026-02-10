@@ -1206,7 +1206,27 @@ export async function registerRoutes(
   app.post("/api/companies/:id/peers", async (req: Request, res: Response) => {
     const { peerName, peerTicker } = req.body;
     if (!peerName) { res.status(400).json({ message: "peerName required" }); return; }
-    const created = await storage.createPeer({ companyId: param(req, "id"), peerName, peerTicker: peerTicker || null });
+
+    let resolvedTicker = peerTicker || null;
+    let resolvedName = peerName;
+
+    if (!resolvedTicker) {
+      try {
+        const searchResults = await searchYahooFinance(peerName);
+        if (searchResults && searchResults.length > 0) {
+          const best = searchResults[0];
+          resolvedTicker = best.ticker || null;
+          if (best.name) {
+            resolvedName = best.name;
+          }
+          console.log(`[peers] Auto-resolved "${peerName}" -> ${resolvedName} (${resolvedTicker})`);
+        }
+      } catch (err: any) {
+        console.error(`[peers] Auto-resolve failed for "${peerName}":`, err.message);
+      }
+    }
+
+    const created = await storage.createPeer({ companyId: param(req, "id"), peerName: resolvedName, peerTicker: resolvedTicker });
     res.json(created);
   });
 
@@ -1220,6 +1240,23 @@ export async function registerRoutes(
     try {
       const company = await storage.getCompany(param(req, "id"));
       const peersList = await storage.getPeersByCompany(param(req, "id"));
+
+      for (const p of peersList) {
+        if (!p.peerTicker) {
+          try {
+            const searchResults = await searchYahooFinance(p.peerName);
+            if (searchResults && searchResults.length > 0) {
+              const best = searchResults[0];
+              p.peerTicker = best.ticker || null;
+              const resolvedName = best.name || p.peerName;
+              await storage.updatePeer(p.id, { peerTicker: p.peerTicker, peerName: resolvedName });
+              p.peerName = resolvedName;
+              console.log(`[peer-comps] Auto-resolved "${p.peerName}" -> ${resolvedName} (${p.peerTicker})`);
+            }
+          } catch {}
+        }
+      }
+
       const tickers: string[] = [];
       if (company?.ticker) tickers.push(company.ticker);
       for (const p of peersList) {

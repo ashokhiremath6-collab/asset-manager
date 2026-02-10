@@ -61,6 +61,7 @@ export interface IStorage {
   // Peers
   getPeersByCompany(companyId: string): Promise<Peer[]>;
   createPeer(peer: InsertPeer): Promise<Peer>;
+  updatePeer(id: string, data: Partial<InsertPeer>): Promise<Peer | undefined>;
   deletePeer(id: string): Promise<void>;
   // Catalysts
   getCatalystsByCompany(companyId: string): Promise<Catalyst[]>;
@@ -265,6 +266,10 @@ export class DatabaseStorage implements IStorage {
   async createPeer(peer: InsertPeer): Promise<Peer> {
     const [created] = await db.insert(peers).values(peer).returning();
     return created;
+  }
+  async updatePeer(id: string, data: Partial<InsertPeer>): Promise<Peer | undefined> {
+    const [updated] = await db.update(peers).set(data).where(eq(peers.id, id)).returning();
+    return updated;
   }
   async deletePeer(id: string): Promise<void> {
     await db.delete(peers).where(eq(peers.id, id));
