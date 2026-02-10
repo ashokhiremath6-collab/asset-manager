@@ -722,7 +722,14 @@ export interface YahooPeer {
 
 export async function getYahooPeers(ticker: string): Promise<YahooPeer[]> {
   try {
-    const result: any = await yahooFinance.recommendationsBySymbol(ticker);
+    let lookupTicker = ticker;
+    if (!isIndianTicker(ticker) && !ticker.includes(".")) {
+      lookupTicker = ticker + ".NS";
+    }
+    let result: any = await yahooFinance.recommendationsBySymbol(lookupTicker).catch(() => null);
+    if (!result?.recommendedSymbols?.length && lookupTicker !== ticker) {
+      result = await yahooFinance.recommendationsBySymbol(ticker).catch(() => null);
+    }
     const recommended = result?.recommendedSymbols || [];
     const symbols = recommended
       .filter((r: any) => r.symbol)
