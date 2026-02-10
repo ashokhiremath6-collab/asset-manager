@@ -19,6 +19,8 @@ import {
   mutualFundData, type MutualFundData, type InsertMutualFundData,
   privateInvestments, type PrivateInvestment, type InsertPrivateInvestment,
   privateEquityFunds, type PrivateEquityFund, type InsertPrivateEquityFund,
+  simulationPortfolios, type SimulationPortfolio, type InsertSimulationPortfolio,
+  simulationHoldings, type SimulationHolding, type InsertSimulationHolding,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -111,6 +113,18 @@ export interface IStorage {
   createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
   updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
   deletePrivateEquityFund(id: string): Promise<void>;
+  // Simulation Portfolios
+  getSimulationPortfolios(): Promise<SimulationPortfolio[]>;
+  getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined>;
+  createSimulationPortfolio(data: InsertSimulationPortfolio): Promise<SimulationPortfolio>;
+  updateSimulationPortfolio(id: string, data: Partial<InsertSimulationPortfolio>): Promise<SimulationPortfolio | undefined>;
+  deleteSimulationPortfolio(id: string): Promise<void>;
+  // Simulation Holdings
+  getSimulationHoldings(portfolioId: string): Promise<SimulationHolding[]>;
+  getSimulationHolding(id: string): Promise<SimulationHolding | undefined>;
+  createSimulationHolding(data: InsertSimulationHolding): Promise<SimulationHolding>;
+  updateSimulationHolding(id: string, data: Partial<InsertSimulationHolding>): Promise<SimulationHolding | undefined>;
+  deleteSimulationHolding(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -444,6 +458,44 @@ export class DatabaseStorage implements IStorage {
   }
   async deletePrivateEquityFund(id: string): Promise<void> {
     await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
+  }
+  // ─── Simulation Portfolios ─────────────────────────────
+  async getSimulationPortfolios(): Promise<SimulationPortfolio[]> {
+    return db.select().from(simulationPortfolios).orderBy(desc(simulationPortfolios.createdAt));
+  }
+  async getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined> {
+    const [p] = await db.select().from(simulationPortfolios).where(eq(simulationPortfolios.id, id));
+    return p;
+  }
+  async createSimulationPortfolio(data: InsertSimulationPortfolio): Promise<SimulationPortfolio> {
+    const [created] = await db.insert(simulationPortfolios).values(data).returning();
+    return created;
+  }
+  async updateSimulationPortfolio(id: string, data: Partial<InsertSimulationPortfolio>): Promise<SimulationPortfolio | undefined> {
+    const [updated] = await db.update(simulationPortfolios).set({ ...data, updatedAt: new Date() }).where(eq(simulationPortfolios.id, id)).returning();
+    return updated;
+  }
+  async deleteSimulationPortfolio(id: string): Promise<void> {
+    await db.delete(simulationPortfolios).where(eq(simulationPortfolios.id, id));
+  }
+  // ─── Simulation Holdings ──────────────────────────────
+  async getSimulationHoldings(portfolioId: string): Promise<SimulationHolding[]> {
+    return db.select().from(simulationHoldings).where(eq(simulationHoldings.simulationPortfolioId, portfolioId)).orderBy(desc(simulationHoldings.createdAt));
+  }
+  async getSimulationHolding(id: string): Promise<SimulationHolding | undefined> {
+    const [h] = await db.select().from(simulationHoldings).where(eq(simulationHoldings.id, id));
+    return h;
+  }
+  async createSimulationHolding(data: InsertSimulationHolding): Promise<SimulationHolding> {
+    const [created] = await db.insert(simulationHoldings).values(data).returning();
+    return created;
+  }
+  async updateSimulationHolding(id: string, data: Partial<InsertSimulationHolding>): Promise<SimulationHolding | undefined> {
+    const [updated] = await db.update(simulationHoldings).set(data).where(eq(simulationHoldings.id, id)).returning();
+    return updated;
+  }
+  async deleteSimulationHolding(id: string): Promise<void> {
+    await db.delete(simulationHoldings).where(eq(simulationHoldings.id, id));
   }
 }
 

@@ -249,4 +249,21 @@ export const api = {
     fetchAPI(`/private-equity/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deletePrivateEquityFund: (id: string) =>
     fetchAPI(`/private-equity/${id}`, { method: "DELETE" }),
+
+  // Simulations
+  getSimulations: () => fetchAPI("/simulations"),
+  getSimulation: (id: string) => fetchAPI(`/simulations/${id}`),
+  createSimulation: (data: any) =>
+    fetchAPI("/simulations", { method: "POST", body: JSON.stringify(data) }),
+  updateSimulation: (id: string, data: any) =>
+    fetchAPI(`/simulations/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteSimulation: (id: string) =>
+    fetchAPI(`/simulations/${id}`, { method: "DELETE" }),
+  createSimulationHolding: (portfolioId: string, data: any) =>
+    fetchAPI(`/simulations/${portfolioId}/holdings`, { method: "POST", body: JSON.stringify(data) }),
+  updateSimulationHolding: (holdingId: string, data: any) =>
+    fetchAPI(`/simulations/holdings/${holdingId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteSimulationHolding: (holdingId: string) =>
+    fetchAPI(`/simulations/holdings/${holdingId}`, { method: "DELETE" }),
+  searchSimulationStock: (q: string) => fetchAPI(`/simulations/search-stock?q=${encodeURIComponent(q)}`),
 };

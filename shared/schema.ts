@@ -363,3 +363,38 @@ export const privateEquityFunds = pgTable("private_equity_funds", {
 export const insertPrivateEquityFundSchema = createInsertSchema(privateEquityFunds).omit({ id: true, createdAt: true, updatedAt: true });
 export type PrivateEquityFund = typeof privateEquityFunds.$inferSelect;
 export type InsertPrivateEquityFund = z.infer<typeof insertPrivateEquityFundSchema>;
+
+// ─── Simulation Portfolios ──────────────────────────────
+export const simulationPortfolios = pgTable("simulation_portfolios", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  theme: text("theme"),
+  description: text("description"),
+  currency: text("currency").default("INR"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertSimulationPortfolioSchema = createInsertSchema(simulationPortfolios).omit({ id: true, createdAt: true, updatedAt: true });
+export type SimulationPortfolio = typeof simulationPortfolios.$inferSelect;
+export type InsertSimulationPortfolio = z.infer<typeof insertSimulationPortfolioSchema>;
+
+// ─── Simulation Holdings ──────────────────────────────
+export const simulationHoldings = pgTable("simulation_holdings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  simulationPortfolioId: varchar("simulation_portfolio_id").notNull().references(() => simulationPortfolios.id, { onDelete: "cascade" }),
+  companyName: text("company_name").notNull(),
+  ticker: text("ticker"),
+  exchange: text("exchange"),
+  market: text("market"),
+  currency: text("currency").default("INR"),
+  quantity: real("quantity").notNull(),
+  buyPrice: real("buy_price").notNull(),
+  buyDate: text("buy_date"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertSimulationHoldingSchema = createInsertSchema(simulationHoldings).omit({ id: true, createdAt: true });
+export type SimulationHolding = typeof simulationHoldings.$inferSelect;
+export type InsertSimulationHolding = z.infer<typeof insertSimulationHoldingSchema>;

@@ -2870,5 +2870,240 @@ RULES:
     }
   });
 
+  // ─── Simulation Portfolios ──────────────────────────────
+  app.get("/api/simulations", async (_req: Request, res: Response) => {
+    try {
+      const portfolios = await storage.getSimulationPortfolios();
+      const summaries = await Promise.all(portfolios.map(async (p) => {
+        const holdings = await storage.getSimulationHoldings(p.id);
+        const totalInvested = holdings.reduce((sum, h) => sum + h.buyPrice * h.quantity, 0);
+        return { ...p, holdingsCount: holdings.length, totalInvested };
+      }));
+      res.json(summaries);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/simulations/:id", async (req: Request, res: Response) => {
+    try {
+      const portfolio = await storage.getSimulationPortfolio(param(req, "id"));
+      if (!portfolio) { res.status(404).json({ message: "Not found" }); return; }
+      const holdings = await storage.getSimulationHoldings(portfolio.id);
+
+      const tickers = holdings.filter(h => h.ticker).map(h => h.ticker!);
+      let liveMetrics: Record<string, any> = {};
+      if (tickers.length > 0) {
+        const companyNameMap: Record<string, string> = {};
+        holdings.forEach(h => { if (h.ticker) companyNameMap[h.ticker] = h.companyName; });
+        const screenerMap = getScreenerTickerMap();
+        try {
+          liveMetrics = await getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, {});
+        } catch (e) {
+          console.error("[simulation] Error fetching live metrics:", e);
+        }
+      }
+
+      let totalInvested = 0;
+      let totalCurrentValue = 0;
+
+      const enrichedHoldings = holdings.map(h => {
+        const invested = h.buyPrice * h.quantity;
+        const metrics = h.ticker ? liveMetrics[h.ticker] : null;
+        const livePrice = metrics?.price || null;
+        const currentValue = livePrice ? livePrice * h.quantity : invested;
+        const gainValue = currentValue - invested;
+        const gainPct = invested > 0 ? (gainValue / invested) * 100 : 0;
+
+        totalInvested += invested;
+        totalCurrentValue += currentValue;
+
+        return {
+          ...h,
+          invested,
+          livePrice,
+          currentValue,
+          gainValue,
+          gainPct,
+          marketCap: metrics?.marketCap || null,
+          pe: metrics?.pe || null,
+          dayChange: metrics?.dayChangePercent || null,
+        };
+      });
+
+      const totalGain = totalCurrentValue - totalInvested;
+      const totalGainPct = totalInvested > 0 ? (totalGain / totalInvested) * 100 : 0;
+
+      res.json({
+        portfolio,
+        holdings: enrichedHoldings,
+        summary: { totalInvested, totalCurrentValue, totalGain, totalGainPct, holdingsCount: holdings.length },
+      });
+    } catch (err: any) {
+      console.error("[simulation] Error:", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/simulations", async (req: Request, res: Response) => {
+    try {
+      const { name, theme, description, currency } = req.body;
+      if (!name) { res.status(400).json({ message: "Name is required" }); return; }
+      const portfolio = await storage.createSimulationPortfolio({ name, theme, description, currency: currency || "INR" });
+      res.json(portfolio);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/simulations/:id", async (req: Request, res: Response) => {
+    try {
+      const { name, theme, description, currency } = req.body;
+      const updateData: any = {};
+      if (name !== undefined) updateData.name = String(name);
+      if (theme !== undefined) updateData.theme = theme;
+      if (description !== undefined) updateData.description = description;
+      if (currency !== undefined) updateData.currency = currency;
+      const updated = await storage.updateSimulationPortfolio(param(req, "id"), updateData);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/simulations/:id", async (req: Request, res: Response) => {
+    try {
+      await storage.deleteSimulationPortfolio(param(req, "id"));
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── Simulation Holdings ────────────────────────────────
+  app.post("/api/simulations/:id/holdings", async (req: Request, res: Response) => {
+    try {
+      const portfolioId = param(req, "id");
+      const { companyName, ticker, exchange, market, currency, quantity, buyPrice, buyDate, notes } = req.body;
+      if (!companyName || !quantity || !buyPrice) {
+        res.status(400).json({ message: "Company name, quantity, and buy price are required" }); return;
+      }
+      const parsedQty = parseFloat(quantity);
+      const parsedPrice = parseFloat(buyPrice);
+      if (isNaN(parsedQty) || parsedQty <= 0) { res.status(400).json({ message: "Invalid quantity" }); return; }
+      if (isNaN(parsedPrice) || parsedPrice <= 0) { res.status(400).json({ message: "Invalid buy price" }); return; }
+
+      const portfolio = await storage.getSimulationPortfolio(portfolioId);
+      if (!portfolio) { res.status(404).json({ message: "Simulation portfolio not found" }); return; }
+
+      let resolvedTicker = ticker || null;
+      let resolvedMarket = market || null;
+      let resolvedExchange = exchange || null;
+
+      if (!resolvedTicker && companyName) {
+        const tickerMap = getCompanyTickerMap();
+        resolvedTicker = tickerMap[companyName] || null;
+        if (!resolvedTicker) {
+          try {
+            const results = await searchYahooFinance(companyName);
+            if (results.length > 0) {
+              resolvedTicker = results[0].symbol;
+              resolvedExchange = results[0].exchange || null;
+            }
+          } catch (e) { }
+        }
+      }
+
+      if (resolvedTicker && !resolvedMarket) {
+        resolvedMarket = detectMarket(resolvedTicker);
+      }
+
+      const holding = await storage.createSimulationHolding({
+        simulationPortfolioId: portfolioId,
+        companyName,
+        ticker: resolvedTicker,
+        exchange: resolvedExchange,
+        market: resolvedMarket,
+        currency: currency || portfolio.currency || "INR",
+        quantity: parsedQty,
+        buyPrice: parsedPrice,
+        buyDate: buyDate || null,
+        notes: notes || null,
+      });
+      res.json(holding);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/simulations/holdings/:holdingId", async (req: Request, res: Response) => {
+    try {
+      const { companyName, ticker, quantity, buyPrice, buyDate, notes } = req.body;
+      const updateData: any = {};
+      if (companyName !== undefined) updateData.companyName = String(companyName);
+      if (ticker !== undefined) updateData.ticker = ticker || null;
+      if (quantity !== undefined) {
+        const q = parseFloat(quantity);
+        if (isNaN(q) || q <= 0) { res.status(400).json({ message: "Invalid quantity" }); return; }
+        updateData.quantity = q;
+      }
+      if (buyPrice !== undefined) {
+        const p = parseFloat(buyPrice);
+        if (isNaN(p) || p <= 0) { res.status(400).json({ message: "Invalid buy price" }); return; }
+        updateData.buyPrice = p;
+      }
+      if (buyDate !== undefined) updateData.buyDate = buyDate || null;
+      if (notes !== undefined) updateData.notes = notes || null;
+
+      if (updateData.companyName && !updateData.ticker) {
+        const tickerMap = getCompanyTickerMap();
+        updateData.ticker = tickerMap[updateData.companyName] || null;
+        if (!updateData.ticker) {
+          try {
+            const results = await searchYahooFinance(updateData.companyName);
+            if (results.length > 0) {
+              updateData.ticker = results[0].symbol;
+              updateData.exchange = results[0].exchange || null;
+            }
+          } catch (e) { }
+        }
+        if (updateData.ticker) {
+          updateData.market = detectMarket(updateData.ticker);
+        }
+      }
+
+      const updated = await storage.updateSimulationHolding(param(req, "holdingId"), updateData);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/simulations/holdings/:holdingId", async (req: Request, res: Response) => {
+    try {
+      await storage.deleteSimulationHolding(param(req, "holdingId"));
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── Simulation: Search stocks ──────────────────────────
+  app.get("/api/simulations/search-stock", async (req: Request, res: Response) => {
+    try {
+      const q = (req.query.q as string) || "";
+      if (!q || q.length < 2) { res.json([]); return; }
+      const results = await searchYahooFinance(q);
+      res.json(results.slice(0, 10).map((r: any) => ({
+        symbol: r.symbol,
+        name: r.name || r.longname || r.shortname || r.symbol,
+        exchange: r.exchange || r.exchDisp || "",
+        type: r.quoteType || r.typeDisp || "",
+      })));
+    } catch (err: any) {
+      res.json([]);
+    }
+  });
+
   return httpServer;
 }

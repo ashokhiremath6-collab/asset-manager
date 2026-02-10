@@ -14,6 +14,8 @@ import MutualFunds from "@/pages/MutualFunds";
 import MutualFundsDetail from "@/pages/MutualFundsDetail";
 import PrivateInvestments from "@/pages/PrivateInvestments";
 import PrivateEquity from "@/pages/PrivateEquity";
+import Simulations from "@/pages/Simulations";
+import SimulationDetail from "@/pages/SimulationDetail";
 import Research from "@/pages/Research";
 import Opportunities from "@/pages/Opportunities";
 import Watchlist from "@/pages/Watchlist";
@@ -35,6 +37,8 @@ function Router() {
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/private-investments" component={PrivateInvestments} />
         <Route path="/private-equity" component={PrivateEquity} />
+        <Route path="/simulations" component={Simulations} />
+        <Route path="/simulations/:id" component={SimulationDetail} />
         <Route path="/research" component={Research} />
         <Route path="/opportunities" component={Opportunities} />
         <Route path="/watchlist" component={Watchlist} />

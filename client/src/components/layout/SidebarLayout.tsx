@@ -15,6 +15,7 @@ import {
   Building2,
   Landmark,
   Globe,
+  FlaskConical,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -37,6 +38,7 @@ const PORTFOLIO_TYPES = [
 ];
 
 const OTHER_NAV_ITEMS = [
+  { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
