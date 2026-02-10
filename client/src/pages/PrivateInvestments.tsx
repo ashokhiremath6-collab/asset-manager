@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -84,6 +85,8 @@ export default function PrivateInvestments() {
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteName, setConfirmDeleteName] = useState("");
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
   const [filterStatus, setFilterStatus] = useState<string>("all");
@@ -807,9 +810,8 @@ export default function PrivateInvestments() {
                                   variant="ghost"
                                   className="size-7 text-destructive hover:text-destructive"
                                   onClick={() => {
-                                    if (confirm(`Delete "${inv.companyName}"?`)) {
-                                      deleteMutation.mutate(inv.id);
-                                    }
+                                    setConfirmDeleteId(inv.id);
+                                    setConfirmDeleteName(inv.companyName);
                                   }}
                                   data-testid={`button-delete-pi-${inv.id}`}
                                 >
@@ -828,6 +830,15 @@ export default function PrivateInvestments() {
           );
         })
       )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={(open) => { if (!open) { setConfirmDeleteId(null); setConfirmDeleteName(""); } }}
+        title={`Are you sure you want to delete "${confirmDeleteName}"?`}
+        description="This will permanently remove this private investment record. This action cannot be undone."
+        confirmLabel="Delete Investment"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
     </div>
   );
 }

@@ -11,11 +11,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Briefcase, ArrowRight, Trash2, TrendingUp, Building2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function PMS() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [newPms, setNewPms] = useState({
     name: "",
     manager: "",
@@ -176,10 +178,19 @@ export default function PMS() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {pmsPortfolios.map((pms: any) => (
-            <PMSCard key={pms.id} pms={pms} onDelete={() => deleteMutation.mutate(pms.id)} />
+            <PMSCard key={pms.id} pms={pms} onDelete={() => setConfirmDeleteId(pms.id)} />
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
+        title="Are you sure you want to delete this portfolio?"
+        description="This will permanently remove this PMS portfolio and all its snapshots and holdings. This action cannot be undone."
+        confirmLabel="Delete Portfolio"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
     </div>
   );
 }

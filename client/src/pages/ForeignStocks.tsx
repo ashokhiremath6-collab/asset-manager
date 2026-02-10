@@ -11,11 +11,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Globe, ArrowRight, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [newPortfolio, setNewPortfolio] = useState({
     name: "",
     manager: "",
@@ -177,10 +179,19 @@ export default function ForeignStocks() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {foreignPortfolios.map((p: any) => (
-            <ForeignCard key={p.id} portfolio={p} onDelete={() => deleteMutation.mutate(p.id)} />
+            <ForeignCard key={p.id} portfolio={p} onDelete={() => setConfirmDeleteId(p.id)} />
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
+        title="Are you sure you want to delete this portfolio?"
+        description="This will permanently remove this portfolio and all its snapshots and holdings. This action cannot be undone."
+        confirmLabel="Delete Portfolio"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
     </div>
   );
 }

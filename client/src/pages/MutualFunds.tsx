@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function MutualFunds() {
   const { toast } = useToast();
@@ -20,6 +21,7 @@ export default function MutualFunds() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const excelInputRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [newFund, setNewFund] = useState({
     name: "",
     manager: "",
@@ -360,10 +362,19 @@ export default function MutualFunds() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {mfPortfolios.map((mf: any) => (
-            <MFCard key={mf.id} fund={mf} onDelete={() => deleteMutation.mutate(mf.id)} />
+            <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
+        title="Are you sure you want to delete this fund portfolio?"
+        description="This will permanently remove this mutual fund portfolio and all its snapshots and holdings. This action cannot be undone."
+        confirmLabel="Delete Portfolio"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
 
       <Dialog open={showBulkPreview} onOpenChange={(open) => { if (!open) { setShowBulkPreview(false); setBulkPreview(null); } }}>
         <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
