@@ -89,6 +89,9 @@ export async function seedEntities() {
 }
 
 const TICKER_MAP: Record<string, { ticker: string; screenerTicker?: string; sector?: string }> = {
+  "Waaree Energies Ltd.": { ticker: "WAAREEENER.NS", screenerTicker: "WAAREEENER", sector: "Capital Goods" },
+  "Waaree Energies": { ticker: "WAAREEENER.NS", screenerTicker: "WAAREEENER", sector: "Capital Goods" },
+  "Waree Energy": { ticker: "WAAREEENER.NS", screenerTicker: "WAAREEENER", sector: "Capital Goods" },
   "Astec Lifesciences Ltd.": { ticker: "ASTEC", screenerTicker: "ASTEC", sector: "Chemicals" },
   "Faze Three Ltd.": { ticker: "FAZE3Q", screenerTicker: "FAZE3Q", sector: "Textiles" },
   "Cholamandalam Financial Holdings Ltd.": { ticker: "CHOLAHLDNG", screenerTicker: "CHOLAHLDNG", sector: "Financial Services" },

@@ -378,6 +378,9 @@ export default function SimulationDetail({ params }: { params: { id: string } })
               <div>
                 <Label>Ticker</Label>
                 <Input data-testid="input-holding-ticker" value={holdingForm.ticker} onChange={e => setHoldingForm({ ...holdingForm, ticker: e.target.value })} placeholder="e.g., RELIANCE.NS" />
+                {!holdingForm.ticker && holdingForm.companyName && (
+                  <p className="text-xs text-muted-foreground mt-1">Auto-resolved on save if left blank</p>
+                )}
               </div>
               <div>
                 <Label>Buy Date</Label>

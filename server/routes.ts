@@ -2873,9 +2873,42 @@ RULES:
   // ─── Simulation: Search stocks (must be before :id route) ──
   app.get("/api/simulations/search-stock", async (req: Request, res: Response) => {
     try {
-      const q = (req.query.q as string) || "";
+      const q = (req.query.q as string || "").trim();
       if (!q || q.length < 2) { res.json([]); return; }
-      const results = await searchYahooFinance(q);
+
+      let results = await searchYahooFinance(q);
+
+      if (results.length === 0) {
+        const tickerMap = getCompanyTickerMap();
+        const lowerQ = q.toLowerCase();
+        const mapMatches = Object.entries(tickerMap)
+          .filter(([name]) => name.toLowerCase().includes(lowerQ))
+          .slice(0, 5);
+
+        if (mapMatches.length > 0) {
+          const mapped = mapMatches.map(([name, ticker]) => ({
+            symbol: ticker,
+            name: name,
+            exchange: isIndianTicker(ticker) ? "NSE" : "",
+            market: isIndianTicker(ticker) ? "India" : "",
+            type: "EQUITY",
+          }));
+          res.json(mapped);
+          return;
+        }
+
+        const variations = [
+          q + " Limited",
+          q + " Ltd",
+          q + " Industries",
+          q.replace(/\s+/g, ""),
+        ];
+        for (const v of variations) {
+          results = await searchYahooFinance(v);
+          if (results.length > 0) break;
+        }
+      }
+
       res.json(results.slice(0, 10).map((r: any) => ({
         symbol: r.ticker,
         name: r.name || r.ticker,
@@ -3020,15 +3053,28 @@ RULES:
 
       if (!resolvedTicker && companyName) {
         const tickerMap = getCompanyTickerMap();
+        const lowerName = companyName.toLowerCase();
         resolvedTicker = tickerMap[companyName] || null;
         if (!resolvedTicker) {
-          try {
-            const results = await searchYahooFinance(companyName);
-            if (results.length > 0) {
-              resolvedTicker = results[0].ticker;
-              resolvedExchange = results[0].exchange || null;
+          for (const [mapName, mapTicker] of Object.entries(tickerMap)) {
+            if (mapName.toLowerCase().includes(lowerName) || lowerName.includes(mapName.toLowerCase())) {
+              resolvedTicker = mapTicker;
+              break;
             }
-          } catch (e) { }
+          }
+        }
+        if (!resolvedTicker) {
+          const searchVariations = [companyName, companyName + " Limited", companyName + " Ltd", companyName.replace(/\s+/g, "")];
+          for (const q of searchVariations) {
+            try {
+              const results = await searchYahooFinance(q);
+              if (results.length > 0) {
+                resolvedTicker = results[0].ticker;
+                resolvedExchange = results[0].exchange || null;
+                break;
+              }
+            } catch (e) { }
+          }
         }
       }
 
