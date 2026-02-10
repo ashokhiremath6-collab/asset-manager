@@ -344,35 +344,46 @@ export async function getStockNews(ticker: string, count: number = 10, market?: 
 }
 
 async function fetchGoogleNewsRSS(query: string, maxItems: number = 10, market?: string | null): Promise<NewsItem[]> {
-  try {
-    const encoded = encodeURIComponent(query);
-    const m = (market || "India").toLowerCase();
-    const isUS = m === "us" || m === "usa" || m === "global";
-    const locale = isUS ? "hl=en-US&gl=US&ceid=US:en" : "hl=en-IN&gl=IN&ceid=IN:en";
-    const url = `https://news.google.com/rss/search?q=${encoded}&${locale}`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    const resp = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; EquityDesk/1.0)" },
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!resp.ok) return [];
-    const xml = await resp.text();
-    const parsed = await parseStringPromise(xml, { explicitArray: false });
-    const items = parsed?.rss?.channel?.item;
-    if (!items) return [];
-    const arr = Array.isArray(items) ? items : [items];
-    return arr.slice(0, maxItems).map((item: any) => ({
-      title: (item.title || "").replace(/ - [^-]+$/, ""),
-      source: item.source?._ || item.source || "",
-      url: item.link || "",
-      publishedAt: item.pubDate ? new Date(item.pubDate).toISOString() : "",
-    }));
-  } catch (err: any) {
-    console.error(`[google-news] Error fetching RSS for "${query}":`, err.message);
-    return [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const encoded = encodeURIComponent(query);
+      const m = (market || "India").toLowerCase();
+      const isUS = m === "us" || m === "usa" || m === "global";
+      const locale = isUS ? "hl=en-US&gl=US&ceid=US:en" : "hl=en-IN&gl=IN&ceid=IN:en";
+      const url = `https://news.google.com/rss/search?q=${encoded}&${locale}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      const resp = await fetch(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Accept": "application/rss+xml, application/xml, text/xml, */*",
+          "Accept-Language": isUS ? "en-US,en;q=0.9" : "en-IN,en;q=0.9",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!resp.ok) {
+        if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
+        return [];
+      }
+      const xml = await resp.text();
+      const parsed = await parseStringPromise(xml, { explicitArray: false });
+      const items = parsed?.rss?.channel?.item;
+      if (!items) return [];
+      const arr = Array.isArray(items) ? items : [items];
+      return arr.slice(0, maxItems).map((item: any) => ({
+        title: (item.title || "").replace(/ - [^-]+$/, ""),
+        source: item.source?._ || item.source || "",
+        url: item.link || "",
+        publishedAt: item.pubDate ? new Date(item.pubDate).toISOString() : "",
+      }));
+    } catch (err: any) {
+      console.error(`[google-news] Error fetching RSS for "${query}" (attempt ${attempt + 1}):`, err.message);
+      if (attempt === 0) { await new Promise(r => setTimeout(r, 500)); continue; }
+      return [];
+    }
   }
+  return [];
 }
 
 const SECTOR_INDUSTRY_KEYWORDS: Record<string, string[]> = {
@@ -447,9 +458,19 @@ export async function getCompanyNews(
     });
   };
 
-  const companyNews = dedupe(
+  let companyNews = dedupe(
     companyResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
   ).slice(0, maxPerCategory).map(n => ({ ...n, category: "company" as const }));
+
+  if (companyNews.length === 0 && ticker) {
+    try {
+      const yahooNews = await getStockNews(ticker, maxPerCategory, market);
+      companyNews = yahooNews.slice(0, maxPerCategory).map(n => ({ ...n, category: "company" as const }));
+      console.log(`[news] Google News empty, Yahoo fallback returned ${companyNews.length} items for ${ticker}`);
+    } catch (e: any) {
+      console.error(`[news] Yahoo fallback also failed for ${ticker}:`, e.message);
+    }
+  }
 
   const industryNews = dedupe(
     industryResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
