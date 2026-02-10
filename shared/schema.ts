@@ -306,3 +306,31 @@ export const mutualFundData = pgTable("mutual_fund_data", {
 export const insertMutualFundDataSchema = createInsertSchema(mutualFundData).omit({ id: true, updatedAt: true });
 export type MutualFundData = typeof mutualFundData.$inferSelect;
 export type InsertMutualFundData = z.infer<typeof insertMutualFundDataSchema>;
+
+// ─── Private Investments ─────────────────────────────
+export const privateInvestments = pgTable("private_investments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  entityId: varchar("entity_id").references(() => entities.id),
+  companyName: text("company_name").notNull(),
+  sector: text("sector"),
+  stage: text("stage"),
+  instrumentType: text("instrument_type"),
+  investmentDate: text("investment_date"),
+  amountInvested: real("amount_invested"),
+  currentValuation: real("current_valuation"),
+  stakePct: real("stake_pct"),
+  currency: text("currency").default("INR"),
+  status: text("status").notNull().default("Active"),
+  moic: real("moic"),
+  irr: real("irr"),
+  exitDate: text("exit_date"),
+  exitAmount: real("exit_amount"),
+  notes: text("notes"),
+  contactPerson: text("contact_person"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertPrivateInvestmentSchema = createInsertSchema(privateInvestments).omit({ id: true, createdAt: true, updatedAt: true });
+export type PrivateInvestment = typeof privateInvestments.$inferSelect;
+export type InsertPrivateInvestment = z.infer<typeof insertPrivateInvestmentSchema>;

@@ -17,6 +17,7 @@ import {
   themeCompanies, type ThemeCompany, type InsertThemeCompany,
   themeSources, type ThemeSource, type InsertThemeSource,
   mutualFundData, type MutualFundData, type InsertMutualFundData,
+  privateInvestments, type PrivateInvestment, type InsertPrivateInvestment,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -95,6 +96,13 @@ export interface IStorage {
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
   getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
+  // Private Investments
+  getPrivateInvestments(): Promise<PrivateInvestment[]>;
+  getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined>;
+  getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]>;
+  createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment>;
+  updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
+  deletePrivateInvestment(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -384,6 +392,28 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(mutualFundData).values(data).returning();
     return created;
+  }
+  // ─── Private Investments ────────────────────────────
+  async getPrivateInvestments(): Promise<PrivateInvestment[]> {
+    return db.select().from(privateInvestments).orderBy(desc(privateInvestments.createdAt));
+  }
+  async getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined> {
+    const [inv] = await db.select().from(privateInvestments).where(eq(privateInvestments.id, id));
+    return inv;
+  }
+  async getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]> {
+    return db.select().from(privateInvestments).where(eq(privateInvestments.entityId, entityId)).orderBy(desc(privateInvestments.createdAt));
+  }
+  async createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment> {
+    const [created] = await db.insert(privateInvestments).values(data).returning();
+    return created;
+  }
+  async updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined> {
+    const [updated] = await db.update(privateInvestments).set({ ...data, updatedAt: new Date() }).where(eq(privateInvestments.id, id)).returning();
+    return updated;
+  }
+  async deletePrivateInvestment(id: string): Promise<void> {
+    await db.delete(privateInvestments).where(eq(privateInvestments.id, id));
   }
 }
 

@@ -197,4 +197,15 @@ export const api = {
   getBulkMfData: () => fetchAPI("/mf-data/bulk"),
   getMfBenchmark: () => fetchAPI("/mf-data/benchmark"),
   bulkRefreshMfData: () => fetchAPI("/mf-data/bulk-refresh", { method: "POST" }),
+
+  // Private Investments
+  getPrivateInvestments: () => fetchAPI("/private-investments"),
+  getPrivateInvestmentsSummary: () => fetchAPI("/private-investments/summary"),
+  getPrivateInvestment: (id: string) => fetchAPI(`/private-investments/${id}`),
+  createPrivateInvestment: (data: any) =>
+    fetchAPI("/private-investments", { method: "POST", body: JSON.stringify(data) }),
+  updatePrivateInvestment: (id: string, data: any) =>
+    fetchAPI(`/private-investments/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePrivateInvestment: (id: string) =>
+    fetchAPI(`/private-investments/${id}`, { method: "DELETE" }),
 };

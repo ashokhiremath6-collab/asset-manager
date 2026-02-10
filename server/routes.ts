@@ -1503,6 +1503,22 @@ export async function registerRoutes(
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + ((h.currentValue || 0) * (h.fxRate || 1));
     }
 
+    // Include private investments in aggregation (FX-normalized to INR)
+    const piInvestments = await storage.getPrivateInvestments();
+    const activePi = piInvestments.filter(i => i.status === "Active");
+    for (const pi of activePi) {
+      const piCurrency = (pi.currency || "INR").toUpperCase();
+      if (piCurrency !== "INR" && !fxRates[piCurrency]) {
+        fxRates[piCurrency] = await getExchangeRate(piCurrency, "INR");
+      }
+      const piFxRate = fxRates[piCurrency] || 1;
+      const valInr = (pi.currentValuation || 0) * piFxRate;
+      grandTotal += valInr;
+      typeBreakdown["Private Investments"] = (typeBreakdown["Private Investments"] || 0) + valInr;
+      const entityName = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
+      entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
+    }
+
     const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist();
     const themes = await storage.getThemes();
@@ -1517,7 +1533,7 @@ export async function registerRoutes(
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: allHoldings.length > 0,
+      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0,
       totalValue: grandTotal,
       holdingsCount: allHoldings.length,
       portfolioBreakdown,
@@ -1530,6 +1546,7 @@ export async function registerRoutes(
       themesCount: themes.length,
       needsReviewCount: allHoldings.filter(h => h.needsReview).length,
       portfolioCount: allPortfolios.length,
+      privateInvestmentsCount: piInvestments.length,
       fxRates,
     });
   });
@@ -2057,6 +2074,161 @@ export async function registerRoutes(
       res.json(results);
     } catch (err: any) {
       console.error("MF comparison error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── Private Investments ────────────────────────────
+  app.get("/api/private-investments", async (_req: Request, res: Response) => {
+    try {
+      const investments = await storage.getPrivateInvestments();
+      res.json(investments);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/private-investments/summary", async (_req: Request, res: Response) => {
+    try {
+      const investments = await storage.getPrivateInvestments();
+      const allEntities = await storage.getEntities();
+      const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
+
+      const fxCache: Record<string, number> = { INR: 1 };
+      const getFx = async (cur: string) => {
+        const c = (cur || "INR").toUpperCase();
+        if (!fxCache[c]) fxCache[c] = await getExchangeRate(c, "INR");
+        return fxCache[c] || 1;
+      };
+
+      const active = investments.filter(i => i.status === "Active");
+      const exited = investments.filter(i => i.status === "Exited");
+      const writtenOff = investments.filter(i => i.status === "Written Off");
+
+      let totalInvested = 0;
+      let totalCurrentValue = 0;
+      let totalExitProceeds = 0;
+      for (const inv of investments) {
+        const fx = await getFx(inv.currency || "INR");
+        totalInvested += (inv.amountInvested || 0) * fx;
+      }
+      for (const inv of active) {
+        const fx = await getFx(inv.currency || "INR");
+        totalCurrentValue += (inv.currentValuation || 0) * fx;
+      }
+      for (const inv of exited) {
+        const fx = await getFx(inv.currency || "INR");
+        totalExitProceeds += (inv.exitAmount || 0) * fx;
+      }
+      const overallMoic = totalInvested > 0 ? (totalCurrentValue + totalExitProceeds) / totalInvested : 0;
+
+      const entityGroups: Record<string, any[]> = {};
+      for (const inv of investments) {
+        const entityName = inv.entityId ? entityMap[inv.entityId] || "Unassigned" : "Unassigned";
+        if (!entityGroups[entityName]) entityGroups[entityName] = [];
+        entityGroups[entityName].push(inv);
+      }
+
+      res.json({
+        totalInvestments: investments.length,
+        activeCount: active.length,
+        exitedCount: exited.length,
+        writtenOffCount: writtenOff.length,
+        totalInvested,
+        totalCurrentValue,
+        totalExitProceeds,
+        overallMoic,
+        entityGroups,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/private-investments/:id", async (req: Request, res: Response) => {
+    try {
+      const inv = await storage.getPrivateInvestment(param(req, "id"));
+      if (!inv) { res.status(404).json({ message: "Not found" }); return; }
+      res.json(inv);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/private-investments", async (req: Request, res: Response) => {
+    try {
+      const body = req.body;
+      if (!body.companyName || typeof body.companyName !== "string" || !body.companyName.trim()) {
+        res.status(400).json({ message: "Company name is required" });
+        return;
+      }
+      const data: any = {
+        companyName: body.companyName.trim(),
+        entityId: body.entityId || null,
+        sector: body.sector || null,
+        stage: body.stage || null,
+        instrumentType: body.instrumentType || null,
+        investmentDate: body.investmentDate || null,
+        amountInvested: body.amountInvested != null ? Number(body.amountInvested) : null,
+        currentValuation: body.currentValuation != null ? Number(body.currentValuation) : null,
+        stakePct: body.stakePct != null ? Number(body.stakePct) : null,
+        currency: body.currency || "INR",
+        status: body.status || "Active",
+        exitDate: body.exitDate || null,
+        exitAmount: body.exitAmount != null ? Number(body.exitAmount) : null,
+        notes: body.notes || null,
+        contactPerson: body.contactPerson || null,
+        irr: body.irr != null ? Number(body.irr) : null,
+      };
+      if (data.amountInvested && data.currentValuation && data.amountInvested > 0) {
+        data.moic = data.currentValuation / data.amountInvested;
+      }
+      const created = await storage.createPrivateInvestment(data);
+      res.json(created);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/private-investments/:id", async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getPrivateInvestment(param(req, "id"));
+      if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+      const body = req.body;
+      const data: any = {};
+      if (body.companyName !== undefined) data.companyName = body.companyName;
+      if (body.entityId !== undefined) data.entityId = body.entityId || null;
+      if (body.sector !== undefined) data.sector = body.sector || null;
+      if (body.stage !== undefined) data.stage = body.stage || null;
+      if (body.instrumentType !== undefined) data.instrumentType = body.instrumentType;
+      if (body.investmentDate !== undefined) data.investmentDate = body.investmentDate || null;
+      if (body.amountInvested !== undefined) data.amountInvested = body.amountInvested != null ? Number(body.amountInvested) : null;
+      if (body.currentValuation !== undefined) data.currentValuation = body.currentValuation != null ? Number(body.currentValuation) : null;
+      if (body.stakePct !== undefined) data.stakePct = body.stakePct != null ? Number(body.stakePct) : null;
+      if (body.currency !== undefined) data.currency = body.currency;
+      if (body.status !== undefined) data.status = body.status;
+      if (body.exitDate !== undefined) data.exitDate = body.exitDate || null;
+      if (body.exitAmount !== undefined) data.exitAmount = body.exitAmount != null ? Number(body.exitAmount) : null;
+      if (body.notes !== undefined) data.notes = body.notes || null;
+      if (body.contactPerson !== undefined) data.contactPerson = body.contactPerson || null;
+      if (body.irr !== undefined) data.irr = body.irr != null ? Number(body.irr) : null;
+      const invested = data.amountInvested ?? existing.amountInvested;
+      const valuation = data.currentValuation ?? existing.currentValuation;
+      if (invested && valuation && invested > 0) {
+        data.moic = valuation / invested;
+      }
+      const updated = await storage.updatePrivateInvestment(param(req, "id"), data);
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/private-investments/:id", async (req: Request, res: Response) => {
+    try {
+      await storage.deletePrivateInvestment(param(req, "id"));
+      res.json({ ok: true });
+    } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });

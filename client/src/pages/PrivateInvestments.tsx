@@ -1,0 +1,649 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { entityShortName } from "@/lib/entity-utils";
+import { formatCurrency, type CurrencyCode } from "@/lib/utils";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Plus, Landmark, Trash2, Pencil, TrendingUp, TrendingDown,
+  IndianRupee, ChevronDown, ChevronRight, Building2, CircleDollarSign,
+  ArrowUpRight, ArrowDownRight, AlertTriangle
+} from "lucide-react";
+
+const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
+const INSTRUMENTS = ["Equity", "CCPS", "CCD", "SAFE", "Convertible Note", "Preference Shares", "Warrants", "Other"];
+const STATUSES = ["Active", "Partially Exited", "Exited", "Written Off"];
+const SECTORS = [
+  "Technology", "Fintech", "Healthcare", "Consumer", "E-commerce", "SaaS",
+  "EdTech", "AgriTech", "CleanTech", "Logistics", "Real Estate", "Manufacturing",
+  "D2C", "Media", "Deep Tech", "AI/ML", "Crypto/Web3", "Other"
+];
+
+const EMPTY_FORM = {
+  companyName: "",
+  entityId: "",
+  sector: "",
+  stage: "",
+  instrumentType: "Equity",
+  investmentDate: "",
+  amountInvested: "",
+  currentValuation: "",
+  stakePct: "",
+  currency: "INR",
+  status: "Active",
+  exitDate: "",
+  exitAmount: "",
+  notes: "",
+  contactPerson: "",
+};
+
+function statusColor(status: string) {
+  switch (status) {
+    case "Active": return "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
+    case "Partially Exited": return "bg-blue-500/10 text-blue-600 border-blue-500/20";
+    case "Exited": return "bg-amber-500/10 text-amber-600 border-amber-500/20";
+    case "Written Off": return "bg-red-500/10 text-red-600 border-red-500/20";
+    default: return "bg-muted text-muted-foreground";
+  }
+}
+
+function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
+  if (val == null) return "—";
+  return formatCurrency(val, currency as CurrencyCode);
+}
+
+function fmtMoic(val: number | null | undefined) {
+  if (val == null || val === 0) return "—";
+  return `${val.toFixed(2)}x`;
+}
+
+function fmtPct(val: number | null | undefined) {
+  if (val == null) return "—";
+  return `${val.toFixed(1)}%`;
+}
+
+function gainPct(invested: number | null | undefined, current: number | null | undefined) {
+  if (!invested || !current || invested === 0) return null;
+  return ((current - invested) / invested) * 100;
+}
+
+export default function PrivateInvestments() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
+  const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  const { data: summary, isLoading } = useQuery({
+    queryKey: ["private-investments-summary"],
+    queryFn: api.getPrivateInvestmentsSummary,
+  });
+
+  const { data: entities } = useQuery({
+    queryKey: ["entities"],
+    queryFn: api.getEntities,
+  });
+
+  const { data: allInvestments } = useQuery({
+    queryKey: ["private-investments"],
+    queryFn: api.getPrivateInvestments,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data: any) => api.createPrivateInvestment(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-investments"] });
+      queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
+      setShowCreate(false);
+      setForm({ ...EMPTY_FORM });
+      toast({ title: "Investment added" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: any }) => api.updatePrivateInvestment(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-investments"] });
+      queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
+      setEditingId(null);
+      setForm({ ...EMPTY_FORM });
+      toast({ title: "Investment updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deletePrivateInvestment(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["private-investments"] });
+      queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
+      toast({ title: "Investment deleted" });
+    },
+  });
+
+  const handleSubmit = () => {
+    const payload: any = {
+      companyName: form.companyName,
+      entityId: form.entityId || null,
+      sector: form.sector || null,
+      stage: form.stage || null,
+      instrumentType: form.instrumentType || null,
+      investmentDate: form.investmentDate || null,
+      amountInvested: form.amountInvested ? parseFloat(form.amountInvested) : null,
+      currentValuation: form.currentValuation ? parseFloat(form.currentValuation) : null,
+      stakePct: form.stakePct ? parseFloat(form.stakePct) : null,
+      currency: form.currency || "INR",
+      status: form.status || "Active",
+      exitDate: form.exitDate || null,
+      exitAmount: form.exitAmount ? parseFloat(form.exitAmount) : null,
+      notes: form.notes || null,
+      contactPerson: form.contactPerson || null,
+    };
+    if (editingId) {
+      updateMutation.mutate({ id: editingId, data: payload });
+    } else {
+      createMutation.mutate(payload);
+    }
+  };
+
+  const openEdit = (inv: any) => {
+    setForm({
+      companyName: inv.companyName || "",
+      entityId: inv.entityId || "",
+      sector: inv.sector || "",
+      stage: inv.stage || "",
+      instrumentType: inv.instrumentType || "Equity",
+      investmentDate: inv.investmentDate || "",
+      amountInvested: inv.amountInvested?.toString() || "",
+      currentValuation: inv.currentValuation?.toString() || "",
+      stakePct: inv.stakePct?.toString() || "",
+      currency: inv.currency || "INR",
+      status: inv.status || "Active",
+      exitDate: inv.exitDate || "",
+      exitAmount: inv.exitAmount?.toString() || "",
+      notes: inv.notes || "",
+      contactPerson: inv.contactPerson || "",
+    });
+    setEditingId(inv.id);
+    setShowCreate(true);
+  };
+
+  const toggleEntity = (name: string) => {
+    setExpandedEntities(prev => {
+      const next = new Set(prev);
+      next.has(name) ? next.delete(name) : next.add(name);
+      return next;
+    });
+  };
+
+  const filteredInvestments = (allInvestments || []).filter((i: any) =>
+    filterStatus === "all" || i.status === filterStatus
+  );
+
+  const entityMap = Object.fromEntries((entities || []).map((e: any) => [e.id, e.name]));
+  const groupedByEntity: Record<string, any[]> = {};
+  for (const inv of filteredInvestments) {
+    const entityName = inv.entityId ? entityMap[inv.entityId] || "Unassigned" : "Unassigned";
+    if (!groupedByEntity[entityName]) groupedByEntity[entityName] = [];
+    groupedByEntity[entityName].push(inv);
+  }
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-28 rounded-lg" />)}
+        </div>
+        <Skeleton className="h-[400px] w-full rounded-lg" />
+      </div>
+    );
+  }
+
+  const totalUnrealizedGainPct = summary?.totalInvested > 0
+    ? ((summary.totalCurrentValue - summary.totalInvested) / summary.totalInvested) * 100
+    : 0;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight" data-testid="text-pi-title">Private Investments</h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            Track unlisted, pre-IPO, and startup investments
+          </p>
+        </div>
+        <Dialog open={showCreate} onOpenChange={(open) => { setShowCreate(open); if (!open) { setEditingId(null); setForm({ ...EMPTY_FORM }); } }}>
+          <DialogTrigger asChild>
+            <Button data-testid="button-add-pi">
+              <Plus className="size-4 mr-2" /> Add Investment
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{editingId ? "Edit Investment" : "Add Private Investment"}</DialogTitle>
+            </DialogHeader>
+            <div className="grid grid-cols-2 gap-4 mt-4">
+              <div className="col-span-2">
+                <Label>Company / Fund Name *</Label>
+                <Input
+                  data-testid="input-pi-company"
+                  placeholder="e.g., Acme Corp, XYZ Fund"
+                  value={form.companyName}
+                  onChange={(e) => setForm({ ...form, companyName: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Investing Entity</Label>
+                <Select value={form.entityId} onValueChange={(v) => setForm({ ...form, entityId: v })}>
+                  <SelectTrigger data-testid="select-pi-entity">
+                    <SelectValue placeholder="Select entity..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(entities || []).map((e: any) => (
+                      <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Sector</Label>
+                <Select value={form.sector} onValueChange={(v) => setForm({ ...form, sector: v })}>
+                  <SelectTrigger data-testid="select-pi-sector">
+                    <SelectValue placeholder="Select sector..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SECTORS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Stage</Label>
+                <Select value={form.stage} onValueChange={(v) => setForm({ ...form, stage: v })}>
+                  <SelectTrigger data-testid="select-pi-stage">
+                    <SelectValue placeholder="Select stage..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {STAGES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Instrument Type</Label>
+                <Select value={form.instrumentType} onValueChange={(v) => setForm({ ...form, instrumentType: v })}>
+                  <SelectTrigger data-testid="select-pi-instrument">
+                    <SelectValue placeholder="Select instrument..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {INSTRUMENTS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Investment Date</Label>
+                <Input
+                  data-testid="input-pi-date"
+                  type="date"
+                  value={form.investmentDate}
+                  onChange={(e) => setForm({ ...form, investmentDate: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Amount Invested</Label>
+                <Input
+                  data-testid="input-pi-amount"
+                  type="number"
+                  placeholder="e.g., 5000000"
+                  value={form.amountInvested}
+                  onChange={(e) => setForm({ ...form, amountInvested: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Current Valuation</Label>
+                <Input
+                  data-testid="input-pi-valuation"
+                  type="number"
+                  placeholder="e.g., 15000000"
+                  value={form.currentValuation}
+                  onChange={(e) => setForm({ ...form, currentValuation: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Stake %</Label>
+                <Input
+                  data-testid="input-pi-stake"
+                  type="number"
+                  step="0.01"
+                  placeholder="e.g., 2.5"
+                  value={form.stakePct}
+                  onChange={(e) => setForm({ ...form, stakePct: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Currency</Label>
+                <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
+                  <SelectTrigger data-testid="select-pi-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="INR">INR</SelectItem>
+                    <SelectItem value="USD">USD</SelectItem>
+                    <SelectItem value="EUR">EUR</SelectItem>
+                    <SelectItem value="GBP">GBP</SelectItem>
+                    <SelectItem value="SGD">SGD</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Status</Label>
+                <Select value={form.status} onValueChange={(v) => setForm({ ...form, status: v })}>
+                  <SelectTrigger data-testid="select-pi-status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              {(form.status === "Exited" || form.status === "Partially Exited") && (
+                <>
+                  <div>
+                    <Label>Exit Date</Label>
+                    <Input
+                      data-testid="input-pi-exit-date"
+                      type="date"
+                      value={form.exitDate}
+                      onChange={(e) => setForm({ ...form, exitDate: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Exit Amount</Label>
+                    <Input
+                      data-testid="input-pi-exit-amount"
+                      type="number"
+                      placeholder="Exit proceeds"
+                      value={form.exitAmount}
+                      onChange={(e) => setForm({ ...form, exitAmount: e.target.value })}
+                    />
+                  </div>
+                </>
+              )}
+              <div>
+                <Label>Contact Person</Label>
+                <Input
+                  data-testid="input-pi-contact"
+                  placeholder="Key contact"
+                  value={form.contactPerson}
+                  onChange={(e) => setForm({ ...form, contactPerson: e.target.value })}
+                />
+              </div>
+              <div className="col-span-2">
+                <Label>Notes / Thesis</Label>
+                <Textarea
+                  data-testid="input-pi-notes"
+                  placeholder="Investment thesis, key risks, upcoming milestones..."
+                  rows={3}
+                  value={form.notes}
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                />
+              </div>
+            </div>
+            <DialogFooter className="mt-4">
+              <Button
+                data-testid="button-save-pi"
+                onClick={handleSubmit}
+                disabled={!form.companyName || createMutation.isPending || updateMutation.isPending}
+              >
+                {editingId ? "Update" : "Add Investment"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Total Invested</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pi-total-invested">
+                  {fmtCurrency(summary?.totalInvested)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">{summary?.totalInvestments || 0} investments</p>
+              </div>
+              <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                <IndianRupee className="size-5 text-primary" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Current Value (Active)</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pi-current-value">
+                  {fmtCurrency(summary?.totalCurrentValue)}
+                </p>
+                {totalUnrealizedGainPct !== 0 && (
+                  <p className={`text-xs mt-1 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                    {totalUnrealizedGainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
+                    {Math.abs(totalUnrealizedGainPct).toFixed(1)}% unrealized
+                  </p>
+                )}
+              </div>
+              <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                <TrendingUp className="size-5 text-emerald-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Overall MOIC</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pi-moic">
+                  {fmtMoic(summary?.overallMoic)}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">{summary?.activeCount || 0} active</p>
+              </div>
+              <div className="size-10 rounded-lg bg-violet-500/10 flex items-center justify-center">
+                <CircleDollarSign className="size-5 text-violet-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Exits / Write-offs</p>
+                <p className="text-2xl font-bold mt-1" data-testid="text-pi-exits">
+                  {summary?.exitedCount || 0} / {summary?.writtenOffCount || 0}
+                </p>
+                {(summary?.totalExitProceeds || 0) > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Proceeds: {fmtCurrency(summary.totalExitProceeds)}
+                  </p>
+                )}
+              </div>
+              <div className="size-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                <Landmark className="size-5 text-amber-600" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Filter Row */}
+      <div className="flex items-center gap-3">
+        <span className="text-sm text-muted-foreground">Filter:</span>
+        {["all", ...STATUSES].map(s => (
+          <Button
+            key={s}
+            size="sm"
+            variant={filterStatus === s ? "default" : "outline"}
+            className="h-7 text-xs"
+            onClick={() => setFilterStatus(s)}
+            data-testid={`button-filter-${s.toLowerCase().replace(/\s+/g, "-")}`}
+          >
+            {s === "all" ? "All" : s}
+          </Button>
+        ))}
+      </div>
+
+      {/* Investments by Entity */}
+      {filteredInvestments.length === 0 ? (
+        <Card>
+          <CardContent className="py-16 text-center">
+            <Landmark className="size-12 text-muted-foreground/30 mx-auto mb-4" />
+            <h3 className="font-semibold text-lg">No private investments yet</h3>
+            <p className="text-muted-foreground text-sm mt-1">
+              Add your first private or unlisted investment to get started.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        Object.entries(groupedByEntity).map(([entityName, investments]) => {
+          const isExpanded = expandedEntities.has("all") || expandedEntities.has(entityName);
+          const entityTotal = investments.reduce((s: number, i: any) => s + (i.amountInvested || 0), 0);
+          const entityCurrentVal = investments.filter((i: any) => i.status === "Active").reduce((s: number, i: any) => s + (i.currentValuation || 0), 0);
+
+          return (
+            <Card key={entityName}>
+              <CardHeader
+                className="cursor-pointer hover:bg-muted/50 transition-colors py-4"
+                onClick={() => toggleEntity(entityName)}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                    <Building2 className="size-4 text-muted-foreground" />
+                    <CardTitle className="text-base">{entityShortName(entityName)}</CardTitle>
+                    <Badge variant="secondary" className="text-xs">{investments.length}</Badge>
+                  </div>
+                  <div className="flex items-center gap-4 text-sm">
+                    <span className="text-muted-foreground">
+                      Invested: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityTotal)}</span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      Current: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityCurrentVal)}</span>
+                    </span>
+                  </div>
+                </div>
+              </CardHeader>
+              {isExpanded && (
+                <CardContent className="pt-0 px-0">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="text-xs">
+                        <TableHead className="pl-6">Company</TableHead>
+                        <TableHead>Stage</TableHead>
+                        <TableHead>Instrument</TableHead>
+                        <TableHead className="text-right">Invested</TableHead>
+                        <TableHead className="text-right">Current Value</TableHead>
+                        <TableHead className="text-right">MOIC</TableHead>
+                        <TableHead className="text-right">Gain %</TableHead>
+                        <TableHead className="text-right">Stake %</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right pr-6">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {investments.map((inv: any) => {
+                        const gPct = gainPct(inv.amountInvested, inv.status === "Exited" ? inv.exitAmount : inv.currentValuation);
+                        return (
+                          <TableRow key={inv.id} data-testid={`row-pi-${inv.id}`}>
+                            <TableCell className="pl-6">
+                              <div>
+                                <span className="font-medium text-sm">{inv.companyName}</span>
+                                {inv.sector && <span className="text-[10px] text-muted-foreground ml-1.5">{inv.sector}</span>}
+                              </div>
+                              {inv.investmentDate && (
+                                <span className="text-[10px] text-muted-foreground">{inv.investmentDate}</span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {inv.stage && <Badge variant="outline" className="text-[10px] font-normal">{inv.stage}</Badge>}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground">{inv.instrumentType || "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmtCurrency(inv.amountInvested, inv.currency)}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {inv.status === "Exited"
+                                ? fmtCurrency(inv.exitAmount, inv.currency)
+                                : fmtCurrency(inv.currentValuation, inv.currency)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs font-medium">
+                              {fmtMoic(inv.moic)}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {gPct !== null ? (
+                                <span className={gPct >= 0 ? "text-emerald-600" : "text-red-600"}>
+                                  {gPct >= 0 ? "+" : ""}{gPct.toFixed(1)}%
+                                </span>
+                              ) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {fmtPct(inv.stakePct)}
+                            </TableCell>
+                            <TableCell>
+                              <Badge className={`text-[10px] ${statusColor(inv.status)} border`} variant="outline">
+                                {inv.status}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right pr-6">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7"
+                                  onClick={() => openEdit(inv)}
+                                  data-testid={`button-edit-pi-${inv.id}`}
+                                >
+                                  <Pencil className="size-3" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7 text-destructive hover:text-destructive"
+                                  onClick={() => {
+                                    if (confirm(`Delete "${inv.companyName}"?`)) {
+                                      deleteMutation.mutate(inv.id);
+                                    }
+                                  }}
+                                  data-testid={`button-delete-pi-${inv.id}`}
+                                >
+                                  <Trash2 className="size-3" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              )}
+            </Card>
+          );
+        })
+      )}
+    </div>
+  );
+}

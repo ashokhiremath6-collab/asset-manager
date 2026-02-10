@@ -32,7 +32,7 @@ const PORTFOLIO_TYPES = [
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
   { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds" },
-  { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments", disabled: true },
+  { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity", disabled: true },
 ];
 
