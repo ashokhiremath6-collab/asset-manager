@@ -1421,7 +1421,7 @@ export async function registerRoutes(
       }
 
       const stockList = Array.from(uniqueStocks.values());
-      const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
+      const tickers = stockList.filter(s => s.ticker && !s.ticker.includes("-UNLISTED")).map(s => s.ticker!);
       const screenerMap = getScreenerTickerMap();
       const companyNameMap: Record<string, string> = {};
       stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });

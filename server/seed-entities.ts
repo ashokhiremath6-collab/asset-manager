@@ -25,8 +25,41 @@ export function isNonResearchable(companyName: string): boolean {
     /\baif\b/i.test(name) ||
     /\baif\s*category/i.test(name) ||
     /\bwealth[- ]?bank\b/i.test(name) ||
-    isELN(companyName)
+    isELN(companyName) ||
+    isMutualFundScheme(companyName) ||
+    isDividendOrCash(companyName) ||
+    isNumericEntry(companyName)
   );
+}
+
+export function isMutualFundScheme(companyName: string): boolean {
+  const name = companyName.trim();
+  return (
+    /\bfund\b.*[-\s](direct|regular)\s*(plan|growth)?/i.test(name) ||
+    /\bfund\b.*[-\s](growth|dividend)\s*(option)?$/i.test(name) ||
+    /\bfund[-\s]*(reg|dir)\s*\(/i.test(name) ||
+    /\b(etf\s*fof|index\s*fund)\b/i.test(name) ||
+    /\bfund\(g\)/i.test(name) ||
+    /\belss\b.*\bfund\b/i.test(name) ||
+    /\bfund\s+l\s+usd\b/i.test(name) ||
+    /\bpre\s*ipo\s*class\b/i.test(name) ||
+    /\bmepus\b/i.test(name) ||
+    /\bequities\s*fund[-\s]/i.test(name) ||
+    /\bfund[-\s].*\bcumulative\b/i.test(name)
+  );
+}
+
+function isDividendOrCash(companyName: string): boolean {
+  const name = companyName.trim().toLowerCase();
+  return (
+    /\bdividend\b/i.test(name) ||
+    /\binterest\s*receivable\b/i.test(name) ||
+    /^years$/i.test(name.trim())
+  );
+}
+
+function isNumericEntry(companyName: string): boolean {
+  return /^\d+(\.\d+)?$/.test(companyName.trim());
 }
 
 const CANONICAL_ENTITIES = [
@@ -123,6 +156,17 @@ const TICKER_MAP: Record<string, { ticker: string; screenerTicker?: string; sect
   "Taiwan Semiconductor": { ticker: "TSM", sector: "Technology" },
   "Applied Materials Inc.": { ticker: "AMAT", sector: "Technology" },
   "Snowflake Inc.": { ticker: "SNOW", sector: "Technology" },
+  "BAYER CROPSCIENCE INDIA L": { ticker: "BAYERCROP.NS", sector: "Agrochemicals" },
+  "Bayer Cropscience Ltd": { ticker: "BAYERCROP.NS", sector: "Agrochemicals" },
+  "Deepak Fertilisers & Petrochemicals Corporation Ltd": { ticker: "DEEPAKFERT.NS", sector: "Chemicals" },
+  "Fivestar Business Finance Ltd": { ticker: "FIVESTAR.NS", sector: "Financial Services" },
+  "National Stock Exchange of India": { ticker: "NSE-UNLISTED", sector: "Financial Services" },
+  "REDINGTON INDIA LTD": { ticker: "REDINGTON.NS", sector: "Technology" },
+  "Redington Ltd": { ticker: "REDINGTON.NS", sector: "Technology" },
+  "Thejo Engineering Limited Eq": { ticker: "THEJO.NS", sector: "Capital Goods" },
+  "Thejo Engineering Ltd": { ticker: "THEJO.NS", sector: "Capital Goods" },
+  "PDS Ltd": { ticker: "PDSL.NS", sector: "Textiles" },
+  "Alivus Life Sciences Ltd_Previously. Glenmark Life Sciences Ltd": { ticker: "GLENLIFE.NS", sector: "Pharmaceuticals" },
 };
 
 export function getCompanyTickerMap(): Record<string, string> {
