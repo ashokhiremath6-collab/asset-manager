@@ -22,6 +22,9 @@ export function isNonResearchable(companyName: string): boolean {
     name === "cash" ||
     /^cash\b/.test(name) ||
     /\bliquid\b/i.test(name) ||
+    /\baif\b/i.test(name) ||
+    /\baif\s*category/i.test(name) ||
+    /\bwealth[- ]?bank\b/i.test(name) ||
     isELN(companyName)
   );
 }

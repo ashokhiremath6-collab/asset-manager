@@ -305,12 +305,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableBody>
                         {filteredHoldings.map((h: any) => {
                           const isCash = h.companyName?.toLowerCase() === "cash";
+                          const isNonResearchable = /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || "");
                           return (
                             <TableRow key={h.id} data-testid={`row-holding-${h.id}`}>
                               <TableCell className="font-medium">
                                 <div className="flex items-center gap-2">
-                                  {isCash ? (
-                                    <span className="text-muted-foreground">{h.companyName}</span>
+                                  {isCash || isNonResearchable ? (
+                                    <span className={isCash ? "text-muted-foreground" : ""}>{h.companyName}</span>
                                   ) : (
                                     <button
                                       className="text-left hover:text-primary hover:underline transition-colors"
