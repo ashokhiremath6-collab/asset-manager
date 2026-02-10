@@ -125,6 +125,7 @@ export default function PrivateInvestments() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["private-investments"] });
       queryClient.invalidateQueries({ queryKey: ["private-investments-summary"] });
+      setShowCreate(false);
       setEditingId(null);
       setForm({ ...EMPTY_FORM });
       toast({ title: "Investment updated" });
