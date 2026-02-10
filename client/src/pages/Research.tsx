@@ -1245,7 +1245,16 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                           <TableRow key={p.ticker} className={p.isSubject ? "bg-primary/5 font-semibold" : ""}>
                             <TableCell>
                               <div>
-                                <span className="text-sm">{p.name}</span>
+                                <a
+                                  href={`https://www.google.com/search?q=${encodeURIComponent(p.name + " stock news")}&tbm=nws`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-sm hover:text-primary hover:underline cursor-pointer transition-colors"
+                                  data-testid={`link-peer-news-${p.ticker}`}
+                                  title={`View latest news for ${p.name}`}
+                                >
+                                  {p.name}
+                                </a>
                                 <span className="text-[10px] font-mono text-muted-foreground ml-1.5">{p.ticker}</span>
                               </div>
                             </TableCell>
