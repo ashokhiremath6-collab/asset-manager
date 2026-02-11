@@ -1656,11 +1656,17 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     <p className="text-sm text-muted-foreground">Loading peer fund data...</p>
                     <p className="text-xs text-muted-foreground">Fetching category information and identifying peer funds.</p>
                   </>
+                ) : !schemeCode ? (
+                  <>
+                    <AlertTriangle className="size-8 mx-auto text-amber-500/60" />
+                    <p className="text-sm text-muted-foreground">This fund needs to be linked to an AMFI scheme first.</p>
+                    <p className="text-xs text-muted-foreground">Go to the <strong>Performance</strong> tab and click "Search & Link AMFI Scheme" to enable peer comparison.</p>
+                  </>
                 ) : (
                   <>
                     <GitCompare className="size-8 mx-auto text-muted-foreground/40" />
                     <p className="text-sm text-muted-foreground">No peer funds found in this category. This fund may not have a linked SEBI category yet.</p>
-                    <p className="text-xs text-muted-foreground">Link a scheme on the Performance tab or update the category in the Profile tab.</p>
+                    <p className="text-xs text-muted-foreground">Update the category in the Profile tab to enable peer comparison.</p>
                   </>
                 )}
               </CardContent>
