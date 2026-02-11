@@ -820,6 +820,13 @@ export async function registerRoutes(
           }
         }
 
+        const companyDetails = portfolio.type === "MUTUAL_FUND"
+          ? companyIds.map(id => {
+              const c = allCompanies.find((co: any) => co.id === id);
+              return c ? { id: c.id, name: c.name } : { id, name: "Unknown Fund" };
+            })
+          : undefined;
+
         groups.push({
           portfolioId: portfolio.id,
           portfolioName: portfolio.name,
@@ -828,6 +835,7 @@ export async function registerRoutes(
           currency: portfolio.currency,
           entityName: portfolio.entityId ? entityMap[portfolio.entityId] || null : null,
           companyIds,
+          ...(companyDetails ? { companyDetails } : {}),
         });
       }
       res.json(groups);
@@ -841,23 +849,7 @@ export async function registerRoutes(
     try {
       let allCompanies = await storage.getCompanies();
 
-      const mfCompanyIds = new Set<string>();
-      try {
-        const allPortfolios = await storage.getPortfolios();
-        const mfPortfolioIds = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND").map((p: any) => p.id);
-        for (const pid of mfPortfolioIds) {
-          const snaps = await storage.getSnapshotsByPortfolio(pid);
-          const latest = snaps.sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
-          if (latest) {
-            const holdings = await storage.getHoldingsBySnapshot(latest.id);
-            for (const h of holdings) mfCompanyIds.add(h.companyId);
-          }
-        }
-      } catch (err: any) {
-        console.warn("[bulk-metrics] Could not determine MF companies:", err.message);
-      }
-
-      allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name) || mfCompanyIds.has(c.id));
+      allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name));
 
       const foreignCompanyIds = new Set<string>();
       try {
@@ -880,7 +872,7 @@ export async function registerRoutes(
         console.warn("[bulk-metrics] Could not determine foreign portfolios:", err.message);
       }
 
-      const noTicker = allCompanies.filter((c: any) => !c.ticker && !mfCompanyIds.has(c.id));
+      const noTicker = allCompanies.filter((c: any) => !c.ticker);
       if (noTicker.length > 0) {
         const tickerMap = getCompanyTickerMap();
         const BATCH = 5;

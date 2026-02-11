@@ -104,18 +104,21 @@ export default function Research() {
 
   const allCompanies = bulkData || [];
 
+  const allMfCompanyDetails = mfGroups.flatMap(g => (g as any).companyDetails || []);
+
   useEffect(() => {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
     const companyName = params.get("company");
-    if (companyName && allCompanies.length > 0) {
+    if (companyName && (allCompanies.length > 0 || allMfCompanyDetails.length > 0)) {
       const normalizedSearch = companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
-      let match = allCompanies.find((c: any) => {
+      const searchPool = [...allCompanies, ...allMfCompanyDetails];
+      let match = searchPool.find((c: any) => {
         const normalizedName = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
         return normalizedName === normalizedSearch || c.name.toLowerCase() === companyName.toLowerCase();
       });
       if (!match) {
-        match = allCompanies.find((c: any) => {
+        match = searchPool.find((c: any) => {
           const n = c.name.toLowerCase();
           return n.includes(normalizedSearch) || normalizedSearch.includes(n.replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim());
         });
@@ -127,7 +130,7 @@ export default function Research() {
         toast({ title: "Company not found in Research", description: `"${companyName}" is not yet tracked. Import holdings or add it manually.` });
       }
     }
-  }, [searchString, allCompanies, selectedCompany, isLoading]);
+  }, [searchString, allCompanies, allMfCompanyDetails.length, selectedCompany, isLoading]);
 
   const allGroups = (portfolioGroups || []).sort((a, b) => {
     const pa = TYPE_PRIORITY[a.portfolioType] || 99;
@@ -239,6 +242,9 @@ export default function Research() {
     }
     const group = allGroups.find(g => g.portfolioId === tabId);
     if (!group) return [];
+    if (group.portfolioType === "MUTUAL_FUND" && (group as any).companyDetails) {
+      return (group as any).companyDetails;
+    }
     const idSet = new Set(group.companyIds);
     return allCompanies.filter((c: any) => idSet.has(c.id));
   };
