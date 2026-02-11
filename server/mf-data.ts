@@ -462,6 +462,13 @@ export interface MfComparisonEntry {
   sortinoRatio: number | null;
   stdDeviation: number | null;
   maxDrawdown: number | null;
+  aum: number | null;
+  expenseRatio: number | null;
+  launchDate: string | null;
+  fundManager: string | null;
+  exitLoad: string | null;
+  benchmark: string | null;
+  growwRating: number | null;
 }
 
 export async function calculateMfPerformance(schemeCode: string): Promise<MfPerformance | null> {
@@ -822,6 +829,10 @@ export async function calculateMfComparison(schemeCodes: string[]): Promise<MfCo
   const promises = schemeCodes.map(async (code) => {
     const perf = await calculateMfPerformance(code);
     if (perf) {
+      let groww: GrowwFundDetails | null = null;
+      try {
+        groww = await fetchGrowwFundDetails(perf.schemeName || `Scheme ${code}`, code);
+      } catch (e) {}
       results.push({
         schemeCode: code,
         schemeName: perf.schemeName || `Scheme ${code}`,
@@ -837,6 +848,13 @@ export async function calculateMfComparison(schemeCodes: string[]): Promise<MfCo
         sortinoRatio: perf.sortinoRatio,
         stdDeviation: perf.stdDeviation,
         maxDrawdown: perf.maxDrawdown,
+        aum: groww?.aum ?? null,
+        expenseRatio: groww?.expenseRatio ?? null,
+        launchDate: groww?.launchDate ?? null,
+        fundManager: groww?.fundManager ?? null,
+        exitLoad: groww?.exitLoad ?? null,
+        benchmark: groww?.benchmark ?? null,
+        growwRating: groww?.growwRating ?? null,
       });
     }
   });

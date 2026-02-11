@@ -399,6 +399,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   const [compareSearching, setCompareSearching] = useState(false);
   const [compareSchemeCodes, setCompareSchemeCodes] = useState<string[]>([]);
   const [compareData, setCompareData] = useState<any[]>([]);
+  const [expandedPeer, setExpandedPeer] = useState<string | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
   const [peerSuggestions, setPeerSuggestions] = useState<any[]>([]);
   const [peerSuggestionsLoading, setPeerSuggestionsLoading] = useState(false);
@@ -1379,25 +1380,66 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           </TableRow>
                         )}
                         {compareData.map((d: any) => (
-                          <TableRow key={d.schemeCode}>
-                            <TableCell className="text-xs">
-                              <div>
-                                <p className="font-medium">{d.schemeName?.substring(0, 40)}</p>
-                                <p className="text-[10px] text-muted-foreground">{d.fundHouse}</p>
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
-                            <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
-                            <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
-                            <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
-                            <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
-                            <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
-                            <CompareCell value={d.sortinoRatio} allValues={[perf?.sortinoRatio, ...compareData.map((c: any) => c.sortinoRatio)]} isSharpe />
-                            <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
-                            <TableCell className={`text-xs text-right font-mono ${d.maxDrawdown != null ? Math.abs(d.maxDrawdown) < 10 ? "text-emerald-600" : "text-red-500" : ""}`}>
-                              {d.maxDrawdown != null ? `${fmtNum(d.maxDrawdown)}%` : "—"}
-                            </TableCell>
-                          </TableRow>
+                          <React.Fragment key={d.schemeCode}>
+                            <TableRow
+                              className="cursor-pointer hover:bg-muted/50 transition-colors"
+                              onClick={() => setExpandedPeer(expandedPeer === d.schemeCode ? null : d.schemeCode)}
+                              data-testid={`row-peer-fund-${d.schemeCode}`}
+                            >
+                              <TableCell className="text-xs">
+                                <div className="flex items-center gap-1">
+                                  <ChevronRight className={`size-3 shrink-0 transition-transform ${expandedPeer === d.schemeCode ? "rotate-90" : ""}`} />
+                                  <div>
+                                    <p className="font-medium">{d.schemeName?.substring(0, 40)}</p>
+                                    <p className="text-[10px] text-muted-foreground">{d.fundHouse}</p>
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
+                              <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
+                              <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
+                              <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
+                              <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
+                              <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
+                              <CompareCell value={d.sortinoRatio} allValues={[perf?.sortinoRatio, ...compareData.map((c: any) => c.sortinoRatio)]} isSharpe />
+                              <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
+                              <TableCell className={`text-xs text-right font-mono ${d.maxDrawdown != null ? Math.abs(d.maxDrawdown) < 10 ? "text-emerald-600" : "text-red-500" : ""}`}>
+                                {d.maxDrawdown != null ? `${fmtNum(d.maxDrawdown)}%` : "—"}
+                              </TableCell>
+                            </TableRow>
+                            {expandedPeer === d.schemeCode && (
+                              <TableRow className="bg-muted/20">
+                                <TableCell colSpan={10} className="py-3 px-4">
+                                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">AUM</p>
+                                      <p className="text-xs font-medium font-mono">{d.aum ? `₹${d.aum.toLocaleString("en-IN")} Cr` : "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">Launch Date</p>
+                                      <p className="text-xs font-medium">{d.launchDate || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">Expense Ratio</p>
+                                      <p className="text-xs font-medium font-mono">{d.expenseRatio != null ? `${d.expenseRatio}%` : "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">Fund Manager</p>
+                                      <p className="text-xs font-medium">{d.fundManager || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">Exit Load</p>
+                                      <p className="text-xs font-medium">{d.exitLoad || "—"}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-muted-foreground mb-0.5">Benchmark</p>
+                                      <p className="text-xs font-medium">{d.benchmark || "—"}</p>
+                                    </div>
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </React.Fragment>
                         ))}
                       </TableBody>
                     </Table>
