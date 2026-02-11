@@ -266,4 +266,7 @@ export const api = {
   deleteSimulationHolding: (holdingId: string) =>
     fetchAPI(`/simulations/holdings/${holdingId}`, { method: "DELETE" }),
   searchSimulationStock: (q: string) => fetchAPI(`/simulations/search-stock?q=${encodeURIComponent(q)}`),
+
+  runMfDecisionEngine: () =>
+    fetchAPI("/mf-decision-engine", { method: "POST" }),
 };

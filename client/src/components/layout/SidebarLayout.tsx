@@ -16,6 +16,7 @@ import {
   Landmark,
   Globe,
   FlaskConical,
+  Brain,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -40,6 +41,7 @@ const PORTFOLIO_TYPES = [
 const OTHER_NAV_ITEMS = [
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
+  { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },

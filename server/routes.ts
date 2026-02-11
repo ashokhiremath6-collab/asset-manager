@@ -10,6 +10,7 @@ import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics,
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds } from "./mf-data";
+import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -3157,6 +3158,96 @@ RULES:
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── MF Decision Engine ─────────────────────────────────
+  app.post("/api/mf-decision-engine", async (req: Request, res: Response) => {
+    try {
+      const allPortfolios = await storage.getPortfolios();
+      const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
+
+      if (mfPortfolios.length === 0) {
+        return res.status(400).json({ message: "No mutual fund portfolios found" });
+      }
+
+      const allSnapshots = await storage.getSnapshots();
+      const allEntities = await storage.getEntities();
+      const entityMap: Record<string, string> = {};
+      allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
+
+      const latestSnapshotByPortfolio: Record<string, any> = {};
+      for (const s of allSnapshots) {
+        if (!s.portfolioId) continue;
+        const portfolio = mfPortfolios.find((p: any) => p.id === s.portfolioId);
+        if (!portfolio) continue;
+        const existing = latestSnapshotByPortfolio[s.portfolioId];
+        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
+          latestSnapshotByPortfolio[s.portfolioId] = s;
+        }
+      }
+
+      const fundInputs: FundInput[] = [];
+      const seenSchemes = new Set<string>();
+
+      for (const portfolio of mfPortfolios) {
+        const snapshot = latestSnapshotByPortfolio[portfolio.id];
+        if (!snapshot) continue;
+
+        const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
+        const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
+
+        for (const h of holdings) {
+          const allCompanies = await storage.getCompanies();
+          const company = allCompanies.find((c: any) =>
+            c.name.toLowerCase() === h.companyName.toLowerCase() ||
+            (h.ticker && c.ticker === h.ticker)
+          );
+
+          let schemeCode: string | null = null;
+          if (company) {
+            const mfData = await storage.getMutualFundData(company.id);
+            schemeCode = mfData?.schemeCode || null;
+          }
+
+          if (!schemeCode) continue;
+          if (seenSchemes.has(schemeCode)) {
+            const existing = fundInputs.find(f => f.schemeCode === schemeCode);
+            if (existing) {
+              existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
+              existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
+              existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
+            }
+            continue;
+          }
+          seenSchemes.add(schemeCode);
+
+          fundInputs.push({
+            companyId: company?.id || "",
+            companyName: h.companyName,
+            schemeCode,
+            portfolioName: portfolio.name,
+            entityName,
+            currentValue: h.currentValue ?? null,
+            investedValue: h.purchaseValue ?? null,
+            units: h.quantity ?? null,
+            purchaseDate: null,
+          });
+        }
+      }
+
+      if (fundInputs.length === 0) {
+        return res.status(400).json({ message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." });
+      }
+
+      console.log(`[mf-decision] Running engine for ${fundInputs.length} funds...`);
+      const result = await runDecisionEngine(fundInputs);
+      console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdFunds.length} HOLD, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
+
+      res.json(result);
+    } catch (err: any) {
+      console.error("[mf-decision] Error:", err);
+      res.status(500).json({ message: err.message || "Decision engine failed" });
     }
   });
 
