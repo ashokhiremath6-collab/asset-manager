@@ -104,6 +104,24 @@ export default function Research() {
 
   const allCompanies = bulkData || [];
 
+  const allGroups = (portfolioGroups || []).sort((a, b) => {
+    const pa = TYPE_PRIORITY[a.portfolioType] || 99;
+    const pb = TYPE_PRIORITY[b.portfolioType] || 99;
+    if (pa !== pb) return pa - pb;
+    return a.portfolioName.localeCompare(b.portfolioName);
+  });
+
+  const directEquityGroups = allGroups.filter(g => g.portfolioType === "DIRECT_EQUITY");
+  const pmsGroups = allGroups.filter(g => g.portfolioType === "PMS");
+  const foreignGroups = allGroups.filter(g => g.portfolioType === "FOREIGN_STOCKS");
+  const mfGroups = allGroups.filter(g => g.portfolioType === "MUTUAL_FUND");
+  const piGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_INVESTMENT");
+  const peGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_EQUITY");
+
+  const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
+  const foreignAllCompanyIds = foreignGroups.flatMap(g => g.companyIds);
+  const allMfCompanyDetails = mfGroups.flatMap(g => (g as any).companyDetails || []);
+
   useEffect(() => {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
@@ -130,23 +148,6 @@ export default function Research() {
     }
   }, [searchString, allCompanies, allMfCompanyDetails.length, selectedCompany, isLoading]);
 
-  const allGroups = (portfolioGroups || []).sort((a, b) => {
-    const pa = TYPE_PRIORITY[a.portfolioType] || 99;
-    const pb = TYPE_PRIORITY[b.portfolioType] || 99;
-    if (pa !== pb) return pa - pb;
-    return a.portfolioName.localeCompare(b.portfolioName);
-  });
-
-  const directEquityGroups = allGroups.filter(g => g.portfolioType === "DIRECT_EQUITY");
-  const pmsGroups = allGroups.filter(g => g.portfolioType === "PMS");
-  const foreignGroups = allGroups.filter(g => g.portfolioType === "FOREIGN_STOCKS");
-  const mfGroups = allGroups.filter(g => g.portfolioType === "MUTUAL_FUND");
-  const piGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_INVESTMENT");
-  const peGroups = allGroups.filter(g => g.portfolioType === "PRIVATE_EQUITY");
-
-  const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
-  const foreignAllCompanyIds = foreignGroups.flatMap(g => g.companyIds);
-  const allMfCompanyDetails = mfGroups.flatMap(g => (g as any).companyDetails || []);
   const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
   const [activeForeignSubTab, setActiveForeignSubTab] = useState<string | null>(null);
 
