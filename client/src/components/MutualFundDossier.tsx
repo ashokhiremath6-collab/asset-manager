@@ -488,13 +488,6 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     }
   };
 
-  useEffect(() => {
-    const cat = mfData?.category || perf?.category;
-    if (cat && !peerSuggestionsFetched) {
-      fetchPeerSuggestions();
-    }
-  }, [mfData?.category, perf?.category, peerSuggestionsFetched]);
-
   const [editingPurchaseDate, setEditingPurchaseDate] = useState(false);
   const [purchaseDateInput, setPurchaseDateInput] = useState("");
 
@@ -551,6 +544,13 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
   const schemeCode = mfData?.schemeCode || null;
   const fundCategory = mfData?.category || perf.category || null;
   const fundHouse = mfData?.fundHouse || perf.fundHouse || null;
+
+  useEffect(() => {
+    const cat = mfData?.category || perf?.category;
+    if (cat && !peerSuggestionsFetched) {
+      fetchPeerSuggestions();
+    }
+  }, [mfData?.category, perf?.category, peerSuggestionsFetched]);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
