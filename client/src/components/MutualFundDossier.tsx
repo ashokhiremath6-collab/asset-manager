@@ -488,6 +488,13 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     }
   };
 
+  useEffect(() => {
+    const cat = mfData?.category || perf?.category;
+    if (cat && !peerSuggestionsFetched) {
+      fetchPeerSuggestions();
+    }
+  }, [mfData?.category, perf?.category, peerSuggestionsFetched]);
+
   const [editingPurchaseDate, setEditingPurchaseDate] = useState(false);
   const [purchaseDateInput, setPurchaseDateInput] = useState("");
 
@@ -1643,9 +1650,19 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
           {!compareLoading && !peerSuggestionsLoading && compareData.length === 0 && peerSuggestions.length === 0 && (
             <Card>
               <CardContent className="py-12 text-center space-y-2">
-                <GitCompare className="size-8 mx-auto text-muted-foreground/40" />
-                <p className="text-sm text-muted-foreground">No peer funds found in this category. This fund may not have a linked SEBI category yet.</p>
-                <p className="text-xs text-muted-foreground">Link a scheme on the Performance tab or update the category in the Profile tab.</p>
+                {!peerSuggestionsFetched || mfDataLoading || perfLoading ? (
+                  <>
+                    <Loader2 className="size-8 mx-auto text-muted-foreground/40 animate-spin" />
+                    <p className="text-sm text-muted-foreground">Loading peer fund data...</p>
+                    <p className="text-xs text-muted-foreground">Fetching category information and identifying peer funds.</p>
+                  </>
+                ) : (
+                  <>
+                    <GitCompare className="size-8 mx-auto text-muted-foreground/40" />
+                    <p className="text-sm text-muted-foreground">No peer funds found in this category. This fund may not have a linked SEBI category yet.</p>
+                    <p className="text-xs text-muted-foreground">Link a scheme on the Performance tab or update the category in the Profile tab.</p>
+                  </>
+                )}
               </CardContent>
             </Card>
           )}
