@@ -812,7 +812,7 @@ export async function registerRoutes(
         const seen = new Set<string>();
         const companyIds: string[] = [];
         for (const h of holdings) {
-          if (isNonResearchable(h.companyName)) continue;
+          if (portfolio.type !== "MUTUAL_FUND" && isNonResearchable(h.companyName)) continue;
           const company = resolveCompany(h.companyName, h.ticker);
           if (company && !seen.has(company.id)) {
             seen.add(company.id);
