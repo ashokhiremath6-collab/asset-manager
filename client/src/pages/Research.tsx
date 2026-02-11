@@ -104,8 +104,6 @@ export default function Research() {
 
   const allCompanies = bulkData || [];
 
-  const allMfCompanyDetails = mfGroups.flatMap(g => (g as any).companyDetails || []);
-
   useEffect(() => {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
@@ -148,6 +146,7 @@ export default function Research() {
 
   const pmsAllCompanyIds = pmsGroups.flatMap(g => g.companyIds);
   const foreignAllCompanyIds = foreignGroups.flatMap(g => g.companyIds);
+  const allMfCompanyDetails = mfGroups.flatMap(g => (g as any).companyDetails || []);
   const [activePmsSubTab, setActivePmsSubTab] = useState<string | null>(null);
   const [activeForeignSubTab, setActiveForeignSubTab] = useState<string | null>(null);
 
