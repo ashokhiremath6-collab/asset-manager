@@ -1021,6 +1021,37 @@ export default function MfDecisionEngine() {
                 <FundTable funds={result.sellFunds} decision="SELL" label="Sell / Replace" />
               </div>
 
+              <Card className="border-primary/30 bg-primary/[0.03]" data-testid="grand-total-card">
+                <CardContent className="py-4 px-6">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-semibold">Grand Total</span>
+                      <span className="text-xs text-muted-foreground">{result.funds.length} funds across all categories</span>
+                    </div>
+                    <div className="flex items-center gap-6">
+                      <div className="text-right">
+                        <p className="text-xs text-muted-foreground">Total Value</p>
+                        <p className="text-lg font-bold font-mono">{fmtINR(result.portfolioSummary.totalCurrentValue)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs text-muted-foreground">Invested</p>
+                        <p className="text-lg font-bold font-mono">{fmtINR(result.portfolioSummary.totalInvestedValue)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs text-muted-foreground">Unrealised Gain</p>
+                        <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-green-500" : "text-red-500"}`}>
+                          {fmtINR(result.portfolioSummary.totalUnrealisedGain)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-xs text-muted-foreground">Avg Score</p>
+                        <p className="text-lg font-bold font-mono">{result.portfolioSummary.avgCompositeScore.toFixed(2)}</p>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base flex items-center gap-2">
