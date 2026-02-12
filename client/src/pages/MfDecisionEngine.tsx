@@ -254,6 +254,21 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                   </TableCell>
                 </TableRow>
               ))}
+              <TableRow className="bg-muted/30 border-t-2 font-semibold">
+                <TableCell className="text-sm">Total ({funds.length} funds)</TableCell>
+                <TableCell className="text-right font-mono text-sm">{fmtINR(funds.reduce((s, f) => s + (f.currentValue ?? 0), 0))}</TableCell>
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell />
+                <TableCell className="text-right font-mono text-sm">
+                  Avg {(funds.reduce((s, f) => s + f.compositeScore, 0) / funds.length).toFixed(2)}
+                </TableCell>
+              </TableRow>
             </TableBody>
           </Table>
         </div>
