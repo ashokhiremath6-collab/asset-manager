@@ -21,6 +21,7 @@ import {
   MinusCircle,
   ArrowDownCircle,
   ArrowUpCircle,
+  Eye,
   Loader2,
   BarChart3,
   Shield,
@@ -43,6 +44,9 @@ interface FundScore {
   return1y: number | null;
   return3y: number | null;
   return5y: number | null;
+  alpha3y: number | null;
+  alpha5y: number | null;
+  consistency: number | null;
   sharpeRatio: number | null;
   sortinoRatio: number | null;
   maxDrawdown: number | null;
@@ -51,14 +55,15 @@ interface FundScore {
   aum: number | null;
   fundAge: string | null;
   correlationWithPortfolio: number | null;
+  scoreReturns: number;
   scoreSortino: number;
   scoreSharpe: number;
   scoreDrawdown: number;
-  scoreReturns: number;
+  scoreDiversification: number;
   scoreCost: number;
-  scoreStrategicFit: number;
   compositeScore: number;
-  decision: "SELL" | "REDUCE" | "HOLD" | "BUY";
+  decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
+  decisionLabel: string;
   decisionReason: string;
 }
 
@@ -78,7 +83,8 @@ interface EngineResult {
   funds: FundScore[];
   sellFunds: FundScore[];
   reduceFunds: FundScore[];
-  holdFunds: FundScore[];
+  holdWatchFunds: FundScore[];
+  holdAccumulateFunds: FundScore[];
   buyFunds: FundScore[];
   portfolioSummary: {
     totalCurrentValue: number;
@@ -89,6 +95,7 @@ interface EngineResult {
     avgSortino: number | null;
     fundCount: number;
   };
+  benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
   generatedAt: string;
 }
 
@@ -110,7 +117,8 @@ const fmtNum = (v: number | null, decimals = 2) => {
 const decisionColors: Record<string, string> = {
   SELL: "bg-red-500/15 text-red-400 border-red-500/30",
   REDUCE: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-  HOLD: "bg-yellow-500/15 text-yellow-400 border-yellow-500/30",
+  HOLD_WATCH: "bg-yellow-500/15 text-yellow-400 border-yellow-500/30",
+  HOLD_ACCUMULATE: "bg-blue-500/15 text-blue-400 border-blue-500/30",
   BUY: "bg-green-500/15 text-green-400 border-green-500/30",
 };
 
@@ -134,7 +142,7 @@ const regimeIcons: Record<string, typeof TrendingUp> = {
 
 function ScoreBar({ score, label }: { score: number; label: string }) {
   const pct = (score / 5) * 100;
-  const color = score >= 3.8 ? "bg-green-500" : score >= 3.3 ? "bg-yellow-500" : score >= 2.8 ? "bg-amber-500" : "bg-red-500";
+  const color = score >= 4.0 ? "bg-green-500" : score >= 3.4 ? "bg-blue-500" : score >= 3.0 ? "bg-yellow-500" : score >= 2.6 ? "bg-amber-500" : "bg-red-500";
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-xs">
@@ -148,11 +156,10 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
   );
 }
 
-function FundTable({ funds, decision }: { funds: FundScore[]; decision: string }) {
+function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: string; label: string }) {
   if (funds.length === 0) return null;
 
-  const DecisionIcon = decision === "BUY" ? ArrowUpCircle : decision === "SELL" ? ArrowDownCircle : decision === "HOLD" ? CheckCircle2 : MinusCircle;
-  const title = decision === "BUY" ? "Buy / Add" : decision === "SELL" ? "Sell / Exit" : decision;
+  const DecisionIcon = decision === "BUY" ? ArrowUpCircle : decision === "SELL" ? ArrowDownCircle : decision === "HOLD_ACCUMULATE" ? CheckCircle2 : decision === "HOLD_WATCH" ? Eye : decision === "REDUCE" ? MinusCircle : MinusCircle;
   const badgeClass = decisionColors[decision] || "";
 
   return (
@@ -160,7 +167,7 @@ function FundTable({ funds, decision }: { funds: FundScore[]; decision: string }
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <DecisionIcon className="size-5" />
-          <Badge variant="outline" className={badgeClass}>{title}</Badge>
+          <Badge variant="outline" className={badgeClass}>{label}</Badge>
           <span className="text-muted-foreground text-sm font-normal">({funds.length} fund{funds.length !== 1 ? "s" : ""})</span>
         </CardTitle>
       </CardHeader>
@@ -172,13 +179,13 @@ function FundTable({ funds, decision }: { funds: FundScore[]; decision: string }
                 <TableHead className="min-w-[200px]">Fund</TableHead>
                 <TableHead className="text-right">Value</TableHead>
                 <TableHead className="text-right">Gain</TableHead>
+                <TableHead className="text-right">3Y \u03b1</TableHead>
+                <TableHead className="text-right">5Y \u03b1</TableHead>
                 <TableHead className="text-right">1Y</TableHead>
                 <TableHead className="text-right">3Y</TableHead>
-                <TableHead className="text-right">Sharpe</TableHead>
                 <TableHead className="text-right">Sortino</TableHead>
+                <TableHead className="text-right">Sharpe</TableHead>
                 <TableHead className="text-right">Max DD</TableHead>
-                <TableHead className="text-right">Expense</TableHead>
-                <TableHead className="text-right">Corr.</TableHead>
                 <TableHead className="text-right">Score</TableHead>
               </TableRow>
             </TableHeader>
@@ -189,8 +196,8 @@ function FundTable({ funds, decision }: { funds: FundScore[]; decision: string }
                     <div>
                       <p className="font-medium text-sm truncate max-w-[250px]" title={fund.fundName}>{fund.fundName}</p>
                       <p className="text-xs text-muted-foreground">
-                        {fund.portfolioName}{fund.entityName ? ` · ${fund.entityName}` : ""}
-                        {fund.category ? ` · ${fund.category}` : ""}
+                        {fund.portfolioName}{fund.entityName ? ` \u00b7 ${fund.entityName}` : ""}
+                        {fund.category ? ` \u00b7 ${fund.category}` : ""}
                       </p>
                     </div>
                   </TableCell>
@@ -198,17 +205,21 @@ function FundTable({ funds, decision }: { funds: FundScore[]; decision: string }
                   <TableCell className={`text-right font-mono text-sm ${(fund.unrealisedGainPct ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
                     {fmtPct(fund.unrealisedGainPct)}
                   </TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                    {fmtPct(fund.alpha3y)}
+                  </TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                    {fmtPct(fund.alpha5y)}
+                  </TableCell>
                   <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
                     {fmtPct(fund.return1y)}
                   </TableCell>
                   <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
                     {fmtPct(fund.return3y)}
                   </TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                   <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
+                  <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                   <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fund.expenseRatio != null ? `${fund.expenseRatio.toFixed(2)}%` : "--"}</TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fmtNum(fund.correlationWithPortfolio)}</TableCell>
                   <TableCell className="text-right">
                     <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
                       {fund.compositeScore.toFixed(2)}
@@ -249,7 +260,7 @@ export default function MfDecisionEngine() {
             MF Decision Engine
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Analyse your mutual fund portfolio using risk-adjusted return scoring to identify buy, hold, reduce, and sell decisions.
+            Maximise risk-adjusted returns. Score each fund on benchmark-relative alpha, risk efficiency, drawdown resilience, diversification, and cost.
           </p>
         </div>
         <Button
@@ -279,7 +290,7 @@ export default function MfDecisionEngine() {
             <div>
               <p className="font-medium">Running Decision Engine</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Fetching NAV histories, computing risk metrics, analysing correlations, and scoring each fund.
+                Fetching NAV histories, computing benchmark-relative alpha, rolling consistency, risk metrics, correlations, and scoring each fund.
                 This may take 30-60 seconds.
               </p>
             </div>
@@ -298,7 +309,6 @@ export default function MfDecisionEngine() {
 
       {result && !runEngine.isPending && (
         <>
-          {/* Market Regime */}
           <Card data-testid="market-regime-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
@@ -347,7 +357,6 @@ export default function MfDecisionEngine() {
             </CardContent>
           </Card>
 
-          {/* Portfolio Summary */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3" data-testid="portfolio-summary">
             <Card>
               <CardContent className="p-4 text-center">
@@ -371,7 +380,7 @@ export default function MfDecisionEngine() {
             </Card>
             <Card>
               <CardContent className="p-4 text-center">
-                <p className="text-xs text-muted-foreground">Avg Composite</p>
+                <p className="text-xs text-muted-foreground">Avg Score</p>
                 <p className="text-xl font-bold font-mono">{result.portfolioSummary.avgCompositeScore.toFixed(2)}</p>
               </CardContent>
             </Card>
@@ -390,9 +399,10 @@ export default function MfDecisionEngine() {
             <Card>
               <CardContent className="p-4 text-center">
                 <p className="text-xs text-muted-foreground">Decision Split</p>
-                <div className="flex items-center justify-center gap-1 mt-1">
+                <div className="flex items-center justify-center gap-1 mt-1 flex-wrap">
                   {result.buyFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.BUY}`}>{result.buyFunds.length}B</Badge>}
-                  {result.holdFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.HOLD}`}>{result.holdFunds.length}H</Badge>}
+                  {result.holdAccumulateFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.HOLD_ACCUMULATE}`}>{result.holdAccumulateFunds.length}HA</Badge>}
+                  {result.holdWatchFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.HOLD_WATCH}`}>{result.holdWatchFunds.length}HW</Badge>}
                   {result.reduceFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.REDUCE}`}>{result.reduceFunds.length}R</Badge>}
                   {result.sellFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.SELL}`}>{result.sellFunds.length}S</Badge>}
                 </div>
@@ -400,7 +410,20 @@ export default function MfDecisionEngine() {
             </Card>
           </div>
 
-          {/* Score Distribution */}
+          {result.benchmarkReturns && (
+            <Card>
+              <CardContent className="py-3 px-4">
+                <div className="flex items-center gap-4 text-xs">
+                  <span className="text-muted-foreground font-medium">Benchmark: {result.benchmarkReturns.label}</span>
+                  <span className="text-muted-foreground">1Y: <span className={`font-mono ${(result.benchmarkReturns.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return1y)}</span></span>
+                  <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return3y)}</span></span>
+                  <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return5y)}</span></span>
+                  <span className="text-muted-foreground ml-auto italic">Alpha = Fund CAGR - Benchmark CAGR</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <Card data-testid="score-distribution">
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
@@ -415,17 +438,24 @@ export default function MfDecisionEngine() {
                     <div className="min-w-[180px] max-w-[220px]">
                       <p className="text-sm font-medium truncate" title={fund.fundName}>{fund.fundName}</p>
                       <div className="flex items-center gap-1.5 mt-1">
-                        <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>{fund.decision}</Badge>
+                        <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>{fund.decisionLabel}</Badge>
                         <span className="text-xs font-mono text-muted-foreground">{fund.compositeScore.toFixed(2)}</span>
                       </div>
+                      {(fund.alpha3y !== null || fund.alpha5y !== null) && (
+                        <p className="text-[10px] text-muted-foreground mt-0.5">
+                          {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-green-500" : "text-red-500"}>{`3Y\u03b1 ${fmtPct(fund.alpha3y)}`}</span>}
+                          {fund.alpha3y !== null && fund.alpha5y !== null && " "}
+                          {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-green-500" : "text-red-500"}>{`5Y\u03b1 ${fmtPct(fund.alpha5y)}`}</span>}
+                        </p>
+                      )}
                     </div>
                     <div className="flex-1 grid grid-cols-6 gap-3">
-                      <ScoreBar score={fund.scoreSortino} label="Sortino (30%)" />
+                      <ScoreBar score={fund.scoreReturns} label="Returns (30%)" />
+                      <ScoreBar score={fund.scoreSortino} label="Sortino (25%)" />
                       <ScoreBar score={fund.scoreSharpe} label="Sharpe (15%)" />
-                      <ScoreBar score={fund.scoreDrawdown} label="Drawdown (20%)" />
-                      <ScoreBar score={fund.scoreReturns} label="Returns (15%)" />
-                      <ScoreBar score={fund.correlationWithPortfolio != null ? (5 - fund.correlationWithPortfolio * 5) : 2.5} label="Diversif. (10%)" />
-                      <ScoreBar score={fund.scoreCost} label="Cost (10%)" />
+                      <ScoreBar score={fund.scoreDrawdown} label="Drawdown (15%)" />
+                      <ScoreBar score={fund.scoreDiversification} label="Diversif. (10%)" />
+                      <ScoreBar score={fund.scoreCost} label="Cost (5%)" />
                     </div>
                   </div>
                 ))}
@@ -433,15 +463,14 @@ export default function MfDecisionEngine() {
             </CardContent>
           </Card>
 
-          {/* Decision Tables */}
           <div className="space-y-4">
-            <FundTable funds={result.buyFunds} decision="BUY" />
-            <FundTable funds={result.holdFunds} decision="HOLD" />
-            <FundTable funds={result.reduceFunds} decision="REDUCE" />
-            <FundTable funds={result.sellFunds} decision="SELL" />
+            <FundTable funds={result.buyFunds} decision="BUY" label="Buy / Add" />
+            <FundTable funds={result.holdAccumulateFunds} decision="HOLD_ACCUMULATE" label="Hold / Accumulate" />
+            <FundTable funds={result.holdWatchFunds} decision="HOLD_WATCH" label="Hold / Watch" />
+            <FundTable funds={result.reduceFunds} decision="REDUCE" label="Reduce" />
+            <FundTable funds={result.sellFunds} decision="SELL" label="Sell / Replace" />
           </div>
 
-          {/* Methodology */}
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
@@ -451,21 +480,25 @@ export default function MfDecisionEngine() {
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground space-y-2">
               <p>
-                Each fund is scored on 6 dimensions: <strong>Sortino Ratio (30%)</strong> for downside-adjusted returns,{" "}
-                <strong>Sharpe Ratio (15%)</strong> for return efficiency, <strong>Max Drawdown (20%)</strong> for risk resilience,{" "}
-                <strong>Raw Returns (15%)</strong> blending 1Y (40%) and 3Y CAGR (60%) for absolute performance,{" "}
-                <strong>Portfolio Correlation (10%)</strong> for diversification benefit, and <strong>Cost Efficiency (10%)</strong> for expense drag.
+                Each fund is scored on 6 dimensions: <strong>Returns (30%)</strong> — benchmark-relative alpha (40% 5Y + 30% 3Y + 20% consistency + 10% absolute CAGR),{" "}
+                <strong>Sortino (25%)</strong> for downside-adjusted returns, <strong>Sharpe (15%)</strong> for return efficiency,{" "}
+                <strong>Drawdown & Recovery (15%)</strong> for risk resilience, <strong>Diversification (10%)</strong> for portfolio correlation benefit,{" "}
+                and <strong>Cost (5%)</strong> for expense drag.
               </p>
               <p>
-                Composite scores are adjusted for market regime. Decisions: <strong>BUY</strong> (score {"\u2265"} 3.8),{" "}
-                <strong>HOLD</strong> (3.3–3.8), <strong>REDUCE</strong> (2.8–3.3), <strong>SELL</strong> ({"<"} 2.8).
+                <strong>Guardrails:</strong> If Return Score {"\u2264"} 2.0, final score capped at 3.0 (prevents low-return funds from ranking high).
+                If Sortino {"<"} 0.7 AND Return Score {"<"} 3.0, capped at 2.8 (penalises weak risk-return).
               </p>
               <p>
-                Risk is acceptable when returns justify it. High volatility is not penalised if Sortino ratio is strong.
-                The engine prioritises <em>efficient compounding</em>, not comfort.
+                Decisions: <strong>BUY / ADD</strong> (score {"\u2265"} 4.0), <strong>HOLD / ACCUMULATE</strong> (3.4–3.99),{" "}
+                <strong>HOLD / WATCH</strong> (3.0–3.39), <strong>REDUCE</strong> (2.6–2.99), <strong>SELL / REPLACE</strong> ({"<"} 2.6).
+              </p>
+              <p>
+                Alpha is computed vs <strong>Nifty 500 TRI</strong> (Motilal Oswal Nifty 500 Index Fund).
+                Consistency = rolling 12-month hit-rate vs benchmark. This model maximises <em>risk-adjusted returns</em>, not risk minimisation.
               </p>
               <p className="text-[10px] opacity-60 mt-3">
-                Analysis generated at {new Date(result.generatedAt).toLocaleString()}. Based on trailing 1-year daily NAV data.
+                Analysis generated at {new Date(result.generatedAt).toLocaleString()}. Based on trailing daily NAV data.
                 Market regime based on Nifty 500 TRI. Not investment advice.
               </p>
             </CardContent>
@@ -480,8 +513,9 @@ export default function MfDecisionEngine() {
             <div>
               <p className="font-medium text-lg">Ready to Analyse Your MF Portfolio</p>
               <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto">
-                The Decision Engine evaluates each mutual fund on raw returns, risk-adjusted efficiency (Sharpe, Sortino),
-                drawdown protection, portfolio correlation, and cost efficiency to generate buy/hold/reduce/sell recommendations.
+                The Decision Engine scores each mutual fund on benchmark-relative alpha, risk-adjusted efficiency (Sortino, Sharpe),
+                drawdown resilience, portfolio diversification, and cost to generate buy/hold/reduce/sell decisions.
+                Designed to maximise risk-adjusted returns.
               </p>
             </div>
             <Button

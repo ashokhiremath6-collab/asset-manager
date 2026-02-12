@@ -1,0 +1,105 @@
+I want to finalise and lock the MF Decision Engine scoring to maximise risk-adjusted returns (not risk minimisation).
+Please do NOT use 15% for returns. Implement the following canonical scoring model exactly.
+
+1) Final Composite Weights (must match exactly)
+FINAL FUND SCORE (0–5) =
+
+0.30 × Return Score
+0.25 × Sortino Score
+0.15 × Sharpe Score
+0.15 × Drawdown & Recovery Score
+0.10 × Diversification Score
+0.05 × Cost Score
+
+
+So in code:
+
+composite =
+  0.30 * scoreReturns +
+  0.25 * scoreSortino +
+  0.15 * scoreSharpe +
+  0.15 * scoreDrawdownRecovery +
+  0.10 * scoreDiversification +
+  0.05 * scoreCost;
+
+2) Define scoreReturns properly (benchmark-relative, not just raw CAGR)
+
+scoreReturns must be a 1–5 score computed as:
+
+scoreReturns =
+  0.40 × scoreAlpha5Y +
+  0.30 × scoreAlpha3Y +
+  0.20 × scoreConsistency +
+  0.10 × scoreAbsoluteCAGR
+
+
+Alpha scoring (apply to both 3Y and 5Y vs benchmark):
+
+alpha ≥ +3.0% → 5
+
++1.5% to +3.0% → 4
+
+−0.5% to +1.5% → 3
+
+−2.0% to −0.5% → 2
+
+< −2.0% → 1
+
+Consistency can be rolling 12M hit-rate vs benchmark.
+Absolute CAGR is only a sanity check (cannot rescue poor alpha).
+
+3) Mandatory guardrails (hard caps)
+
+Add these after computing the weighted score:
+
+Guardrail A:
+If scoreReturns <= 2.0 → finalScore = min(finalScore, 3.0)
+
+Guardrail B:
+If (sortino < 0.7) AND (scoreReturns < 3.0)
+→ finalScore = min(finalScore, 2.8)
+
+This prevents low-volatility or cheap funds with weak returns from ranking too high.
+
+4) Decision thresholds (update to match)
+
+BUY / ADD: finalScore ≥ 4.0
+
+HOLD / ACCUMULATE: 3.4 – 3.99
+
+HOLD / WATCH: 3.0 – 3.39
+
+REDUCE: 2.6 – 2.99
+
+SELL / REPLACE: < 2.6
+
+5) Frontend updates
+
+Add Returns (30%) as the 6th score bar/column
+
+Update methodology text to show the exact weights above
+
+Decision explanations must explicitly mention:
+
+3Y & 5Y alpha vs benchmark (numbers)
+
+Return consistency where relevant
+
+6) Acceptance checks (must pass)
+
+A fund that lags benchmark by >2% over both 3Y & 5Y must not show BUY even if drawdown is low.
+
+A fund with strong alpha but moderate drawdowns must rank higher than a low-volatility fund with mediocre returns.
+
+The REDUCE list should shrink in bull markets once returns are included.
+
+This model reflects an investor objective of maximising risk-adjusted returns, not a fund-manager objective of minimising volatility.
+Please implement this exactly and rerun the analysis.
+
+If you paste only this into Replit, it will have everything it needs — philosophy, math, guardrails, UI changes, and acceptance tests — with zero ambiguity.
+
+When you’re ready, next we can:
+
+sanity-check one or two funds after re-run, or
+
+tune market-regime sensitivity (bull vs corrective).

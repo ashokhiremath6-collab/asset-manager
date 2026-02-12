@@ -1,4 +1,4 @@
-import { calculateMfPerformance, fetchGrowwFundDetails, fetchNavHistory } from "./mf-data";
+import { calculateMfPerformance, calculateBenchmarkReturns, fetchGrowwFundDetails, fetchNavHistory } from "./mf-data";
 
 export interface FundInput {
   companyId: string;
@@ -27,6 +27,9 @@ export interface FundScore {
   return1y: number | null;
   return3y: number | null;
   return5y: number | null;
+  alpha3y: number | null;
+  alpha5y: number | null;
+  consistency: number | null;
   sharpeRatio: number | null;
   sortinoRatio: number | null;
   maxDrawdown: number | null;
@@ -37,14 +40,15 @@ export interface FundScore {
   fundAge: string | null;
   correlationWithPortfolio: number | null;
 
+  scoreReturns: number;
   scoreSortino: number;
   scoreSharpe: number;
   scoreDrawdown: number;
-  scoreReturns: number;
+  scoreDiversification: number;
   scoreCost: number;
-  scoreStrategicFit: number;
   compositeScore: number;
-  decision: "SELL" | "REDUCE" | "HOLD" | "BUY";
+  decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
+  decisionLabel: string;
   decisionReason: string;
 }
 
@@ -64,7 +68,8 @@ export interface DecisionEngineResult {
   funds: FundScore[];
   sellFunds: FundScore[];
   reduceFunds: FundScore[];
-  holdFunds: FundScore[];
+  holdWatchFunds: FundScore[];
+  holdAccumulateFunds: FundScore[];
   buyFunds: FundScore[];
   portfolioSummary: {
     totalCurrentValue: number;
@@ -75,6 +80,7 @@ export interface DecisionEngineResult {
     avgSortino: number | null;
     fundCount: number;
   };
+  benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
   generatedAt: string;
 }
 
@@ -189,6 +195,68 @@ function defaultRegime(): MarketRegime {
   };
 }
 
+function scoreAlpha(alpha: number | null): number {
+  if (alpha === null) return 2.5;
+  if (alpha >= 3.0) return 5;
+  if (alpha >= 1.5) return 4;
+  if (alpha >= -0.5) return 3;
+  if (alpha >= -2.0) return 2;
+  return 1;
+}
+
+function scoreAbsoluteCAGR(cagr: number | null): number {
+  if (cagr === null) return 2.5;
+  if (cagr >= 20) return 5.0;
+  if (cagr >= 15) return 4.5;
+  if (cagr >= 12) return 4.0;
+  if (cagr >= 8) return 3.0;
+  if (cagr >= 4) return 2.0;
+  if (cagr >= 0) return 1.5;
+  return 1.0;
+}
+
+function scoreConsistency(hitRate: number | null): number {
+  if (hitRate === null) return 2.5;
+  if (hitRate >= 0.75) return 5.0;
+  if (hitRate >= 0.65) return 4.0;
+  if (hitRate >= 0.55) return 3.0;
+  if (hitRate >= 0.45) return 2.0;
+  return 1.0;
+}
+
+function computeScoreReturns(
+  alpha5y: number | null,
+  alpha3y: number | null,
+  consistency: number | null,
+  absoluteCAGR: number | null
+): number {
+  const sAlpha5y = scoreAlpha(alpha5y);
+  const sAlpha3y = scoreAlpha(alpha3y);
+  const sCons = scoreConsistency(consistency);
+  const sCAGR = scoreAbsoluteCAGR(absoluteCAGR);
+
+  const hasAlpha5y = alpha5y !== null;
+  const hasAlpha3y = alpha3y !== null;
+
+  let w5y = 0.40, w3y = 0.30, wCons = 0.20, wCAGR = 0.10;
+  if (!hasAlpha5y && hasAlpha3y) {
+    w3y += w5y;
+    w5y = 0;
+  } else if (hasAlpha5y && !hasAlpha3y) {
+    w5y += w3y;
+    w3y = 0;
+  } else if (!hasAlpha5y && !hasAlpha3y) {
+    wCons += 0.35;
+    wCAGR += 0.35;
+    w5y = 0;
+    w3y = 0;
+  }
+
+  return Math.round(
+    (sAlpha5y * w5y + sAlpha3y * w3y + sCons * wCons + sCAGR * wCAGR) * 100
+  ) / 100;
+}
+
 function scoreSortino(sortino: number | null): number {
   if (sortino === null) return 2.5;
   if (sortino >= 3.0) return 5.0;
@@ -226,43 +294,6 @@ function scoreDrawdown(maxDD: number | null): number {
   return 1.0;
 }
 
-function scoreReturns(return1y: number | null, return3y: number | null): number {
-  const r1y = return1y ?? null;
-  const r3y = return3y ?? null;
-  if (r1y === null && r3y === null) return 2.5;
-  const w1y = r3y !== null ? 0.4 : 1.0;
-  const w3y = r1y !== null ? 0.6 : 1.0;
-  let score = 0;
-  let totalWeight = 0;
-  if (r1y !== null) {
-    let s1y: number;
-    if (r1y >= 30) s1y = 5.0;
-    else if (r1y >= 20) s1y = 4.5;
-    else if (r1y >= 15) s1y = 4.0;
-    else if (r1y >= 10) s1y = 3.5;
-    else if (r1y >= 5) s1y = 3.0;
-    else if (r1y >= 0) s1y = 2.0;
-    else if (r1y >= -10) s1y = 1.5;
-    else s1y = 1.0;
-    score += s1y * w1y;
-    totalWeight += w1y;
-  }
-  if (r3y !== null) {
-    let s3y: number;
-    if (r3y >= 20) s3y = 5.0;
-    else if (r3y >= 15) s3y = 4.5;
-    else if (r3y >= 12) s3y = 4.0;
-    else if (r3y >= 10) s3y = 3.5;
-    else if (r3y >= 7) s3y = 3.0;
-    else if (r3y >= 4) s3y = 2.5;
-    else if (r3y >= 0) s3y = 2.0;
-    else s3y = 1.0;
-    score += s3y * w3y;
-    totalWeight += w3y;
-  }
-  return Math.round((score / totalWeight) * 10) / 10;
-}
-
 function scoreCost(expenseRatio: number | null): number {
   if (expenseRatio === null) return 3.0;
   if (expenseRatio <= 0.1) return 5.0;
@@ -275,79 +306,89 @@ function scoreCost(expenseRatio: number | null): number {
   return 1.0;
 }
 
-function scoreStrategicFit(
-  category: string | null,
-  regime: MarketRegime["regime"],
-  sharpe: number | null,
-  sortino: number | null,
-  maxDD: number | null
-): number {
-  let base = 3.0;
-
-  const catLower = (category || "").toLowerCase();
-  const isAggressive = catLower.includes("small") || catLower.includes("mid") || catLower.includes("sectoral") || catLower.includes("thematic");
-  const isDefensive = catLower.includes("large") || catLower.includes("balanced") || catLower.includes("hybrid") || catLower.includes("debt") || catLower.includes("gilt");
-  const isIndex = catLower.includes("index") || catLower.includes("etf");
-
-  if (regime === "BULL_EARLY" || regime === "BULL_MID") {
-    if (isAggressive) base += 0.5;
-    if ((sortino ?? 0) > 1.0) base += 0.3;
-  } else if (regime === "LATE_CYCLE") {
-    if (isAggressive && (sortino ?? 0) < 1.0) base -= 0.5;
-    if (isDefensive) base += 0.3;
-    if (isIndex) base += 0.2;
-  } else if (regime === "CORRECTING") {
-    if (isAggressive && Math.abs(maxDD ?? 0) > 25) base -= 0.5;
-    if (isDefensive) base += 0.3;
-  } else if (regime === "BEAR") {
-    if (isAggressive && (sharpe ?? 0) < 0.5) base -= 0.8;
-    if (isDefensive) base += 0.5;
-  }
-
-  return Math.max(1, Math.min(5, Math.round(base * 10) / 10));
+function scoreCorrelation(avgCorr: number): number {
+  if (avgCorr <= 0.3) return 5.0;
+  if (avgCorr <= 0.5) return 4.0;
+  if (avgCorr <= 0.65) return 3.5;
+  if (avgCorr <= 0.75) return 3.0;
+  if (avgCorr <= 0.85) return 2.5;
+  if (avgCorr <= 0.95) return 2.0;
+  return 1.5;
 }
 
 function computeComposite(
+  sReturns: number,
   sSortino: number,
   sSharpe: number,
   sDrawdown: number,
-  sReturns: number,
-  sCorrelation: number,
+  sDiversification: number,
   sCost: number
 ): number {
   return Math.round(
-    (sSortino * 0.30 + sSharpe * 0.15 + sDrawdown * 0.20 + sReturns * 0.15 + sCorrelation * 0.10 + sCost * 0.10) * 100
+    (sReturns * 0.30 + sSortino * 0.25 + sSharpe * 0.15 + sDrawdown * 0.15 + sDiversification * 0.10 + sCost * 0.05) * 100
   ) / 100;
 }
 
-function getDecision(composite: number): "SELL" | "REDUCE" | "HOLD" | "BUY" {
-  if (composite < 2.8) return "SELL";
-  if (composite < 3.3) return "REDUCE";
-  if (composite < 3.8) return "HOLD";
-  return "BUY";
+function applyGuardrails(
+  finalScore: number,
+  sReturns: number,
+  sortino: number | null
+): number {
+  let capped = finalScore;
+  if (sReturns <= 2.0) {
+    capped = Math.min(capped, 3.0);
+  }
+  if ((sortino ?? 0) < 0.7 && sReturns < 3.0) {
+    capped = Math.min(capped, 2.8);
+  }
+  return Math.round(capped * 100) / 100;
+}
+
+function getDecision(score: number): FundScore["decision"] {
+  if (score >= 4.0) return "BUY";
+  if (score >= 3.4) return "HOLD_ACCUMULATE";
+  if (score >= 3.0) return "HOLD_WATCH";
+  if (score >= 2.6) return "REDUCE";
+  return "SELL";
+}
+
+function getDecisionLabel(decision: FundScore["decision"]): string {
+  switch (decision) {
+    case "BUY": return "Buy / Add";
+    case "HOLD_ACCUMULATE": return "Hold / Accumulate";
+    case "HOLD_WATCH": return "Hold / Watch";
+    case "REDUCE": return "Reduce";
+    case "SELL": return "Sell / Replace";
+  }
 }
 
 function getDecisionReason(fund: FundScore): string {
   const parts: string[] = [];
+  const fmtAlpha = (v: number | null) => v !== null ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "N/A";
+
   if (fund.decision === "SELL") {
+    if (fund.scoreReturns < 2.5) parts.push(`Weak alpha vs benchmark (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
     if (fund.scoreSortino < 2.5) parts.push(`Poor Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) — risk not compensated`);
     if (fund.scoreSharpe < 2.5) parts.push(`Weak Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"}) — low return efficiency`);
-    if (fund.scoreReturns < 2.5) parts.push(`Weak returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
-    if (fund.scoreDrawdown < 2.5) parts.push(`Deep drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%) without recovery`);
-    if (fund.scoreCost < 2.5) parts.push(`High expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+    if (fund.scoreDrawdown < 2.5) parts.push(`Deep drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
   } else if (fund.decision === "REDUCE") {
-    if (fund.compositeScore < 3.1) parts.push(`Below-average risk-adjusted efficiency (${fund.compositeScore.toFixed(2)})`);
-    if (fund.scoreReturns < 3.0) parts.push(`Underwhelming returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
+    if (fund.scoreReturns < 3.0) parts.push(`Below-par alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
+    if (fund.scoreSortino < 3.0 && fund.scoreReturns < 3.0) parts.push(`Weak Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) with poor returns — guardrail triggered`);
     if ((fund.correlationWithPortfolio ?? 0) > 0.85) parts.push("High correlation limits incremental benefit");
-    if (fund.scoreCost < 3.0) parts.push(`Cost drag from expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
-  } else if (fund.decision === "HOLD") {
-    parts.push(`Acceptable risk-adjusted returns (composite ${fund.compositeScore.toFixed(2)})`);
-    if (fund.scoreReturns >= 3.5) parts.push(`Solid returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%)`);
-    if (fund.scoreSortino >= 3.0) parts.push(`Decent downside protection (Sortino ${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
+    if (fund.scoreCost < 3.0) parts.push(`Cost drag (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+  } else if (fund.decision === "HOLD_WATCH") {
+    parts.push(`Acceptable but not compelling (composite ${fund.compositeScore.toFixed(2)})`);
+    if (fund.scoreReturns >= 3.0) parts.push(`Moderate alpha (3Y: ${fmtAlpha(fund.alpha3y)})`);
+    if (fund.consistency != null && fund.consistency >= 0.55) parts.push(`${Math.round(fund.consistency * 100)}% rolling 12M hit-rate`);
+  } else if (fund.decision === "HOLD_ACCUMULATE") {
+    parts.push(`Strong risk-adjusted profile (composite ${fund.compositeScore.toFixed(2)})`);
+    if (fund.scoreReturns >= 3.5) parts.push(`Good alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
+    if (fund.scoreSortino >= 3.5) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
   } else {
-    if (fund.scoreReturns >= 4.0) parts.push(`Strong returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
-    if (fund.scoreSortino >= 4.0) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) — excellent risk-adjusted returns`);
-    if (fund.scoreSharpe >= 3.5) parts.push(`Good Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"}) — efficient returns`);
+    if (fund.scoreReturns >= 4.0) parts.push(`Excellent alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
+    if (fund.consistency != null && fund.consistency >= 0.65) parts.push(`Consistent: ${Math.round(fund.consistency * 100)}% rolling 12M hit-rate`);
+    if (fund.scoreSortino >= 4.0) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
+    if (fund.scoreSharpe >= 3.5) parts.push(`Good Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"})`);
     if (fund.scoreDrawdown >= 4.0) parts.push(`Controlled drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
   }
   return parts.length > 0 ? parts.join(". ") + "." : `Composite score: ${fund.compositeScore.toFixed(2)}`;
@@ -439,22 +480,83 @@ function avgCorrelation(code: string, correlations: Map<string, Map<string, numb
   return count > 0 ? sum / count : 0.5;
 }
 
-function scoreCorrelation(avgCorr: number): number {
-  if (avgCorr <= 0.3) return 5.0;
-  if (avgCorr <= 0.5) return 4.0;
-  if (avgCorr <= 0.65) return 3.5;
-  if (avgCorr <= 0.75) return 3.0;
-  if (avgCorr <= 0.85) return 2.5;
-  if (avgCorr <= 0.95) return 2.0;
-  return 1.5;
+function computeRollingConsistency(
+  fundSeries: Map<string, number>,
+  benchmarkSeries: Map<string, number>
+): number | null {
+  const commonDates = [...fundSeries.keys()].filter(d => benchmarkSeries.has(d)).sort();
+  if (commonDates.length < 252 + 22) return null;
+
+  let wins = 0;
+  let periods = 0;
+  const step = 22;
+
+  for (let end = commonDates.length - 1; end >= 252; end -= step) {
+    const start = end - 252;
+    if (start < 0) break;
+
+    const fundEnd = fundSeries.get(commonDates[end])!;
+    const fundStart = fundSeries.get(commonDates[start])!;
+    const bmEnd = benchmarkSeries.get(commonDates[end])!;
+    const bmStart = benchmarkSeries.get(commonDates[start])!;
+
+    if (fundStart > 0 && bmStart > 0) {
+      const fundReturn = (fundEnd - fundStart) / fundStart;
+      const bmReturn = (bmEnd - bmStart) / bmStart;
+      if (fundReturn > bmReturn) wins++;
+      periods++;
+    }
+  }
+
+  return periods >= 3 ? wins / periods : null;
+}
+
+function applyRegimeAdjustment(
+  composite: number,
+  regime: MarketRegime["regime"],
+  category: string | null,
+  sortino: number | null,
+  sharpe: number | null,
+  maxDD: number | null
+): number {
+  let adjustment = 0;
+  const catLower = (category || "").toLowerCase();
+  const isAggressive = catLower.includes("small") || catLower.includes("mid") || catLower.includes("sectoral") || catLower.includes("thematic");
+
+  if (regime === "BULL_EARLY" || regime === "BULL_MID") {
+    if (isAggressive && (sortino ?? 0) > 0.8) adjustment += 0.15;
+  } else if (regime === "LATE_CYCLE") {
+    if (isAggressive && (sortino ?? 0) < 0.7) adjustment -= 0.2;
+  } else if (regime === "CORRECTING") {
+    if (Math.abs(maxDD ?? 0) > 25 && (sharpe ?? 0) < 0.5) adjustment -= 0.15;
+  } else if (regime === "BEAR") {
+    if (isAggressive && (sharpe ?? 0) < 0.3) adjustment -= 0.25;
+  }
+
+  return Math.round((composite + adjustment) * 100) / 100;
 }
 
 export async function runDecisionEngine(fundInputs: FundInput[]): Promise<DecisionEngineResult> {
-  const regime = await detectMarketRegime();
+  const [regime, benchmarkData] = await Promise.all([
+    detectMarketRegime(),
+    calculateBenchmarkReturns(),
+  ]);
+
+  const bmReturn3y = benchmarkData.return3y;
+  const bmReturn5y = benchmarkData.return5y;
+  const bmReturn1y = benchmarkData.return1y;
 
   const navSeries = new Map<string, Map<string, number>>();
   const perfResults = new Map<string, any>();
   const growwResults = new Map<string, any>();
+
+  const benchmarkNavData = await fetchNavHistory(NIFTY_500_TRI_SCHEME);
+  const benchmarkSeries = new Map<string, number>();
+  if (benchmarkNavData?.data) {
+    for (const entry of benchmarkNavData.data) {
+      benchmarkSeries.set(entry.date, parseFloat(entry.nav));
+    }
+  }
 
   await Promise.all(
     fundInputs.map(async (fund) => {
@@ -497,29 +599,36 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const aum = groww?.aum ?? null;
     const fundAge = perf?.fundAge ?? null;
 
-    const avgCorr = avgCorrelation(fund.schemeCode, correlations);
-    const corrScore = scoreCorrelation(avgCorr);
+    const r1y = perf?.return1y != null ? Math.round(perf.return1y * 100) / 100 : null;
+    const r3y = perf?.return3y != null ? Math.round(perf.return3y * 100) / 100 : null;
+    const r5y = perf?.return5y != null ? Math.round(perf.return5y * 100) / 100 : null;
 
+    const alpha3y = (r3y !== null && bmReturn3y !== null) ? Math.round((r3y - bmReturn3y) * 100) / 100 : null;
+    const alpha5y = (r5y !== null && bmReturn5y !== null) ? Math.round((r5y - bmReturn5y) * 100) / 100 : null;
+
+    const fundNav = navSeries.get(fund.schemeCode);
+    const consistency = fundNav ? computeRollingConsistency(fundNav, benchmarkSeries) : null;
+
+    const absoluteCAGR = r5y ?? r3y ?? r1y;
+
+    const sReturns = computeScoreReturns(alpha5y, alpha3y, consistency, absoluteCAGR);
     const sSortino = scoreSortino(sortino);
     const sSharpe = scoreSharpe(sharpe);
     const sDrawdown = scoreDrawdown(maxDD);
-    const r1y = perf?.return1y ? Math.round(perf.return1y * 100) / 100 : null;
-    const r3y = perf?.return3y ? Math.round(perf.return3y * 100) / 100 : null;
-    const sReturns = scoreReturns(r1y, r3y);
+    const avgCorr = avgCorrelation(fund.schemeCode, correlations);
+    const sDiversification = scoreCorrelation(avgCorr);
     const sCost = scoreCost(expense);
-    const sStrategic = scoreStrategicFit(category, regime.regime, sharpe, sortino, maxDD);
 
-    const sCorrelation = corrScore;
-    const composite = computeComposite(sSortino, sSharpe, sDrawdown, sReturns, sCorrelation, sCost);
-
-    const regimeAdjusted = applyRegimeAdjustment(composite, regime.regime, category, sortino, sharpe, maxDD);
+    let composite = computeComposite(sReturns, sSortino, sSharpe, sDrawdown, sDiversification, sCost);
+    composite = applyRegimeAdjustment(composite, regime.regime, category, sortino, sharpe, maxDD);
+    composite = applyGuardrails(composite, sReturns, sortino);
 
     const unrealisedGain = (fund.currentValue != null && fund.investedValue != null)
       ? fund.currentValue - fund.investedValue : null;
     const unrealisedGainPct = (unrealisedGain != null && fund.investedValue && fund.investedValue > 0)
       ? (unrealisedGain / fund.investedValue) * 100 : null;
 
-    const decision = getDecision(regimeAdjusted);
+    const decision = getDecision(composite);
 
     const fundScore: FundScore = {
       companyId: fund.companyId,
@@ -532,27 +641,31 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       currentValue: fund.currentValue,
       investedValue: fund.investedValue,
       unrealisedGain,
-      unrealisedGainPct: unrealisedGainPct ? Math.round(unrealisedGainPct * 100) / 100 : null,
+      unrealisedGainPct: unrealisedGainPct != null ? Math.round(unrealisedGainPct * 100) / 100 : null,
       return1y: r1y,
       return3y: r3y,
-      return5y: perf?.return5y ? Math.round(perf.return5y * 100) / 100 : null,
-      sharpeRatio: sharpe ? Math.round(sharpe * 100) / 100 : null,
-      sortinoRatio: sortino ? Math.round(sortino * 100) / 100 : null,
-      maxDrawdown: maxDD ? Math.round(maxDD * 100) / 100 : null,
-      stdDeviation: stdDev ? Math.round(stdDev * 100) / 100 : null,
-      expenseRatio: expense ? Math.round(expense * 100) / 100 : null,
+      return5y: r5y,
+      alpha3y,
+      alpha5y,
+      consistency: consistency != null ? Math.round(consistency * 100) / 100 : null,
+      sharpeRatio: sharpe != null ? Math.round(sharpe * 100) / 100 : null,
+      sortinoRatio: sortino != null ? Math.round(sortino * 100) / 100 : null,
+      maxDrawdown: maxDD != null ? Math.round(maxDD * 100) / 100 : null,
+      stdDeviation: stdDev != null ? Math.round(stdDev * 100) / 100 : null,
+      expenseRatio: expense != null ? Math.round(expense * 100) / 100 : null,
       categoryAvgExpense: null,
       aum,
       fundAge,
       correlationWithPortfolio: Math.round(avgCorr * 100) / 100,
+      scoreReturns: sReturns,
       scoreSortino: sSortino,
       scoreSharpe: sSharpe,
       scoreDrawdown: sDrawdown,
-      scoreReturns: sReturns,
+      scoreDiversification: sDiversification,
       scoreCost: sCost,
-      scoreStrategicFit: sStrategic,
-      compositeScore: regimeAdjusted,
+      compositeScore: composite,
       decision,
+      decisionLabel: getDecisionLabel(decision),
       decisionReason: "",
     };
 
@@ -564,7 +677,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
 
   const sellFunds = funds.filter(f => f.decision === "SELL");
   const reduceFunds = funds.filter(f => f.decision === "REDUCE");
-  const holdFunds = funds.filter(f => f.decision === "HOLD");
+  const holdWatchFunds = funds.filter(f => f.decision === "HOLD_WATCH");
+  const holdAccumulateFunds = funds.filter(f => f.decision === "HOLD_ACCUMULATE");
   const buyFunds = funds.filter(f => f.decision === "BUY");
 
   const totalCurrent = funds.reduce((s, f) => s + (f.currentValue ?? 0), 0);
@@ -577,7 +691,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     funds,
     sellFunds,
     reduceFunds,
-    holdFunds,
+    holdWatchFunds,
+    holdAccumulateFunds,
     buyFunds,
     portfolioSummary: {
       totalCurrentValue: Math.round(totalCurrent),
@@ -594,31 +709,12 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
         : null,
       fundCount: funds.length,
     },
+    benchmarkReturns: {
+      return1y: bmReturn1y != null ? Math.round(bmReturn1y * 100) / 100 : null,
+      return3y: bmReturn3y != null ? Math.round(bmReturn3y * 100) / 100 : null,
+      return5y: bmReturn5y != null ? Math.round(bmReturn5y * 100) / 100 : null,
+      label: "Nifty 500 TRI",
+    },
     generatedAt: new Date().toISOString(),
   };
-}
-
-function applyRegimeAdjustment(
-  composite: number,
-  regime: MarketRegime["regime"],
-  category: string | null,
-  sortino: number | null,
-  sharpe: number | null,
-  maxDD: number | null
-): number {
-  let adjustment = 0;
-  const catLower = (category || "").toLowerCase();
-  const isAggressive = catLower.includes("small") || catLower.includes("mid") || catLower.includes("sectoral") || catLower.includes("thematic");
-
-  if (regime === "BULL_EARLY" || regime === "BULL_MID") {
-    if (isAggressive && (sortino ?? 0) > 0.8) adjustment += 0.15;
-  } else if (regime === "LATE_CYCLE") {
-    if (isAggressive && (sortino ?? 0) < 0.7) adjustment -= 0.2;
-  } else if (regime === "CORRECTING") {
-    if (Math.abs(maxDD ?? 0) > 25 && (sharpe ?? 0) < 0.5) adjustment -= 0.15;
-  } else if (regime === "BEAR") {
-    if (isAggressive && (sharpe ?? 0) < 0.3) adjustment -= 0.25;
-  }
-
-  return Math.round((composite + adjustment) * 100) / 100;
 }

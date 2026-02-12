@@ -3242,7 +3242,7 @@ RULES:
 
       console.log(`[mf-decision] Running engine for ${fundInputs.length} funds...`);
       const result = await runDecisionEngine(fundInputs);
-      console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdFunds.length} HOLD, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
+      console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdAccumulateFunds.length} HOLD/ACC, ${result.holdWatchFunds.length} HOLD/WATCH, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
 
       res.json(result);
     } catch (err: any) {
