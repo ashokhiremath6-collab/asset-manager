@@ -54,6 +54,7 @@ interface FundScore {
   scoreSortino: number;
   scoreSharpe: number;
   scoreDrawdown: number;
+  scoreReturns: number;
   scoreCost: number;
   scoreStrategicFit: number;
   compositeScore: number;
@@ -418,11 +419,12 @@ export default function MfDecisionEngine() {
                         <span className="text-xs font-mono text-muted-foreground">{fund.compositeScore.toFixed(2)}</span>
                       </div>
                     </div>
-                    <div className="flex-1 grid grid-cols-5 gap-3">
-                      <ScoreBar score={fund.scoreSortino} label="Sortino (35%)" />
-                      <ScoreBar score={fund.scoreSharpe} label="Sharpe (20%)" />
+                    <div className="flex-1 grid grid-cols-6 gap-3">
+                      <ScoreBar score={fund.scoreSortino} label="Sortino (30%)" />
+                      <ScoreBar score={fund.scoreSharpe} label="Sharpe (15%)" />
                       <ScoreBar score={fund.scoreDrawdown} label="Drawdown (20%)" />
-                      <ScoreBar score={fund.correlationWithPortfolio != null ? (5 - fund.correlationWithPortfolio * 5) : 2.5} label="Diversif. (15%)" />
+                      <ScoreBar score={fund.scoreReturns} label="Returns (15%)" />
+                      <ScoreBar score={fund.correlationWithPortfolio != null ? (5 - fund.correlationWithPortfolio * 5) : 2.5} label="Diversif. (10%)" />
                       <ScoreBar score={fund.scoreCost} label="Cost (10%)" />
                     </div>
                   </div>
@@ -449,9 +451,10 @@ export default function MfDecisionEngine() {
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground space-y-2">
               <p>
-                Each fund is scored on 5 dimensions: <strong>Sortino Ratio (35%)</strong> for downside-adjusted returns,{" "}
-                <strong>Sharpe Ratio (20%)</strong> for return efficiency, <strong>Max Drawdown (20%)</strong> for risk resilience,{" "}
-                <strong>Portfolio Correlation (15%)</strong> for diversification benefit, and <strong>Cost Efficiency (10%)</strong> for expense drag.
+                Each fund is scored on 6 dimensions: <strong>Sortino Ratio (30%)</strong> for downside-adjusted returns,{" "}
+                <strong>Sharpe Ratio (15%)</strong> for return efficiency, <strong>Max Drawdown (20%)</strong> for risk resilience,{" "}
+                <strong>Raw Returns (15%)</strong> blending 1Y (40%) and 3Y CAGR (60%) for absolute performance,{" "}
+                <strong>Portfolio Correlation (10%)</strong> for diversification benefit, and <strong>Cost Efficiency (10%)</strong> for expense drag.
               </p>
               <p>
                 Composite scores are adjusted for market regime. Decisions: <strong>BUY</strong> (score {"\u2265"} 3.8),{" "}
@@ -477,7 +480,7 @@ export default function MfDecisionEngine() {
             <div>
               <p className="font-medium text-lg">Ready to Analyse Your MF Portfolio</p>
               <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto">
-                The Decision Engine evaluates each mutual fund on risk-adjusted returns (Sharpe, Sortino),
+                The Decision Engine evaluates each mutual fund on raw returns, risk-adjusted efficiency (Sharpe, Sortino),
                 drawdown protection, portfolio correlation, and cost efficiency to generate buy/hold/reduce/sell recommendations.
               </p>
             </div>

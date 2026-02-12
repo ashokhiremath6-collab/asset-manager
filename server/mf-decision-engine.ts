@@ -40,6 +40,7 @@ export interface FundScore {
   scoreSortino: number;
   scoreSharpe: number;
   scoreDrawdown: number;
+  scoreReturns: number;
   scoreCost: number;
   scoreStrategicFit: number;
   compositeScore: number;
@@ -225,6 +226,43 @@ function scoreDrawdown(maxDD: number | null): number {
   return 1.0;
 }
 
+function scoreReturns(return1y: number | null, return3y: number | null): number {
+  const r1y = return1y ?? null;
+  const r3y = return3y ?? null;
+  if (r1y === null && r3y === null) return 2.5;
+  const w1y = r3y !== null ? 0.4 : 1.0;
+  const w3y = r1y !== null ? 0.6 : 1.0;
+  let score = 0;
+  let totalWeight = 0;
+  if (r1y !== null) {
+    let s1y: number;
+    if (r1y >= 30) s1y = 5.0;
+    else if (r1y >= 20) s1y = 4.5;
+    else if (r1y >= 15) s1y = 4.0;
+    else if (r1y >= 10) s1y = 3.5;
+    else if (r1y >= 5) s1y = 3.0;
+    else if (r1y >= 0) s1y = 2.0;
+    else if (r1y >= -10) s1y = 1.5;
+    else s1y = 1.0;
+    score += s1y * w1y;
+    totalWeight += w1y;
+  }
+  if (r3y !== null) {
+    let s3y: number;
+    if (r3y >= 20) s3y = 5.0;
+    else if (r3y >= 15) s3y = 4.5;
+    else if (r3y >= 12) s3y = 4.0;
+    else if (r3y >= 10) s3y = 3.5;
+    else if (r3y >= 7) s3y = 3.0;
+    else if (r3y >= 4) s3y = 2.5;
+    else if (r3y >= 0) s3y = 2.0;
+    else s3y = 1.0;
+    score += s3y * w3y;
+    totalWeight += w3y;
+  }
+  return Math.round((score / totalWeight) * 10) / 10;
+}
+
 function scoreCost(expenseRatio: number | null): number {
   if (expenseRatio === null) return 3.0;
   if (expenseRatio <= 0.1) return 5.0;
@@ -273,11 +311,12 @@ function computeComposite(
   sSortino: number,
   sSharpe: number,
   sDrawdown: number,
+  sReturns: number,
   sCorrelation: number,
   sCost: number
 ): number {
   return Math.round(
-    (sSortino * 0.35 + sSharpe * 0.20 + sDrawdown * 0.20 + sCorrelation * 0.15 + sCost * 0.10) * 100
+    (sSortino * 0.30 + sSharpe * 0.15 + sDrawdown * 0.20 + sReturns * 0.15 + sCorrelation * 0.10 + sCost * 0.10) * 100
   ) / 100;
 }
 
@@ -293,16 +332,20 @@ function getDecisionReason(fund: FundScore): string {
   if (fund.decision === "SELL") {
     if (fund.scoreSortino < 2.5) parts.push(`Poor Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) — risk not compensated`);
     if (fund.scoreSharpe < 2.5) parts.push(`Weak Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"}) — low return efficiency`);
+    if (fund.scoreReturns < 2.5) parts.push(`Weak returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
     if (fund.scoreDrawdown < 2.5) parts.push(`Deep drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%) without recovery`);
     if (fund.scoreCost < 2.5) parts.push(`High expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
   } else if (fund.decision === "REDUCE") {
     if (fund.compositeScore < 3.1) parts.push(`Below-average risk-adjusted efficiency (${fund.compositeScore.toFixed(2)})`);
+    if (fund.scoreReturns < 3.0) parts.push(`Underwhelming returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
     if ((fund.correlationWithPortfolio ?? 0) > 0.85) parts.push("High correlation limits incremental benefit");
     if (fund.scoreCost < 3.0) parts.push(`Cost drag from expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
   } else if (fund.decision === "HOLD") {
     parts.push(`Acceptable risk-adjusted returns (composite ${fund.compositeScore.toFixed(2)})`);
+    if (fund.scoreReturns >= 3.5) parts.push(`Solid returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%)`);
     if (fund.scoreSortino >= 3.0) parts.push(`Decent downside protection (Sortino ${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
   } else {
+    if (fund.scoreReturns >= 4.0) parts.push(`Strong returns (1Y: ${fund.return1y?.toFixed(1) ?? "N/A"}%, 3Y: ${fund.return3y?.toFixed(1) ?? "N/A"}%)`);
     if (fund.scoreSortino >= 4.0) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) — excellent risk-adjusted returns`);
     if (fund.scoreSharpe >= 3.5) parts.push(`Good Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"}) — efficient returns`);
     if (fund.scoreDrawdown >= 4.0) parts.push(`Controlled drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
@@ -460,11 +503,14 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const sSortino = scoreSortino(sortino);
     const sSharpe = scoreSharpe(sharpe);
     const sDrawdown = scoreDrawdown(maxDD);
+    const r1y = perf?.return1y ? Math.round(perf.return1y * 100) / 100 : null;
+    const r3y = perf?.return3y ? Math.round(perf.return3y * 100) / 100 : null;
+    const sReturns = scoreReturns(r1y, r3y);
     const sCost = scoreCost(expense);
     const sStrategic = scoreStrategicFit(category, regime.regime, sharpe, sortino, maxDD);
 
     const sCorrelation = corrScore;
-    const composite = computeComposite(sSortino, sSharpe, sDrawdown, sCorrelation, sCost);
+    const composite = computeComposite(sSortino, sSharpe, sDrawdown, sReturns, sCorrelation, sCost);
 
     const regimeAdjusted = applyRegimeAdjustment(composite, regime.regime, category, sortino, sharpe, maxDD);
 
@@ -487,8 +533,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       investedValue: fund.investedValue,
       unrealisedGain,
       unrealisedGainPct: unrealisedGainPct ? Math.round(unrealisedGainPct * 100) / 100 : null,
-      return1y: perf?.return1y ? Math.round(perf.return1y * 100) / 100 : null,
-      return3y: perf?.return3y ? Math.round(perf.return3y * 100) / 100 : null,
+      return1y: r1y,
+      return3y: r3y,
       return5y: perf?.return5y ? Math.round(perf.return5y * 100) / 100 : null,
       sharpeRatio: sharpe ? Math.round(sharpe * 100) / 100 : null,
       sortinoRatio: sortino ? Math.round(sortino * 100) / 100 : null,
@@ -502,6 +548,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       scoreSortino: sSortino,
       scoreSharpe: sSharpe,
       scoreDrawdown: sDrawdown,
+      scoreReturns: sReturns,
       scoreCost: sCost,
       scoreStrategicFit: sStrategic,
       compositeScore: regimeAdjusted,
