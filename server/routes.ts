@@ -3459,9 +3459,19 @@ RULES:
 
   app.post("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
     try {
+      const { date, amount, type, financialYear, description } = req.body;
+      if (!date || !type) return res.status(400).json({ message: "date and type are required" });
+      const numAmount = Number(amount);
+      if (isNaN(numAmount) || numAmount <= 0) return res.status(400).json({ message: "amount must be a positive number" });
+      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION"];
+      if (!validTypes.includes(type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
       const flow = await storage.createPmsCashFlow({
-        ...req.body,
         portfolioId: param(req, "id"),
+        date,
+        amount: numAmount,
+        type,
+        financialYear: financialYear || null,
+        description: description || null,
       });
       res.json(flow);
     } catch (err: any) {
@@ -3522,9 +3532,9 @@ RULES:
       }
 
       if (currentValue > 0) {
-        const today = new Date();
-        statedCashFlows.push({ date: today, amount: currentValue });
-        realCashFlows.push({ date: today, amount: currentValue });
+        const terminalDate = latestSnapshot?.asOfDate ? new Date(latestSnapshot.asOfDate) : new Date();
+        statedCashFlows.push({ date: terminalDate, amount: currentValue });
+        realCashFlows.push({ date: terminalDate, amount: currentValue });
       }
 
       const statedIRR = statedCashFlows.length >= 2 ? calculateXIRR(statedCashFlows) : null;
