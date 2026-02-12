@@ -130,11 +130,11 @@ const fmtNum = (v: number | null, decimals = 2) => {
 };
 
 const decisionColors: Record<string, string> = {
-  SELL: "bg-red-500/20 text-red-300 border-red-400/50",
-  REDUCE: "bg-orange-500/20 text-orange-300 border-orange-400/50",
-  HOLD_WATCH: "bg-yellow-500/25 text-yellow-200 border-yellow-400/50",
-  HOLD_ACCUMULATE: "bg-blue-500/20 text-blue-300 border-blue-400/50",
-  BUY: "bg-green-500/20 text-green-300 border-green-400/50",
+  SELL: "bg-red-600/25 text-red-500 border-red-500/60 font-bold",
+  REDUCE: "bg-orange-600/25 text-orange-400 border-orange-500/60 font-bold",
+  HOLD_WATCH: "bg-amber-600/30 text-amber-300 border-amber-400/60 font-bold",
+  HOLD_ACCUMULATE: "bg-blue-600/25 text-blue-400 border-blue-500/60 font-bold",
+  BUY: "bg-emerald-600/25 text-emerald-400 border-emerald-500/60 font-bold",
 };
 
 const regimeColors: Record<string, string> = {
