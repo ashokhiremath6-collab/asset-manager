@@ -282,4 +282,15 @@ export const api = {
     fetchAPI(`/mf-snapshots/${id}`, { method: "DELETE" }),
   compareMfSnapshots: (id1: string, id2: string) =>
     fetchAPI(`/mf-snapshots/compare/${id1}/${id2}`),
+
+  getPmsCashFlows: (portfolioId: string) =>
+    fetchAPI(`/portfolios/${portfolioId}/cash-flows`),
+  createPmsCashFlow: (portfolioId: string, data: any) =>
+    fetchAPI(`/portfolios/${portfolioId}/cash-flows`, { method: "POST", body: JSON.stringify(data) }),
+  updatePmsCashFlow: (id: string, data: any) =>
+    fetchAPI(`/cash-flows/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePmsCashFlow: (id: string) =>
+    fetchAPI(`/cash-flows/${id}`, { method: "DELETE" }),
+  getPmsRealIRR: (portfolioId: string) =>
+    fetchAPI(`/portfolios/${portfolioId}/real-irr`),
 };

@@ -3451,5 +3451,103 @@ RULES:
     });
   });
 
+  // ─── PMS Cash Flows & Real IRR ─────────────────────────
+  app.get("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
+    const data = await storage.getPmsCashFlows(param(req, "id"));
+    res.json(data);
+  });
+
+  app.post("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
+    try {
+      const flow = await storage.createPmsCashFlow({
+        ...req.body,
+        portfolioId: param(req, "id"),
+      });
+      res.json(flow);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/cash-flows/:id", async (req: Request, res: Response) => {
+    try {
+      const updated = await storage.updatePmsCashFlow(param(req, "id"), req.body);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/cash-flows/:id", async (req: Request, res: Response) => {
+    await storage.deletePmsCashFlow(param(req, "id"));
+    res.json({ ok: true });
+  });
+
+  app.get("/api/portfolios/:id/real-irr", async (req: Request, res: Response) => {
+    try {
+      const { calculateXIRR } = await import("./xirr");
+      const portfolioId = param(req, "id");
+
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+
+      const flows = await storage.getPmsCashFlows(portfolioId);
+
+      const snaps = await storage.getSnapshotsByPortfolio(portfolioId);
+      const latestSnapshot = snaps[0] || null;
+      const currentValue = latestSnapshot?.totalValue || 0;
+
+      const statedCashFlows: { date: Date; amount: number }[] = [];
+      const realCashFlows: { date: Date; amount: number }[] = [];
+
+      let totalInvested = 0;
+      let totalWithdrawn = 0;
+      let totalTaxPaid = 0;
+
+      for (const f of flows) {
+        const d = new Date(f.date);
+        if (f.type === "INVESTMENT") {
+          statedCashFlows.push({ date: d, amount: -f.amount });
+          realCashFlows.push({ date: d, amount: -f.amount });
+          totalInvested += f.amount;
+        } else if (f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION") {
+          statedCashFlows.push({ date: d, amount: f.amount });
+          realCashFlows.push({ date: d, amount: f.amount });
+          totalWithdrawn += f.amount;
+        } else if (f.type === "TAX_PAYMENT") {
+          realCashFlows.push({ date: d, amount: -f.amount });
+          totalTaxPaid += f.amount;
+        }
+      }
+
+      if (currentValue > 0) {
+        const today = new Date();
+        statedCashFlows.push({ date: today, amount: currentValue });
+        realCashFlows.push({ date: today, amount: currentValue });
+      }
+
+      const statedIRR = statedCashFlows.length >= 2 ? calculateXIRR(statedCashFlows) : null;
+      const realIRR = realCashFlows.length >= 2 ? calculateXIRR(realCashFlows) : null;
+
+      res.json({
+        statedIRR,
+        realIRR,
+        currentValue,
+        totalInvested,
+        totalWithdrawn,
+        totalTaxPaid,
+        netInvested: totalInvested - totalWithdrawn,
+        absoluteGain: currentValue + totalWithdrawn - totalInvested,
+        realAbsoluteGain: currentValue + totalWithdrawn - totalInvested - totalTaxPaid,
+        flowCount: flows.length,
+        asOfDate: latestSnapshot?.asOfDate || null,
+      });
+    } catch (err: any) {
+      console.error("[real-irr] Error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   return httpServer;
 }
