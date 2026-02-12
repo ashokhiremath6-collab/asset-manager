@@ -136,6 +136,11 @@ const fmtNum = (v: number | null, decimals = 2) => {
   return v.toFixed(decimals);
 };
 
+const fmtLacs = (v: number | null) => {
+  if (v == null) return "--";
+  return (v / 100000).toFixed(1) + "L";
+};
+
 const decisionColors: Record<string, string> = {
   SELL: "bg-red-600/25 text-red-500 border-red-500/60 font-bold",
   REDUCE: "bg-red-100/90 text-red-800 border-red-300 font-bold",
@@ -359,6 +364,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                   <TableHead className="w-8 text-center">#</TableHead>
                   <TableHead className="w-12"></TableHead>
                   <TableHead className="min-w-[200px]">Fund</TableHead>
+                  <TableHead className="text-right">Value (₹L)</TableHead>
                   <TableHead className="text-right">3Y α</TableHead>
                   <TableHead className="text-right">5Y α</TableHead>
                   <TableHead className="text-right">1Y</TableHead>
@@ -394,10 +400,12 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                         <div>
                           <p className={`font-semibold text-[13px] truncate max-w-[260px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
                           <p className="text-[11px] text-muted-foreground">
-                            {isPortfolio && fund.currentValue ? `${fmtINR(fund.currentValue)} · ` : ""}
                             {fund.category || ""}
                           </p>
                         </div>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-[13px] text-foreground">
+                        {isPortfolio ? fmtLacs(fund.currentValue) : ""}
                       </TableCell>
                       <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.alpha3y)}
