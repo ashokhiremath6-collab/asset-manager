@@ -443,3 +443,19 @@ export const mfSnapshotFunds = pgTable("mf_snapshot_funds", {
 export const insertMfSnapshotFundSchema = createInsertSchema(mfSnapshotFunds).omit({ id: true });
 export type MfSnapshotFund = typeof mfSnapshotFunds.$inferSelect;
 export type InsertMfSnapshotFund = z.infer<typeof insertMfSnapshotFundSchema>;
+
+// ─── PMS Cash Flows (for Real IRR) ──────────────────────
+export const pmsCashFlows = pgTable("pms_cash_flows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+  date: text("date").notNull(),
+  amount: real("amount").notNull(),
+  type: text("type").notNull(),
+  financialYear: text("financial_year"),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
+export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
+export type InsertPmsCashFlow = z.infer<typeof insertPmsCashFlowSchema>;

@@ -23,6 +23,7 @@ import {
   simulationHoldings, type SimulationHolding, type InsertSimulationHolding,
   mfPortfolioSnapshots, type MfPortfolioSnapshot, type InsertMfPortfolioSnapshot,
   mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
+  pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -136,6 +137,11 @@ export interface IStorage {
   // MF Snapshot Funds
   getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
   createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
+  // PMS Cash Flows
+  getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]>;
+  createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
+  updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
+  deletePmsCashFlow(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -534,6 +540,21 @@ export class DatabaseStorage implements IStorage {
   async createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]> {
     if (funds.length === 0) return [];
     return db.insert(mfSnapshotFunds).values(funds).returning();
+  }
+  // ─── PMS Cash Flows ──────────────────────────────────
+  async getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]> {
+    return db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
+  }
+  async createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow> {
+    const [row] = await db.insert(pmsCashFlows).values(data).returning();
+    return row;
+  }
+  async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined> {
+    const [updated] = await db.update(pmsCashFlows).set(data).where(eq(pmsCashFlows.id, id)).returning();
+    return updated;
+  }
+  async deletePmsCashFlow(id: string): Promise<void> {
+    await db.delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
   }
 }
 
