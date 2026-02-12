@@ -131,7 +131,7 @@ const fmtNum = (v: number | null, decimals = 2) => {
 
 const decisionColors: Record<string, string> = {
   SELL: "bg-red-600/25 text-red-500 border-red-500/60 font-bold",
-  REDUCE: "bg-red-900/40 text-red-300 border-red-700/60 font-bold",
+  REDUCE: "bg-red-100/90 text-red-800 border-red-300 font-bold",
   HOLD_WATCH: "bg-yellow-400/90 text-black border-yellow-500 font-bold",
   HOLD_ACCUMULATE: "bg-blue-600/25 text-blue-400 border-blue-500/60 font-bold",
   BUY: "bg-emerald-600/25 text-emerald-400 border-emerald-500/60 font-bold",
