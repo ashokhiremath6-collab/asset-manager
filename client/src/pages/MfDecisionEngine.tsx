@@ -453,6 +453,18 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                     </TableRow>
                   );
                 })}
+              {(() => {
+                const portfolioTotal = merged.filter(f => f.source === "portfolio").reduce((s, f) => s + (f.currentValue ?? 0), 0);
+                return (
+                  <TableRow className="bg-muted/40 border-t-2 font-semibold">
+                    <TableCell />
+                    <TableCell />
+                    <TableCell className="text-sm">Total (Your Funds)</TableCell>
+                    <TableCell className="text-right font-mono text-[13px] font-bold">{fmtLacs(portfolioTotal)}</TableCell>
+                    <TableCell colSpan={9} />
+                  </TableRow>
+                );
+              })()}
               </TableBody>
             </Table>
           </div>
