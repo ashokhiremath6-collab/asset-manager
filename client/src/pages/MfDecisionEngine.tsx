@@ -492,7 +492,9 @@ export default function MfDecisionEngine() {
   const [topMarketResult, setTopMarketResult] = useState<TopMarketResult | null>(null);
   const [activeTab, setActiveTab] = useState("compare");
   const [showSaveForm, setShowSaveForm] = useState(false);
-  const [snapshotName, setSnapshotName] = useState("");
+  const [snapshotName, setSnapshotName] = useState(
+    `Portfolio Review — ${new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`
+  );
   const [snapshotNotes, setSnapshotNotes] = useState("");
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
   const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
@@ -537,7 +539,7 @@ export default function MfDecisionEngine() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["mf-snapshots"] });
       setShowSaveForm(false);
-      setSnapshotName("");
+      setSnapshotName(`Portfolio Review — ${new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`);
       setSnapshotNotes("");
     },
   });
