@@ -1566,6 +1566,23 @@ export default function MfDecisionEngine() {
                                       </TableCell>
                                     </TableRow>
                                   ))}
+                                  {(() => {
+                                    const totalVal = snapshotDetailQuery.data.funds.reduce((s: number, f: any) => s + (f.currentValue ?? 0), 0);
+                                    const avgScore = snapshotDetailQuery.data.funds.length > 0
+                                      ? snapshotDetailQuery.data.funds.reduce((s: number, f: any) => s + (f.compositeScore ?? 0), 0) / snapshotDetailQuery.data.funds.length
+                                      : 0;
+                                    return (
+                                      <TableRow className="bg-muted/40 border-t-2 font-semibold">
+                                        <TableCell className="text-sm">{snapshotDetailQuery.data.funds.length} funds — Total</TableCell>
+                                        <TableCell className="text-right font-mono text-sm font-bold">{fmtINR(totalVal)}</TableCell>
+                                        <TableCell colSpan={4} />
+                                        <TableCell className="text-right">
+                                          <Badge variant="outline" className="font-mono text-xs">{avgScore.toFixed(2)}</Badge>
+                                        </TableCell>
+                                        <TableCell />
+                                      </TableRow>
+                                    );
+                                  })()}
                                 </TableBody>
                               </Table>
                             </div>
