@@ -398,13 +398,13 @@ export default function MfDecisionEngine() {
             </Card>
             <Card>
               <CardContent className="p-4 text-center">
-                <p className="text-xs text-muted-foreground">Decision Split</p>
-                <div className="flex items-center justify-center gap-1 mt-1 flex-wrap">
-                  {result.buyFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.BUY}`}>{result.buyFunds.length}B</Badge>}
-                  {result.holdAccumulateFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.HOLD_ACCUMULATE}`}>{result.holdAccumulateFunds.length}HA</Badge>}
-                  {result.holdWatchFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.HOLD_WATCH}`}>{result.holdWatchFunds.length}HW</Badge>}
-                  {result.reduceFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.REDUCE}`}>{result.reduceFunds.length}R</Badge>}
-                  {result.sellFunds.length > 0 && <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors.SELL}`}>{result.sellFunds.length}S</Badge>}
+                <p className="text-xs text-muted-foreground mb-2">Decision Split</p>
+                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                  {result.buyFunds.length > 0 && <Badge variant="outline" className={`text-xs px-2 py-0.5 ${decisionColors.BUY}`}>{result.buyFunds.length} Buy</Badge>}
+                  {result.holdAccumulateFunds.length > 0 && <Badge variant="outline" className={`text-xs px-2 py-0.5 ${decisionColors.HOLD_ACCUMULATE}`}>{result.holdAccumulateFunds.length} Acc</Badge>}
+                  {result.holdWatchFunds.length > 0 && <Badge variant="outline" className={`text-xs px-2 py-0.5 ${decisionColors.HOLD_WATCH}`}>{result.holdWatchFunds.length} Watch</Badge>}
+                  {result.reduceFunds.length > 0 && <Badge variant="outline" className={`text-xs px-2 py-0.5 ${decisionColors.REDUCE}`}>{result.reduceFunds.length} Reduce</Badge>}
+                  {result.sellFunds.length > 0 && <Badge variant="outline" className={`text-xs px-2 py-0.5 ${decisionColors.SELL}`}>{result.sellFunds.length} Sell</Badge>}
                 </div>
               </CardContent>
             </Card>
