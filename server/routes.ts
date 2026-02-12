@@ -3191,6 +3191,8 @@ RULES:
       const seenSchemes = new Set<string>();
       const allCompanies = await storage.getCompanies();
       let skippedCount = 0;
+      const skippedNames: string[] = [];
+      const deduplicatedNames: string[] = [];
 
       for (const portfolio of mfPortfolios) {
         const snapshot = latestSnapshotByPortfolio[portfolio.id];
@@ -3236,6 +3238,9 @@ RULES:
 
           if (!schemeCode) {
             skippedCount++;
+            if (!skippedNames.includes(h.companyName)) {
+              skippedNames.push(h.companyName);
+            }
             console.warn(`[mf-decision] Skipping "${h.companyName}" - no scheme code found`);
             continue;
           }
@@ -3245,6 +3250,9 @@ RULES:
               existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
               existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
               existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
+            }
+            if (!deduplicatedNames.includes(h.companyName)) {
+              deduplicatedNames.push(h.companyName);
             }
             continue;
           }
@@ -3272,7 +3280,7 @@ RULES:
       const result = await runDecisionEngine(fundInputs);
       console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdAccumulateFunds.length} HOLD/ACC, ${result.holdWatchFunds.length} HOLD/WATCH, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
 
-      res.json({ ...result, skippedFunds: skippedCount });
+      res.json({ ...result, skippedFunds: skippedCount, skippedFundNames: skippedNames, deduplicatedFundNames: deduplicatedNames });
     } catch (err: any) {
       console.error("[mf-decision] Error:", err);
       res.status(500).json({ message: err.message || "Decision engine failed" });

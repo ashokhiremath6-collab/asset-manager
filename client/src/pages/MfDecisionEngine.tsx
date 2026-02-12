@@ -97,6 +97,8 @@ interface EngineResult {
   };
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
   skippedFunds: number;
+  skippedFundNames: string[];
+  deduplicatedFundNames: string[];
   generatedAt: string;
 }
 
@@ -363,8 +365,19 @@ export default function MfDecisionEngine() {
               <CardContent className="p-4 text-center">
                 <p className="text-xs text-muted-foreground">Funds Analysed</p>
                 <p className="text-xl font-bold">{result.portfolioSummary.fundCount}</p>
-                {(result.skippedFunds ?? 0) > 0 && (
-                  <p className="text-[10px] text-amber-400 mt-0.5">{result.skippedFunds} skipped (no scheme)</p>
+                {((result.deduplicatedFundNames?.length ?? 0) > 0 || (result.skippedFundNames?.length ?? 0) > 0) && (
+                  <div className="text-[10px] mt-1 space-y-0.5">
+                    {(result.deduplicatedFundNames?.length ?? 0) > 0 && (
+                      <p className="text-muted-foreground" title={result.deduplicatedFundNames.join(", ")}>
+                        {result.deduplicatedFundNames.length} merged (cross-entity)
+                      </p>
+                    )}
+                    {(result.skippedFundNames?.length ?? 0) > 0 && (
+                      <p className="text-amber-400 cursor-help" title={result.skippedFundNames.join("\n")}>
+                        {result.skippedFundNames.length} skipped (no scheme)
+                      </p>
+                    )}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -424,6 +437,22 @@ export default function MfDecisionEngine() {
                   <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return5y)}</span></span>
                   <span className="text-muted-foreground ml-auto italic">Alpha = Fund CAGR - Benchmark CAGR</span>
                 </div>
+                {((result.skippedFundNames?.length ?? 0) > 0 || (result.deduplicatedFundNames?.length ?? 0) > 0) && (
+                  <div className="flex items-start gap-4 text-[11px] mt-2 pt-2 border-t border-muted/50">
+                    {(result.deduplicatedFundNames?.length ?? 0) > 0 && (
+                      <span className="text-muted-foreground">
+                        <span className="font-medium">Merged (same scheme across entities):</span>{" "}
+                        {result.deduplicatedFundNames.join(", ")}
+                      </span>
+                    )}
+                    {(result.skippedFundNames?.length ?? 0) > 0 && (
+                      <span className="text-amber-400/80">
+                        <span className="font-medium">Not analysed (no AMFI scheme):</span>{" "}
+                        {result.skippedFundNames.join(", ")}
+                      </span>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
