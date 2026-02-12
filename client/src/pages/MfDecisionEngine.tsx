@@ -378,45 +378,45 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                       <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
                       <TableCell className="text-center px-1">
                         {isPortfolio ? (
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 bg-primary/10 text-primary border-primary/30">YOURS</Badge>
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-primary/15 text-primary border-primary/40 font-semibold">YOURS</Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[9px] px-1 py-0 bg-muted/50 text-muted-foreground border-muted-foreground/20">MKT</Badge>
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-muted/60 text-muted-foreground border-muted-foreground/30 font-medium">MKT</Badge>
                         )}
                       </TableCell>
                       <TableCell>
                         <div>
-                          <p className={`font-medium text-sm truncate max-w-[240px] ${isWeak ? "text-red-400" : ""}`} title={fund.fundName}>{fund.fundName}</p>
-                          <p className="text-[10px] text-muted-foreground">
+                          <p className={`font-semibold text-[13px] truncate max-w-[260px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
+                          <p className="text-[11px] text-muted-foreground">
                             {isPortfolio && fund.currentValue ? `${fmtINR(fund.currentValue)} · ` : ""}
                             {fund.category || ""}
                           </p>
                         </div>
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.alpha3y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.alpha5y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return1y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.return1y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.return3y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
                         {fmtPct(fund.return5y)}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
-                      <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
-                      <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sortinoRatio)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sharpeRatio)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] text-red-400 font-medium">{fmtPct(fund.maxDrawdown)}</TableCell>
                       <TableCell className="text-right">
-                        <span className={`font-mono font-medium ${fund.compositeScore >= 4.0 ? "text-green-500" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
+                        <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-green-400" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
                           {fund.compositeScore.toFixed(2)}
                         </span>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>
+                        <Badge variant="outline" className={`text-xs px-2 py-0.5 font-semibold ${decisionColors[fund.decision]}`}>
                           {fund.decisionLabel}
                         </Badge>
                       </TableCell>
