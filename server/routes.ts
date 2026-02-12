@@ -3189,6 +3189,8 @@ RULES:
 
       const fundInputs: FundInput[] = [];
       const seenSchemes = new Set<string>();
+      const allCompanies = await storage.getCompanies();
+      let skippedCount = 0;
 
       for (const portfolio of mfPortfolios) {
         const snapshot = latestSnapshotByPortfolio[portfolio.id];
@@ -3198,10 +3200,12 @@ RULES:
         const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
 
         for (const h of holdings) {
-          const allCompanies = await storage.getCompanies();
+          const holdingNameLower = h.companyName.toLowerCase().trim();
           const company = allCompanies.find((c: any) =>
-            c.name.toLowerCase() === h.companyName.toLowerCase() ||
-            (h.ticker && c.ticker === h.ticker)
+            c.name.toLowerCase().trim() === holdingNameLower ||
+            (h.ticker && c.ticker === h.ticker) ||
+            holdingNameLower.includes(c.name.toLowerCase().trim()) ||
+            c.name.toLowerCase().trim().includes(holdingNameLower)
           );
 
           let schemeCode: string | null = null;
@@ -3210,7 +3214,31 @@ RULES:
             schemeCode = mfData?.schemeCode || null;
           }
 
-          if (!schemeCode) continue;
+          if (!schemeCode) {
+            try {
+              const match = await searchAndMatchScheme(h.companyName);
+              if (match) {
+                schemeCode = String(match.schemeCode);
+                if (company) {
+                  await storage.upsertMutualFundData({
+                    companyId: company.id,
+                    schemeCode,
+                    fundHouse: null,
+                    category: null,
+                  });
+                }
+                console.log(`[mf-decision] Auto-resolved scheme for "${h.companyName}": ${schemeCode}`);
+              }
+            } catch (e) {
+              console.warn(`[mf-decision] Failed to auto-resolve scheme for "${h.companyName}":`, e);
+            }
+          }
+
+          if (!schemeCode) {
+            skippedCount++;
+            console.warn(`[mf-decision] Skipping "${h.companyName}" - no scheme code found`);
+            continue;
+          }
           if (seenSchemes.has(schemeCode)) {
             const existing = fundInputs.find(f => f.schemeCode === schemeCode);
             if (existing) {
@@ -3240,11 +3268,11 @@ RULES:
         return res.status(400).json({ message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." });
       }
 
-      console.log(`[mf-decision] Running engine for ${fundInputs.length} funds...`);
+      console.log(`[mf-decision] Running engine for ${fundInputs.length} funds (${skippedCount} skipped - no scheme)...`);
       const result = await runDecisionEngine(fundInputs);
       console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdAccumulateFunds.length} HOLD/ACC, ${result.holdWatchFunds.length} HOLD/WATCH, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
 
-      res.json(result);
+      res.json({ ...result, skippedFunds: skippedCount });
     } catch (err: any) {
       console.error("[mf-decision] Error:", err);
       res.status(500).json({ message: err.message || "Decision engine failed" });

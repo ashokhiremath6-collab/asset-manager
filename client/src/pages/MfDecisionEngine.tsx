@@ -96,6 +96,7 @@ interface EngineResult {
     fundCount: number;
   };
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
+  skippedFunds: number;
   generatedAt: string;
 }
 
@@ -178,7 +179,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
               <TableRow>
                 <TableHead className="min-w-[200px]">Fund</TableHead>
                 <TableHead className="text-right">Value</TableHead>
-                <TableHead className="text-right">Gain</TableHead>
+                <TableHead className="text-right">Gain (Inv.)</TableHead>
                 <TableHead className="text-right">3Y α</TableHead>
                 <TableHead className="text-right">5Y α</TableHead>
                 <TableHead className="text-right">1Y</TableHead>
@@ -362,6 +363,9 @@ export default function MfDecisionEngine() {
               <CardContent className="p-4 text-center">
                 <p className="text-xs text-muted-foreground">Funds Analysed</p>
                 <p className="text-xl font-bold">{result.portfolioSummary.fundCount}</p>
+                {(result.skippedFunds ?? 0) > 0 && (
+                  <p className="text-[10px] text-amber-400 mt-0.5">{result.skippedFunds} skipped (no scheme)</p>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -372,7 +376,7 @@ export default function MfDecisionEngine() {
             </Card>
             <Card>
               <CardContent className="p-4 text-center">
-                <p className="text-xs text-muted-foreground">Total Gain</p>
+                <p className="text-xs text-muted-foreground">Unrealised Gain</p>
                 <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-green-500" : "text-red-500"}`}>
                   {fmtINR(result.portfolioSummary.totalUnrealisedGain)}
                 </p>
