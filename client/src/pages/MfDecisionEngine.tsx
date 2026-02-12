@@ -282,24 +282,44 @@ export default function MfDecisionEngine() {
             Maximise risk-adjusted returns. Score each fund on benchmark-relative alpha, risk efficiency, drawdown resilience, diversification, and cost.
           </p>
         </div>
-        <Button
-          onClick={() => runEngine.mutate()}
-          disabled={runEngine.isPending}
-          size="lg"
-          data-testid="button-run-engine"
-        >
-          {runEngine.isPending ? (
-            <>
-              <Loader2 className="mr-2 size-4 animate-spin" />
-              Analysing...
-            </>
-          ) : (
-            <>
-              <Zap className="mr-2 size-4" />
-              Run Analysis
-            </>
-          )}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={() => runTopMarket.mutate()}
+            disabled={runTopMarket.isPending}
+            variant="outline"
+            data-testid="button-run-top-market-header"
+          >
+            {runTopMarket.isPending ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                Analysing...
+              </>
+            ) : (
+              <>
+                <Globe className="mr-2 size-4" />
+                Top 20 Market Funds
+              </>
+            )}
+          </Button>
+          <Button
+            onClick={() => runEngine.mutate()}
+            disabled={runEngine.isPending}
+            size="lg"
+            data-testid="button-run-engine"
+          >
+            {runEngine.isPending ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                Analysing...
+              </>
+            ) : (
+              <>
+                <Zap className="mr-2 size-4" />
+                Run Portfolio Analysis
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {runEngine.isPending && (
