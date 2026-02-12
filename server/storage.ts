@@ -21,6 +21,8 @@ import {
   privateEquityFunds, type PrivateEquityFund, type InsertPrivateEquityFund,
   simulationPortfolios, type SimulationPortfolio, type InsertSimulationPortfolio,
   simulationHoldings, type SimulationHolding, type InsertSimulationHolding,
+  mfPortfolioSnapshots, type MfPortfolioSnapshot, type InsertMfPortfolioSnapshot,
+  mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -125,6 +127,15 @@ export interface IStorage {
   createSimulationHolding(data: InsertSimulationHolding): Promise<SimulationHolding>;
   updateSimulationHolding(id: string, data: Partial<InsertSimulationHolding>): Promise<SimulationHolding | undefined>;
   deleteSimulationHolding(id: string): Promise<void>;
+  // MF Portfolio Snapshots
+  getMfPortfolioSnapshots(): Promise<MfPortfolioSnapshot[]>;
+  getMfPortfolioSnapshot(id: string): Promise<MfPortfolioSnapshot | undefined>;
+  createMfPortfolioSnapshot(data: InsertMfPortfolioSnapshot): Promise<MfPortfolioSnapshot>;
+  updateMfPortfolioSnapshot(id: string, data: Partial<InsertMfPortfolioSnapshot>): Promise<MfPortfolioSnapshot | undefined>;
+  deleteMfPortfolioSnapshot(id: string): Promise<void>;
+  // MF Snapshot Funds
+  getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
+  createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -496,6 +507,33 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteSimulationHolding(id: string): Promise<void> {
     await db.delete(simulationHoldings).where(eq(simulationHoldings.id, id));
+  }
+  // ─── MF Portfolio Snapshots ──────────────────────────
+  async getMfPortfolioSnapshots(): Promise<MfPortfolioSnapshot[]> {
+    return db.select().from(mfPortfolioSnapshots).orderBy(desc(mfPortfolioSnapshots.createdAt));
+  }
+  async getMfPortfolioSnapshot(id: string): Promise<MfPortfolioSnapshot | undefined> {
+    const [s] = await db.select().from(mfPortfolioSnapshots).where(eq(mfPortfolioSnapshots.id, id));
+    return s;
+  }
+  async createMfPortfolioSnapshot(data: InsertMfPortfolioSnapshot): Promise<MfPortfolioSnapshot> {
+    const [created] = await db.insert(mfPortfolioSnapshots).values(data).returning();
+    return created;
+  }
+  async updateMfPortfolioSnapshot(id: string, data: Partial<InsertMfPortfolioSnapshot>): Promise<MfPortfolioSnapshot | undefined> {
+    const [updated] = await db.update(mfPortfolioSnapshots).set(data).where(eq(mfPortfolioSnapshots.id, id)).returning();
+    return updated;
+  }
+  async deleteMfPortfolioSnapshot(id: string): Promise<void> {
+    await db.delete(mfPortfolioSnapshots).where(eq(mfPortfolioSnapshots.id, id));
+  }
+  // ─── MF Snapshot Funds ──────────────────────────────
+  async getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]> {
+    return db.select().from(mfSnapshotFunds).where(eq(mfSnapshotFunds.snapshotId, snapshotId));
+  }
+  async createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]> {
+    if (funds.length === 0) return [];
+    return db.insert(mfSnapshotFunds).values(funds).returning();
   }
 }
 

@@ -398,3 +398,48 @@ export const simulationHoldings = pgTable("simulation_holdings", {
 export const insertSimulationHoldingSchema = createInsertSchema(simulationHoldings).omit({ id: true, createdAt: true });
 export type SimulationHolding = typeof simulationHoldings.$inferSelect;
 export type InsertSimulationHolding = z.infer<typeof insertSimulationHoldingSchema>;
+
+// ─── MF Portfolio Snapshots ──────────────────────────────
+export const mfPortfolioSnapshots = pgTable("mf_portfolio_snapshots", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  snapshotDate: text("snapshot_date").notNull(),
+  notes: text("notes"),
+  totalValue: real("total_value"),
+  totalInvested: real("total_invested"),
+  avgScore: real("avg_score"),
+  fundCount: integer("fund_count"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertMfPortfolioSnapshotSchema = createInsertSchema(mfPortfolioSnapshots).omit({ id: true, createdAt: true });
+export type MfPortfolioSnapshot = typeof mfPortfolioSnapshots.$inferSelect;
+export type InsertMfPortfolioSnapshot = z.infer<typeof insertMfPortfolioSnapshotSchema>;
+
+// ─── MF Snapshot Funds ───────────────────────────────────
+export const mfSnapshotFunds = pgTable("mf_snapshot_funds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  snapshotId: varchar("snapshot_id").notNull().references(() => mfPortfolioSnapshots.id, { onDelete: "cascade" }),
+  fundName: text("fund_name").notNull(),
+  schemeCode: text("scheme_code"),
+  category: text("category"),
+  entityName: text("entity_name"),
+  currentValue: real("current_value"),
+  investedValue: real("invested_value"),
+  return1y: real("return_1y"),
+  return3y: real("return_3y"),
+  return5y: real("return_5y"),
+  alpha3y: real("alpha_3y"),
+  alpha5y: real("alpha_5y"),
+  sortinoRatio: real("sortino_ratio"),
+  sharpeRatio: real("sharpe_ratio"),
+  maxDrawdown: real("max_drawdown"),
+  compositeScore: real("composite_score"),
+  decision: text("decision"),
+  decisionLabel: text("decision_label"),
+  decisionReason: text("decision_reason"),
+});
+
+export const insertMfSnapshotFundSchema = createInsertSchema(mfSnapshotFunds).omit({ id: true });
+export type MfSnapshotFund = typeof mfSnapshotFunds.$inferSelect;
+export type InsertMfSnapshotFund = z.infer<typeof insertMfSnapshotFundSchema>;

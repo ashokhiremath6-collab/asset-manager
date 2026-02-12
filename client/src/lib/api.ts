@@ -271,4 +271,15 @@ export const api = {
     fetchAPI("/mf-decision-engine", { method: "POST" }),
   runMfDecisionEngineTopMarket: () =>
     fetchAPI("/mf-decision-engine/top-market", { method: "POST" }),
+
+  getMfSnapshots: () => fetchAPI("/mf-snapshots"),
+  getMfSnapshot: (id: string) => fetchAPI(`/mf-snapshots/${id}`),
+  createMfSnapshot: (data: any) =>
+    fetchAPI("/mf-snapshots", { method: "POST", body: JSON.stringify(data) }),
+  updateMfSnapshot: (id: string, data: any) =>
+    fetchAPI(`/mf-snapshots/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteMfSnapshot: (id: string) =>
+    fetchAPI(`/mf-snapshots/${id}`, { method: "DELETE" }),
+  compareMfSnapshots: (id1: string, id2: string) =>
+    fetchAPI(`/mf-snapshots/compare/${id1}/${id2}`),
 };

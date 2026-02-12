@@ -1,10 +1,11 @@
 import { useState, useMemo } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -30,6 +31,12 @@ import {
   Activity,
   Globe,
   ArrowRightLeft,
+  Camera,
+  Trash2,
+  GitCompareArrows,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 
 interface FundScore {
@@ -476,6 +483,12 @@ export default function MfDecisionEngine() {
   const [result, setResult] = useState<EngineResult | null>(null);
   const [topMarketResult, setTopMarketResult] = useState<TopMarketResult | null>(null);
   const [activeTab, setActiveTab] = useState("compare");
+  const [showSaveForm, setShowSaveForm] = useState(false);
+  const [snapshotName, setSnapshotName] = useState("");
+  const [snapshotNotes, setSnapshotNotes] = useState("");
+  const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
+  const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   const runEngine = useMutation({
     mutationFn: () => api.runMfDecisionEngine(),
@@ -503,6 +516,70 @@ export default function MfDecisionEngine() {
       if (market) setTopMarketResult(market as TopMarketResult);
     },
   });
+
+  const snapshotsQuery = useQuery({
+    queryKey: ["mf-snapshots"],
+    queryFn: () => api.getMfSnapshots(),
+    enabled: activeTab === "snapshots",
+  });
+
+  const saveSnapshot = useMutation({
+    mutationFn: (data: { name: string; snapshotDate: string; notes: string; funds: any[] }) =>
+      api.createMfSnapshot(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-snapshots"] });
+      setShowSaveForm(false);
+      setSnapshotName("");
+      setSnapshotNotes("");
+    },
+  });
+
+  const deleteSnapshot = useMutation({
+    mutationFn: (id: string) => api.deleteMfSnapshot(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mf-snapshots"] }),
+  });
+
+  const compareQuery = useQuery({
+    queryKey: ["mf-snapshots-compare", compareIds],
+    queryFn: () => compareIds ? api.compareMfSnapshots(compareIds[0], compareIds[1]) : null,
+    enabled: !!compareIds && !!compareIds[0] && !!compareIds[1] && compareIds[0] !== compareIds[1],
+  });
+
+  const snapshotDetailQuery = useQuery({
+    queryKey: ["mf-snapshot-detail", expandedSnapshotId],
+    queryFn: () => expandedSnapshotId ? api.getMfSnapshot(expandedSnapshotId) : null,
+    enabled: !!expandedSnapshotId,
+  });
+
+  const handleSaveSnapshot = () => {
+    if (!result || !snapshotName.trim()) return;
+    const funds = result.funds.map(f => ({
+      fundName: f.fundName,
+      schemeCode: f.schemeCode,
+      category: f.category,
+      entityName: f.entityName,
+      currentValue: f.currentValue,
+      investedValue: f.investedValue,
+      return1y: f.return1y,
+      return3y: f.return3y,
+      return5y: f.return5y,
+      alpha3y: f.alpha3y,
+      alpha5y: f.alpha5y,
+      sortinoRatio: f.sortinoRatio,
+      sharpeRatio: f.sharpeRatio,
+      maxDrawdown: f.maxDrawdown,
+      compositeScore: f.compositeScore,
+      decision: f.decision,
+      decisionLabel: f.decisionLabel,
+      decisionReason: f.decisionReason,
+    }));
+    saveSnapshot.mutate({
+      name: snapshotName.trim(),
+      snapshotDate: new Date().toISOString().split("T")[0],
+      notes: snapshotNotes.trim(),
+      funds,
+    });
+  };
 
   const isAnyPending = runEngine.isPending || runTopMarket.isPending || runBoth.isPending;
 
@@ -534,6 +611,10 @@ export default function MfDecisionEngine() {
             <TabsTrigger value="market" className="gap-1.5" data-testid="tab-market">
               <Globe className="size-3.5" />
               Top 20 Market
+            </TabsTrigger>
+            <TabsTrigger value="snapshots" className="gap-1.5" data-testid="tab-snapshots">
+              <Camera className="size-3.5" />
+              Snapshots
             </TabsTrigger>
           </TabsList>
           <div className="flex items-center gap-2">
@@ -594,6 +675,20 @@ export default function MfDecisionEngine() {
                     Discover Top Funds
                   </>
                 )}
+              </Button>
+            )}
+            {activeTab === "portfolio" && result && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setActiveTab("snapshots");
+                  setShowSaveForm(true);
+                }}
+                data-testid="button-save-snapshot"
+              >
+                <Camera className="mr-1.5 size-3.5" />
+                Save Snapshot
               </Button>
             )}
           </div>
@@ -1145,7 +1240,376 @@ export default function MfDecisionEngine() {
             </Card>
           )}
         </TabsContent>
+
+        <TabsContent value="snapshots" className="mt-4 space-y-4">
+          {showSaveForm && result && (
+            <Card data-testid="snapshot-save-form">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Camera className="size-4 text-primary" />
+                  Save Portfolio Snapshot
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-muted-foreground mb-1 block">Snapshot Name</label>
+                    <Input
+                      value={snapshotName}
+                      onChange={e => setSnapshotName(e.target.value)}
+                      placeholder={`Portfolio Review — ${new Date().toLocaleDateString("en-IN", { month: "short", year: "numeric" })}`}
+                      data-testid="input-snapshot-name"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground mb-1 block">Notes (optional)</label>
+                    <Input
+                      value={snapshotNotes}
+                      onChange={e => setSnapshotNotes(e.target.value)}
+                      placeholder="e.g., Post budget review, market correction"
+                      data-testid="input-snapshot-notes"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                  <span>{result.funds.length} funds</span>
+                  <span>Value: {fmtINR(result.portfolioSummary.totalCurrentValue)}</span>
+                  <span>Avg Score: {result.portfolioSummary.avgCompositeScore.toFixed(2)}</span>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    onClick={handleSaveSnapshot}
+                    disabled={!snapshotName.trim() || saveSnapshot.isPending}
+                    size="sm"
+                    data-testid="button-confirm-save-snapshot"
+                  >
+                    {saveSnapshot.isPending ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Camera className="mr-1.5 size-3.5" />}
+                    Save Snapshot
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setShowSaveForm(false)}>Cancel</Button>
+                </div>
+                {saveSnapshot.isError && (
+                  <p className="text-xs text-red-500">Failed to save snapshot. Please try again.</p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {!showSaveForm && result && (
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowSaveForm(true)}
+                data-testid="button-new-snapshot"
+              >
+                <Camera className="mr-1.5 size-3.5" />
+                Save Current Analysis
+              </Button>
+            </div>
+          )}
+
+          {snapshotsQuery.isLoading && (
+            <Card>
+              <CardContent className="py-8 text-center">
+                <Loader2 className="size-6 mx-auto animate-spin text-muted-foreground" />
+                <p className="text-sm text-muted-foreground mt-2">Loading snapshots...</p>
+              </CardContent>
+            </Card>
+          )}
+
+          {snapshotsQuery.data && snapshotsQuery.data.length === 0 && !showSaveForm && (
+            <Card>
+              <CardContent className="py-12 text-center space-y-3">
+                <Camera className="size-10 mx-auto text-muted-foreground/50" />
+                <div>
+                  <p className="font-medium">No Snapshots Saved</p>
+                  <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
+                    Run a Portfolio Analysis first, then save a snapshot to track your MF portfolio state over time.
+                    Compare snapshots to see how your portfolio decisions evolve.
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {snapshotsQuery.data && snapshotsQuery.data.length > 0 && (
+            <div className="space-y-3">
+              {snapshotsQuery.data.length >= 2 && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-sm flex items-center gap-2">
+                      <GitCompareArrows className="size-4" />
+                      Compare Two Snapshots
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div>
+                        <label className="text-xs text-muted-foreground mb-1 block">Earlier Snapshot</label>
+                        <select
+                          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                          value={compareIds?.[0] || ""}
+                          onChange={e => {
+                            const v = e.target.value;
+                            setCompareIds(prev => v ? [v, prev?.[1] || ""] : null);
+                          }}
+                          data-testid="select-compare-snapshot-1"
+                        >
+                          <option value="">Select...</option>
+                          {snapshotsQuery.data.map((s: any) => (
+                            <option key={s.id} value={s.id}>{s.name} ({s.snapshotDate})</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs text-muted-foreground mb-1 block">Later Snapshot</label>
+                        <select
+                          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                          value={compareIds?.[1] || ""}
+                          onChange={e => {
+                            const v = e.target.value;
+                            setCompareIds(prev => v ? [prev?.[0] || "", v] : null);
+                          }}
+                          data-testid="select-compare-snapshot-2"
+                        >
+                          <option value="">Select...</option>
+                          {snapshotsQuery.data.map((s: any) => (
+                            <option key={s.id} value={s.id}>{s.name} ({s.snapshotDate})</option>
+                          ))}
+                        </select>
+                      </div>
+                      {compareIds && compareIds[0] && compareIds[1] && compareIds[0] !== compareIds[1] && compareQuery.isLoading && (
+                        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                      )}
+                    </div>
+
+                    {compareQuery.data && (
+                      <div className="mt-4 space-y-4">
+                        <div className="grid grid-cols-2 gap-4">
+                          {[compareQuery.data.snapshot1, compareQuery.data.snapshot2].map((snap: any, idx: number) => (
+                            <Card key={snap.id} className={idx === 0 ? "border-blue-500/30" : "border-green-500/30"}>
+                              <CardContent className="py-3 px-4 space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="outline" className={idx === 0 ? "text-blue-400 border-blue-400/40" : "text-green-400 border-green-400/40"}>
+                                    {idx === 0 ? "Earlier" : "Later"}
+                                  </Badge>
+                                  <span className="font-medium text-sm">{snap.name}</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
+                                  <span className="text-muted-foreground">Date</span><span>{snap.snapshotDate}</span>
+                                  <span className="text-muted-foreground">Funds</span><span>{snap.fundCount}</span>
+                                  <span className="text-muted-foreground">Value</span><span>{fmtINR(snap.totalValue)}</span>
+                                  <span className="text-muted-foreground">Invested</span><span>{fmtINR(snap.totalInvested)}</span>
+                                  <span className="text-muted-foreground">Avg Score</span><span>{fmtNum(snap.avgScore)}</span>
+                                </div>
+                              </CardContent>
+                            </Card>
+                          ))}
+                        </div>
+
+                        <ComparisonTable
+                          funds1={compareQuery.data.snapshot1.funds}
+                          funds2={compareQuery.data.snapshot2.funds}
+                          label1={compareQuery.data.snapshot1.name}
+                          label2={compareQuery.data.snapshot2.name}
+                        />
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              <div className="space-y-2">
+                <h3 className="text-sm font-medium text-muted-foreground">
+                  Saved Snapshots ({snapshotsQuery.data.length})
+                </h3>
+                {snapshotsQuery.data.map((snap: any) => (
+                  <Card key={snap.id} data-testid={`snapshot-card-${snap.id}`}>
+                    <CardContent className="py-3 px-4">
+                      <div className="flex items-center justify-between">
+                        <div
+                          className="flex items-center gap-3 cursor-pointer flex-1"
+                          onClick={() => setExpandedSnapshotId(expandedSnapshotId === snap.id ? null : snap.id)}
+                          data-testid={`snapshot-toggle-${snap.id}`}
+                        >
+                          {expandedSnapshotId === snap.id ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                          <div>
+                            <p className="font-medium text-sm">{snap.name}</p>
+                            <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
+                              <span className="flex items-center gap-1"><Calendar className="size-3" />{snap.snapshotDate}</span>
+                              <span>{snap.fundCount} funds</span>
+                              <span>Value: {fmtINR(snap.totalValue)}</span>
+                              <span>Avg: {fmtNum(snap.avgScore)}</span>
+                              {snap.notes && <span className="italic">"{snap.notes}"</span>}
+                            </div>
+                          </div>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-red-500"
+                          onClick={() => deleteSnapshot.mutate(snap.id)}
+                          data-testid={`button-delete-snapshot-${snap.id}`}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+
+                      {expandedSnapshotId === snap.id && snapshotDetailQuery.data && (
+                        <div className="mt-3 border-t pt-3">
+                          {snapshotDetailQuery.isLoading && <Loader2 className="size-4 animate-spin" />}
+                          {snapshotDetailQuery.data.funds && (
+                            <div className="overflow-x-auto">
+                              <Table>
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead className="min-w-[180px]">Fund</TableHead>
+                                    <TableHead className="text-right">Value</TableHead>
+                                    <TableHead className="text-right">1Y</TableHead>
+                                    <TableHead className="text-right">3Y</TableHead>
+                                    <TableHead className="text-right">3Y α</TableHead>
+                                    <TableHead className="text-right">Sortino</TableHead>
+                                    <TableHead className="text-right">Score</TableHead>
+                                    <TableHead className="text-right">Decision</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {snapshotDetailQuery.data.funds.map((f: any) => (
+                                    <TableRow key={f.id}>
+                                      <TableCell>
+                                        <p className="text-sm font-medium truncate max-w-[220px]" title={f.fundName}>{f.fundName}</p>
+                                        <p className="text-xs text-muted-foreground">{f.category || ""}{f.entityName ? ` · ${f.entityName}` : ""}</p>
+                                      </TableCell>
+                                      <TableCell className="text-right font-mono text-sm">{fmtINR(f.currentValue)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(f.return1y)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(f.return3y)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(f.alpha3y)}</TableCell>
+                                      <TableCell className="text-right font-mono text-sm">{fmtNum(f.sortinoRatio)}</TableCell>
+                                      <TableCell className="text-right">
+                                        <Badge variant="outline" className={`font-mono text-xs ${decisionColors[f.decision] || ""}`}>
+                                          {fmtNum(f.compositeScore)}
+                                        </Badge>
+                                      </TableCell>
+                                      <TableCell className="text-right">
+                                        <Badge variant="outline" className={`text-xs ${decisionColors[f.decision] || ""}`}>
+                                          {f.decisionLabel || f.decision}
+                                        </Badge>
+                                      </TableCell>
+                                    </TableRow>
+                                  ))}
+                                </TableBody>
+                              </Table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          )}
+        </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+function ComparisonTable({ funds1, funds2, label1, label2 }: {
+  funds1: any[];
+  funds2: any[];
+  label1: string;
+  label2: string;
+}) {
+  const allSchemes = useMemo(() => {
+    const map = new Map<string, { name: string; f1: any | null; f2: any | null }>();
+    for (const f of funds1) {
+      const key = f.schemeCode || f.fundName;
+      map.set(key, { name: f.fundName, f1: f, f2: null });
+    }
+    for (const f of funds2) {
+      const key = f.schemeCode || f.fundName;
+      const existing = map.get(key);
+      if (existing) {
+        existing.f2 = f;
+      } else {
+        map.set(key, { name: f.fundName, f1: null, f2: f });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      const s1 = (a.f2?.compositeScore ?? a.f1?.compositeScore ?? 0);
+      const s2 = (b.f2?.compositeScore ?? b.f1?.compositeScore ?? 0);
+      return s2 - s1;
+    });
+  }, [funds1, funds2]);
+
+  const added = allSchemes.filter(s => !s.f1 && s.f2);
+  const removed = allSchemes.filter(s => s.f1 && !s.f2);
+  const common = allSchemes.filter(s => s.f1 && s.f2);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-4 text-xs text-muted-foreground">
+        <span>{common.length} common</span>
+        {added.length > 0 && <span className="text-green-500">+{added.length} added</span>}
+        {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
+      </div>
+
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="min-w-[180px]">Fund</TableHead>
+              <TableHead className="text-center" colSpan={2}>Score</TableHead>
+              <TableHead className="text-center" colSpan={2}>3Y α</TableHead>
+              <TableHead className="text-center" colSpan={2}>Decision</TableHead>
+              <TableHead className="text-right">Δ Score</TableHead>
+            </TableRow>
+            <TableRow>
+              <TableHead />
+              <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
+              <TableHead className="text-right text-xs text-green-400">{label2}</TableHead>
+              <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
+              <TableHead className="text-right text-xs text-green-400">{label2}</TableHead>
+              <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
+              <TableHead className="text-right text-xs text-green-400">{label2}</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {allSchemes.map((row, idx) => {
+              const scoreDelta = (row.f2?.compositeScore ?? 0) - (row.f1?.compositeScore ?? 0);
+              const isAdded = !row.f1;
+              const isRemoved = !row.f2;
+              return (
+                <TableRow key={idx} className={isAdded ? "bg-green-500/5" : isRemoved ? "bg-red-500/5" : ""}>
+                  <TableCell>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-medium truncate max-w-[200px]" title={row.name}>{row.name}</span>
+                      {isAdded && <Badge variant="outline" className="text-[10px] text-green-500 border-green-500/40">NEW</Badge>}
+                      {isRemoved && <Badge variant="outline" className="text-[10px] text-red-500 border-red-500/40">REMOVED</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-sm">{row.f1 ? fmtNum(row.f1.compositeScore) : "--"}</TableCell>
+                  <TableCell className="text-right font-mono text-sm">{row.f2 ? fmtNum(row.f2.compositeScore) : "--"}</TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(row.f1?.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{row.f1 ? fmtPct(row.f1.alpha3y) : "--"}</TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(row.f2?.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{row.f2 ? fmtPct(row.f2.alpha3y) : "--"}</TableCell>
+                  <TableCell className="text-right">
+                    {row.f1 ? <Badge variant="outline" className={`text-[10px] ${decisionColors[row.f1.decision] || ""}`}>{row.f1.decisionLabel || row.f1.decision}</Badge> : "--"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {row.f2 ? <Badge variant="outline" className={`text-[10px] ${decisionColors[row.f2.decision] || ""}`}>{row.f2.decisionLabel || row.f2.decision}</Badge> : "--"}
+                  </TableCell>
+                  <TableCell className={`text-right font-mono text-sm font-medium ${scoreDelta > 0 ? "text-green-500" : scoreDelta < 0 ? "text-red-500" : "text-muted-foreground"}`}>
+                    {!isAdded && !isRemoved ? (scoreDelta > 0 ? "+" : "") + scoreDelta.toFixed(2) : "--"}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }

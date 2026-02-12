@@ -3357,5 +3357,99 @@ RULES:
     }
   });
 
+  // ─── MF Portfolio Snapshots ────────────────────────────────
+  app.get("/api/mf-snapshots", async (_req: Request, res: Response) => {
+    const snapshots = await storage.getMfPortfolioSnapshots();
+    res.json(snapshots);
+  });
+
+  app.get("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    const snapshot = await storage.getMfPortfolioSnapshot(req.params.id);
+    if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
+    const funds = await storage.getMfSnapshotFunds(req.params.id);
+    res.json({ ...snapshot, funds });
+  });
+
+  app.post("/api/mf-snapshots", async (req: Request, res: Response) => {
+    try {
+      const { name, snapshotDate, notes, funds } = req.body;
+      if (!name || !snapshotDate || !funds || !Array.isArray(funds)) {
+        return res.status(400).json({ message: "name, snapshotDate, and funds are required" });
+      }
+      const totalValue = funds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
+      const totalInvested = funds.reduce((s: number, f: any) => s + (f.investedValue || 0), 0);
+      const avgScore = funds.length > 0
+        ? funds.reduce((s: number, f: any) => s + (f.compositeScore || 0), 0) / funds.length
+        : 0;
+
+      const snapshot = await storage.createMfPortfolioSnapshot({
+        name,
+        snapshotDate,
+        notes: notes || null,
+        totalValue,
+        totalInvested,
+        avgScore: Math.round(avgScore * 100) / 100,
+        fundCount: funds.length,
+      });
+
+      const fundRecords = funds.map((f: any) => ({
+        snapshotId: snapshot.id,
+        fundName: f.fundName,
+        schemeCode: f.schemeCode || null,
+        category: f.category || null,
+        entityName: f.entityName || null,
+        currentValue: f.currentValue ?? null,
+        investedValue: f.investedValue ?? null,
+        return1y: f.return1y ?? null,
+        return3y: f.return3y ?? null,
+        return5y: f.return5y ?? null,
+        alpha3y: f.alpha3y ?? null,
+        alpha5y: f.alpha5y ?? null,
+        sortinoRatio: f.sortinoRatio ?? null,
+        sharpeRatio: f.sharpeRatio ?? null,
+        maxDrawdown: f.maxDrawdown ?? null,
+        compositeScore: f.compositeScore ?? null,
+        decision: f.decision || null,
+        decisionLabel: f.decisionLabel || null,
+        decisionReason: f.decisionReason || null,
+      }));
+
+      await storage.createMfSnapshotFunds(fundRecords);
+      const savedFunds = await storage.getMfSnapshotFunds(snapshot.id);
+      res.json({ ...snapshot, funds: savedFunds });
+    } catch (err: any) {
+      console.error("[mf-snapshots] Error creating snapshot:", err);
+      res.status(500).json({ message: err.message || "Failed to create snapshot" });
+    }
+  });
+
+  app.patch("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    const { name, notes } = req.body;
+    const updated = await storage.updateMfPortfolioSnapshot(req.params.id, { name, notes });
+    if (!updated) return res.status(404).json({ message: "Snapshot not found" });
+    res.json(updated);
+  });
+
+  app.delete("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    await storage.deleteMfPortfolioSnapshot(req.params.id);
+    res.json({ success: true });
+  });
+
+  app.get("/api/mf-snapshots/compare/:id1/:id2", async (req: Request, res: Response) => {
+    const [snap1, snap2] = await Promise.all([
+      storage.getMfPortfolioSnapshot(req.params.id1),
+      storage.getMfPortfolioSnapshot(req.params.id2),
+    ]);
+    if (!snap1 || !snap2) return res.status(404).json({ message: "One or both snapshots not found" });
+    const [funds1, funds2] = await Promise.all([
+      storage.getMfSnapshotFunds(req.params.id1),
+      storage.getMfSnapshotFunds(req.params.id2),
+    ]);
+    res.json({
+      snapshot1: { ...snap1, funds: funds1 },
+      snapshot2: { ...snap2, funds: funds2 },
+    });
+  });
+
   return httpServer;
 }
