@@ -179,8 +179,8 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableHead className="min-w-[200px]">Fund</TableHead>
                 <TableHead className="text-right">Value</TableHead>
                 <TableHead className="text-right">Gain</TableHead>
-                <TableHead className="text-right">3Y \u03b1</TableHead>
-                <TableHead className="text-right">5Y \u03b1</TableHead>
+                <TableHead className="text-right">3Y α</TableHead>
+                <TableHead className="text-right">5Y α</TableHead>
                 <TableHead className="text-right">1Y</TableHead>
                 <TableHead className="text-right">3Y</TableHead>
                 <TableHead className="text-right">Sortino</TableHead>
@@ -443,9 +443,9 @@ export default function MfDecisionEngine() {
                       </div>
                       {(fund.alpha3y !== null || fund.alpha5y !== null) && (
                         <p className="text-[10px] text-muted-foreground mt-0.5">
-                          {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-green-500" : "text-red-500"}>{`3Y\u03b1 ${fmtPct(fund.alpha3y)}`}</span>}
+                          {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-green-500" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
                           {fund.alpha3y !== null && fund.alpha5y !== null && " "}
-                          {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-green-500" : "text-red-500"}>{`5Y\u03b1 ${fmtPct(fund.alpha5y)}`}</span>}
+                          {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-green-500" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
                         </p>
                       )}
                     </div>
