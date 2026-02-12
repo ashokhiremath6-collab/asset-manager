@@ -3287,5 +3287,75 @@ RULES:
     }
   });
 
+  // ─── MF Decision Engine — Top 20 Market-Wide ────────────
+  app.post("/api/mf-decision-engine/top-market", async (_req: Request, res: Response) => {
+    try {
+      console.log("[mf-decision-top] Fetching top market funds...");
+      const topFunds = await fetchMarketTopFunds();
+
+      if (topFunds.length === 0) {
+        return res.status(400).json({ message: "Could not fetch top market funds" });
+      }
+
+      const fundInputs: FundInput[] = [];
+      let skippedCount = 0;
+      const skippedNames: string[] = [];
+
+      for (const tf of topFunds) {
+        let schemeCode = tf.schemeCode ? String(tf.schemeCode) : null;
+
+        if (!schemeCode) {
+          try {
+            const match = await searchAndMatchScheme(tf.name);
+            if (match) schemeCode = String(match.schemeCode);
+          } catch {}
+        }
+
+        if (!schemeCode) {
+          skippedCount++;
+          skippedNames.push(tf.name);
+          console.warn(`[mf-decision-top] Skipping "${tf.name}" - no scheme code`);
+          continue;
+        }
+
+        const existing = fundInputs.find(f => f.schemeCode === schemeCode);
+        if (existing) continue;
+
+        fundInputs.push({
+          companyId: "",
+          companyName: tf.name,
+          schemeCode,
+          portfolioName: "Market",
+          entityName: tf.fundHouse || null,
+          currentValue: null,
+          investedValue: null,
+          units: null,
+          purchaseDate: null,
+        });
+      }
+
+      if (fundInputs.length === 0) {
+        return res.status(400).json({ message: "No funds could be resolved to AMFI scheme codes" });
+      }
+
+      console.log(`[mf-decision-top] Running engine for ${fundInputs.length} top market funds...`);
+      const result = await runDecisionEngine(fundInputs);
+      const topSorted = result.funds.sort((a, b) => b.compositeScore - a.compositeScore).slice(0, 20);
+
+      console.log(`[mf-decision-top] Complete. Top 20 scored.`);
+      res.json({
+        funds: topSorted,
+        benchmarkReturns: result.benchmarkReturns,
+        marketRegime: result.marketRegime,
+        skippedFunds: skippedCount,
+        skippedFundNames: skippedNames,
+        generatedAt: result.generatedAt,
+      });
+    } catch (err: any) {
+      console.error("[mf-decision-top] Error:", err);
+      res.status(500).json({ message: err.message || "Top market analysis failed" });
+    }
+  });
+
   return httpServer;
 }

@@ -27,6 +27,7 @@ import {
   Shield,
   Zap,
   Activity,
+  Globe,
 } from "lucide-react";
 
 interface FundScore {
@@ -99,6 +100,15 @@ interface EngineResult {
   skippedFunds: number;
   skippedFundNames: string[];
   deduplicatedFundNames: string[];
+  generatedAt: string;
+}
+
+interface TopMarketResult {
+  funds: FundScore[];
+  benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
+  marketRegime: MarketRegime;
+  skippedFunds: number;
+  skippedFundNames: string[];
   generatedAt: string;
 }
 
@@ -248,10 +258,16 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
 
 export default function MfDecisionEngine() {
   const [result, setResult] = useState<EngineResult | null>(null);
+  const [topMarketResult, setTopMarketResult] = useState<TopMarketResult | null>(null);
 
   const runEngine = useMutation({
     mutationFn: () => api.runMfDecisionEngine(),
     onSuccess: (data: EngineResult) => setResult(data),
+  });
+
+  const runTopMarket = useMutation({
+    mutationFn: () => api.runMfDecisionEngineTopMarket(),
+    onSuccess: (data: TopMarketResult) => setTopMarketResult(data),
   });
 
   return (
@@ -563,6 +579,213 @@ export default function MfDecisionEngine() {
           </CardContent>
         </Card>
       )}
+
+      <div className="border-t pt-6 mt-2" data-testid="top-market-section">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
+              <Globe className="size-5 text-primary" />
+              Top 20 Market-Wide Funds
+            </h2>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Best-performing funds across all categories, scored using the same decision engine model.
+            </p>
+          </div>
+          <Button
+            onClick={() => runTopMarket.mutate()}
+            disabled={runTopMarket.isPending}
+            variant="outline"
+            data-testid="button-run-top-market"
+          >
+            {runTopMarket.isPending ? (
+              <>
+                <Loader2 className="mr-2 size-4 animate-spin" />
+                Analysing...
+              </>
+            ) : (
+              <>
+                <Globe className="mr-2 size-4" />
+                Discover Top Funds
+              </>
+            )}
+          </Button>
+        </div>
+
+        {runTopMarket.isPending && (
+          <Card>
+            <CardContent className="py-12 text-center space-y-3">
+              <Loader2 className="size-8 mx-auto text-primary animate-spin" />
+              <div>
+                <p className="font-medium">Analysing Top Market Funds</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Fetching NAV data for ~45 top-performing funds, computing alpha, risk metrics, and scoring.
+                  This may take 1-2 minutes.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {runTopMarket.isError && (
+          <Card className="border-red-500/30">
+            <CardContent className="py-6 text-center space-y-2">
+              <AlertTriangle className="size-6 mx-auto text-red-400" />
+              <p className="text-sm text-red-400">{(runTopMarket.error as any)?.message || "Top market analysis failed."}</p>
+            </CardContent>
+          </Card>
+        )}
+
+        {topMarketResult && !runTopMarket.isPending && (
+          <>
+            {topMarketResult.benchmarkReturns && (
+              <Card className="mb-4">
+                <CardContent className="py-3 px-4">
+                  <div className="flex items-center gap-4 text-xs">
+                    <span className="text-muted-foreground font-medium">Benchmark: {topMarketResult.benchmarkReturns.label}</span>
+                    <span className="text-muted-foreground">1Y: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return1y)}</span></span>
+                    <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return3y)}</span></span>
+                    <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return5y)}</span></span>
+                    <span className="text-muted-foreground ml-auto">{topMarketResult.funds.length} funds scored</span>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            <Card>
+              <CardContent className="p-0">
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-8 text-center">#</TableHead>
+                        <TableHead className="min-w-[220px]">Fund</TableHead>
+                        <TableHead className="text-right">3Y α</TableHead>
+                        <TableHead className="text-right">5Y α</TableHead>
+                        <TableHead className="text-right">1Y</TableHead>
+                        <TableHead className="text-right">3Y</TableHead>
+                        <TableHead className="text-right">5Y</TableHead>
+                        <TableHead className="text-right">Sortino</TableHead>
+                        <TableHead className="text-right">Sharpe</TableHead>
+                        <TableHead className="text-right">Max DD</TableHead>
+                        <TableHead className="text-right">Score</TableHead>
+                        <TableHead className="text-right">Decision</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {topMarketResult.funds.map((fund, idx) => (
+                        <TableRow key={fund.schemeCode} data-testid={`top-fund-row-${fund.schemeCode}`}>
+                          <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium text-sm truncate max-w-[280px]" title={fund.fundName}>{fund.fundName}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {fund.entityName || ""}
+                                {fund.category ? `${fund.entityName ? " · " : ""}${fund.category}` : ""}
+                              </p>
+                            </div>
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(fund.alpha3y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(fund.alpha5y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(fund.return1y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(fund.return3y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(fund.return5y)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
+                          <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                          <TableCell className="text-right">
+                            <span className="font-mono font-medium">{fund.compositeScore.toFixed(2)}</span>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>
+                              {fund.decisionLabel}
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="mt-4">
+              <CardContent className="p-4 space-y-2">
+                {topMarketResult.funds.map((fund) => (
+                  <div key={fund.schemeCode} className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">{fund.fundName.split(" ").slice(0, 4).join(" ")}:</span>{" "}
+                    {fund.decisionReason}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            <Card className="mt-4">
+              <CardContent className="p-4">
+                <div className="space-y-4">
+                  {topMarketResult.funds.slice(0, 10).map((fund) => (
+                    <div key={fund.schemeCode} className="flex items-start gap-4 p-3 rounded-lg bg-muted/20 hover:bg-muted/30 transition-colors">
+                      <div className="min-w-[180px] max-w-[220px]">
+                        <p className="text-sm font-medium truncate" title={fund.fundName}>{fund.fundName}</p>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>{fund.decisionLabel}</Badge>
+                          <span className="text-xs font-mono text-muted-foreground">{fund.compositeScore.toFixed(2)}</span>
+                        </div>
+                        {(fund.alpha3y !== null || fund.alpha5y !== null) && (
+                          <p className="text-[10px] text-muted-foreground mt-0.5">
+                            {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-green-500" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
+                            {fund.alpha3y !== null && fund.alpha5y !== null && " "}
+                            {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-green-500" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex-1 grid grid-cols-6 gap-3">
+                        <ScoreBar score={fund.scoreReturns} label="Returns (30%)" />
+                        <ScoreBar score={fund.scoreSortino} label="Sortino (25%)" />
+                        <ScoreBar score={fund.scoreSharpe} label="Sharpe (15%)" />
+                        <ScoreBar score={fund.scoreDrawdown} label="Drawdown (15%)" />
+                        <ScoreBar score={fund.scoreDiversification} label="Diversif. (10%)" />
+                        <ScoreBar score={fund.scoreCost} label="Cost (5%)" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {topMarketResult.funds.length > 10 && (
+                  <p className="text-[10px] text-muted-foreground text-center mt-3">Showing score breakdown for top 10. Full scores in table above.</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <p className="text-[10px] text-muted-foreground text-center">
+              Generated at {new Date(topMarketResult.generatedAt).toLocaleString()}. Not investment advice.
+            </p>
+          </>
+        )}
+
+        {!topMarketResult && !runTopMarket.isPending && !runTopMarket.isError && (
+          <Card>
+            <CardContent className="py-12 text-center space-y-3">
+              <Globe className="size-10 mx-auto text-muted-foreground/30" />
+              <div>
+                <p className="font-medium">Discover Top-Performing Funds</p>
+                <p className="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
+                  Analyse ~45 top-performing mutual funds across all categories using the same
+                  benchmark-relative alpha scoring model. Find the best risk-adjusted opportunities in the market.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

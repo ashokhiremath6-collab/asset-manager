@@ -269,4 +269,6 @@ export const api = {
 
   runMfDecisionEngine: () =>
     fetchAPI("/mf-decision-engine", { method: "POST" }),
+  runMfDecisionEngineTopMarket: () =>
+    fetchAPI("/mf-decision-engine/top-market", { method: "POST" }),
 };
