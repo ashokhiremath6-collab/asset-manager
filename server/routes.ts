@@ -1217,29 +1217,73 @@ export async function registerRoutes(
       }
       const screenerMap = getScreenerTickerMap();
       const screenerTicker = screenerMap[company.ticker];
-      if (screenerTicker) {
-        const peers = await getScreenerPeers(screenerTicker);
-        const filtered = peers.filter(p => p.screenerTicker.toUpperCase() !== screenerTicker.toUpperCase());
-        if (filtered.length > 0) {
-          res.json(filtered);
-          return;
+
+      const [screenerPeers, yahooPeers] = await Promise.all([
+        screenerTicker ? getScreenerPeers(screenerTicker).catch(() => [] as any[]) : Promise.resolve([]),
+        getYahooPeers(company.ticker).catch(() => [] as any[]),
+      ]);
+
+      const selfScreener = screenerTicker?.toUpperCase() || '';
+      const selfYahoo = company.ticker.toUpperCase();
+
+      const screenerFiltered = screenerPeers.filter(
+        (p: any) => p.screenerTicker.toUpperCase() !== selfScreener
+      );
+      const yahooFiltered = yahooPeers.filter(
+        (p: any) => p.ticker.toUpperCase() !== selfYahoo
+      );
+
+      const screenerByKey = new Map<string, any>();
+      for (const p of screenerFiltered) {
+        const key = p.screenerTicker.toUpperCase().replace(/\.(NS|BO)$/i, '');
+        screenerByKey.set(key, p);
+      }
+
+      const companyMcap = screenerPeers.find(
+        (p: any) => p.screenerTicker.toUpperCase() === selfScreener
+      )?.marketCap ?? null;
+
+      const merged: any[] = [];
+      const usedKeys = new Set<string>();
+
+      for (const yp of yahooFiltered) {
+        const key = yp.ticker.toUpperCase().replace(/\.(NS|BO)$/i, '');
+        const sp = screenerByKey.get(key);
+        usedKeys.add(key);
+        if (sp) {
+          merged.push({ ...sp, _priority: 1 });
+        } else {
+          merged.push({
+            name: yp.name,
+            screenerTicker: yp.ticker,
+            cmp: yp.cmp,
+            pe: yp.pe,
+            marketCap: yp.marketCap,
+            divYield: yp.divYield,
+            roce: null,
+            npQtr: null,
+            qtrProfitVar: null,
+            salesQtr: null,
+            qtrSalesVar: null,
+            _priority: 2,
+          });
         }
       }
-      const peers = await getYahooPeers(company.ticker);
-      const filtered = peers.filter(p => p.ticker.toUpperCase() !== company.ticker!.toUpperCase());
-      res.json(filtered.map(p => ({
-        name: p.name,
-        screenerTicker: p.ticker,
-        cmp: p.cmp,
-        pe: p.pe,
-        marketCap: p.marketCap,
-        divYield: p.divYield,
-        roce: null,
-        npQtr: null,
-        qtrProfitVar: null,
-        salesQtr: null,
-        qtrSalesVar: null,
-      })));
+
+      for (const sp of screenerFiltered) {
+        const key = sp.screenerTicker.toUpperCase().replace(/\.(NS|BO)$/i, '');
+        if (usedKeys.has(key)) continue;
+        if (companyMcap && sp.marketCap) {
+          const ratio = sp.marketCap / companyMcap;
+          if (ratio < 0.05 || ratio > 20) continue;
+        }
+        merged.push({ ...sp, _priority: 3 });
+      }
+
+      merged.sort((a, b) => a._priority - b._priority);
+
+      const result = merged.slice(0, 10).map(({ _priority, ...rest }) => rest);
+      res.json(result);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
