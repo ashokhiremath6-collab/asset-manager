@@ -52,7 +52,7 @@ export interface NewsItem {
   url: string;
   publishedAt: string;
   thumbnail?: string;
-  category?: "company" | "industry" | "policy";
+  category?: "company" | "industry" | "policy" | "research";
 }
 
 export function isIndianTicker(ticker: string): boolean {
@@ -452,7 +452,7 @@ export async function getCompanyNews(
   sector: string | null,
   maxPerCategory: number = 8,
   market?: string | null
-): Promise<{ company: NewsItem[]; industry: NewsItem[] }> {
+): Promise<{ company: NewsItem[]; research: NewsItem[] }> {
   const cleanName = companyName.replace(/\b(Ltd\.?|Limited|Pvt\.?|Private|Inc\.?|Corporation|Corp\.?)\b/gi, "").trim();
   const m = (market || "India").toLowerCase();
   const isUS = m === "us" || m === "usa" || m === "global";
@@ -466,17 +466,24 @@ export async function getCompanyNews(
     `"${cleanName}" ${isUS ? "earnings revenue" : "results quarterly"}`,
   ].filter(Boolean) as string[];
 
-  const industryTerms = isUS 
-    ? (sector ? [`${sector} sector US`, `${sector} industry stocks`] : ["US stock market"])
-    : getIndustrySearchTerms(sector);
+  const researchQueries = isUS
+    ? [
+        `"${cleanName}" analyst target price`,
+        baseTicker ? `"${baseTicker}" buy sell hold rating` : null,
+      ].filter(Boolean) as string[]
+    : [
+        `"${cleanName}" target price buy sell`,
+        baseTicker ? `"${baseTicker}" brokerage report` : null,
+        `"${cleanName}" analyst recommendation`,
+      ].filter(Boolean) as string[];
 
   const fetchCount = maxPerCategory * 3;
   const companyPromises = companyQueries.map(q => fetchGoogleNewsRSS(q, fetchCount, market));
-  const industryPromises = industryTerms.slice(0, 2).map(q => fetchGoogleNewsRSS(q, maxPerCategory, market));
+  const researchPromises = researchQueries.slice(0, 3).map(q => fetchGoogleNewsRSS(q, maxPerCategory, market));
 
-  const [companyResults, industryResults] = await Promise.all([
+  const [companyResults, researchResults] = await Promise.all([
     Promise.all(companyPromises),
-    Promise.all(industryPromises),
+    Promise.all(researchPromises),
   ]);
 
   const seen = new Set<string>();
@@ -515,44 +522,28 @@ export async function getCompanyNews(
     }
   }
 
-  let industryNews = dedupe(
-    industryResults.flat().sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
-  ).slice(0, maxPerCategory).map(n => ({ ...n, category: "industry" as const }));
+  const researchKeywords = ["target", "buy", "sell", "hold", "upgrade", "downgrade", "rating", "analyst", "brokerage", "report", "recommendation", "initiate", "coverage", "outperform", "underperform", "overweight", "underweight", "accumulate", "reduce", "price target"];
+  const isResearchRelevant = (title: string) => {
+    const lower = title.toLowerCase();
+    return researchKeywords.some(kw => lower.includes(kw));
+  };
 
-  if (industryNews.length === 0) {
-    try {
-      const sectorETFs: Record<string, string> = {
-        "Technology": "XLK", "Communication Services": "XLC", "Consumer Cyclical": "XLY",
-        "Consumer Defensive": "XLP", "Healthcare": "XLV", "Financial Services": "XLF",
-        "Industrials": "XLI", "Energy": "XLE", "Utilities": "XLU", "Real Estate": "XLRE",
-        "Basic Materials": "XLB", "Chemicals": "XLB", "Banking": "XLF",
-      };
-      const sectorSearches: string[] = [];
-      const etfTicker = sector ? sectorETFs[sector] : null;
-      if (etfTicker) sectorSearches.push(etfTicker);
-      sectorSearches.push(isUS ? "SPY" : "^NSEI");
+  let researchNews = dedupe(
+    researchResults.flat()
+      .filter(n => isResearchRelevant(n.title))
+      .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
+  ).slice(0, maxPerCategory).map(n => ({ ...n, category: "research" as const }));
 
-      const yahooIndustryResults = await Promise.all(
-        sectorSearches.slice(0, 2).map(t => getStockNews(t, maxPerCategory, market))
-      );
-      const allIndustry = yahooIndustryResults.flat();
-      const indSeen = new Set<string>();
-      industryNews = allIndustry
-        .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime())
-        .filter(item => {
-          const key = item.title.toLowerCase().slice(0, 60);
-          if (indSeen.has(key) || seen.has(key)) return false;
-          indSeen.add(key);
-          return true;
-        })
-        .slice(0, maxPerCategory)
-        .map(n => ({ ...n, category: "industry" as const }));
-    } catch (e: any) {
-      console.error(`[news] Yahoo industry fallback failed:`, e.message);
-    }
+  if (researchNews.length < 3) {
+    const broadResults = researchResults.flat()
+      .sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+    const fill = dedupe(broadResults.filter(n => !researchNews.some(r => r.title === n.title)))
+      .slice(0, maxPerCategory - researchNews.length)
+      .map(n => ({ ...n, category: "research" as const }));
+    researchNews = [...researchNews, ...fill];
   }
 
-  return { company: companyNews, industry: industryNews };
+  return { company: companyNews, research: researchNews };
 }
 
 export async function getMultipleStockMetrics(

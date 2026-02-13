@@ -1215,6 +1215,16 @@ export async function registerRoutes(
         res.json([]);
         return;
       }
+      const screenerMap = getScreenerTickerMap();
+      const screenerTicker = screenerMap[company.ticker];
+      if (screenerTicker) {
+        const peers = await getScreenerPeers(screenerTicker);
+        const filtered = peers.filter(p => p.screenerTicker.toUpperCase() !== screenerTicker.toUpperCase());
+        if (filtered.length > 0) {
+          res.json(filtered);
+          return;
+        }
+      }
       const peers = await getYahooPeers(company.ticker);
       const filtered = peers.filter(p => p.ticker.toUpperCase() !== company.ticker!.toUpperCase());
       res.json(filtered.map(p => ({

@@ -901,7 +901,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; industry: any[] }>({
+  const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; research: any[] }>({
     queryKey: ["news", company.id],
     queryFn: () => api.getCompanyNews(company.id),
     staleTime: 5 * 60 * 1000,
@@ -1339,28 +1339,28 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-sm flex items-center gap-2">
-                    <Globe className="size-4 text-amber-500" />
-                    Industry & Policy
+                    <FileText className="size-4 text-violet-500" />
+                    Brokerage & Research Reports
                   </CardTitle>
                   <p className="text-[11px] text-muted-foreground">
-                    {company.sector ? `${company.sector} sector` : "Industry"} trends, policy and regulatory developments
+                    Analyst recommendations, target prices and rating changes
                   </p>
                 </CardHeader>
                 <CardContent>
-                  {(newsData?.industry || []).length === 0 ? (
-                    <p className="text-sm text-muted-foreground text-center py-4">No industry news found.</p>
+                  {(newsData?.research || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No research reports found.</p>
                   ) : (
                     <div className="space-y-1.5">
-                      {(newsData?.industry || []).map((n: any, i: number) => (
+                      {(newsData?.research || []).map((n: any, i: number) => (
                         <a
                           key={i}
                           href={n.url}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
-                          data-testid={`link-industry-news-${i}`}
+                          data-testid={`link-research-news-${i}`}
                         >
-                          <Landmark className="size-3.5 text-amber-500 mt-0.5 shrink-0" />
+                          <FileText className="size-3.5 text-violet-500 mt-0.5 shrink-0" />
                           <div className="flex-1 min-w-0">
                             <p className="text-xs font-medium leading-snug line-clamp-2">{n.title}</p>
                             <div className="flex items-center gap-2 mt-1">
