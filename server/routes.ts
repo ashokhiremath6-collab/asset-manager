@@ -1233,23 +1233,31 @@ export async function registerRoutes(
         (p: any) => p.ticker.toUpperCase() !== selfYahoo
       );
 
-      const screenerByKey = new Map<string, any>();
-      for (const p of screenerFiltered) {
-        const key = p.screenerTicker.toUpperCase().replace(/\.(NS|BO)$/i, '');
-        screenerByKey.set(key, p);
+      const companySector = (company as any).sector?.toLowerCase() || '';
+      const yahooSectors = new Set(
+        yahooFiltered
+          .map((p: any) => p.sector?.toLowerCase())
+          .filter(Boolean)
+      );
+      if (companySector) yahooSectors.add(companySector);
+
+      const yahooTickerKeys = new Set<string>();
+      for (const yp of yahooFiltered) {
+        yahooTickerKeys.add(yp.ticker.toUpperCase().replace(/\.(NS|BO)$/i, ''));
       }
 
-      const companyMcap = screenerPeers.find(
-        (p: any) => p.screenerTicker.toUpperCase() === selfScreener
-      )?.marketCap ?? null;
+      const screenerByKey = new Map<string, any>();
+      for (const p of screenerFiltered) {
+        screenerByKey.set(p.screenerTicker.toUpperCase(), p);
+      }
 
       const merged: any[] = [];
       const usedKeys = new Set<string>();
 
       for (const yp of yahooFiltered) {
-        const key = yp.ticker.toUpperCase().replace(/\.(NS|BO)$/i, '');
-        const sp = screenerByKey.get(key);
-        usedKeys.add(key);
+        const yahooKey = yp.ticker.toUpperCase().replace(/\.(NS|BO)$/i, '');
+        usedKeys.add(yahooKey);
+        const sp = screenerByKey.get(yahooKey);
         if (sp) {
           merged.push({ ...sp, _priority: 1 });
         } else {
@@ -1270,14 +1278,29 @@ export async function registerRoutes(
         }
       }
 
-      for (const sp of screenerFiltered) {
-        const key = sp.screenerTicker.toUpperCase().replace(/\.(NS|BO)$/i, '');
-        if (usedKeys.has(key)) continue;
-        if (companyMcap && sp.marketCap) {
-          const ratio = sp.marketCap / companyMcap;
-          if (ratio < 0.05 || ratio > 20) continue;
+      if (merged.length < 8) {
+        for (const sp of screenerFiltered) {
+          const key = sp.screenerTicker.toUpperCase();
+          if (usedKeys.has(key)) continue;
+
+          const peerTicker = screenerMap
+            ? Object.entries(screenerMap).find(([, v]) => v.toUpperCase() === key)?.[0]
+            : null;
+          if (peerTicker) {
+            const peerCompany = (await storage.getCompanies()).find(
+              (c: any) => c.ticker?.toUpperCase() === peerTicker.toUpperCase()
+            );
+            if (peerCompany && (peerCompany as any).sector) {
+              const peerSector = (peerCompany as any).sector.toLowerCase();
+              if (companySector && peerSector !== companySector && !yahooSectors.has(peerSector)) {
+                continue;
+              }
+            }
+          }
+
+          usedKeys.add(key);
+          merged.push({ ...sp, _priority: 3 });
         }
-        merged.push({ ...sp, _priority: 3 });
       }
 
       merged.sort((a, b) => a._priority - b._priority);

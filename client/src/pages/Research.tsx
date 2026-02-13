@@ -1009,21 +1009,29 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
 
   const [loadingPeers, setLoadingPeers] = useState(false);
   const [autoLoaded, setAutoLoaded] = useState(false);
-  const loadSimilarPeers = async () => {
+  const loadSimilarPeers = async (replace = false) => {
     setLoadingPeers(true);
     try {
+      if (replace && peersList && peersList.length > 0) {
+        for (const p of peersList) {
+          await api.deletePeer(p.id);
+        }
+      }
       const peers = await api.getScreenerPeers(company.id);
-      const existingTickers = new Set((peersList || []).map((p: any) => p.peerTicker?.toUpperCase()));
+      const existingTickers = replace
+        ? new Set<string>()
+        : new Set((peersList || []).map((p: any) => p.peerTicker?.toUpperCase()));
       let added = 0;
       for (const p of peers) {
         const peerTicker = p.screenerTicker || p.ticker;
         if (existingTickers.has(peerTicker?.toUpperCase())) continue;
+        existingTickers.add(peerTicker?.toUpperCase());
         await api.addPeer(company.id, { peerName: p.name, peerTicker });
         added++;
       }
       queryClient.invalidateQueries({ queryKey: ["peers", company.id] });
       queryClient.invalidateQueries({ queryKey: ["peer-comps", company.id] });
-      if (added > 0) toast({ title: `Added ${added} similar companies as peers` });
+      if (added > 0) toast({ title: `${replace ? "Replaced with" : "Added"} ${added} similar companies as peers` });
     } catch (err: any) {
       toast({ title: "Error loading peers", description: err.message, variant: "destructive" });
     } finally {
@@ -1194,9 +1202,9 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                   <CardDescription>Add peers to compare fundamentals side-by-side</CardDescription>
                 </div>
                 {company.ticker && (
-                  <Button size="sm" variant="outline" onClick={loadSimilarPeers} disabled={loadingPeers} data-testid="button-load-peers">
+                  <Button size="sm" variant="outline" onClick={() => loadSimilarPeers(peersList && peersList.length > 0)} disabled={loadingPeers} data-testid="button-load-peers">
                     <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loadingPeers ? "animate-spin" : ""}`} />
-                    {loadingPeers ? "Loading..." : "Auto-Detect Peers"}
+                    {loadingPeers ? "Loading..." : (peersList && peersList.length > 0 ? "Re-Detect Peers" : "Auto-Detect Peers")}
                   </Button>
                 )}
               </div>
