@@ -1,10 +1,11 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Table,
   TableBody,
@@ -33,6 +34,10 @@ import {
   ChevronDown,
   ChevronRight,
   Info,
+  GitCompareArrows,
+  X,
+  ArrowLeft,
+  Crown,
 } from "lucide-react";
 
 interface PmsScheme {
@@ -106,12 +111,225 @@ function SummaryTile({ label, value, sub, icon: Icon, className }: { label: stri
   );
 }
 
+interface ComparisonMetric {
+  label: string;
+  key: string;
+  format: "pct" | "num" | "aum" | "text";
+  decimals?: number;
+  higherIsBetter?: boolean;
+}
+
+const COMPARISON_SECTIONS: { title: string; metrics: ComparisonMetric[] }[] = [
+  {
+    title: "Returns",
+    metrics: [
+      { label: "1 Month", key: "return1m", format: "pct", higherIsBetter: true },
+      { label: "3 Months", key: "return3m", format: "pct", higherIsBetter: true },
+      { label: "6 Months", key: "return6m", format: "pct", higherIsBetter: true },
+      { label: "1 Year", key: "return1y", format: "pct", higherIsBetter: true },
+      { label: "2 Years", key: "return2y", format: "pct", higherIsBetter: true },
+      { label: "3 Years", key: "return3y", format: "pct", higherIsBetter: true },
+      { label: "5 Years", key: "return5y", format: "pct", higherIsBetter: true },
+      { label: "Since Inception", key: "returnSI", format: "pct", higherIsBetter: true },
+    ],
+  },
+  {
+    title: "Risk-Adjusted Performance",
+    metrics: [
+      { label: "Sharpe Ratio (1Y)", key: "sharpe1y", format: "num", higherIsBetter: true },
+      { label: "Info Ratio (SI)", key: "infoRatioSI", format: "num", higherIsBetter: true },
+      { label: "Alpha (1Y)", key: "alpha1y", format: "pct", higherIsBetter: true },
+      { label: "Alpha (SI)", key: "alphaSI", format: "pct", higherIsBetter: true },
+      { label: "Relative Alpha (1Y)", key: "relativeAlpha1y", format: "pct", higherIsBetter: true },
+    ],
+  },
+  {
+    title: "Risk Metrics",
+    metrics: [
+      { label: "Beta (1Y)", key: "beta1y", format: "num", decimals: 2 },
+      { label: "Std Deviation (1Y)", key: "sd1y", format: "pct", higherIsBetter: false },
+    ],
+  },
+  {
+    title: "Consistency & Quality",
+    metrics: [
+      { label: "Consistency Ratio", key: "consistencyRatio", format: "num", decimals: 1, higherIsBetter: true },
+      { label: "Positive Months %", key: "pctPositiveMonths", format: "num", decimals: 1, higherIsBetter: true },
+    ],
+  },
+  {
+    title: "Fund Info",
+    metrics: [
+      { label: "AUM", key: "aumCr", format: "aum" },
+      { label: "Category", key: "category", format: "text" },
+      { label: "Benchmark", key: "benchmark", format: "text" },
+    ],
+  },
+];
+
+function getBestIdx(schemes: PmsScheme[], key: string, higherIsBetter?: boolean): number {
+  if (higherIsBetter == null) return -1;
+  let bestIdx = -1;
+  let bestVal: number | null = null;
+  schemes.forEach((s, i) => {
+    const v = (s as any)[key];
+    if (v == null) return;
+    if (bestVal == null || (higherIsBetter ? v > bestVal : v < bestVal)) {
+      bestVal = v;
+      bestIdx = i;
+    }
+  });
+  return bestIdx;
+}
+
+function formatMetricValue(scheme: PmsScheme, metric: ComparisonMetric): string {
+  const v = (scheme as any)[metric.key];
+  if (v == null) return "—";
+  switch (metric.format) {
+    case "pct": return fmtPct(v);
+    case "num": return fmtNum(v, metric.decimals ?? 2);
+    case "aum": return fmtAum(v);
+    case "text": return String(v);
+    default: return String(v);
+  }
+}
+
+function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; onClose: () => void; onRemove: (id: string) => void }) {
+  return (
+    <div className="space-y-4" data-testid="comparison-view">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={onClose} data-testid="button-back-to-table">
+            <ArrowLeft className="h-4 w-4 mr-1" /> Back to Table
+          </Button>
+          <h2 className="text-lg font-bold flex items-center gap-2">
+            <GitCompareArrows className="h-5 w-5 text-primary" />
+            Compare {schemes.length} PMS Schemes
+          </h2>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm border-collapse">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left p-3 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
+              {schemes.map((s, i) => (
+                <th key={s.id} className="p-3 min-w-[180px] text-center">
+                  <div className="flex flex-col items-center gap-1">
+                    <div className="flex items-center gap-1">
+                      <span className="font-semibold text-sm">{s.strategyName}</span>
+                      <button
+                        onClick={() => onRemove(s.id)}
+                        className="text-muted-foreground hover:text-destructive ml-1"
+                        data-testid={`button-remove-compare-${i}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground font-normal">{s.managerName}</span>
+                    {s.category && <Badge variant="secondary" className="text-[10px]">{s.category}</Badge>}
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {COMPARISON_SECTIONS.map(section => (
+              <>
+                <tr key={`section-${section.title}`}>
+                  <td colSpan={schemes.length + 1} className="bg-muted/50 px-3 py-2">
+                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{section.title}</span>
+                  </td>
+                </tr>
+                {section.metrics.map(metric => {
+                  const bestIdx = getBestIdx(schemes, metric.key, metric.higherIsBetter);
+                  return (
+                    <tr key={metric.key} className="border-b border-border/50 hover:bg-muted/20">
+                      <td className="p-3 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">
+                        {metric.label}
+                      </td>
+                      {schemes.map((s, i) => {
+                        const v = (s as any)[metric.key];
+                        const isBest = bestIdx === i && bestIdx >= 0;
+                        const valColor = metric.format === "pct" || (metric.format === "num" && metric.higherIsBetter != null)
+                          ? colorClass(v, metric.higherIsBetter === false)
+                          : "";
+                        return (
+                          <td key={s.id} className={`p-3 text-center font-mono text-xs ${isBest ? "bg-green-500/5" : ""}`}>
+                            <div className="flex items-center justify-center gap-1">
+                              <span className={`${valColor} ${isBest ? "font-bold" : ""}`}>
+                                {formatMetricValue(s, metric)}
+                              </span>
+                              {isBest && <Crown className="h-3 w-3 text-yellow-500" />}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Verdict Summary</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <VerdictSummary schemes={schemes} />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function VerdictSummary({ schemes }: { schemes: PmsScheme[] }) {
+  const wins = useMemo(() => {
+    const counts: Record<string, number> = {};
+    schemes.forEach(s => { counts[s.id] = 0; });
+    const metrics = COMPARISON_SECTIONS.flatMap(sec => sec.metrics).filter(m => m.higherIsBetter != null);
+    metrics.forEach(metric => {
+      const bestIdx = getBestIdx(schemes, metric.key, metric.higherIsBetter);
+      if (bestIdx >= 0) counts[schemes[bestIdx].id]++;
+    });
+    return counts;
+  }, [schemes]);
+
+  const totalMetrics = COMPARISON_SECTIONS.flatMap(sec => sec.metrics).filter(m => m.higherIsBetter != null).length;
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3" data-testid="verdict-summary">
+      {schemes.map(s => {
+        const w = wins[s.id] || 0;
+        const pct = totalMetrics > 0 ? (w / totalMetrics * 100) : 0;
+        const isLeader = w === Math.max(...Object.values(wins));
+        return (
+          <div key={s.id} className={`rounded-lg p-3 text-center border ${isLeader ? "border-yellow-500/50 bg-yellow-500/5" : "border-border"}`}>
+            <div className="flex items-center justify-center gap-1 mb-1">
+              {isLeader && <Crown className="h-3.5 w-3.5 text-yellow-500" />}
+              <span className="text-xs font-semibold truncate">{s.strategyName}</span>
+            </div>
+            <div className="text-2xl font-bold">{w}<span className="text-sm text-muted-foreground font-normal">/{totalMetrics}</span></div>
+            <div className="text-[10px] text-muted-foreground">metrics won ({pct.toFixed(0)}%)</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function PmsLeagueTable() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [sortKey, setSortKey] = useState<SortKey>("infoRatioSI");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [showComparison, setShowComparison] = useState(false);
 
   const { data: schemes = [], isLoading } = useQuery<PmsScheme[]>({
     queryKey: ["pms-industry-schemes"],
@@ -201,6 +419,30 @@ export default function PmsLeagueTable() {
     );
   };
 
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < 5) next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selectedSchemes = useMemo(() => {
+    return schemes.filter(s => selectedIds.has(s.id));
+  }, [schemes, selectedIds]);
+
+  const handleRemoveFromComparison = useCallback((id: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    if (selectedIds.size <= 2) {
+      setShowComparison(false);
+    }
+  }, [selectedIds]);
+
   const SortHeader = ({ label, sortField, className }: { label: string; sortField: SortKey; className?: string }) => (
     <TableHead
       className={`cursor-pointer hover:bg-muted/50 select-none whitespace-nowrap ${className || ""}`}
@@ -224,6 +466,16 @@ export default function PmsLeagueTable() {
         </div>
         <Skeleton className="h-[500px]" />
       </div>
+    );
+  }
+
+  if (showComparison && selectedSchemes.length >= 2) {
+    return (
+      <ComparisonView
+        schemes={selectedSchemes}
+        onClose={() => setShowComparison(false)}
+        onRemove={handleRemoveFromComparison}
+      />
     );
   }
 
@@ -252,6 +504,42 @@ export default function PmsLeagueTable() {
           <SummaryTile label="Median Info Ratio" value={fmtNum(summary.medianInfoRatio)} icon={Activity} className={colorClass(summary.medianInfoRatio)} />
           <SummaryTile label="Avg Alpha (SI)" value={fmtPct(summary.avgAlphaSI)} icon={TrendingUp} className={colorClass(summary.avgAlphaSI)} />
           <SummaryTile label="Avg Consistency" value={summary.avgConsistency != null ? `${summary.avgConsistency.toFixed(1)}%` : "—"} icon={Star} />
+        </div>
+      )}
+
+      {selectedIds.size > 0 && (
+        <div className="flex items-center gap-3 bg-primary/5 border border-primary/20 rounded-lg px-4 py-2.5" data-testid="compare-bar">
+          <GitCompareArrows className="h-4 w-4 text-primary" />
+          <span className="text-sm font-medium">{selectedIds.size} scheme{selectedIds.size > 1 ? "s" : ""} selected</span>
+          <div className="flex items-center gap-1.5 flex-1 flex-wrap">
+            {selectedSchemes.map(s => (
+              <Badge key={s.id} variant="secondary" className="text-[11px] gap-1">
+                {s.strategyName}
+                <button onClick={(e) => { e.stopPropagation(); toggleSelect(s.id); }}>
+                  <X className="h-3 w-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedIds(new Set())}
+              data-testid="button-clear-selection"
+            >
+              Clear
+            </Button>
+            <Button
+              size="sm"
+              disabled={selectedIds.size < 2}
+              onClick={() => setShowComparison(true)}
+              data-testid="button-compare-selected"
+            >
+              <GitCompareArrows className="h-3.5 w-3.5 mr-1.5" />
+              Compare ({selectedIds.size})
+            </Button>
+          </div>
         </div>
       )}
 
@@ -289,6 +577,9 @@ export default function PmsLeagueTable() {
             <Table>
               <TableHeader>
                 <TableRow className="text-xs">
+                  <TableHead className="w-10">
+                    <span className="sr-only">Select</span>
+                  </TableHead>
                   <TableHead className="w-8">#</TableHead>
                   <TableHead className="min-w-[220px]">Strategy / Manager</TableHead>
                   <TableHead className="whitespace-nowrap">Category</TableHead>
@@ -307,7 +598,7 @@ export default function PmsLeagueTable() {
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={13} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={14} className="text-center py-8 text-muted-foreground">
                       No PMS schemes found
                     </TableCell>
                   </TableRow>
@@ -316,16 +607,24 @@ export default function PmsLeagueTable() {
                     const rank = idx + 1;
                     const isOwned = isUserPms(s);
                     const isExpanded = expandedId === s.id;
+                    const isSelected = selectedIds.has(s.id);
                     return (
                       <>
                         <TableRow
                           key={s.id}
-                          className={`text-xs cursor-pointer hover:bg-muted/50 ${isOwned ? "bg-blue-500/5 border-l-2 border-l-blue-500" : ""}`}
-                          onClick={() => setExpandedId(isExpanded ? null : s.id)}
+                          className={`text-xs cursor-pointer hover:bg-muted/50 ${isOwned ? "bg-blue-500/5 border-l-2 border-l-blue-500" : ""} ${isSelected ? "bg-primary/5" : ""}`}
                           data-testid={`row-pms-${idx}`}
                         >
-                          <TableCell className="font-mono">{rankBadge(rank)}</TableCell>
-                          <TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              checked={isSelected}
+                              onCheckedChange={() => toggleSelect(s.id)}
+                              disabled={!isSelected && selectedIds.size >= 5}
+                              data-testid={`checkbox-select-${idx}`}
+                            />
+                          </TableCell>
+                          <TableCell className="font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{rankBadge(rank)}</TableCell>
+                          <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             <div className="flex items-center gap-2">
                               <div>
                                 <div className="font-medium text-sm flex items-center gap-1.5">
@@ -336,33 +635,33 @@ export default function PmsLeagueTable() {
                               </div>
                             </div>
                           </TableCell>
-                          <TableCell>
+                          <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {s.category && <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{s.category}</Badge>}
                           </TableCell>
-                          <TableCell className="text-right font-mono">{fmtAum(s.aumCr)}</TableCell>
-                          <TableCell className={`text-right font-mono font-semibold ${colorClass(s.infoRatioSI)}`}>
+                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtAum(s.aumCr)}</TableCell>
+                          <TableCell className={`text-right font-mono font-semibold ${colorClass(s.infoRatioSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtNum(s.infoRatioSI)}
                           </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.sharpe1y)}`}>
+                          <TableCell className={`text-right font-mono ${colorClass(s.sharpe1y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtNum(s.sharpe1y)}
                           </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.alpha1y)}`}>
+                          <TableCell className={`text-right font-mono ${colorClass(s.alpha1y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtPct(s.alpha1y)}
                           </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.alphaSI)}`}>
+                          <TableCell className={`text-right font-mono ${colorClass(s.alphaSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtPct(s.alphaSI)}
                           </TableCell>
-                          <TableCell className="text-right font-mono">{fmtNum(s.beta1y)}</TableCell>
-                          <TableCell className="text-right font-mono">{fmtPct(s.sd1y)}</TableCell>
-                          <TableCell className="text-right font-mono">{fmtNum(s.consistencyRatio, 1)}</TableCell>
-                          <TableCell className="text-right font-mono">{fmtNum(s.pctPositiveMonths, 1)}%</TableCell>
-                          <TableCell>
+                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtNum(s.beta1y)}</TableCell>
+                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtPct(s.sd1y)}</TableCell>
+                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtNum(s.consistencyRatio, 1)}</TableCell>
+                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtNum(s.pctPositiveMonths, 1)}%</TableCell>
+                          <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                           </TableCell>
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={13} className="p-4">
+                            <TableCell colSpan={14} className="p-4">
                               <ExpandedDetail scheme={s} />
                             </TableCell>
                           </TableRow>
@@ -380,7 +679,7 @@ export default function PmsLeagueTable() {
       <div className="text-xs text-muted-foreground flex items-center gap-1.5 px-1">
         <Info className="h-3.5 w-3.5" />
         <span>
-          Data sourced from PMS AIF World QRC rankings. Returns above 1 year are CAGR. Alpha and risk metrics are calculated against respective benchmarks. Information Ratio measures risk-adjusted excess returns since inception.
+          Select 2-5 schemes using checkboxes to compare side-by-side. Data sourced from PMS AIF World QRC rankings. Returns above 1 year are CAGR.
         </span>
       </div>
     </div>
@@ -388,8 +687,6 @@ export default function PmsLeagueTable() {
 }
 
 function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
-  const hasReturns = s.return1y != null || s.return3y != null || s.return5y != null;
-
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="expanded-detail">
       <div>
