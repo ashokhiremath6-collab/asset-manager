@@ -22,6 +22,7 @@ import Watchlist from "@/pages/Watchlist";
 import Journal from "@/pages/Journal";
 import Settings from "@/pages/Settings";
 import MfDecisionEngine from "@/pages/MfDecisionEngine";
+import PmsLeagueTable from "@/pages/PmsLeagueTable";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
@@ -45,6 +46,7 @@ function Router() {
         <Route path="/watchlist" component={Watchlist} />
         <Route path="/journal" component={Journal} />
         <Route path="/mf-decision-engine" component={MfDecisionEngine} />
+        <Route path="/pms-league-table" component={PmsLeagueTable} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

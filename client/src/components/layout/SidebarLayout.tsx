@@ -17,6 +17,7 @@ import {
   Globe,
   FlaskConical,
   Brain,
+  Trophy,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +43,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
+  { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },

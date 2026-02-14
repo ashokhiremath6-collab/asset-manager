@@ -459,3 +459,40 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
 export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
 export type InsertPmsCashFlow = z.infer<typeof insertPmsCashFlowSchema>;
+
+// ─── PMS Industry Schemes (League Table) ─────────────────
+export const pmsIndustrySchemes = pgTable("pms_industry_schemes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  strategyName: text("strategy_name").notNull(),
+  managerName: text("manager_name").notNull(),
+  category: text("category"),
+  aumCr: real("aum_cr"),
+  return1m: real("return_1m"),
+  return3m: real("return_3m"),
+  return6m: real("return_6m"),
+  return1y: real("return_1y"),
+  return2y: real("return_2y"),
+  return3y: real("return_3y"),
+  return5y: real("return_5y"),
+  returnSI: real("return_si"),
+  alpha1y: real("alpha_1y"),
+  alphaSI: real("alpha_si"),
+  beta1y: real("beta_1y"),
+  sd1y: real("sd_1y"),
+  sharpe1y: real("sharpe_1y"),
+  infoRatioSI: real("info_ratio_si"),
+  relativeAlpha1y: real("relative_alpha_1y"),
+  pctPositiveMonths: real("pct_positive_months"),
+  consistencyRatio: real("consistency_ratio"),
+  benchmark: text("benchmark"),
+  minInvestmentLacs: real("min_investment_lacs"),
+  feeStructure: text("fee_structure"),
+  source: text("source"),
+  asOfDate: text("as_of_date"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertPmsIndustrySchemeSchema = createInsertSchema(pmsIndustrySchemes).omit({ id: true, createdAt: true, updatedAt: true });
+export type PmsIndustryScheme = typeof pmsIndustrySchemes.$inferSelect;
+export type InsertPmsIndustryScheme = z.infer<typeof insertPmsIndustrySchemeSchema>;

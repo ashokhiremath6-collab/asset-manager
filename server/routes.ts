@@ -6,6 +6,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
+import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -68,6 +69,9 @@ export async function registerRoutes(
   await seedDefaultPortfolios();
   seedCompaniesFromHoldings().catch((err) => {
     console.error("[seed] Background seeding error:", err.message);
+  });
+  seedPmsIndustrySchemes().catch((err) => {
+    console.error("[seed] PMS industry schemes seeding error:", err.message);
   });
 
   // ─── Portfolios ────────────────────────────────────
@@ -3633,6 +3637,47 @@ RULES:
     } catch (err: any) {
       console.error("[real-irr] Error:", err);
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── PMS Industry Schemes (League Table) ─────────────────
+  app.get("/api/pms-industry-schemes", async (_req: Request, res: Response) => {
+    const schemes = await storage.getPmsIndustrySchemes();
+    res.json(schemes);
+  });
+
+  app.post("/api/pms-industry-schemes", async (req: Request, res: Response) => {
+    try {
+      const scheme = await storage.createPmsIndustryScheme(req.body);
+      res.json(scheme);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
+    try {
+      const updated = await storage.updatePmsIndustryScheme(param(req, "id"), req.body);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
+    await storage.deletePmsIndustryScheme(param(req, "id"));
+    res.json({ ok: true });
+  });
+
+  app.post("/api/pms-industry-schemes/bulk", async (req: Request, res: Response) => {
+    try {
+      const { schemes } = req.body;
+      if (!Array.isArray(schemes)) return res.status(400).json({ message: "schemes must be an array" });
+      const result = await storage.bulkUpsertPmsIndustrySchemes(schemes);
+      res.json({ count: result.length, schemes: result });
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
     }
   });
 

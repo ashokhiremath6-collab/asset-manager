@@ -24,6 +24,7 @@ import {
   mfPortfolioSnapshots, type MfPortfolioSnapshot, type InsertMfPortfolioSnapshot,
   mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
+  pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -142,6 +143,12 @@ export interface IStorage {
   createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
   updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
   deletePmsCashFlow(id: string): Promise<void>;
+  // PMS Industry Schemes
+  getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]>;
+  createPmsIndustryScheme(data: InsertPmsIndustryScheme): Promise<PmsIndustryScheme>;
+  updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
+  deletePmsIndustryScheme(id: string): Promise<void>;
+  bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -555,6 +562,43 @@ export class DatabaseStorage implements IStorage {
   }
   async deletePmsCashFlow(id: string): Promise<void> {
     await db.delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
+  }
+  // ─── PMS Industry Schemes ─────────────────────────────
+  async getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]> {
+    return db.select().from(pmsIndustrySchemes).orderBy(desc(pmsIndustrySchemes.infoRatioSI));
+  }
+  async createPmsIndustryScheme(data: InsertPmsIndustryScheme): Promise<PmsIndustryScheme> {
+    const [row] = await db.insert(pmsIndustrySchemes).values(data).returning();
+    return row;
+  }
+  async updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined> {
+    const [updated] = await db.update(pmsIndustrySchemes).set({ ...data, updatedAt: new Date() }).where(eq(pmsIndustrySchemes.id, id)).returning();
+    return updated;
+  }
+  async deletePmsIndustryScheme(id: string): Promise<void> {
+    await db.delete(pmsIndustrySchemes).where(eq(pmsIndustrySchemes.id, id));
+  }
+  async bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]> {
+    if (schemes.length === 0) return [];
+    const results: PmsIndustryScheme[] = [];
+    for (const scheme of schemes) {
+      const existing = await db.select().from(pmsIndustrySchemes)
+        .where(and(
+          eq(pmsIndustrySchemes.strategyName, scheme.strategyName),
+          eq(pmsIndustrySchemes.managerName, scheme.managerName),
+        ));
+      if (existing.length > 0) {
+        const [updated] = await db.update(pmsIndustrySchemes)
+          .set({ ...scheme, updatedAt: new Date() })
+          .where(eq(pmsIndustrySchemes.id, existing[0].id))
+          .returning();
+        results.push(updated);
+      } else {
+        const [created] = await db.insert(pmsIndustrySchemes).values(scheme).returning();
+        results.push(created);
+      }
+    }
+    return results;
   }
 }
 

@@ -293,4 +293,14 @@ export const api = {
     fetchAPI(`/cash-flows/${id}`, { method: "DELETE" }),
   getPmsRealIRR: (portfolioId: string) =>
     fetchAPI(`/portfolios/${portfolioId}/real-irr`),
+  getPmsIndustrySchemes: () =>
+    fetchAPI("/pms-industry-schemes"),
+  createPmsIndustryScheme: (data: any) =>
+    fetchAPI("/pms-industry-schemes", { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+  updatePmsIndustryScheme: (id: string, data: any) =>
+    fetchAPI(`/pms-industry-schemes/${id}`, { method: "PATCH", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+  deletePmsIndustryScheme: (id: string) =>
+    fetchAPI(`/pms-industry-schemes/${id}`, { method: "DELETE" }),
+  bulkUpsertPmsIndustrySchemes: (schemes: any[]) =>
+    fetchAPI("/pms-industry-schemes/bulk", { method: "POST", body: JSON.stringify({ schemes }), headers: { "Content-Type": "application/json" } }),
 };
