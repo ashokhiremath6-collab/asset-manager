@@ -145,6 +145,90 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
   }
 }
 
+export interface MfHolding {
+  companyName: string;
+  sector: string | null;
+  instrument: string;
+  corpusPct: number;
+  marketValueCr: number | null;
+  stockSearchId: string | null;
+}
+
+export interface MfHoldingsResult {
+  holdings: MfHolding[];
+  portfolioDate: string | null;
+  totalHoldings: number;
+  equityPct: number;
+  debtPct: number;
+  otherPct: number;
+  topSectors: { sector: string; pct: number }[];
+}
+
+const holdingsCache = new Map<string, { data: MfHoldingsResult; ts: number }>();
+const HOLDINGS_CACHE_TTL = 6 * 60 * 60 * 1000;
+
+export async function fetchMfHoldings(searchId: string): Promise<MfHoldingsResult | null> {
+  const cached = holdingsCache.get(searchId);
+  if (cached && Date.now() - cached.ts < HOLDINGS_CACHE_TTL) return cached.data;
+
+  try {
+    const detailRes = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
+    if (!detailRes || !Array.isArray(detailRes.holdings)) return null;
+
+    const raw = detailRes.holdings;
+    const portfolioDate = raw[0]?.portfolio_date || null;
+
+    let equityVal = 0, debtVal = 0, otherVal = 0;
+    const sectorMap = new Map<string, number>();
+
+    const holdings: MfHolding[] = raw.map((h: any) => {
+      const pct = h.corpus_per || 0;
+      const instrument = h.instrument_name || h.nature_name || "Other";
+      const sector = h.sector_name || null;
+
+      if (instrument === "Equity" || h.nature_name === "EQ") equityVal += pct;
+      else if (instrument === "Debt" || h.nature_name === "DB" || h.nature_name === "NCD") debtVal += pct;
+      else otherVal += pct;
+
+      if (sector && (instrument === "Equity" || h.nature_name === "EQ")) {
+        sectorMap.set(sector, (sectorMap.get(sector) || 0) + pct);
+      }
+
+      return {
+        companyName: h.company_name || "Unknown",
+        sector,
+        instrument,
+        corpusPct: Math.round(pct * 100) / 100,
+        marketValueCr: h.market_value ? Math.round(h.market_value * 100) / 100 : null,
+        stockSearchId: h.stock_search_id || null,
+      };
+    });
+
+    holdings.sort((a, b) => b.corpusPct - a.corpusPct);
+
+    const topSectors = Array.from(sectorMap.entries())
+      .map(([sector, pct]) => ({ sector, pct: Math.round(pct * 100) / 100 }))
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 10);
+
+    const result: MfHoldingsResult = {
+      holdings,
+      portfolioDate: portfolioDate ? new Date(portfolioDate).toISOString().split("T")[0] : null,
+      totalHoldings: holdings.length,
+      equityPct: Math.round(equityVal * 100) / 100,
+      debtPct: Math.round(debtVal * 100) / 100,
+      otherPct: Math.round(otherVal * 100) / 100,
+      topSectors,
+    };
+
+    holdingsCache.set(searchId, { data: result, ts: Date.now() });
+    return result;
+  } catch (err) {
+    console.error("MF holdings fetch error:", err);
+    return null;
+  }
+}
+
 export interface MarketTopFund {
   searchId: string;
   name: string;

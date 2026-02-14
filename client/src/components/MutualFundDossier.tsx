@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
   ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
-  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info
+  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -678,9 +678,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
       </div>
 
       <Tabs defaultValue="performance" className="w-full">
-        <TabsList className="grid w-full grid-cols-6">
+        <TabsList className="grid w-full grid-cols-7">
           <TabsTrigger value="performance"><TrendingUp className="size-3.5 mr-1.5" />Performance</TabsTrigger>
           <TabsTrigger value="profile"><BarChart3 className="size-3.5 mr-1.5" />Profile</TabsTrigger>
+          <TabsTrigger value="holdings"><Briefcase className="size-3.5 mr-1.5" />Holdings</TabsTrigger>
           <TabsTrigger value="compare"><GitCompare className="size-3.5 mr-1.5" />Compare</TabsTrigger>
           <TabsTrigger value="risk"><Shield className="size-3.5 mr-1.5" />Risk</TabsTrigger>
           <TabsTrigger value="notes"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
@@ -1284,6 +1285,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               </>
             );
           })()}
+        </TabsContent>
+
+        <TabsContent value="holdings" className="mt-4 space-y-4">
+          <HoldingsTab companyId={company.id} />
         </TabsContent>
 
         <TabsContent value="compare" className="mt-4 space-y-4" onFocus={fetchPeerSuggestions} onMouseEnter={fetchPeerSuggestions}>
@@ -1943,6 +1948,206 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function HoldingsTab({ companyId }: { companyId: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const [filter, setFilter] = useState<"all" | "equity" | "debt" | "other">("all");
+  const [searchText, setSearchText] = useState("");
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["mf-holdings", companyId],
+    queryFn: () => api.getMfHoldings(companyId),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="space-y-3" data-testid="holdings-loading">
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-[400px] w-full" />
+      </div>
+    );
+  }
+
+  if (error || !data || data.error) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-muted-foreground text-sm" data-testid="holdings-error">
+          {data?.message || "Could not fetch fund holdings. Make sure the fund is linked to an AMFI scheme."}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const filteredHoldings = (data.holdings || []).filter((h: any) => {
+    if (filter === "equity" && h.instrument !== "Equity" && h.instrument !== "EQ") return false;
+    if (filter === "debt" && h.instrument !== "Debt" && !["DB", "NCD", "Bond", "Government Securities", "Treasury Bills", "Securitised Debt"].includes(h.instrument)) return false;
+    if (filter === "other" && (h.instrument === "Equity" || h.instrument === "Debt" || h.instrument === "EQ")) return false;
+    if (searchText) {
+      const q = searchText.toLowerCase();
+      return h.companyName.toLowerCase().includes(q) || (h.sector || "").toLowerCase().includes(q);
+    }
+    return true;
+  });
+
+  const displayHoldings = showAll ? filteredHoldings : filteredHoldings.slice(0, 25);
+
+  return (
+    <div className="space-y-4" data-testid="holdings-tab">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="bg-muted/30 rounded-lg p-3 text-center">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Holdings</p>
+          <p className="text-lg font-bold">{data.totalHoldings}</p>
+        </div>
+        <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-3 text-center">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Equity</p>
+          <p className="text-lg font-mono font-semibold text-emerald-600">{data.equityPct.toFixed(1)}%</p>
+        </div>
+        <div className="bg-blue-500/5 border border-blue-500/20 rounded-lg p-3 text-center">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Debt</p>
+          <p className="text-lg font-mono font-semibold text-blue-500">{data.debtPct.toFixed(1)}%</p>
+        </div>
+        <div className="bg-muted/30 rounded-lg p-3 text-center">
+          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Other / Cash</p>
+          <p className="text-lg font-mono font-semibold">{data.otherPct.toFixed(1)}%</p>
+        </div>
+        {data.portfolioDate && (
+          <div className="bg-muted/30 rounded-lg p-3 text-center">
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">As Of</p>
+            <p className="text-sm font-medium">{new Date(data.portfolioDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+          </div>
+        )}
+      </div>
+
+      {data.topSectors && data.topSectors.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
+              <PieChart className="size-3.5" /> Sector Allocation
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+              {data.topSectors.map((s: any) => (
+                <div key={s.sector} className="flex items-center justify-between bg-muted/20 rounded px-2.5 py-1.5">
+                  <span className="text-xs truncate mr-2">{s.sector}</span>
+                  <span className="text-xs font-mono font-medium text-muted-foreground whitespace-nowrap">{s.pct.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-col md:flex-row items-start md:items-center gap-3 justify-between">
+            <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1.5">
+              <Building2 className="size-3.5" /> Stock Holdings
+            </CardTitle>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  placeholder="Search stocks..."
+                  value={searchText}
+                  onChange={e => setSearchText(e.target.value)}
+                  className="pl-8 h-8 w-48 text-xs"
+                  data-testid="input-search-holdings"
+                />
+              </div>
+              <div className="flex gap-1">
+                {(["all", "equity", "debt", "other"] as const).map(f => (
+                  <Button
+                    key={f}
+                    variant={filter === f ? "secondary" : "ghost"}
+                    size="sm"
+                    className="h-7 text-[11px] px-2"
+                    onClick={() => setFilter(f)}
+                    data-testid={`button-filter-${f}`}
+                  >
+                    {f.charAt(0).toUpperCase() + f.slice(1)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="text-xs">
+                  <TableHead className="w-8">#</TableHead>
+                  <TableHead className="min-w-[200px]">Stock / Instrument</TableHead>
+                  <TableHead>Sector</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead className="text-right">Allocation %</TableHead>
+                  <TableHead className="text-right">Value (Cr)</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {displayHoldings.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center py-6 text-muted-foreground text-sm">
+                      No holdings match your filter
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  displayHoldings.map((h: any, idx: number) => (
+                    <TableRow key={`${h.companyName}-${idx}`} className="text-xs" data-testid={`row-holding-${idx}`}>
+                      <TableCell className="font-mono text-muted-foreground">{idx + 1}</TableCell>
+                      <TableCell>
+                        <span className="font-medium">{h.companyName}</span>
+                      </TableCell>
+                      <TableCell>
+                        {h.sector ? (
+                          <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{h.sector}</Badge>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded ${h.instrument === "Equity" || h.instrument === "EQ" ? "bg-emerald-500/10 text-emerald-600" : "bg-blue-500/10 text-blue-500"}`}>
+                          {h.instrument}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <div className="w-16 h-1.5 bg-muted rounded-full overflow-hidden">
+                            <div className="h-full bg-primary/60 rounded-full" style={{ width: `${Math.min(h.corpusPct * 5, 100)}%` }} />
+                          </div>
+                          <span className="font-medium">{h.corpusPct.toFixed(2)}%</span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-muted-foreground">
+                        {h.marketValueCr != null ? `₹${h.marketValueCr.toLocaleString("en-IN", { maximumFractionDigits: 1 })}` : "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          {filteredHoldings.length > 25 && !showAll && (
+            <div className="p-3 text-center border-t">
+              <Button variant="ghost" size="sm" onClick={() => setShowAll(true)} data-testid="button-show-all-holdings">
+                Show all {filteredHoldings.length} holdings
+              </Button>
+            </div>
+          )}
+          {showAll && filteredHoldings.length > 25 && (
+            <div className="p-3 text-center border-t">
+              <Button variant="ghost" size="sm" onClick={() => setShowAll(false)} data-testid="button-collapse-holdings">
+                Show top 25 only
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

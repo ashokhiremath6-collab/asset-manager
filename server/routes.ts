@@ -10,7 +10,7 @@ import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -1970,6 +1970,35 @@ export async function registerRoutes(
     } catch (err) {
       console.error("Fund details fetch error:", err);
       res.status(500).json({ message: "Failed to fetch fund details" });
+    }
+  });
+
+  app.get("/api/companies/:id/mf-holdings", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "id");
+      const company = await storage.getCompany(companyId);
+      if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+
+      const existing = await storage.getMutualFundData(companyId);
+      const schemeCode = existing?.schemeCode || undefined;
+      const schemeName = company.name;
+
+      const details = await fetchGrowwFundDetails(schemeName, schemeCode);
+      if (!details?.searchId) {
+        res.json({ error: "not_found", message: "Could not find fund on Groww" });
+        return;
+      }
+
+      const holdings = await fetchMfHoldings(details.searchId);
+      if (!holdings) {
+        res.json({ error: "no_holdings", message: "No holdings data available" });
+        return;
+      }
+
+      res.json(holdings);
+    } catch (err) {
+      console.error("MF holdings fetch error:", err);
+      res.status(500).json({ message: "Failed to fetch fund holdings" });
     }
   });
 

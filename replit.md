@@ -47,7 +47,7 @@ Equity Decision Desk is a professional equity portfolio management application d
     - `yahoo-finance2`: For live market metrics (P/E, ROE, margins, etc.), news, security search, peer recommendations, and FX rates.
     - `Screener.in`: Supplementary data source for Indian stocks, particularly for filling gaps in ROCE/ROE/P/E for small-caps and for peer auto-population.
     - `AMFI/mfapi.in`: For mutual fund NAV history, return calculations, and risk metrics.
-    - `Groww API`: For auto-populating mutual fund details (AUM, expense ratio, exit load, fund manager, benchmark, category). Uses entity search + scheme details endpoints. Also provides category ranking (1Y/3Y/5Y) and analysis (pros/cons).
+    - `Groww API`: For auto-populating mutual fund details (AUM, expense ratio, exit load, fund manager, benchmark, category). Uses entity search + scheme details endpoints. Also provides category ranking (1Y/3Y/5Y), analysis (pros/cons), and fund portfolio holdings (stock names, sectors, allocation %). Holdings cached for 6 hours.
 - **AI Integrations**:
     - `OpenAI (via Replit AI Integrations)`: Utilized for screenshot parsing with GPT-4o vision to extract holdings data from images.
 - **News Aggregation**:
