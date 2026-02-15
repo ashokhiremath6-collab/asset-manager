@@ -3846,34 +3846,29 @@ RULES:
 
   app.get("/api/market/earnings", async (_req: Request, res: Response) => {
     try {
-      const tickers: Array<{ ticker: string; companyName: string; portfolioName: string; source: string }> = [];
+      const portfolioTickers = new Set<string>();
+      const watchlistTickers = new Set<string>();
+      const tickerToPortfolio = new Map<string, string>();
 
       const snapshots = await storage.getSnapshots();
       for (const snap of snapshots) {
         const holdings = await storage.getHoldingsBySnapshot(snap.id);
+        const portfolio = await storage.getPortfolio(snap.portfolioId);
         for (const h of holdings) {
           const t = (h as any).ticker;
-          if (t && !tickers.find(x => x.ticker === t)) {
-            const portfolio = await storage.getPortfolio(snap.portfolioId);
-            tickers.push({
-              ticker: t,
-              companyName: (h as any).companyName || t,
-              portfolioName: portfolio?.name || "Unknown",
-              source: "portfolio",
-            });
+          if (t) {
+            const nseSymbol = t.replace(/\.(NS|BO)$/, "");
+            portfolioTickers.add(nseSymbol);
+            tickerToPortfolio.set(nseSymbol, portfolio?.name || "Portfolio");
           }
         }
       }
 
       const watchlist = await storage.getWatchlist();
       for (const w of watchlist) {
-        if (w.ticker && !tickers.find(x => x.ticker === w.ticker)) {
-          tickers.push({
-            ticker: w.ticker,
-            companyName: w.companyName,
-            portfolioName: "Watchlist",
-            source: "watchlist",
-          });
+        if (w.ticker) {
+          const nseSymbol = w.ticker.replace(/\.(NS|BO)$/, "");
+          watchlistTickers.add(nseSymbol);
         }
       }
 
@@ -3911,64 +3906,60 @@ RULES:
         console.log("[earnings] NSE board meetings fetch failed:", err.message);
       }
 
-      const resultsMap = new Map<string, any>();
+      const results: any[] = [];
 
       if (nseBoardMeetings.length > 0) {
         const resultsMeetings = nseBoardMeetings.filter((m: any) => {
           const purpose = (m.bm_purpose || "").toLowerCase();
           const desc = (m.bm_desc || "").toLowerCase();
           return purpose.includes("financial result") ||
-                 purpose === "board meeting intimation" && (desc.includes("financial result") || desc.includes("unaudited") || desc.includes("audited") || desc.includes("quarterly"));
+                 (purpose.includes("board meeting intimation") && (desc.includes("financial result") || desc.includes("unaudited") || desc.includes("audited") || desc.includes("quarterly")));
         });
 
-        const nseSymbolMap = new Map<string, any>();
+        const seen = new Set<string>();
         for (const meeting of resultsMeetings) {
           const sym = meeting.bm_symbol;
-          if (!nseSymbolMap.has(sym) || new Date(parseNseDate(meeting.bm_date)) > new Date(parseNseDate(nseSymbolMap.get(sym).bm_date))) {
-            nseSymbolMap.set(sym, meeting);
-          }
-        }
+          if (seen.has(sym)) continue;
+          seen.add(sym);
 
-        for (const item of tickers) {
-          let nseSymbol = item.ticker.replace(/\.(NS|BO)$/, "");
-          const meeting = nseSymbolMap.get(nseSymbol);
-          if (meeting) {
-            const earningsDate = parseNseDate(meeting.bm_date);
-            resultsMap.set(item.ticker, {
-              ticker: item.ticker,
-              companyName: item.companyName,
-              portfolioName: item.portfolioName,
-              source: item.source,
-              earningsDate,
-              purpose: meeting.bm_purpose,
-              industry: meeting.sm_indusrty || null,
-              previousEps: null,
-              estimateEps: null,
-              revenue: null,
-              currency: "INR",
-              currentPrice: null,
-              dataSource: "NSE",
-            });
-          }
+          const earningsDate = parseNseDate(meeting.bm_date);
+          const inPortfolio = portfolioTickers.has(sym);
+          const inWatchlist = watchlistTickers.has(sym);
+
+          results.push({
+            ticker: `${sym}.NS`,
+            companyName: meeting.sm_name || sym,
+            portfolioName: inPortfolio ? tickerToPortfolio.get(sym) || "Portfolio" : inWatchlist ? "Watchlist" : null,
+            source: inPortfolio ? "portfolio" : inWatchlist ? "watchlist" : "market",
+            earningsDate,
+            purpose: meeting.bm_purpose,
+            industry: meeting.sm_indusrty || null,
+            previousEps: null,
+            estimateEps: null,
+            revenue: null,
+            currency: "INR",
+            currentPrice: null,
+            dataSource: "NSE",
+            inPortfolio,
+            inWatchlist,
+          });
         }
       }
 
-      const tickersWithoutNseData = tickers.filter(t => !resultsMap.has(t.ticker));
-      if (tickersWithoutNseData.length > 0) {
+      const nseSymbols = new Set(results.map(r => r.ticker.replace(/\.(NS|BO)$/, "")));
+      const allUserTickers = [...portfolioTickers, ...watchlistTickers].filter(t => !nseSymbols.has(t));
+      if (allUserTickers.length > 0) {
+        const uniqueUserTickers = [...new Set(allUserTickers)];
         const yahooData = await Promise.allSettled(
-          tickersWithoutNseData.slice(0, 30).map(async (item) => {
+          uniqueUserTickers.slice(0, 20).map(async (sym) => {
             try {
-              let yahooTicker = item.ticker;
-              if (!yahooTicker.includes(".")) {
-                yahooTicker = `${yahooTicker}.NS`;
-              }
+              const yahooTicker = `${sym}.NS`;
               const result: any = await Promise.race([
                 yahooFinanceRoutes.quoteSummary(yahooTicker, {
                   modules: ["calendarEvents", "earnings", "price"],
                 }),
-                new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 10000)),
+                new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000)),
               ]);
-
               const calEvents = result?.calendarEvents;
               const earnings = result?.earnings;
               const price = result?.price;
@@ -3989,72 +3980,36 @@ RULES:
                 estimateEps = calEvents.earnings.earningsAverage;
               }
 
-              let revenue: number | null = null;
-              if (calEvents?.earnings?.revenueAverage != null) {
-                revenue = calEvents.earnings.revenueAverage;
-              }
-
+              const inPortfolio = portfolioTickers.has(sym);
+              const inWatchlist = watchlistTickers.has(sym);
               return {
-                ticker: item.ticker,
-                companyName: item.companyName,
-                portfolioName: item.portfolioName,
-                source: item.source,
+                ticker: yahooTicker,
+                companyName: price?.shortName || price?.longName || sym,
+                portfolioName: inPortfolio ? tickerToPortfolio.get(sym) || "Portfolio" : "Watchlist",
+                source: inPortfolio ? "portfolio" : "watchlist",
                 earningsDate,
                 previousEps,
                 estimateEps,
-                revenue,
-                currency: price?.currency || null,
+                revenue: null,
+                currency: price?.currency || "INR",
                 currentPrice: price?.regularMarketPrice?.raw ?? price?.regularMarketPrice ?? null,
                 dataSource: "Yahoo Finance",
+                inPortfolio,
+                inWatchlist,
               };
             } catch {
-              return {
-                ticker: item.ticker,
-                companyName: item.companyName,
-                portfolioName: item.portfolioName,
-                source: item.source,
-                earningsDate: null,
-                previousEps: null,
-                estimateEps: null,
-                revenue: null,
-                currency: null,
-                currentPrice: null,
-                dataSource: null,
-              };
+              return null;
             }
           })
         );
-
         for (const r of yahooData) {
           if (r.status === "fulfilled" && r.value) {
-            resultsMap.set(r.value.ticker, r.value);
+            results.push(r.value);
           }
         }
       }
 
-      for (const item of tickers) {
-        if (!resultsMap.has(item.ticker)) {
-          resultsMap.set(item.ticker, {
-            ticker: item.ticker,
-            companyName: item.companyName,
-            portfolioName: item.portfolioName,
-            source: item.source,
-            earningsDate: null,
-            previousEps: null,
-            estimateEps: null,
-            revenue: null,
-            currency: null,
-            currentPrice: null,
-            dataSource: null,
-          });
-        }
-      }
-
-      const results = Array.from(resultsMap.values());
-      const nseCount = results.filter(r => r.dataSource === "NSE").length;
-      const yahooCount = results.filter(r => r.dataSource === "Yahoo Finance" && r.earningsDate).length;
-      console.log(`[earnings] Results: ${nseCount} from NSE, ${yahooCount} from Yahoo, ${results.length} total`);
-
+      console.log(`[earnings] Total: ${results.length} companies (${results.filter(r => r.dataSource === "NSE").length} from NSE, ${results.filter(r => r.inPortfolio || r.inWatchlist).length} in portfolio/watchlist)`);
       res.json({ earnings: results });
     } catch (err: any) {
       console.error("[earnings] Error:", err.message);
