@@ -1669,6 +1669,7 @@ export async function registerRoutes(
     // Include private investments in aggregation (FX-normalized to INR)
     const piInvestments = await storage.getPrivateInvestments();
     const activePi = piInvestments.filter(i => i.status === "Active");
+    const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
       const piCurrency = (pi.currency || "INR").toUpperCase();
       if (piCurrency !== "INR" && !fxRates[piCurrency]) {
@@ -1680,11 +1681,26 @@ export async function registerRoutes(
       typeBreakdown["Private Investments"] = (typeBreakdown["Private Investments"] || 0) + valInr;
       const entityName = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
+      const piKey = entityName || "Private Investments";
+      piByEntity[piKey] = (piByEntity[piKey] || 0) + valInr;
+    }
+    for (const [piName, piVal] of Object.entries(piByEntity)) {
+      portfolioBreakdown.push({
+        name: `Private Investments — ${piName}`,
+        type: "PRIVATE_INVESTMENT",
+        value: piVal,
+        valueInr: piVal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
     const peFunds = await storage.getPrivateEquityFunds();
     const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
+    const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
       const peCurrency = (pe.currency || "INR").toUpperCase();
       if (peCurrency !== "INR" && !fxRates[peCurrency]) {
@@ -1696,6 +1712,20 @@ export async function registerRoutes(
       typeBreakdown["Private Equity"] = (typeBreakdown["Private Equity"] || 0) + valInr;
       const entityName = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
+      const peKey = entityName || "Private Equity";
+      peByEntity[peKey] = (peByEntity[peKey] || 0) + valInr;
+    }
+    for (const [peName, peVal] of Object.entries(peByEntity)) {
+      portfolioBreakdown.push({
+        name: `Private Equity — ${peName}`,
+        type: "PRIVATE_EQUITY",
+        value: peVal,
+        valueInr: peVal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
     }
 
     const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());

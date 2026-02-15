@@ -118,9 +118,13 @@ export default function StressTest() {
 
     const portfolioBreakdown = (dashboardData.portfolioBreakdown || []).map((p: any) => {
       const val = p.valueInr || p.value || 0;
+      if (val <= 0) return { name: p.name, type: p.type, currentValue: 0, stressedValue: 0, impact: 0, impactPct: 0 };
       let drawdown = scenario.equityDrawdown / 100;
+      if (p.type === "PRIVATE_INVESTMENT" || p.type === "PRIVATE_EQUITY") {
+        drawdown = drawdown * 0.5;
+      }
 
-      if (scenario.sectorDrawdowns && classData?.sectorBreakdown) {
+      if (scenario.sectorDrawdowns && classData?.sectorBreakdown && p.type !== "PRIVATE_INVESTMENT" && p.type !== "PRIVATE_EQUITY") {
         const sectorTotal = Object.values(classData.sectorBreakdown as Record<string, number>).reduce((s: number, v: number) => s + v, 0);
         if (sectorTotal > 0) {
           let weightedDrawdown = 0;
