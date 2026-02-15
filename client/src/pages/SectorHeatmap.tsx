@@ -222,7 +222,7 @@ export default function SectorHeatmap() {
                     {sector.name}
                   </h3>
                   <p className={`text-xs mt-0.5 ${change !== null ? "text-white/70" : "text-muted-foreground"}`}>
-                    {sector.ticker}
+                    {sector.index}
                   </p>
                 </div>
                 <div className="mt-3">
