@@ -412,13 +412,19 @@ export default function PmsLeagueTable() {
     }
   };
 
+  const normalize = (s: string) => s.replace(/(.)\1+/g, "$1");
   const isUserPms = (s: PmsScheme) => {
     const stratLower = s.strategyName.toLowerCase().trim();
     const mgrLower = s.managerName.toLowerCase().trim();
-    return Array.from(userPmsNames).some(name =>
-      stratLower.includes(name) || mgrLower.includes(name) ||
-      name.includes(stratLower) || name.includes(mgrLower)
-    );
+    const stratNorm = normalize(stratLower);
+    const mgrNorm = normalize(mgrLower);
+    return Array.from(userPmsNames).some(name => {
+      const nameNorm = normalize(name);
+      return stratLower.includes(name) || mgrLower.includes(name) ||
+        name.includes(stratLower) || name.includes(mgrLower) ||
+        stratNorm.includes(nameNorm) || mgrNorm.includes(nameNorm) ||
+        nameNorm.includes(stratNorm) || nameNorm.includes(mgrNorm);
+    });
   };
 
   const toggleSelect = useCallback((id: string) => {
