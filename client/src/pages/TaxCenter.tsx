@@ -167,10 +167,33 @@ export default function TaxCenter() {
     enabled: equityPortfolios.length > 0,
   });
 
+  const nonInrCurrencies = useMemo(() => {
+    if (!snapshotQueries.data) return [];
+    const currencies = new Set<string>();
+    for (const result of snapshotQueries.data) {
+      const cur = result.portfolio.currency;
+      if (cur && cur !== "INR") currencies.add(cur);
+    }
+    return Array.from(currencies);
+  }, [snapshotQueries.data]);
+
+  const { data: fxRates = {} } = useQuery({
+    queryKey: ["fx-rates", nonInrCurrencies.join(",")],
+    queryFn: async () => {
+      if (nonInrCurrencies.length === 0) return { INR: 1 };
+      const resp = await fetch(`/api/fx-rates?currencies=${nonInrCurrencies.join(",")}`);
+      return resp.json();
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: nonInrCurrencies.length > 0,
+  });
+
   const allHoldings = useMemo(() => {
     if (!snapshotQueries.data) return [];
     const holdings: any[] = [];
     for (const result of snapshotQueries.data) {
+      const currency = result.portfolio.currency || "INR";
+      const fxRate = currency === "INR" ? 1 : (fxRates[currency] || 1);
       for (const h of result.holdings) {
         if (h.companyName?.toLowerCase() === "cash") continue;
         if (!h.avgCost || !h.currentValue) continue;
@@ -178,19 +201,24 @@ export default function TaxCenter() {
           ...h,
           portfolioName: result.portfolio.name,
           portfolioType: result.portfolio.type,
+          portfolioCurrency: currency,
+          fxRate,
         });
       }
     }
     return holdings;
-  }, [snapshotQueries.data]);
+  }, [snapshotQueries.data, fxRates]);
 
   const taxPositions: TaxPosition[] = useMemo(() => {
     return allHoldings.map((h: any) => {
-      const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
+      const fx = h.fxRate || 1;
+      const rawPurchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
       const eln = isElnHolding(h.companyName);
-      const currentValue = eln && h.avgCost > 0
-        ? purchaseValue * (h.marketPrice / h.avgCost)
+      const rawCurrentValue = eln && h.avgCost > 0
+        ? rawPurchaseValue * (h.marketPrice / h.avgCost)
         : h.currentValue;
+      const purchaseValue = rawPurchaseValue * fx;
+      const currentValue = rawCurrentValue * fx;
       const gainLoss = currentValue - purchaseValue;
       const gainPct = purchaseValue > 0 ? (gainLoss / purchaseValue) * 100 : 0;
       const classification = classificationOverrides[h.id] || "LTCG";
@@ -201,7 +229,7 @@ export default function TaxCenter() {
         portfolioName: h.portfolioName,
         portfolioType: h.portfolioType ?? "",
         quantity: h.quantity,
-        avgCost: h.avgCost,
+        avgCost: h.avgCost * fx,
         purchaseValue,
         currentValue,
         gainLoss,
@@ -252,22 +280,25 @@ export default function TaxCenter() {
   const lossPositions: LossPosition[] = useMemo(() => {
     return allHoldings
       .filter((h: any) => {
-        const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
+        const rawPurchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
         const eln = isElnHolding(h.companyName);
-        const currentValue = eln && h.avgCost > 0
-          ? purchaseValue * (h.marketPrice / h.avgCost)
+        const rawCurrentValue = eln && h.avgCost > 0
+          ? rawPurchaseValue * (h.marketPrice / h.avgCost)
           : h.currentValue;
-        return currentValue < purchaseValue;
+        return rawCurrentValue < rawPurchaseValue;
       })
       .map((h: any) => {
-        const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
+        const fx = h.fxRate || 1;
+        const rawPurchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
         const eln = isElnHolding(h.companyName);
-        const currentValue = eln && h.avgCost > 0
-          ? purchaseValue * (h.marketPrice / h.avgCost)
+        const rawCurrentValue = eln && h.avgCost > 0
+          ? rawPurchaseValue * (h.marketPrice / h.avgCost)
           : h.currentValue;
+        const purchaseValue = rawPurchaseValue * fx;
+        const currentValue = rawCurrentValue * fx;
         const unrealizedLoss = currentValue - purchaseValue;
         const lossPct = purchaseValue > 0 ? (unrealizedLoss / purchaseValue) * 100 : 0;
-        const currentPrice = eln ? h.marketPrice : (h.marketPrice || (h.currentValue / h.quantity));
+        const currentPrice = (eln ? h.marketPrice : (h.marketPrice || (h.currentValue / h.quantity))) * fx;
         const classification = classificationOverrides[h.id] || "LTCG";
         return {
           id: h.id,
@@ -275,7 +306,7 @@ export default function TaxCenter() {
           ticker: h.ticker,
           portfolioName: h.portfolioName,
           portfolioType: h.portfolioType ?? "",
-          avgCost: h.avgCost,
+          avgCost: h.avgCost * fx,
           currentPrice,
           unrealizedLoss,
           lossPct,

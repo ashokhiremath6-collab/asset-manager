@@ -4271,6 +4271,22 @@ RULES:
     }
   });
 
+  // ─── FX Rates ─────────────
+  app.get("/api/fx-rates", async (req: Request, res: Response) => {
+    try {
+      const currencies = ((req.query.currencies as string) || "").split(",").filter(Boolean);
+      const rates: Record<string, number> = { INR: 1 };
+      for (const cur of currencies) {
+        if (cur !== "INR" && !rates[cur]) {
+          rates[cur] = await getExchangeRate(cur, "INR");
+        }
+      }
+      res.json(rates);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // ─── PMS Churn (Quarterly Realized Gains) ─────────────
   app.get("/api/pms-churn", async (req: Request, res: Response) => {
     const fy = (req.query.fy as string) || "FY2025-26";
