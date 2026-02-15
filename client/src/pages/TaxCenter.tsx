@@ -24,6 +24,7 @@ interface TaxPosition {
   companyName: string;
   ticker: string | null;
   portfolioName: string;
+  portfolioType: string;
   quantity: number;
   avgCost: number;
   purchaseValue: number;
@@ -39,12 +40,31 @@ interface LossPosition {
   companyName: string;
   ticker: string | null;
   portfolioName: string;
+  portfolioType: string;
   avgCost: number;
   currentPrice: number;
   unrealizedLoss: number;
   lossPct: number;
   classification: "STCG" | "LTCG";
   quantity: number;
+}
+
+function portfolioTypeLabel(type: string): string {
+  switch (type) {
+    case "DIRECT_EQUITY": return "Direct Equity";
+    case "FOREIGN_STOCKS": return "US Stocks";
+    case "PMS": return "PMS";
+    default: return type;
+  }
+}
+
+function portfolioTypeSortOrder(type: string): number {
+  switch (type) {
+    case "DIRECT_EQUITY": return 0;
+    case "FOREIGN_STOCKS": return 1;
+    case "PMS": return 2;
+    default: return 3;
+  }
 }
 
 function formatInr(value: number): string {
@@ -114,7 +134,7 @@ export default function TaxCenter() {
 
   const taxPositions: TaxPosition[] = useMemo(() => {
     return allHoldings.map((h: any) => {
-      const purchaseValue = h.quantity * h.avgCost;
+      const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
       const currentValue = h.currentValue;
       const gainLoss = currentValue - purchaseValue;
       const gainPct = purchaseValue > 0 ? (gainLoss / purchaseValue) * 100 : 0;
@@ -124,6 +144,7 @@ export default function TaxCenter() {
         companyName: h.companyName,
         ticker: h.ticker,
         portfolioName: h.portfolioName,
+        portfolioType: h.portfolioType ?? "",
         quantity: h.quantity,
         avgCost: h.avgCost,
         purchaseValue,
@@ -149,17 +170,24 @@ export default function TaxCenter() {
     const ltcgTax = ltcgTaxable * LTCG_RATE;
     const totalTax = stcgTax + ltcgTax;
 
-    const positionsWithTax = taxPositions.map((p) => {
-      let taxImpact = 0;
-      if (p.gainLoss > 0) {
-        if (p.classification === "STCG") {
-          taxImpact = p.gainLoss * STCG_RATE;
-        } else {
-          taxImpact = p.gainLoss * LTCG_RATE;
+    const positionsWithTax = taxPositions
+      .map((p) => {
+        let taxImpact = 0;
+        if (p.gainLoss > 0) {
+          if (p.classification === "STCG") {
+            taxImpact = p.gainLoss * STCG_RATE;
+          } else {
+            taxImpact = p.gainLoss * LTCG_RATE;
+          }
         }
-      }
-      return { ...p, taxImpact };
-    });
+        return { ...p, taxImpact };
+      })
+      .sort((a, b) => {
+        const typeA = portfolioTypeSortOrder(a.portfolioType);
+        const typeB = portfolioTypeSortOrder(b.portfolioType);
+        if (typeA !== typeB) return typeA - typeB;
+        return b.gainLoss - a.gainLoss;
+      });
 
     return { stcgGains, ltcgGains, totalGains, stcgTax, ltcgTax, totalTax, positionsWithTax };
   }, [taxPositions]);
@@ -167,11 +195,11 @@ export default function TaxCenter() {
   const lossPositions: LossPosition[] = useMemo(() => {
     return allHoldings
       .filter((h: any) => {
-        const purchaseValue = h.quantity * h.avgCost;
+        const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
         return h.currentValue < purchaseValue;
       })
       .map((h: any) => {
-        const purchaseValue = h.quantity * h.avgCost;
+        const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
         const unrealizedLoss = h.currentValue - purchaseValue;
         const lossPct = purchaseValue > 0 ? (unrealizedLoss / purchaseValue) * 100 : 0;
         const classification = classificationOverrides[h.id] || "LTCG";
@@ -180,6 +208,7 @@ export default function TaxCenter() {
           companyName: h.companyName,
           ticker: h.ticker,
           portfolioName: h.portfolioName,
+          portfolioType: h.portfolioType ?? "",
           avgCost: h.avgCost,
           currentPrice: h.marketPrice || (h.currentValue / h.quantity),
           unrealizedLoss,
@@ -188,7 +217,12 @@ export default function TaxCenter() {
           quantity: h.quantity,
         };
       })
-      .sort((a, b) => a.unrealizedLoss - b.unrealizedLoss);
+      .sort((a: any, b: any) => {
+        const typeA = portfolioTypeSortOrder(a.portfolioType);
+        const typeB = portfolioTypeSortOrder(b.portfolioType);
+        if (typeA !== typeB) return typeA - typeB;
+        return a.unrealizedLoss - b.unrealizedLoss;
+      });
   }, [allHoldings, classificationOverrides]);
 
   const lossSummary = useMemo(() => {
@@ -337,7 +371,7 @@ export default function TaxCenter() {
                         <TableRow key={p.id} data-testid={`row-tax-position-${p.id}`}>
                           <TableCell className="font-medium">{p.companyName}</TableCell>
                           <TableCell className="text-xs text-muted-foreground font-mono">{p.ticker || "—"}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{p.portfolioName}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{portfolioTypeLabel(p.portfolioType)}</TableCell>
                           <TableCell className="text-right font-mono text-sm">{formatInr(p.purchaseValue)}</TableCell>
                           <TableCell className="text-right font-mono text-sm">{formatInr(p.currentValue)}</TableCell>
                           <TableCell className={`text-right font-mono text-sm ${p.gainLoss >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
@@ -474,7 +508,7 @@ export default function TaxCenter() {
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground font-mono">{p.ticker || "—"}</TableCell>
-                            <TableCell className="text-xs text-muted-foreground">{p.portfolioName}</TableCell>
+                            <TableCell className="text-xs text-muted-foreground">{portfolioTypeLabel((p as any).portfolioType || "")}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{formatInr(p.avgCost)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{formatInr(p.currentPrice)}</TableCell>
                             <TableCell className="text-right font-mono text-sm text-red-600 dark:text-red-400 font-semibold">
