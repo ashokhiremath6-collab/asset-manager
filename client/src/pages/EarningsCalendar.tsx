@@ -19,6 +19,9 @@ interface EarningsItem {
   revenue: number | null;
   currency: string | null;
   currentPrice: number | null;
+  dataSource?: string | null;
+  purpose?: string | null;
+  industry?: string | null;
 }
 
 function getDaysDiff(dateStr: string): number {
@@ -229,12 +232,13 @@ export default function EarningsCalendar() {
         </Card>
       )}
 
-      {!error && withoutDates.length > 0 && withDateCount < totalHoldings && (
+      {!error && totalHoldings > 0 && (
         <Card className="border-blue-500/20 bg-blue-500/5">
           <CardContent className="py-3 flex items-center gap-3">
             <AlertCircle className="size-4 text-blue-500 shrink-0" />
             <p className="text-xs text-muted-foreground" data-testid="text-data-note">
-              Earnings dates are sourced from Yahoo Finance. Many Indian stocks don't have upcoming results dates listed. {withDateCount} of {totalHoldings} holdings have dates available.
+              Results dates sourced from NSE board meetings filings and Yahoo Finance. {withDateCount} of {totalHoldings} holdings have upcoming dates.
+              {" "}Only stocks with board meeting intimations for financial results on NSE are shown.
             </p>
           </CardContent>
         </Card>
@@ -276,12 +280,15 @@ export default function EarningsCalendar() {
                       <div className="flex items-center gap-4 min-w-0">
                         <div className="min-w-0">
                           <p className="font-medium text-sm truncate" data-testid={`text-company-${item.ticker}`}>{item.companyName}</p>
-                          <div className="flex items-center gap-2 mt-0.5">
+                          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                             <span className="text-xs font-mono text-muted-foreground" data-testid={`text-ticker-${item.ticker}`}>{item.ticker}</span>
                             <span className="text-xs text-muted-foreground">•</span>
                             <span className="text-xs text-muted-foreground">{item.portfolioName}</span>
                             {item.source === "watchlist" && (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0">Watchlist</Badge>
+                            )}
+                            {item.dataSource === "NSE" && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20">NSE</Badge>
                             )}
                           </div>
                         </div>
