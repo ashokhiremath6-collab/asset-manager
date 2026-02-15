@@ -194,6 +194,8 @@ export default function TaxCenter() {
         const typeA = portfolioTypeSortOrder(a.portfolioType);
         const typeB = portfolioTypeSortOrder(b.portfolioType);
         if (typeA !== typeB) return typeA - typeB;
+        const nameCompare = a.portfolioName.localeCompare(b.portfolioName);
+        if (nameCompare !== 0) return nameCompare;
         return b.gainLoss - a.gainLoss;
       });
 
@@ -238,6 +240,8 @@ export default function TaxCenter() {
         const typeA = portfolioTypeSortOrder(a.portfolioType);
         const typeB = portfolioTypeSortOrder(b.portfolioType);
         if (typeA !== typeB) return typeA - typeB;
+        const nameCompare = a.portfolioName.localeCompare(b.portfolioName);
+        if (nameCompare !== 0) return nameCompare;
         return a.unrealizedLoss - b.unrealizedLoss;
       });
   }, [allHoldings, classificationOverrides]);
@@ -388,7 +392,9 @@ export default function TaxCenter() {
                         <TableRow key={p.id} data-testid={`row-tax-position-${p.id}`}>
                           <TableCell className="font-medium">{p.companyName}</TableCell>
                           <TableCell className="text-xs text-muted-foreground font-mono">{p.ticker || "—"}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{portfolioTypeLabel(p.portfolioType)}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {p.portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel(p.portfolioType)}
+                          </TableCell>
                           <TableCell className="text-right font-mono text-sm">{formatInr(p.purchaseValue)}</TableCell>
                           <TableCell className="text-right font-mono text-sm">{formatInr(p.currentValue)}</TableCell>
                           <TableCell className={`text-right font-mono text-sm ${p.gainLoss >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
@@ -525,7 +531,9 @@ export default function TaxCenter() {
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground font-mono">{p.ticker || "—"}</TableCell>
-                            <TableCell className="text-xs text-muted-foreground">{portfolioTypeLabel((p as any).portfolioType || "")}</TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              {(p as any).portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel((p as any).portfolioType || "")}
+                            </TableCell>
                             <TableCell className="text-right font-mono text-sm">{formatInr(p.avgCost)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{formatInr(p.currentPrice)}</TableCell>
                             <TableCell className="text-right font-mono text-sm text-red-600 dark:text-red-400 font-semibold">
