@@ -64,6 +64,7 @@ interface PmsScheme {
   pctPositiveMonths: number | null;
   consistencyRatio: number | null;
   benchmark: string | null;
+  inceptionDate: string | null;
   source: string | null;
   asOfDate: string | null;
 }
@@ -161,6 +162,7 @@ const COMPARISON_SECTIONS: { title: string; metrics: ComparisonMetric[] }[] = [
     title: "Fund Info",
     metrics: [
       { label: "AUM", key: "aumCr", format: "aum" },
+      { label: "Inception", key: "inceptionDate", format: "text" },
       { label: "Category", key: "category", format: "text" },
       { label: "Benchmark", key: "benchmark", format: "text" },
     ],
@@ -583,6 +585,7 @@ export default function PmsLeagueTable() {
                   <TableHead className="w-8">#</TableHead>
                   <TableHead className="min-w-[220px]">Strategy / Manager</TableHead>
                   <TableHead className="whitespace-nowrap">Category</TableHead>
+                  <TableHead className="whitespace-nowrap">Inception</TableHead>
                   <SortHeader label="AUM" sortField="aumCr" />
                   <SortHeader label="Info Ratio (SI)" sortField="infoRatioSI" />
                   <SortHeader label="Sharpe (1Y)" sortField="sharpe1y" />
@@ -598,7 +601,7 @@ export default function PmsLeagueTable() {
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={14} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={15} className="text-center py-8 text-muted-foreground">
                       No PMS schemes found
                     </TableCell>
                   </TableRow>
@@ -638,6 +641,9 @@ export default function PmsLeagueTable() {
                           <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {s.category && <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{s.category}</Badge>}
                           </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-muted-foreground" onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            {s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—"}
+                          </TableCell>
                           <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtAum(s.aumCr)}</TableCell>
                           <TableCell className={`text-right font-mono font-semibold ${colorClass(s.infoRatioSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtNum(s.infoRatioSI)}
@@ -661,7 +667,7 @@ export default function PmsLeagueTable() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={14} className="p-4">
+                            <TableCell colSpan={15} className="p-4">
                               <ExpandedDetail scheme={s} />
                             </TableCell>
                           </TableRow>
@@ -721,7 +727,7 @@ function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
           <MetricItem label="Info Ratio (SI)" value={fmtNum(s.infoRatioSI)} color={colorClass(s.infoRatioSI)} />
           <MetricItem label="+ve Months" value={s.pctPositiveMonths != null ? `${s.pctPositiveMonths.toFixed(1)}%` : "—"} />
           <MetricItem label="Consistency" value={s.consistencyRatio != null ? `${s.consistencyRatio.toFixed(1)}` : "—"} />
-          <MetricItem label="AUM" value={fmtAum(s.aumCr)} />
+          <MetricItem label="Inception" value={s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—"} />
           <MetricItem label="Source" value={s.source || "—"} />
           <MetricItem label="As Of" value={s.asOfDate || "—"} />
         </div>

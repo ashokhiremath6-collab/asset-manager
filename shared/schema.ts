@@ -485,6 +485,7 @@ export const pmsIndustrySchemes = pgTable("pms_industry_schemes", {
   pctPositiveMonths: real("pct_positive_months"),
   consistencyRatio: real("consistency_ratio"),
   benchmark: text("benchmark"),
+  inceptionDate: text("inception_date"),
   minInvestmentLacs: real("min_investment_lacs"),
   feeStructure: text("fee_structure"),
   source: text("source"),
