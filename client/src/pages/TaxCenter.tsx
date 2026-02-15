@@ -67,6 +67,11 @@ function portfolioTypeSortOrder(type: string): number {
   }
 }
 
+function isElnHolding(name: string): boolean {
+  const lower = (name || "").toLowerCase();
+  return lower.includes("eln") || lower.includes("equity linked note");
+}
+
 function formatInr(value: number): string {
   if (value === 0) return "₹0";
   const abs = Math.abs(value);
@@ -135,7 +140,10 @@ export default function TaxCenter() {
   const taxPositions: TaxPosition[] = useMemo(() => {
     return allHoldings.map((h: any) => {
       const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
-      const currentValue = h.currentValue;
+      const eln = isElnHolding(h.companyName);
+      const currentValue = eln && h.avgCost > 0
+        ? purchaseValue * (h.marketPrice / h.avgCost)
+        : h.currentValue;
       const gainLoss = currentValue - purchaseValue;
       const gainPct = purchaseValue > 0 ? (gainLoss / purchaseValue) * 100 : 0;
       const classification = classificationOverrides[h.id] || "LTCG";
@@ -196,12 +204,21 @@ export default function TaxCenter() {
     return allHoldings
       .filter((h: any) => {
         const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
-        return h.currentValue < purchaseValue;
+        const eln = isElnHolding(h.companyName);
+        const currentValue = eln && h.avgCost > 0
+          ? purchaseValue * (h.marketPrice / h.avgCost)
+          : h.currentValue;
+        return currentValue < purchaseValue;
       })
       .map((h: any) => {
         const purchaseValue = h.purchaseValue ?? (h.quantity * h.avgCost);
-        const unrealizedLoss = h.currentValue - purchaseValue;
+        const eln = isElnHolding(h.companyName);
+        const currentValue = eln && h.avgCost > 0
+          ? purchaseValue * (h.marketPrice / h.avgCost)
+          : h.currentValue;
+        const unrealizedLoss = currentValue - purchaseValue;
         const lossPct = purchaseValue > 0 ? (unrealizedLoss / purchaseValue) * 100 : 0;
+        const currentPrice = eln ? h.marketPrice : (h.marketPrice || (h.currentValue / h.quantity));
         const classification = classificationOverrides[h.id] || "LTCG";
         return {
           id: h.id,
@@ -210,7 +227,7 @@ export default function TaxCenter() {
           portfolioName: h.portfolioName,
           portfolioType: h.portfolioType ?? "",
           avgCost: h.avgCost,
-          currentPrice: h.marketPrice || (h.currentValue / h.quantity),
+          currentPrice,
           unrealizedLoss,
           lossPct,
           classification,
