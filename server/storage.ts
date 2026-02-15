@@ -25,6 +25,9 @@ import {
   mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
+  goals, type Goal, type InsertGoal,
+  rebalanceTargets, type RebalanceTarget, type InsertRebalanceTarget,
+  auditEvents, type AuditEvent, type InsertAuditEvent,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -149,6 +152,20 @@ export interface IStorage {
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
   deletePmsIndustryScheme(id: string): Promise<void>;
   bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]>;
+  // Goals
+  getGoals(): Promise<Goal[]>;
+  getGoal(id: string): Promise<Goal | undefined>;
+  createGoal(data: InsertGoal): Promise<Goal>;
+  updateGoal(id: string, data: Partial<InsertGoal>): Promise<Goal | undefined>;
+  deleteGoal(id: string): Promise<void>;
+  // Rebalance Targets
+  getRebalanceTargets(): Promise<RebalanceTarget[]>;
+  createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget>;
+  updateRebalanceTarget(id: string, data: Partial<InsertRebalanceTarget>): Promise<RebalanceTarget | undefined>;
+  deleteRebalanceTarget(id: string): Promise<void>;
+  // Audit Events
+  getAuditEvents(limit?: number): Promise<AuditEvent[]>;
+  createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -599,6 +616,48 @@ export class DatabaseStorage implements IStorage {
       }
     }
     return results;
+  }
+  // ─── Goals ──────────────────────────────────────────
+  async getGoals(): Promise<Goal[]> {
+    return db.select().from(goals).orderBy(desc(goals.createdAt));
+  }
+  async getGoal(id: string): Promise<Goal | undefined> {
+    const [g] = await db.select().from(goals).where(eq(goals.id, id));
+    return g;
+  }
+  async createGoal(data: InsertGoal): Promise<Goal> {
+    const [created] = await db.insert(goals).values(data).returning();
+    return created;
+  }
+  async updateGoal(id: string, data: Partial<InsertGoal>): Promise<Goal | undefined> {
+    const [updated] = await db.update(goals).set({ ...data, updatedAt: new Date() }).where(eq(goals.id, id)).returning();
+    return updated;
+  }
+  async deleteGoal(id: string): Promise<void> {
+    await db.delete(goals).where(eq(goals.id, id));
+  }
+  // ─── Rebalance Targets ──────────────────────────────
+  async getRebalanceTargets(): Promise<RebalanceTarget[]> {
+    return db.select().from(rebalanceTargets).orderBy(desc(rebalanceTargets.createdAt));
+  }
+  async createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget> {
+    const [created] = await db.insert(rebalanceTargets).values(data).returning();
+    return created;
+  }
+  async updateRebalanceTarget(id: string, data: Partial<InsertRebalanceTarget>): Promise<RebalanceTarget | undefined> {
+    const [updated] = await db.update(rebalanceTargets).set(data).where(eq(rebalanceTargets.id, id)).returning();
+    return updated;
+  }
+  async deleteRebalanceTarget(id: string): Promise<void> {
+    await db.delete(rebalanceTargets).where(eq(rebalanceTargets.id, id));
+  }
+  // ─── Audit Events ──────────────────────────────────
+  async getAuditEvents(limit = 100): Promise<AuditEvent[]> {
+    return db.select().from(auditEvents).orderBy(desc(auditEvents.createdAt)).limit(limit);
+  }
+  async createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent> {
+    const [created] = await db.insert(auditEvents).values(data).returning();
+    return created;
   }
 }
 

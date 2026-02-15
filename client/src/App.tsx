@@ -23,6 +23,18 @@ import Journal from "@/pages/Journal";
 import Settings from "@/pages/Settings";
 import MfDecisionEngine from "@/pages/MfDecisionEngine";
 import PmsLeagueTable from "@/pages/PmsLeagueTable";
+import PortfolioXRay from "@/pages/PortfolioXRay";
+import SectorHeatmap from "@/pages/SectorHeatmap";
+import EarningsCalendar from "@/pages/EarningsCalendar";
+import TaxCenter from "@/pages/TaxCenter";
+import Goals from "@/pages/Goals";
+import AuditTrail from "@/pages/AuditTrail";
+import Rebalancing from "@/pages/Rebalancing";
+import CorrelationMatrix from "@/pages/CorrelationMatrix";
+import StressTest from "@/pages/StressTest";
+import ExitCalendar from "@/pages/ExitCalendar";
+import InsiderActivity from "@/pages/InsiderActivity";
+import Reports from "@/pages/Reports";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
@@ -47,6 +59,18 @@ function Router() {
         <Route path="/journal" component={Journal} />
         <Route path="/mf-decision-engine" component={MfDecisionEngine} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
+        <Route path="/portfolio-xray" component={PortfolioXRay} />
+        <Route path="/sector-heatmap" component={SectorHeatmap} />
+        <Route path="/earnings-calendar" component={EarningsCalendar} />
+        <Route path="/tax-center" component={TaxCenter} />
+        <Route path="/goals" component={Goals} />
+        <Route path="/rebalancing" component={Rebalancing} />
+        <Route path="/correlation-matrix" component={CorrelationMatrix} />
+        <Route path="/stress-test" component={StressTest} />
+        <Route path="/exit-calendar" component={ExitCalendar} />
+        <Route path="/insider-activity" component={InsiderActivity} />
+        <Route path="/reports" component={Reports} />
+        <Route path="/audit-trail" component={AuditTrail} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

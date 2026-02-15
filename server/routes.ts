@@ -12,6 +12,9 @@ import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from ".
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
+import YahooFinanceDefault from "yahoo-finance2";
+const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
+const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -3699,6 +3702,303 @@ RULES:
     res.json({ ok: true });
   });
 
+  app.get("/api/market/sector-heatmap", async (_req: Request, res: Response) => {
+    try {
+      const sectors = [
+        { name: "Banking", ticker: "BANKBEES.NS", index: "BANKNIFTY" },
+        { name: "IT", ticker: "ITBEES.NS", index: "NIFTYIT" },
+        { name: "Pharma", ticker: "PHARMABEES.NS", index: "PHARMABEES" },
+        { name: "Auto", ticker: "AUTOBEES.NS", index: "AUTOBEES" },
+        { name: "FMCG", ticker: "FMCGBEES.NS", index: "FMCGBEES" },
+        { name: "Energy", ticker: "OILBEES.NS", index: "OILBEES" },
+        { name: "Metals", ticker: "METALBEES.NS", index: "METALBEES" },
+        { name: "Realty", ticker: "REALTYBEES.NS", index: "REALTYBEES" },
+        { name: "Infrastructure", ticker: "INFRABEES.NS", index: "INFRABEES" },
+        { name: "Financial Services", ticker: "ICICIBANK.NS", index: "FINNIFTY" },
+        { name: "Media", ticker: "ZEEL.NS", index: "NIFTYMEDIA" },
+        { name: "Telecom", ticker: "BHARTIARTL.NS", index: "NIFTYTEL" },
+        { name: "Healthcare", ticker: "SUNPHARMA.NS", index: "NIFTYHEALTHCARE" },
+        { name: "Chemicals", ticker: "PIDILITIND.NS", index: "CHEMICALS" },
+        { name: "Consumer Durables", ticker: "TITAN.NS", index: "NIFTYCD" },
+        { name: "Capital Goods", ticker: "LT.NS", index: "NIFTYCG" },
+      ];
+
+      const results = await Promise.allSettled(
+        sectors.map(async (sector) => {
+          try {
+            const result: any = await yahooFinanceRoutes.quote(sector.ticker);
+            if (!result) return { ...sector, dayChange: null, weekChange: null, price: null };
+            const dayChange = result.regularMarketChangePercent ?? null;
+            const price = result.regularMarketPrice ?? null;
+            const prevClose = result.regularMarketPreviousClose ?? null;
+            const fiftyDayAvg = result.fiftyDayAverage ?? null;
+            let weekChange: number | null = null;
+            if (result.regularMarketPrice && result.fiftyTwoWeekLow != null) {
+              let chart: any = null;
+              try {
+                chart = await Promise.race([
+                  yahooFinanceRoutes.chart(sector.ticker, { period1: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), period2: new Date(), interval: "1d" as any }),
+                  new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 8000)),
+                ]);
+              } catch {}
+              if (chart?.quotes && chart.quotes.length > 0) {
+                const firstClose = chart.quotes[0]?.close;
+                if (firstClose && price) {
+                  weekChange = ((price - firstClose) / firstClose) * 100;
+                }
+              }
+            }
+            return { ...sector, dayChange, weekChange, price, prevClose, fiftyDayAvg };
+          } catch {
+            return { ...sector, dayChange: null, weekChange: null, price: null };
+          }
+        })
+      );
+
+      const sectorData = results.map((r) => r.status === "fulfilled" ? r.value : null).filter(Boolean);
+
+      const holdingsBySector: Record<string, any[]> = {};
+      try {
+        const snapshots = await storage.getSnapshots();
+        for (const snap of snapshots) {
+          const holdings = await storage.getHoldingsBySnapshot(snap.id);
+          for (const h of holdings) {
+            const sector = (h as any).sector || (h as any).industry || "Unclassified";
+            if (!holdingsBySector[sector]) holdingsBySector[sector] = [];
+            holdingsBySector[sector].push({
+              companyName: (h as any).companyName,
+              ticker: (h as any).ticker,
+              currentValue: (h as any).currentValue,
+              quantity: (h as any).quantity,
+            });
+          }
+        }
+      } catch {}
+
+      res.json({ sectors: sectorData, holdingsBySector });
+    } catch (err: any) {
+      console.error("[sector-heatmap] Error:", err.message);
+      res.status(500).json({ message: "Failed to fetch sector heatmap data" });
+    }
+  });
+
+  app.get("/api/market/insider-activity", async (_req: Request, res: Response) => {
+    try {
+      const allPortfolios = await storage.getPortfolios();
+      const allSnapshots = await storage.getSnapshots();
+      const tickers: { ticker: string; name: string }[] = [];
+
+      for (const portfolio of allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type))) {
+        const pSnaps = allSnapshots.filter(s => s.portfolioId === portfolio.id).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        if (pSnaps.length === 0) continue;
+        const holdings = await storage.getHoldingsBySnapshot(pSnaps[0].id);
+        for (const h of holdings) {
+          if (h.ticker && !tickers.find(t => t.ticker === h.ticker)) {
+            tickers.push({ ticker: h.ticker, name: h.companyName });
+          }
+        }
+      }
+
+      const results = [];
+
+      for (const stock of tickers.slice(0, 20)) {
+        try {
+          const summary = await yahooFinanceRoutes.quoteSummary(stock.ticker, {
+            modules: ["majorHoldersBreakdown", "price"]
+          });
+          const holders = summary?.majorHoldersBreakdown;
+          results.push({
+            ticker: stock.ticker,
+            name: stock.name,
+            promoterPct: holders?.insidersPercentHeld ? (holders.insidersPercentHeld * 100) : null,
+            institutionalPct: holders?.institutionsPercentHeld ? (holders.institutionsPercentHeld * 100) : null,
+            floatPct: holders?.institutionsFloatPercentHeld ? (holders.institutionsFloatPercentHeld * 100) : null,
+            insiderCount: holders?.insidersCount || null,
+            institutionCount: holders?.institutionsCount || null,
+            currentPrice: summary?.price?.regularMarketPrice || null,
+            dayChange: summary?.price?.regularMarketChangePercent ? (summary.price.regularMarketChangePercent * 100) : null,
+          });
+        } catch (e) {
+          results.push({ ticker: stock.ticker, name: stock.name, promoterPct: null, institutionalPct: null, floatPct: null, insiderCount: null, institutionCount: null, currentPrice: null, dayChange: null });
+        }
+      }
+
+      res.json(results);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/market/earnings", async (_req: Request, res: Response) => {
+    try {
+      const tickers: Array<{ ticker: string; companyName: string; portfolioName: string; source: string }> = [];
+
+      const snapshots = await storage.getSnapshots();
+      for (const snap of snapshots) {
+        const holdings = await storage.getHoldingsBySnapshot(snap.id);
+        for (const h of holdings) {
+          const t = (h as any).ticker;
+          if (t && !tickers.find(x => x.ticker === t)) {
+            const portfolio = await storage.getPortfolio(snap.portfolioId);
+            tickers.push({
+              ticker: t,
+              companyName: (h as any).companyName || t,
+              portfolioName: portfolio?.name || "Unknown",
+              source: "portfolio",
+            });
+          }
+        }
+      }
+
+      const watchlist = await storage.getWatchlist();
+      for (const w of watchlist) {
+        if (w.ticker && !tickers.find(x => x.ticker === w.ticker)) {
+          tickers.push({
+            ticker: w.ticker,
+            companyName: w.companyName,
+            portfolioName: "Watchlist",
+            source: "watchlist",
+          });
+        }
+      }
+
+      const earningsData = await Promise.allSettled(
+        tickers.slice(0, 50).map(async (item) => {
+          try {
+            let yahooTicker = item.ticker;
+            if (!yahooTicker.includes(".")) {
+              yahooTicker = `${yahooTicker}.NS`;
+            }
+            const result: any = await Promise.race([
+              yahooFinanceRoutes.quoteSummary(yahooTicker, {
+                modules: ["calendarEvents", "earnings", "price"],
+              }),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 10000)),
+            ]);
+
+            const calEvents = result?.calendarEvents;
+            const earnings = result?.earnings;
+            const price = result?.price;
+
+            let earningsDate: string | null = null;
+            if (calEvents?.earnings?.earningsDate && calEvents.earnings.earningsDate.length > 0) {
+              earningsDate = new Date(calEvents.earnings.earningsDate[0]).toISOString().split("T")[0];
+            }
+
+            let previousEps: number | null = null;
+            if (earnings?.earningsChart?.quarterly && earnings.earningsChart.quarterly.length > 0) {
+              const lastQ = earnings.earningsChart.quarterly[earnings.earningsChart.quarterly.length - 1];
+              previousEps = lastQ?.actual?.raw ?? lastQ?.actual ?? null;
+            }
+
+            let estimateEps: number | null = null;
+            if (calEvents?.earnings?.earningsAverage != null) {
+              estimateEps = calEvents.earnings.earningsAverage;
+            }
+
+            let revenue: number | null = null;
+            if (calEvents?.earnings?.revenueAverage != null) {
+              revenue = calEvents.earnings.revenueAverage;
+            }
+
+            return {
+              ticker: item.ticker,
+              companyName: item.companyName,
+              portfolioName: item.portfolioName,
+              source: item.source,
+              earningsDate,
+              previousEps,
+              estimateEps,
+              revenue,
+              currency: price?.currency || null,
+              currentPrice: price?.regularMarketPrice?.raw ?? price?.regularMarketPrice ?? null,
+            };
+          } catch {
+            return {
+              ticker: item.ticker,
+              companyName: item.companyName,
+              portfolioName: item.portfolioName,
+              source: item.source,
+              earningsDate: null,
+              previousEps: null,
+              estimateEps: null,
+              revenue: null,
+              currency: null,
+              currentPrice: null,
+            };
+          }
+        })
+      );
+
+      const results = earningsData
+        .map((r) => (r.status === "fulfilled" ? r.value : null))
+        .filter(Boolean);
+
+      res.json({ earnings: results });
+    } catch (err: any) {
+      console.error("[earnings] Error:", err.message);
+      res.status(500).json({ message: "Failed to fetch earnings data" });
+    }
+  });
+
+  app.get("/api/goals", async (_req: Request, res: Response) => {
+    const data = await storage.getGoals();
+    res.json(data);
+  });
+
+  app.post("/api/goals", async (req: Request, res: Response) => {
+    const created = await storage.createGoal(req.body);
+    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}` });
+    res.json(created);
+  });
+
+  app.put("/api/goals/:id", async (req: Request, res: Response) => {
+    const updated = await storage.updateGoal(param(req, "id"), req.body);
+    if (!updated) { res.status(404).json({ message: "Goal not found" }); return; }
+    await storage.createAuditEvent({ entityType: "goal", entityId: updated.id, action: "updated", details: `Goal "${updated.name}" updated` });
+    res.json(updated);
+  });
+
+  app.delete("/api/goals/:id", async (req: Request, res: Response) => {
+    await storage.deleteGoal(param(req, "id"));
+    await storage.createAuditEvent({ entityType: "goal", entityId: param(req, "id"), action: "deleted", details: "Goal deleted" });
+    res.json({ success: true });
+  });
+
+  // ─── Rebalance Targets ──────────────────────────────
+  app.get("/api/rebalance-targets", async (_req: Request, res: Response) => {
+    const data = await storage.getRebalanceTargets();
+    res.json(data);
+  });
+
+  app.post("/api/rebalance-targets", async (req: Request, res: Response) => {
+    const created = await storage.createRebalanceTarget(req.body);
+    res.json(created);
+  });
+
+  app.put("/api/rebalance-targets/:id", async (req: Request, res: Response) => {
+    const updated = await storage.updateRebalanceTarget(param(req, "id"), req.body);
+    if (!updated) { res.status(404).json({ message: "Target not found" }); return; }
+    res.json(updated);
+  });
+
+  app.delete("/api/rebalance-targets/:id", async (req: Request, res: Response) => {
+    await storage.deleteRebalanceTarget(param(req, "id"));
+    res.json({ success: true });
+  });
+
+  // ─── Audit Events ──────────────────────────────────
+  app.get("/api/audit-events", async (req: Request, res: Response) => {
+    const limit = parseInt(req.query.limit as string) || 100;
+    const data = await storage.getAuditEvents(limit);
+    res.json(data);
+  });
+
+  app.post("/api/audit-events", async (req: Request, res: Response) => {
+    const created = await storage.createAuditEvent(req.body);
+    res.json(created);
+  });
+
   app.post("/api/pms-industry-schemes/bulk", async (req: Request, res: Response) => {
     try {
       const { schemes } = req.body;
@@ -3707,6 +4007,101 @@ RULES:
       res.json({ count: result.length, schemes: result });
     } catch (err: any) {
       res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/analytics/correlation", async (_req, res) => {
+    try {
+      const allPortfolios = await storage.getPortfolios();
+      const equityPortfolios = allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type));
+      const allSnapshots = await storage.getSnapshots();
+
+      const holdingsMap = new Map<string, { ticker: string; value: number; name: string }>();
+
+      for (const portfolio of equityPortfolios) {
+        const pSnaps = allSnapshots.filter(s => s.portfolioId === portfolio.id).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        if (pSnaps.length === 0) continue;
+        const holdings = await storage.getHoldingsBySnapshot(pSnaps[0].id);
+        for (const h of holdings) {
+          if (!h.ticker || !h.currentValue) continue;
+          const key = h.ticker;
+          const existing = holdingsMap.get(key);
+          if (existing) {
+            existing.value += h.currentValue;
+          } else {
+            holdingsMap.set(key, { ticker: h.ticker, value: h.currentValue, name: h.companyName });
+          }
+        }
+      }
+
+      const topHoldings = Array.from(holdingsMap.values())
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 12);
+
+      if (topHoldings.length < 2) {
+        res.json({ stocks: [], matrix: [] });
+        return;
+      }
+
+      const yahooFinance = (await import("yahoo-finance2")).default;
+      const priceData: Map<string, number[]> = new Map();
+      const endDate = new Date();
+      const startDate = new Date();
+      startDate.setMonth(startDate.getMonth() - 6);
+
+      for (const stock of topHoldings) {
+        try {
+          const chart = await yahooFinance.chart(stock.ticker, {
+            period1: startDate,
+            period2: endDate,
+            interval: "1d" as any,
+          });
+          const closes = chart.quotes.map((q: any) => q.close).filter(Boolean) as number[];
+          if (closes.length > 20) {
+            priceData.set(stock.ticker, closes);
+          }
+        } catch (e) {
+        }
+      }
+
+      const validStocks = topHoldings.filter(s => priceData.has(s.ticker));
+      const n = validStocks.length;
+      const matrix: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          if (i === j) { matrix[i][j] = 1; continue; }
+          if (j < i) { matrix[i][j] = matrix[j][i]; continue; }
+          const prices1 = priceData.get(validStocks[i].ticker)!;
+          const prices2 = priceData.get(validStocks[j].ticker)!;
+          const minLen = Math.min(prices1.length, prices2.length);
+          const returns1 = [];
+          const returns2 = [];
+          for (let k = 1; k < minLen; k++) {
+            returns1.push((prices1[k] - prices1[k-1]) / prices1[k-1]);
+            returns2.push((prices2[k] - prices2[k-1]) / prices2[k-1]);
+          }
+          const mean1 = returns1.reduce((a, b) => a + b, 0) / returns1.length;
+          const mean2 = returns2.reduce((a, b) => a + b, 0) / returns2.length;
+          let cov = 0, std1 = 0, std2 = 0;
+          for (let k = 0; k < returns1.length; k++) {
+            const d1 = returns1[k] - mean1;
+            const d2 = returns2[k] - mean2;
+            cov += d1 * d2;
+            std1 += d1 * d1;
+            std2 += d2 * d2;
+          }
+          matrix[i][j] = (std1 > 0 && std2 > 0) ? cov / Math.sqrt(std1 * std2) : 0;
+          matrix[j][i] = matrix[i][j];
+        }
+      }
+
+      res.json({
+        stocks: validStocks.map(s => ({ ticker: s.ticker, name: s.name, value: s.value })),
+        matrix
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

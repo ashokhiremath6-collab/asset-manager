@@ -304,4 +304,31 @@ export const api = {
     fetchAPI(`/pms-industry-schemes/${id}`, { method: "DELETE" }),
   bulkUpsertPmsIndustrySchemes: (schemes: any[]) =>
     fetchAPI("/pms-industry-schemes/bulk", { method: "POST", body: JSON.stringify({ schemes }), headers: { "Content-Type": "application/json" } }),
+
+  getSectorHeatmap: () => fetchAPI("/market/sector-heatmap"),
+  getEarningsCalendar: () => fetchAPI("/market/earnings"),
+
+  getGoals: () => fetchAPI("/goals"),
+  createGoal: (data: any) =>
+    fetchAPI("/goals", { method: "POST", body: JSON.stringify(data) }),
+  updateGoal: (id: string, data: any) =>
+    fetchAPI(`/goals/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteGoal: (id: string) =>
+    fetchAPI(`/goals/${id}`, { method: "DELETE" }),
+
+  getRebalanceTargets: () => fetchAPI("/rebalance-targets"),
+  createRebalanceTarget: (data: any) =>
+    fetchAPI("/rebalance-targets", { method: "POST", body: JSON.stringify(data) }),
+  updateRebalanceTarget: (id: string, data: any) =>
+    fetchAPI(`/rebalance-targets/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteRebalanceTarget: (id: string) =>
+    fetchAPI(`/rebalance-targets/${id}`, { method: "DELETE" }),
+
+  getAuditEvents: (limit?: number) =>
+    fetchAPI(`/audit-events${limit ? `?limit=${limit}` : ""}`),
+  createAuditEvent: (data: any) =>
+    fetchAPI("/audit-events", { method: "POST", body: JSON.stringify(data) }),
+
+  getCorrelationMatrix: () => fetchAPI("/analytics/correlation"),
+  getInsiderActivity: () => fetchAPI("/market/insider-activity"),
 };

@@ -18,6 +18,18 @@ import {
   FlaskConical,
   Brain,
   Trophy,
+  BarChart3,
+  Calendar,
+  Calculator,
+  Scale,
+  Grid3X3,
+  AlertTriangle,
+  CalendarClock,
+  UserCheck,
+  FileText,
+  Crosshair,
+  Target,
+  History,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -40,10 +52,22 @@ const PORTFOLIO_TYPES = [
 ];
 
 const OTHER_NAV_ITEMS = [
+  { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
+  { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
+  { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },
+  { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },
+  { label: "Tax Center", icon: Calculator, href: "/tax-center" },
+  { label: "Goals", icon: Target, href: "/goals" },
+  { label: "Rebalancing", icon: Scale, href: "/rebalancing" },
+  { label: "Correlation Matrix", icon: Grid3X3, href: "/correlation-matrix" },
+  { label: "Stress Testing", icon: AlertTriangle, href: "/stress-test" },
+  { label: "Exit Calendar", icon: CalendarClock, href: "/exit-calendar" },
+  { label: "Audit Trail", icon: History, href: "/audit-trail" },
+  { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },

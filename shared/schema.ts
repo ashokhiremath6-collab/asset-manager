@@ -497,3 +497,52 @@ export const pmsIndustrySchemes = pgTable("pms_industry_schemes", {
 export const insertPmsIndustrySchemeSchema = createInsertSchema(pmsIndustrySchemes).omit({ id: true, createdAt: true, updatedAt: true });
 export type PmsIndustryScheme = typeof pmsIndustrySchemes.$inferSelect;
 export type InsertPmsIndustryScheme = z.infer<typeof insertPmsIndustrySchemeSchema>;
+
+// ─── Financial Goals ─────────────────────────────────────
+export const goals = pgTable("goals", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  targetAmount: real("target_amount").notNull(),
+  targetDate: text("target_date"),
+  currentAmount: real("current_amount").default(0),
+  currency: text("currency").default("INR"),
+  category: text("category"),
+  priority: text("priority").default("Medium"),
+  notes: text("notes"),
+  linkedPortfolioIds: jsonb("linked_portfolio_ids").$type<string[]>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertGoalSchema = createInsertSchema(goals).omit({ id: true, createdAt: true, updatedAt: true });
+export type Goal = typeof goals.$inferSelect;
+export type InsertGoal = z.infer<typeof insertGoalSchema>;
+
+// ─── Rebalancing Targets ─────────────────────────────────
+export const rebalanceTargets = pgTable("rebalance_targets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  dimension: text("dimension").notNull(),
+  targetPct: real("target_pct").notNull(),
+  thresholdPct: real("threshold_pct").default(5),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertRebalanceTargetSchema = createInsertSchema(rebalanceTargets).omit({ id: true, createdAt: true });
+export type RebalanceTarget = typeof rebalanceTargets.$inferSelect;
+export type InsertRebalanceTarget = z.infer<typeof insertRebalanceTargetSchema>;
+
+// ─── Audit Events ────────────────────────────────────────
+export const auditEvents = pgTable("audit_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id"),
+  action: text("action").notNull(),
+  details: text("details"),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertAuditEventSchema = createInsertSchema(auditEvents).omit({ id: true, createdAt: true });
+export type AuditEvent = typeof auditEvents.$inferSelect;
+export type InsertAuditEvent = z.infer<typeof insertAuditEventSchema>;
