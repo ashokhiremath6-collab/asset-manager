@@ -128,6 +128,8 @@ export default function EarningsCalendar() {
   const earningsThisMonth = earnings.filter((e) => e.earningsDate && isThisMonth(e.earningsDate) && getDaysDiff(e.earningsDate) >= 0).length;
   const reportedThisMonth = earnings.filter((e) => e.earningsDate && isThisMonth(e.earningsDate) && isReported(e.earningsDate)).length;
   const upcomingCount = earnings.filter((e) => e.earningsDate && getDaysDiff(e.earningsDate) >= 0).length;
+  const totalHoldings = earnings.length;
+  const withDateCount = earnings.filter((e) => e.earningsDate).length;
 
   if (isLoading) {
     return (
@@ -187,12 +189,12 @@ export default function EarningsCalendar() {
 
         <Card data-testid="card-upcoming-count">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Upcoming Count</CardTitle>
+            <CardTitle className="text-sm font-medium">Holdings Tracked</CardTitle>
             <Calendar className="h-4 w-4 text-indigo-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono" data-testid="text-upcoming-count">{upcomingCount}</div>
-            <p className="text-xs text-muted-foreground mt-1">total upcoming</p>
+            <div className="text-2xl font-bold font-mono" data-testid="text-upcoming-count">{totalHoldings}</div>
+            <p className="text-xs text-muted-foreground mt-1">{withDateCount} with dates available</p>
           </CardContent>
         </Card>
       </div>
@@ -223,6 +225,17 @@ export default function EarningsCalendar() {
           <CardContent className="py-6 text-center">
             <AlertCircle className="mx-auto size-8 text-destructive mb-2" />
             <p className="text-sm text-destructive" data-testid="text-error">Failed to load earnings data. Please try again later.</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {!error && withoutDates.length > 0 && withDateCount < totalHoldings && (
+        <Card className="border-blue-500/20 bg-blue-500/5">
+          <CardContent className="py-3 flex items-center gap-3">
+            <AlertCircle className="size-4 text-blue-500 shrink-0" />
+            <p className="text-xs text-muted-foreground" data-testid="text-data-note">
+              Earnings dates are sourced from Yahoo Finance. Many Indian stocks don't have upcoming results dates listed. {withDateCount} of {totalHoldings} holdings have dates available.
+            </p>
           </CardContent>
         </Card>
       )}
