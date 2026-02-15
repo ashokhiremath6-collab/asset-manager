@@ -103,7 +103,9 @@ export default function EarningsCalendar() {
       );
     }
 
-    if (tab === "this-week") {
+    if (tab === "with-dates") {
+      items = items.filter((e) => e.earningsDate);
+    } else if (tab === "this-week") {
       items = items.filter((e) => e.earningsDate && isThisWeek(e.earningsDate));
     } else if (tab === "this-month") {
       items = items.filter((e) => e.earningsDate && isThisMonth(e.earningsDate));
@@ -127,12 +129,12 @@ export default function EarningsCalendar() {
     return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
   }, [withDates]);
 
+  const withDateCount = earnings.filter((e) => e.earningsDate).length;
   const earningsThisWeek = earnings.filter((e) => e.earningsDate && isThisWeek(e.earningsDate)).length;
   const earningsThisMonth = earnings.filter((e) => e.earningsDate && isThisMonth(e.earningsDate) && getDaysDiff(e.earningsDate) >= 0).length;
   const reportedThisMonth = earnings.filter((e) => e.earningsDate && isThisMonth(e.earningsDate) && isReported(e.earningsDate)).length;
   const upcomingCount = earnings.filter((e) => e.earningsDate && getDaysDiff(e.earningsDate) >= 0).length;
-  const totalHoldings = earnings.length;
-  const withDateCount = earnings.filter((e) => e.earningsDate).length;
+  const totalHoldings = data?.totalTracked || earnings.length;
 
   if (isLoading) {
     return (
@@ -206,6 +208,7 @@ export default function EarningsCalendar() {
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList data-testid="tabs-earnings-filter">
             <TabsTrigger value="all" data-testid="tab-all">All</TabsTrigger>
+            <TabsTrigger value="with-dates" data-testid="tab-with-dates">With Dates ({withDateCount})</TabsTrigger>
             <TabsTrigger value="this-week" data-testid="tab-this-week">This Week</TabsTrigger>
             <TabsTrigger value="this-month" data-testid="tab-this-month">This Month</TabsTrigger>
             <TabsTrigger value="upcoming" data-testid="tab-upcoming">Upcoming</TabsTrigger>
@@ -237,8 +240,8 @@ export default function EarningsCalendar() {
           <CardContent className="py-3 flex items-center gap-3">
             <AlertCircle className="size-4 text-blue-500 shrink-0" />
             <p className="text-xs text-muted-foreground" data-testid="text-data-note">
-              Results dates sourced from NSE board meetings filings and Yahoo Finance. {withDateCount} of {totalHoldings} holdings have upcoming dates.
-              {" "}Only stocks with board meeting intimations for financial results on NSE are shown.
+              Tracking {totalHoldings} stocks from your portfolios and watchlist. {withDateCount} have known results dates from NSE and Yahoo Finance.
+              {" "}Smaller companies may not have dates available until they file board meeting intimations.
             </p>
           </CardContent>
         </Card>
