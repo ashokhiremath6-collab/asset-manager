@@ -593,6 +593,9 @@ export default function PmsLeagueTable() {
                   <TableHead className="whitespace-nowrap">Category</TableHead>
                   <TableHead className="whitespace-nowrap">Inception</TableHead>
                   <SortHeader label="AUM" sortField="aumCr" />
+                  <SortHeader label="Return (1Y)" sortField="return1y" />
+                  <SortHeader label="Return (3Y)" sortField="return3y" />
+                  <SortHeader label="Return (5Y)" sortField="return5y" />
                   <SortHeader label="Info Ratio (SI)" sortField="infoRatioSI" />
                   <SortHeader label="Sharpe (1Y)" sortField="sharpe1y" />
                   <SortHeader label="Alpha (1Y)" sortField="alpha1y" />
@@ -607,7 +610,7 @@ export default function PmsLeagueTable() {
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={15} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={18} className="text-center py-8 text-muted-foreground">
                       No PMS schemes found
                     </TableCell>
                   </TableRow>
@@ -651,6 +654,15 @@ export default function PmsLeagueTable() {
                             {s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—"}
                           </TableCell>
                           <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtAum(s.aumCr)}</TableCell>
+                          <TableCell className={`text-right font-mono ${colorClass(s.return1y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            {fmtPct(s.return1y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono ${colorClass(s.return3y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            {fmtPct(s.return3y)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono ${colorClass(s.return5y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            {fmtPct(s.return5y)}
+                          </TableCell>
                           <TableCell className={`text-right font-mono font-semibold ${colorClass(s.infoRatioSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtNum(s.infoRatioSI)}
                           </TableCell>
@@ -673,7 +685,7 @@ export default function PmsLeagueTable() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={15} className="p-4">
+                            <TableCell colSpan={18} className="p-4">
                               <ExpandedDetail scheme={s} />
                             </TableCell>
                           </TableRow>
