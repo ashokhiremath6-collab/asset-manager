@@ -28,6 +28,7 @@ import {
   goals, type Goal, type InsertGoal,
   rebalanceTargets, type RebalanceTarget, type InsertRebalanceTarget,
   auditEvents, type AuditEvent, type InsertAuditEvent,
+  pmsChurn, type PmsChurn, type InsertPmsChurn,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -658,6 +659,21 @@ export class DatabaseStorage implements IStorage {
   async createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent> {
     const [created] = await db.insert(auditEvents).values(data).returning();
     return created;
+  }
+  // ─── PMS Churn ─────────────────────────────────────────
+  async getPmsChurnByFy(fiscalYear: string): Promise<PmsChurn[]> {
+    return db.select().from(pmsChurn).where(eq(pmsChurn.fiscalYear, fiscalYear)).orderBy(pmsChurn.portfolioId, pmsChurn.quarter);
+  }
+  async createPmsChurn(data: InsertPmsChurn): Promise<PmsChurn> {
+    const [row] = await db.insert(pmsChurn).values(data).returning();
+    return row;
+  }
+  async updatePmsChurn(id: string, data: Partial<InsertPmsChurn>): Promise<PmsChurn | undefined> {
+    const [updated] = await db.update(pmsChurn).set(data).where(eq(pmsChurn.id, id)).returning();
+    return updated;
+  }
+  async deletePmsChurn(id: string): Promise<void> {
+    await db.delete(pmsChurn).where(eq(pmsChurn.id, id));
   }
 }
 

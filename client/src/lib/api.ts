@@ -331,4 +331,12 @@ export const api = {
 
   getCorrelationMatrix: () => fetchAPI("/analytics/correlation"),
   getInsiderActivity: () => fetchAPI("/market/insider-activity"),
+
+  getPmsChurn: (fy: string) => fetchAPI(`/pms-churn?fy=${fy}`),
+  createPmsChurn: (data: any) =>
+    fetchAPI("/pms-churn", { method: "POST", body: JSON.stringify(data) }),
+  updatePmsChurn: (id: string, data: any) =>
+    fetchAPI(`/pms-churn/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePmsChurn: (id: string) =>
+    fetchAPI(`/pms-churn/${id}`, { method: "DELETE" }),
 };

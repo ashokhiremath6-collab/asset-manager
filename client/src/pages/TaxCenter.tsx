@@ -1,14 +1,19 @@
 import { useState, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { formatCurrency, formatCurrencyPlain } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Calculator, TrendingDown, IndianRupee, AlertTriangle } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { Calculator, TrendingDown, IndianRupee, AlertTriangle, RefreshCw, Plus, Trash2, Pencil } from "lucide-react";
 
 const STCG_RATE = 0.20;
 const LTCG_RATE = 0.125;
@@ -79,13 +84,55 @@ function formatInr(value: number): string {
   return `${sign}₹${abs.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
+const QUARTER_OPTIONS = [
+  { value: "Q1", label: "Q1 (Apr–Jun)" },
+  { value: "Q2", label: "Q2 (Jul–Sep)" },
+  { value: "Q3", label: "Q3 (Oct–Dec)" },
+  { value: "Q4", label: "Q4 (Jan–Mar)" },
+];
+
 export default function TaxCenter() {
+  const queryClient = useQueryClient();
   const [selectedFy, setSelectedFy] = useState("FY2025-26");
   const [classificationOverrides, setClassificationOverrides] = useState<Record<string, "STCG" | "LTCG">>({});
+  const [churnDialogOpen, setChurnDialogOpen] = useState(false);
+  const [editingChurn, setEditingChurn] = useState<any>(null);
 
   const { data: portfolios, isLoading: loadingPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
     queryFn: api.getPortfolios,
+  });
+
+  const pmsPortfolios = useMemo(() => {
+    if (!portfolios) return [];
+    return portfolios.filter((p: any) => p.type === "PMS");
+  }, [portfolios]);
+
+  const { data: churnData = [], isLoading: loadingChurn } = useQuery({
+    queryKey: ["pms-churn", selectedFy],
+    queryFn: () => api.getPmsChurn(selectedFy),
+  });
+
+  const createChurnMutation = useMutation({
+    mutationFn: (data: any) => api.createPmsChurn(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-churn"] });
+      setChurnDialogOpen(false);
+    },
+  });
+
+  const updateChurnMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: any }) => api.updatePmsChurn(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-churn"] });
+      setChurnDialogOpen(false);
+      setEditingChurn(null);
+    },
+  });
+
+  const deleteChurnMutation = useMutation({
+    mutationFn: (id: string) => api.deletePmsChurn(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["pms-churn"] }),
   });
 
   const equityPortfolios = useMemo(() => {
@@ -255,6 +302,32 @@ export default function TaxCenter() {
     return { totalLoss, potentialSavings, count: lossPositions.length };
   }, [lossPositions]);
 
+  const churnSummary = useMemo(() => {
+    const totalRealizedStcg = churnData.reduce((sum: number, c: any) => sum + (c.realizedStcg || 0), 0);
+    const totalRealizedLtcg = churnData.reduce((sum: number, c: any) => sum + (c.realizedLtcg || 0), 0);
+    const totalTurnover = churnData.reduce((sum: number, c: any) => sum + (c.turnover || 0), 0);
+    const stcgTax = totalRealizedStcg > 0 ? totalRealizedStcg * STCG_RATE : 0;
+    const ltcgTaxable = Math.max(0, totalRealizedLtcg - LTCG_EXEMPTION);
+    const ltcgTax = ltcgTaxable * LTCG_RATE;
+    return { totalRealizedStcg, totalRealizedLtcg, totalTurnover, stcgTax, ltcgTax, totalTax: stcgTax + ltcgTax };
+  }, [churnData]);
+
+  const pmsNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    pmsPortfolios.forEach((p: any) => { map[p.id] = p.name; });
+    return map;
+  }, [pmsPortfolios]);
+
+  const churnByPms = useMemo(() => {
+    const grouped: Record<string, any[]> = {};
+    for (const c of churnData) {
+      const name = pmsNameMap[c.portfolioId] || c.portfolioId;
+      if (!grouped[name]) grouped[name] = [];
+      grouped[name].push(c);
+    }
+    return grouped;
+  }, [churnData, pmsNameMap]);
+
   const isLoading = loadingPortfolios || snapshotQueries.isLoading;
 
   const toggleClassification = (id: string) => {
@@ -307,13 +380,17 @@ export default function TaxCenter() {
             <TrendingDown className="size-4 mr-2" />
             Tax Loss Harvesting
           </TabsTrigger>
+          <TabsTrigger value="pms-churn" data-testid="tab-pms-churn">
+            <RefreshCw className="size-4 mr-2" />
+            PMS Churn
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="capital-gains" className="space-y-6">
           <div className="grid gap-4 md:grid-cols-4">
             <Card data-testid="card-total-gains">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Total Gains</CardTitle>
+                <CardTitle className="text-sm font-medium">Total Gains (Unrealized)</CardTitle>
                 <IndianRupee className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
               <CardContent>
@@ -333,7 +410,12 @@ export default function TaxCenter() {
                 <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-stcg-amount">
                   {formatInr(taxSummary.stcgGains)}
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">Tax: {formatInr(taxSummary.stcgTax)}</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Tax: {formatInr(taxSummary.stcgTax)}
+                  {churnSummary.totalRealizedStcg > 0 && (
+                    <span> + PMS: {formatInr(churnSummary.stcgTax)}</span>
+                  )}
+                </p>
               </CardContent>
             </Card>
 
@@ -348,6 +430,9 @@ export default function TaxCenter() {
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   Exemption: ₹1.25L | Tax: {formatInr(taxSummary.ltcgTax)}
+                  {churnSummary.totalRealizedLtcg > 0 && (
+                    <span> + PMS: {formatInr(churnSummary.ltcgTax)}</span>
+                  )}
                 </p>
               </CardContent>
             </Card>
@@ -359,9 +444,14 @@ export default function TaxCenter() {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold font-mono tracking-tight text-primary" data-testid="text-estimated-tax">
-                  {formatInr(taxSummary.totalTax)}
+                  {formatInr(taxSummary.totalTax + churnSummary.totalTax)}
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">STCG + LTCG combined</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {churnSummary.totalTax > 0
+                    ? `Unrealized: ${formatInr(taxSummary.totalTax)} + PMS Churn: ${formatInr(churnSummary.totalTax)}`
+                    : "STCG + LTCG combined"
+                  }
+                </p>
               </CardContent>
             </Card>
           </div>
@@ -590,7 +680,313 @@ export default function TaxCenter() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        <TabsContent value="pms-churn" className="space-y-6">
+          <div className="grid gap-4 md:grid-cols-4">
+            <Card data-testid="card-realized-stcg">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Realized STCG</CardTitle>
+                <Badge variant="outline" className="text-[10px]">@20%</Badge>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-realized-stcg">
+                  {formatInr(churnSummary.totalRealizedStcg)}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">Tax: {formatInr(churnSummary.stcgTax)}</p>
+              </CardContent>
+            </Card>
+
+            <Card data-testid="card-realized-ltcg">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Realized LTCG</CardTitle>
+                <Badge variant="outline" className="text-[10px]">@12.5%</Badge>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-realized-ltcg">
+                  {formatInr(churnSummary.totalRealizedLtcg)}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">Tax: {formatInr(churnSummary.ltcgTax)}</p>
+              </CardContent>
+            </Card>
+
+            <Card data-testid="card-churn-tax">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">PMS Tax Liability</CardTitle>
+                <Calculator className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono tracking-tight text-primary" data-testid="text-churn-tax">
+                  {formatInr(churnSummary.totalTax)}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">From PMS churn in {selectedFy}</p>
+              </CardContent>
+            </Card>
+
+            <Card data-testid="card-total-turnover">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Total Turnover</CardTitle>
+                <RefreshCw className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-total-turnover">
+                  {formatInr(churnSummary.totalTurnover)}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">Buy + Sell value across PMS</p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle className="text-lg">Quarterly PMS Churn</CardTitle>
+              <Dialog open={churnDialogOpen} onOpenChange={(open) => { setChurnDialogOpen(open); if (!open) setEditingChurn(null); }}>
+                <DialogTrigger asChild>
+                  <Button size="sm" data-testid="button-add-churn">
+                    <Plus className="size-4 mr-2" />
+                    Add Entry
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>{editingChurn ? "Edit" : "Add"} PMS Churn Entry</DialogTitle>
+                  </DialogHeader>
+                  <ChurnForm
+                    key={editingChurn?.id || "new"}
+                    pmsPortfolios={pmsPortfolios}
+                    fiscalYear={selectedFy}
+                    initial={editingChurn}
+                    onSubmit={(data: any) => {
+                      if (editingChurn) {
+                        updateChurnMutation.mutate({ id: editingChurn.id, data });
+                      } else {
+                        createChurnMutation.mutate(data);
+                      }
+                    }}
+                    isLoading={createChurnMutation.isPending || updateChurnMutation.isPending}
+                  />
+                </DialogContent>
+              </Dialog>
+            </CardHeader>
+            <CardContent className="p-0">
+              {Object.keys(churnByPms).length > 0 ? (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="min-w-[140px]">PMS</TableHead>
+                        <TableHead>Quarter</TableHead>
+                        <TableHead className="text-right">Realized STCG</TableHead>
+                        <TableHead className="text-right">Realized LTCG</TableHead>
+                        <TableHead className="text-right">Turnover</TableHead>
+                        <TableHead className="text-right">Trades</TableHead>
+                        <TableHead className="min-w-[120px]">Notes</TableHead>
+                        <TableHead className="w-[80px]"></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {Object.entries(churnByPms).map(([pmsName, entries]) => (
+                        entries.map((c: any) => (
+                          <TableRow key={c.id} data-testid={`row-churn-${c.id}`}>
+                            <TableCell className="font-medium">{pmsName}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline">{c.quarter}</Badge>
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm">
+                              {c.realizedStcg ? formatInr(c.realizedStcg) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm">
+                              {c.realizedLtcg ? formatInr(c.realizedLtcg) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm">
+                              {c.turnover ? formatInr(c.turnover) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm">
+                              {c.tradesCount || "—"}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
+                              {c.notes || "—"}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7"
+                                  onClick={() => { setEditingChurn(c); setChurnDialogOpen(true); }}
+                                  data-testid={`button-edit-churn-${c.id}`}
+                                >
+                                  <Pencil className="size-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-destructive hover:text-destructive"
+                                  onClick={() => deleteChurnMutation.mutate(c.id)}
+                                  data-testid={`button-delete-churn-${c.id}`}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <div className="py-12 text-center text-muted-foreground">
+                  <RefreshCw className="mx-auto size-12 text-muted-foreground/50 mb-4" />
+                  <p>No PMS churn data recorded for {selectedFy}.</p>
+                  <p className="text-sm mt-1">Add quarterly STCG/LTCG from your PMS statements to track realized tax liability.</p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-amber-500/20 bg-amber-500/5">
+            <CardContent className="py-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="size-5 text-amber-500 mt-0.5 shrink-0" />
+                <div className="text-sm text-muted-foreground">
+                  <p className="font-medium text-foreground">PMS Churn Notes</p>
+                  <p>
+                    PMS managers buy and sell stocks on your behalf, generating realized capital gains tax liabilities.
+                    Record the STCG and LTCG amounts from your quarterly PMS statements here. This data is combined
+                    with unrealized positions in the Capital Gains tab for a complete tax picture.
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function ChurnForm({ pmsPortfolios, fiscalYear, initial, onSubmit, isLoading }: {
+  pmsPortfolios: any[];
+  fiscalYear: string;
+  initial: any;
+  onSubmit: (data: any) => void;
+  isLoading: boolean;
+}) {
+  const [portfolioId, setPortfolioId] = useState(initial?.portfolioId || "");
+  const [quarter, setQuarter] = useState(initial?.quarter || "Q1");
+  const [realizedStcg, setRealizedStcg] = useState(initial?.realizedStcg?.toString() || "");
+  const [realizedLtcg, setRealizedLtcg] = useState(initial?.realizedLtcg?.toString() || "");
+  const [turnover, setTurnover] = useState(initial?.turnover?.toString() || "");
+  const [tradesCount, setTradesCount] = useState(initial?.tradesCount?.toString() || "");
+  const [notes, setNotes] = useState(initial?.notes || "");
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSubmit({
+      portfolioId,
+      fiscalYear,
+      quarter,
+      realizedStcg: parseFloat(realizedStcg) || 0,
+      realizedLtcg: parseFloat(realizedLtcg) || 0,
+      turnover: turnover ? parseFloat(turnover) : null,
+      tradesCount: tradesCount ? parseInt(tradesCount) : null,
+      notes: notes || null,
+    });
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>PMS</Label>
+          <Select value={portfolioId} onValueChange={setPortfolioId}>
+            <SelectTrigger data-testid="select-churn-pms">
+              <SelectValue placeholder="Select PMS" />
+            </SelectTrigger>
+            <SelectContent>
+              {pmsPortfolios.map((p: any) => (
+                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2">
+          <Label>Quarter</Label>
+          <Select value={quarter} onValueChange={setQuarter}>
+            <SelectTrigger data-testid="select-churn-quarter">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {QUARTER_OPTIONS.map((q) => (
+                <SelectItem key={q.value} value={q.value}>{q.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Realized STCG (₹)</Label>
+          <Input
+            type="number"
+            value={realizedStcg}
+            onChange={(e) => setRealizedStcg(e.target.value)}
+            placeholder="0"
+            data-testid="input-churn-stcg"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label>Realized LTCG (₹)</Label>
+          <Input
+            type="number"
+            value={realizedLtcg}
+            onChange={(e) => setRealizedLtcg(e.target.value)}
+            placeholder="0"
+            data-testid="input-churn-ltcg"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label>Turnover (₹)</Label>
+          <Input
+            type="number"
+            value={turnover}
+            onChange={(e) => setTurnover(e.target.value)}
+            placeholder="Optional"
+            data-testid="input-churn-turnover"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label>No. of Trades</Label>
+          <Input
+            type="number"
+            value={tradesCount}
+            onChange={(e) => setTradesCount(e.target.value)}
+            placeholder="Optional"
+            data-testid="input-churn-trades"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Label>Notes</Label>
+        <Textarea
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Optional notes about this quarter's activity"
+          rows={2}
+          data-testid="input-churn-notes"
+        />
+      </div>
+
+      <DialogFooter>
+        <Button type="submit" disabled={!portfolioId || isLoading} data-testid="button-submit-churn">
+          {isLoading ? "Saving..." : (initial ? "Update" : "Add Entry")}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }

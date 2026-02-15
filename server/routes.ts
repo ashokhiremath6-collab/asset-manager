@@ -4271,5 +4271,36 @@ RULES:
     }
   });
 
+  // ─── PMS Churn (Quarterly Realized Gains) ─────────────
+  app.get("/api/pms-churn", async (req: Request, res: Response) => {
+    const fy = (req.query.fy as string) || "FY2025-26";
+    const data = await storage.getPmsChurnByFy(fy);
+    res.json(data);
+  });
+
+  app.post("/api/pms-churn", async (req: Request, res: Response) => {
+    try {
+      const created = await storage.createPmsChurn(req.body);
+      res.json(created);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/pms-churn/:id", async (req: Request, res: Response) => {
+    try {
+      const updated = await storage.updatePmsChurn(param(req, "id"), req.body);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/pms-churn/:id", async (req: Request, res: Response) => {
+    await storage.deletePmsChurn(param(req, "id"));
+    res.json({ ok: true });
+  });
+
   return httpServer;
 }

@@ -546,3 +546,21 @@ export const auditEvents = pgTable("audit_events", {
 export const insertAuditEventSchema = createInsertSchema(auditEvents).omit({ id: true, createdAt: true });
 export type AuditEvent = typeof auditEvents.$inferSelect;
 export type InsertAuditEvent = z.infer<typeof insertAuditEventSchema>;
+
+// ─── PMS Churn (Quarterly Realized Gains) ────────────────
+export const pmsChurn = pgTable("pms_churn", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  portfolioId: varchar("portfolio_id").notNull(),
+  fiscalYear: text("fiscal_year").notNull(),
+  quarter: text("quarter").notNull(),
+  realizedStcg: real("realized_stcg").default(0),
+  realizedLtcg: real("realized_ltcg").default(0),
+  turnover: real("turnover"),
+  tradesCount: integer("trades_count"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertPmsChurnSchema = createInsertSchema(pmsChurn).omit({ id: true, createdAt: true });
+export type PmsChurn = typeof pmsChurn.$inferSelect;
+export type InsertPmsChurn = z.infer<typeof insertPmsChurnSchema>;
