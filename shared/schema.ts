@@ -564,3 +564,17 @@ export const pmsChurn = pgTable("pms_churn", {
 export const insertPmsChurnSchema = createInsertSchema(pmsChurn).omit({ id: true, createdAt: true });
 export type PmsChurn = typeof pmsChurn.$inferSelect;
 export type InsertPmsChurn = z.infer<typeof insertPmsChurnSchema>;
+
+// ─── AI Insights ────────────────────────────────────────
+export const aiInsights = pgTable("ai_insights", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  type: text("type").notNull(),
+  title: text("title").notNull(),
+  content: text("content").notNull(),
+  context: jsonb("context"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertAiInsightSchema = createInsertSchema(aiInsights).omit({ id: true, createdAt: true });
+export type AiInsight = typeof aiInsights.$inferSelect;
+export type InsertAiInsight = z.infer<typeof insertAiInsightSchema>;
