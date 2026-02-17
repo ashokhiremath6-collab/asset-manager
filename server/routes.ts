@@ -4459,7 +4459,7 @@ RULES:
         return;
       }
 
-      const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|long duration|dynamic bond|corporate bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity/i;
+      const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|nhai|fvrs|coupon|maturity date|bank.*\d+%|plc.*\d+%|\d+%.*\d{4}|export import bank|eln|fixed coupon|vcc|sovereign|treasury/i;
 
       const debtFunds = result.holdings
         .filter((h: any) => {
@@ -4601,7 +4601,7 @@ Respond with ONLY valid JSON:
       }
 
       const debtOnly = allFunds.filter((f: any) => f.isDebtFund !== false);
-      const DEBT_KW = /liquid|ultra short|short duration|low duration|money market|medium duration|long duration|dynamic bond|corporate bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity/i;
+      const DEBT_KW = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|nhai|fvrs|coupon|maturity date|bank.*\d+%|plc.*\d+%|\d+%.*\d{4}|export import bank|eln|fixed coupon|vcc|sovereign|treasury/i;
       const filteredFunds = debtOnly.length > 0 ? debtOnly : allFunds.filter((f: any) => DEBT_KW.test(f.fundName || ""));
       const finalFunds = filteredFunds.length > 0 ? filteredFunds : allFunds;
       if (finalFunds === allFunds && allFunds.length > 0) {
