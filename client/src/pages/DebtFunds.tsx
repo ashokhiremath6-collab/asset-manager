@@ -1,6 +1,5 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -104,11 +103,11 @@ export default function DebtFunds() {
 
   const { data: funds = [], isLoading } = useQuery({
     queryKey: ["debt-funds"],
-    queryFn: () => api.get("/api/debt-funds"),
+    queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: any) => api.post("/api/debt-funds", data),
+    mutationFn: async (data: any) => { const r = await fetch("/api/debt-funds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }); if (!r.ok) { const e = await r.json().catch(() => ({ message: "Error" })); throw new Error(e.message); } return r.json(); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
       setShowDialog(false);
@@ -120,7 +119,7 @@ export default function DebtFunds() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: any }) => api.patch(`/api/debt-funds/${id}`, data),
+    mutationFn: async ({ id, data }: { id: string; data: any }) => { const r = await fetch(`/api/debt-funds/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }); if (!r.ok) { const e = await r.json().catch(() => ({ message: "Error" })); throw new Error(e.message); } return r.json(); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
       setShowDialog(false);
@@ -132,7 +131,7 @@ export default function DebtFunds() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.delete(`/api/debt-funds/${id}`),
+    mutationFn: async (id: string) => { const r = await fetch(`/api/debt-funds/${id}`, { method: "DELETE" }); if (!r.ok) throw new Error("Delete failed"); return r.json(); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
       setDeleteId(null);
@@ -145,7 +144,8 @@ export default function DebtFunds() {
     if (q.length < 2) { setSearchResults([]); return; }
     setIsSearching(true);
     try {
-      const results = await api.get(`/api/debt-funds-search?q=${encodeURIComponent(q)}`);
+      const searchRes = await fetch(`/api/debt-funds-search?q=${encodeURIComponent(q)}`);
+      const results = searchRes.ok ? await searchRes.json() : [];
       setSearchResults(results || []);
     } catch { setSearchResults([]); }
     setIsSearching(false);
@@ -205,7 +205,9 @@ export default function DebtFunds() {
     if (!importPreview?.funds?.length) return;
     setConfirming(true);
     try {
-      const res = await api.post("/api/debt-funds/import-confirm", { funds: importPreview.funds });
+      const confirmRes = await fetch("/api/debt-funds/import-confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ funds: importPreview.funds }) });
+      if (!confirmRes.ok) { const e = await confirmRes.json().catch(() => ({ message: "Import failed" })); throw new Error(e.message); }
+      const res = await confirmRes.json();
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
       toast({ title: "Import successful", description: `Imported ${res.created} of ${res.total} debt funds` });
       setShowImportPreview(false);
@@ -227,7 +229,7 @@ export default function DebtFunds() {
   const handlePopulate = async (id: string) => {
     setPopulatingId(id);
     try {
-      await api.post(`/api/debt-funds/${id}/populate`, {});
+      await fetch(`/api/debt-funds/${id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
       toast({ title: "Fund data refreshed" });
     } catch (e: any) {
