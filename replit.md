@@ -56,3 +56,6 @@ Equity Decision Desk is a professional equity portfolio management application d
     - `PostgreSQL`
 - **ORM**:
     - `Drizzle ORM`
+
+## Recent Changes
+- **Debt Funds Section** (Feb 2026): Standalone debt fund tracker with `debtFunds` table. CRUD endpoints with Zod validation. Auto-populate from Groww/mfapi APIs (fund details, returns, NAV). Frontend page at /debt-funds with 4 tabs: Holdings (expandable rows with full fund details, credit quality bars, short-term returns), Credit Quality (weighted aggregate distribution + per-fund credit quality table), Rate Sensitivity (interest rate impact simulator with modified duration, per-fund sensitivity, maturity ladder), By Category (category-grouped fund comparison). Summary cards: Total Invested, Current Value, Returns, Weighted Avg YTM, Duration, Maturity.

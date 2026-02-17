@@ -1,0 +1,998 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { formatCurrency, type CurrencyCode } from "@/lib/utils";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Plus, Trash2, Pencil, RefreshCw, Loader2,
+  IndianRupee, TrendingUp, Clock, Shield, PieChart,
+  ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
+  Banknote, BarChart3, Info
+} from "lucide-react";
+
+const DEBT_CATEGORIES = [
+  "Liquid", "Ultra Short Duration", "Low Duration", "Money Market",
+  "Short Duration", "Medium Duration", "Medium to Long Duration",
+  "Long Duration", "Dynamic Bond", "Corporate Bond", "Credit Risk",
+  "Banking and PSU", "Gilt", "Gilt with 10 year constant duration",
+  "Floater", "Overnight", "Other"
+];
+
+const RISK_LEVELS = ["Low", "Low to Moderate", "Moderate", "Moderately High", "High"];
+
+const EMPTY_FORM = {
+  fundName: "", schemeCode: "", category: "", subCategory: "",
+  fundHouse: "", fundManager: "", benchmark: "",
+  investedAmount: "", currentValue: "", units: "", nav: "",
+  purchaseDate: "", ytm: "", modifiedDuration: "", averageMaturity: "",
+  macaulayDuration: "", aum: "", expenseRatio: "", exitLoad: "",
+  creditQualityAAA: "", creditQualityAA: "", creditQualityA: "",
+  creditQualityBBB: "", creditQualityBelowBBB: "", creditQualitySovereign: "",
+  creditQualityCash: "", riskLevel: "", notes: "",
+};
+
+function fmtCurrency(val: number | null | undefined) {
+  if (val == null) return "—";
+  return formatCurrency(val, "INR" as CurrencyCode);
+}
+
+function fmtPct(val: number | null | undefined, decimals = 2) {
+  if (val == null) return "—";
+  return `${val >= 0 ? "+" : ""}${val.toFixed(decimals)}%`;
+}
+
+function fmtNum(val: number | null | undefined, decimals = 2) {
+  if (val == null) return "—";
+  return val.toFixed(decimals);
+}
+
+function returnColor(val: number | null | undefined) {
+  if (val == null) return "";
+  return val >= 0 ? "text-emerald-600" : "text-red-500";
+}
+
+function riskBadge(level: string | null | undefined) {
+  if (!level) return null;
+  const colors: Record<string, string> = {
+    "Low": "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+    "Low to Moderate": "bg-green-500/10 text-green-600 border-green-500/20",
+    "Moderate": "bg-amber-500/10 text-amber-600 border-amber-500/20",
+    "Moderately High": "bg-orange-500/10 text-orange-600 border-orange-500/20",
+    "High": "bg-red-500/10 text-red-600 border-red-500/20",
+  };
+  return <Badge variant="outline" className={colors[level] || ""}>{level}</Badge>;
+}
+
+function categoryBadge(cat: string | null | undefined) {
+  if (!cat) return <span className="text-muted-foreground text-xs">—</span>;
+  const durationCats = ["Liquid", "Ultra Short Duration", "Low Duration", "Money Market", "Short Duration", "Overnight", "Floater"];
+  const color = durationCats.includes(cat) ? "bg-blue-500/10 text-blue-600 border-blue-500/20" : "bg-purple-500/10 text-purple-600 border-purple-500/20";
+  return <Badge variant="outline" className={`${color} text-xs`}>{cat}</Badge>;
+}
+
+export default function DebtFunds() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [showDialog, setShowDialog] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [populatingId, setPopulatingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [rateChangeInput, setRateChangeInput] = useState("1.0");
+
+  const { data: funds = [], isLoading } = useQuery({
+    queryKey: ["debt-funds"],
+    queryFn: () => api.get("/api/debt-funds"),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data: any) => api.post("/api/debt-funds", data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      setShowDialog(false);
+      setForm(EMPTY_FORM);
+      setEditId(null);
+      toast({ title: "Debt fund added" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: any }) => api.patch(`/api/debt-funds/${id}`, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      setShowDialog(false);
+      setForm(EMPTY_FORM);
+      setEditId(null);
+      toast({ title: "Fund updated" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/api/debt-funds/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      setDeleteId(null);
+      toast({ title: "Fund removed" });
+    },
+  });
+
+  const handleSearch = async (q: string) => {
+    setSearchQuery(q);
+    if (q.length < 2) { setSearchResults([]); return; }
+    setIsSearching(true);
+    try {
+      const results = await api.get(`/api/debt-funds-search?q=${encodeURIComponent(q)}`);
+      setSearchResults(results || []);
+    } catch { setSearchResults([]); }
+    setIsSearching(false);
+  };
+
+  const selectFromSearch = (r: any) => {
+    setForm((f) => ({
+      ...f,
+      fundName: r.schemeName || r.name || "",
+      schemeCode: String(r.schemeCode || ""),
+    }));
+    setSearchResults([]);
+    setSearchQuery("");
+  };
+
+  const handlePopulate = async (id: string) => {
+    setPopulatingId(id);
+    try {
+      await api.post(`/api/debt-funds/${id}/populate`, {});
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      toast({ title: "Fund data refreshed" });
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message, variant: "destructive" });
+    }
+    setPopulatingId(null);
+  };
+
+  const openEdit = (f: any) => {
+    setEditId(f.id);
+    setForm({
+      fundName: f.fundName || "", schemeCode: f.schemeCode || "",
+      category: f.category || "", subCategory: f.subCategory || "",
+      fundHouse: f.fundHouse || "", fundManager: f.fundManager || "",
+      benchmark: f.benchmark || "",
+      investedAmount: f.investedAmount?.toString() || "",
+      currentValue: f.currentValue?.toString() || "",
+      units: f.units?.toString() || "", nav: f.nav?.toString() || "",
+      purchaseDate: f.purchaseDate || "",
+      ytm: f.ytm?.toString() || "", modifiedDuration: f.modifiedDuration?.toString() || "",
+      averageMaturity: f.averageMaturity?.toString() || "",
+      macaulayDuration: f.macaulayDuration?.toString() || "",
+      aum: f.aum?.toString() || "", expenseRatio: f.expenseRatio?.toString() || "",
+      exitLoad: f.exitLoad || "",
+      creditQualityAAA: f.creditQualityAAA?.toString() || "",
+      creditQualityAA: f.creditQualityAA?.toString() || "",
+      creditQualityA: f.creditQualityA?.toString() || "",
+      creditQualityBBB: f.creditQualityBBB?.toString() || "",
+      creditQualityBelowBBB: f.creditQualityBelowBBB?.toString() || "",
+      creditQualitySovereign: f.creditQualitySovereign?.toString() || "",
+      creditQualityCash: f.creditQualityCash?.toString() || "",
+      riskLevel: f.riskLevel || "", notes: f.notes || "",
+    });
+    setShowDialog(true);
+  };
+
+  const handleSubmit = () => {
+    const data: any = {
+      fundName: form.fundName,
+      schemeCode: form.schemeCode || null,
+      category: form.category || null,
+      subCategory: form.subCategory || null,
+      fundHouse: form.fundHouse || null,
+      fundManager: form.fundManager || null,
+      benchmark: form.benchmark || null,
+      investedAmount: parseFloat(form.investedAmount) || 0,
+      currentValue: parseFloat(form.currentValue) || 0,
+      units: form.units ? parseFloat(form.units) : null,
+      nav: form.nav ? parseFloat(form.nav) : null,
+      purchaseDate: form.purchaseDate || null,
+      ytm: form.ytm ? parseFloat(form.ytm) : null,
+      modifiedDuration: form.modifiedDuration ? parseFloat(form.modifiedDuration) : null,
+      averageMaturity: form.averageMaturity ? parseFloat(form.averageMaturity) : null,
+      macaulayDuration: form.macaulayDuration ? parseFloat(form.macaulayDuration) : null,
+      aum: form.aum ? parseFloat(form.aum) : null,
+      expenseRatio: form.expenseRatio ? parseFloat(form.expenseRatio) : null,
+      exitLoad: form.exitLoad || null,
+      creditQualityAAA: form.creditQualityAAA ? parseFloat(form.creditQualityAAA) : null,
+      creditQualityAA: form.creditQualityAA ? parseFloat(form.creditQualityAA) : null,
+      creditQualityA: form.creditQualityA ? parseFloat(form.creditQualityA) : null,
+      creditQualityBBB: form.creditQualityBBB ? parseFloat(form.creditQualityBBB) : null,
+      creditQualityBelowBBB: form.creditQualityBelowBBB ? parseFloat(form.creditQualityBelowBBB) : null,
+      creditQualitySovereign: form.creditQualitySovereign ? parseFloat(form.creditQualitySovereign) : null,
+      creditQualityCash: form.creditQualityCash ? parseFloat(form.creditQualityCash) : null,
+      riskLevel: form.riskLevel || null,
+      notes: form.notes || null,
+    };
+    if (editId) {
+      updateMutation.mutate({ id: editId, data });
+    } else {
+      createMutation.mutate(data);
+    }
+  };
+
+  const totalInvested = funds.reduce((s: number, f: any) => s + (f.investedAmount || 0), 0);
+  const totalCurrent = funds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
+  const totalGain = totalCurrent - totalInvested;
+  const totalGainPct = totalInvested > 0 ? (totalGain / totalInvested) * 100 : 0;
+
+  const fundsWithYtm = funds.filter((f: any) => f.ytm != null);
+  const weightedYtm = fundsWithYtm.length > 0
+    ? fundsWithYtm.reduce((s: number, f: any) => s + f.ytm * (f.currentValue || 0), 0) / fundsWithYtm.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
+    : null;
+
+  const fundsWithDuration = funds.filter((f: any) => f.modifiedDuration != null);
+  const weightedDuration = fundsWithDuration.length > 0
+    ? fundsWithDuration.reduce((s: number, f: any) => s + f.modifiedDuration * (f.currentValue || 0), 0) / fundsWithDuration.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
+    : null;
+
+  const fundsWithMaturity = funds.filter((f: any) => f.averageMaturity != null);
+  const weightedMaturity = fundsWithMaturity.length > 0
+    ? fundsWithMaturity.reduce((s: number, f: any) => s + f.averageMaturity * (f.currentValue || 0), 0) / fundsWithMaturity.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
+    : null;
+
+  const creditAgg = { aaa: 0, aa: 0, a: 0, bbb: 0, belowBBB: 0, sovereign: 0, cash: 0 };
+  let creditTotal = 0;
+  funds.forEach((f: any) => {
+    const w = f.currentValue || 0;
+    if (f.creditQualityAAA != null) { creditAgg.aaa += f.creditQualityAAA * w; creditTotal += w; }
+    if (f.creditQualityAA != null) creditAgg.aa += f.creditQualityAA * w;
+    if (f.creditQualityA != null) creditAgg.a += f.creditQualityA * w;
+    if (f.creditQualityBBB != null) creditAgg.bbb += f.creditQualityBBB * w;
+    if (f.creditQualityBelowBBB != null) creditAgg.belowBBB += f.creditQualityBelowBBB * w;
+    if (f.creditQualitySovereign != null) creditAgg.sovereign += f.creditQualitySovereign * w;
+    if (f.creditQualityCash != null) creditAgg.cash += f.creditQualityCash * w;
+  });
+  if (creditTotal > 0) {
+    Object.keys(creditAgg).forEach(k => (creditAgg as any)[k] = (creditAgg as any)[k] / creditTotal);
+  }
+
+  const categoryGroups: Record<string, any[]> = {};
+  funds.forEach((f: any) => {
+    const cat = f.category || "Other";
+    if (!categoryGroups[cat]) categoryGroups[cat] = [];
+    categoryGroups[cat].push(f);
+  });
+
+  const rateChange = parseFloat(rateChangeInput) || 0;
+
+  if (isLoading) {
+    return (
+      <div className="p-6 space-y-4" data-testid="debt-funds-loading">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-28" />)}
+        </div>
+        <Skeleton className="h-96" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 space-y-6" data-testid="debt-funds-page">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="page-title-debt-funds">
+            <Banknote className="h-6 w-6 text-blue-600" />
+            Debt Funds
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">Track and analyze your fixed-income mutual fund investments</p>
+        </div>
+        <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
+          <Plus className="h-4 w-4 mr-1" /> Add Fund
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+        <Card data-testid="card-total-invested">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Total Invested</div>
+            <div className="text-lg font-bold font-mono">{fmtCurrency(totalInvested)}</div>
+          </CardContent>
+        </Card>
+        <Card data-testid="card-current-value">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Current Value</div>
+            <div className="text-lg font-bold font-mono">{fmtCurrency(totalCurrent)}</div>
+          </CardContent>
+        </Card>
+        <Card data-testid="card-total-returns">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Total Returns</div>
+            <div className={`text-lg font-bold font-mono ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+              {fmtCurrency(totalGain)}
+              <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
+            </div>
+          </CardContent>
+        </Card>
+        <Card data-testid="card-avg-ytm">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Wtd. Avg YTM</div>
+            <div className="text-lg font-bold font-mono text-blue-600">
+              {weightedYtm != null ? `${weightedYtm.toFixed(2)}%` : "—"}
+            </div>
+          </CardContent>
+        </Card>
+        <Card data-testid="card-avg-duration">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Wtd. Avg Duration</div>
+            <div className="text-lg font-bold font-mono">
+              {weightedDuration != null ? `${weightedDuration.toFixed(2)} yrs` : "—"}
+            </div>
+          </CardContent>
+        </Card>
+        <Card data-testid="card-avg-maturity">
+          <CardContent className="p-4">
+            <div className="text-xs text-muted-foreground mb-1">Wtd. Avg Maturity</div>
+            <div className="text-lg font-bold font-mono">
+              {weightedMaturity != null ? `${weightedMaturity.toFixed(2)} yrs` : "—"}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Tabs defaultValue="holdings" className="space-y-4">
+        <TabsList data-testid="debt-funds-tabs">
+          <TabsTrigger value="holdings" data-testid="tab-holdings">Holdings</TabsTrigger>
+          <TabsTrigger value="credit" data-testid="tab-credit">Credit Quality</TabsTrigger>
+          <TabsTrigger value="sensitivity" data-testid="tab-sensitivity">Rate Sensitivity</TabsTrigger>
+          <TabsTrigger value="category" data-testid="tab-category">By Category</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="holdings">
+          {funds.length === 0 ? (
+            <Card>
+              <CardContent className="p-12 text-center">
+                <Banknote className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
+                <h3 className="text-lg font-semibold mb-2">No Debt Funds Yet</h3>
+                <p className="text-sm text-muted-foreground mb-4">Add your fixed-income mutual fund investments to start tracking</p>
+                <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-first-fund">
+                  <Plus className="h-4 w-4 mr-1" /> Add Your First Debt Fund
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardContent className="p-0">
+                <Table data-testid="table-debt-funds">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-8"></TableHead>
+                      <TableHead>Fund Name</TableHead>
+                      <TableHead>Category</TableHead>
+                      <TableHead className="text-right">Invested</TableHead>
+                      <TableHead className="text-right">Current</TableHead>
+                      <TableHead className="text-right">Returns</TableHead>
+                      <TableHead className="text-right">YTM</TableHead>
+                      <TableHead className="text-right">Mod. Duration</TableHead>
+                      <TableHead className="text-right">1Y Return</TableHead>
+                      <TableHead className="text-right">3Y Return</TableHead>
+                      <TableHead className="w-24">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {funds.map((f: any) => {
+                      const gain = (f.currentValue || 0) - (f.investedAmount || 0);
+                      const gainP = f.investedAmount > 0 ? (gain / f.investedAmount) * 100 : 0;
+                      const isExpanded = expandedId === f.id;
+                      return (
+                        <>
+                          <TableRow key={f.id} className="cursor-pointer hover:bg-muted/40" data-testid={`row-fund-${f.id}`}
+                            onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                            <TableCell>
+                              {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                            </TableCell>
+                            <TableCell>
+                              <div className="font-medium text-sm">{f.fundName}</div>
+                              {f.fundHouse && <div className="text-xs text-muted-foreground">{f.fundHouse}</div>}
+                            </TableCell>
+                            <TableCell>{categoryBadge(f.category)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                              {fmtCurrency(gain)}
+                              <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm != null ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{f.modifiedDuration != null ? `${f.modifiedDuration.toFixed(2)} yrs` : "—"}</TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${returnColor(f.return1y)}`}>{fmtPct(f.return1y)}</TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${returnColor(f.return3y)}`}>{f.return3y != null ? `${f.return3y.toFixed(2)}%` : "—"}</TableCell>
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center gap-1">
+                                <Button size="icon" variant="ghost" className="h-7 w-7"
+                                  onClick={() => handlePopulate(f.id)}
+                                  disabled={populatingId === f.id}
+                                  data-testid={`button-refresh-${f.id}`}>
+                                  {populatingId === f.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                                </Button>
+                                <Button size="icon" variant="ghost" className="h-7 w-7"
+                                  onClick={() => openEdit(f)}
+                                  data-testid={`button-edit-${f.id}`}>
+                                  <Pencil className="h-3 w-3" />
+                                </Button>
+                                <Button size="icon" variant="ghost" className="h-7 w-7 text-red-500"
+                                  onClick={() => setDeleteId(f.id)}
+                                  data-testid={`button-delete-${f.id}`}>
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                          {isExpanded && (
+                            <TableRow key={`${f.id}-detail`} className="bg-muted/20">
+                              <TableCell colSpan={11}>
+                                <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 p-3">
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Fund Manager</div>
+                                    <div className="text-sm font-medium">{f.fundManager || "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">AUM</div>
+                                    <div className="text-sm font-medium">{f.aum ? `₹${(f.aum / 100).toFixed(0)} Cr` : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Expense Ratio</div>
+                                    <div className="text-sm font-medium">{f.expenseRatio ? `${f.expenseRatio.toFixed(2)}%` : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Avg Maturity</div>
+                                    <div className="text-sm font-medium">{f.averageMaturity ? `${f.averageMaturity.toFixed(2)} yrs` : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Macaulay Duration</div>
+                                    <div className="text-sm font-medium">{f.macaulayDuration ? `${f.macaulayDuration.toFixed(2)} yrs` : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Risk Level</div>
+                                    <div className="text-sm">{riskBadge(f.riskLevel) || "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">NAV</div>
+                                    <div className="text-sm font-mono">{f.nav ? `₹${f.nav.toFixed(4)}` : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Units</div>
+                                    <div className="text-sm font-mono">{f.units ? f.units.toFixed(3) : "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Purchase Date</div>
+                                    <div className="text-sm">{f.purchaseDate || "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Exit Load</div>
+                                    <div className="text-sm">{f.exitLoad || "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Benchmark</div>
+                                    <div className="text-sm">{f.benchmark || "—"}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-xs text-muted-foreground">Groww Rating</div>
+                                    <div className="text-sm">{f.growwRating ? `${f.growwRating}/5` : "—"}</div>
+                                  </div>
+                                  {f.creditQualityAAA != null && (
+                                    <div className="col-span-2 md:col-span-4 lg:col-span-6">
+                                      <div className="text-xs text-muted-foreground mb-1">Credit Quality Distribution</div>
+                                      <div className="flex gap-1 h-6 rounded overflow-hidden">
+                                        {[
+                                          { label: "SOV", val: f.creditQualitySovereign, color: "bg-emerald-600" },
+                                          { label: "AAA", val: f.creditQualityAAA, color: "bg-emerald-500" },
+                                          { label: "AA", val: f.creditQualityAA, color: "bg-blue-500" },
+                                          { label: "A", val: f.creditQualityA, color: "bg-amber-500" },
+                                          { label: "BBB", val: f.creditQualityBBB, color: "bg-orange-500" },
+                                          { label: "<BBB", val: f.creditQualityBelowBBB, color: "bg-red-500" },
+                                          { label: "Cash", val: f.creditQualityCash, color: "bg-gray-400" },
+                                        ].filter(s => s.val && s.val > 0).map(s => (
+                                          <div key={s.label} className={`${s.color} flex items-center justify-center text-white text-[10px] font-medium`}
+                                            style={{ width: `${s.val}%` }} title={`${s.label}: ${s.val?.toFixed(1)}%`}>
+                                            {s.val! > 8 ? `${s.label} ${s.val?.toFixed(0)}%` : ""}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {(f.return1m != null || f.return3m != null || f.return6m != null) && (
+                                    <div className="col-span-2 md:col-span-4 lg:col-span-6">
+                                      <div className="text-xs text-muted-foreground mb-1">Short-term Returns</div>
+                                      <div className="flex gap-4">
+                                        <span className="text-sm">1M: <span className={`font-mono ${returnColor(f.return1m)}`}>{fmtPct(f.return1m)}</span></span>
+                                        <span className="text-sm">3M: <span className={`font-mono ${returnColor(f.return3m)}`}>{fmtPct(f.return3m)}</span></span>
+                                        <span className="text-sm">6M: <span className={`font-mono ${returnColor(f.return6m)}`}>{fmtPct(f.return6m)}</span></span>
+                                        <span className="text-sm">1Y: <span className={`font-mono ${returnColor(f.return1y)}`}>{fmtPct(f.return1y)}</span></span>
+                                        <span className="text-sm">3Y: <span className={`font-mono ${returnColor(f.return3y)}`}>{f.return3y != null ? `${f.return3y.toFixed(2)}%` : "—"}</span></span>
+                                        <span className="text-sm">5Y: <span className={`font-mono ${returnColor(f.return5y)}`}>{f.return5y != null ? `${f.return5y.toFixed(2)}%` : "—"}</span></span>
+                                      </div>
+                                    </div>
+                                  )}
+                                  {f.notes && (
+                                    <div className="col-span-2 md:col-span-4 lg:col-span-6">
+                                      <div className="text-xs text-muted-foreground mb-1">Notes</div>
+                                      <div className="text-sm">{f.notes}</div>
+                                    </div>
+                                  )}
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="credit">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Shield className="h-4 w-4" /> Portfolio Credit Quality Distribution
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {creditTotal === 0 ? (
+                  <div className="text-center text-muted-foreground py-8">
+                    <Info className="h-8 w-8 mx-auto mb-2 opacity-40" />
+                    <p className="text-sm">No credit quality data available. Add credit quality percentages to your funds or use the refresh button to auto-populate.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {[
+                      { label: "Sovereign", val: creditAgg.sovereign, color: "bg-emerald-600", desc: "Government securities, zero credit risk" },
+                      { label: "AAA", val: creditAgg.aaa, color: "bg-emerald-500", desc: "Highest credit quality" },
+                      { label: "AA", val: creditAgg.aa, color: "bg-blue-500", desc: "Very high credit quality" },
+                      { label: "A", val: creditAgg.a, color: "bg-amber-500", desc: "High credit quality" },
+                      { label: "BBB", val: creditAgg.bbb, color: "bg-orange-500", desc: "Moderate credit quality" },
+                      { label: "Below BBB", val: creditAgg.belowBBB, color: "bg-red-500", desc: "Speculative grade" },
+                      { label: "Cash & Equiv.", val: creditAgg.cash, color: "bg-gray-400", desc: "Cash and equivalents" },
+                    ].map(item => (
+                      <div key={item.label}>
+                        <div className="flex items-center justify-between text-sm mb-1">
+                          <div>
+                            <span className="font-medium">{item.label}</span>
+                            <span className="text-xs text-muted-foreground ml-2">{item.desc}</span>
+                          </div>
+                          <span className="font-mono">{item.val.toFixed(1)}%</span>
+                        </div>
+                        <div className="h-3 bg-muted rounded-full overflow-hidden">
+                          <div className={`h-full ${item.color} rounded-full transition-all`} style={{ width: `${Math.min(item.val, 100)}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <PieChart className="h-4 w-4" /> Credit Quality by Fund
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Fund</TableHead>
+                      <TableHead className="text-right">SOV</TableHead>
+                      <TableHead className="text-right">AAA</TableHead>
+                      <TableHead className="text-right">AA</TableHead>
+                      <TableHead className="text-right">A</TableHead>
+                      <TableHead className="text-right">BBB</TableHead>
+                      <TableHead className="text-right">&lt;BBB</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {funds.filter((f: any) => f.creditQualityAAA != null || f.creditQualitySovereign != null).map((f: any) => (
+                      <TableRow key={f.id}>
+                        <TableCell className="text-sm font-medium max-w-[200px] truncate">{f.fundName}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualitySovereign != null ? `${f.creditQualitySovereign.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAAA != null ? `${f.creditQualityAAA.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAA != null ? `${f.creditQualityAA.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityA != null ? `${f.creditQualityA.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBBB != null ? `${f.creditQualityBBB.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBelowBBB != null ? `${f.creditQualityBelowBBB.toFixed(0)}%` : "—"}</TableCell>
+                      </TableRow>
+                    ))}
+                    {funds.filter((f: any) => f.creditQualityAAA != null || f.creditQualitySovereign != null).length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center text-muted-foreground py-6 text-sm">
+                          No credit quality data. Edit funds to add credit quality breakdown or use refresh to auto-populate.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="sensitivity">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4" /> Interest Rate Impact Simulator
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  <div>
+                    <Label>Interest Rate Change (basis points = % × 100)</Label>
+                    <div className="flex items-center gap-3 mt-2">
+                      {["-1.0", "-0.5", "-0.25", "+0.25", "+0.5", "+1.0"].map(val => (
+                        <Button key={val} size="sm" variant={rateChangeInput === val.replace("+", "") ? "default" : "outline"}
+                          onClick={() => setRateChangeInput(val.replace("+", ""))}
+                          data-testid={`button-rate-${val}`}>
+                          {val}%
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 mt-2">
+                      <Input type="number" step="0.1" value={rateChangeInput} onChange={e => setRateChangeInput(e.target.value)}
+                        className="w-28" data-testid="input-rate-change" />
+                      <span className="text-sm text-muted-foreground">% change in interest rates</span>
+                    </div>
+                  </div>
+                  <div className="p-4 bg-muted/40 rounded-lg">
+                    <div className="text-sm text-muted-foreground mb-1">Estimated Portfolio Impact</div>
+                    <div className={`text-2xl font-bold font-mono ${rateChange > 0 ? "text-red-500" : rateChange < 0 ? "text-emerald-600" : ""}`}>
+                      {weightedDuration != null
+                        ? `${rateChange > 0 ? "" : "+"}${(-rateChange * weightedDuration).toFixed(2)}%`
+                        : "No duration data"}
+                    </div>
+                    {weightedDuration != null && (
+                      <div className="text-sm mt-1">
+                        Value change: <span className={`font-mono font-bold ${rateChange > 0 ? "text-red-500" : "text-emerald-600"}`}>
+                          {fmtCurrency(totalCurrent * (-rateChange * weightedDuration) / 100)}
+                        </span>
+                      </div>
+                    )}
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Based on modified duration of {weightedDuration?.toFixed(2) || "—"} years.
+                      When rates rise, bond prices fall (and vice versa). Impact ≈ -(Rate Change × Modified Duration).
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4" /> Per-Fund Rate Sensitivity
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {fundsWithDuration.length === 0 ? (
+                  <div className="text-center text-muted-foreground py-8">
+                    <Info className="h-8 w-8 mx-auto mb-2 opacity-40" />
+                    <p className="text-sm">No duration data available. Add modified duration to your funds to see rate sensitivity.</p>
+                  </div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Fund</TableHead>
+                        <TableHead className="text-right">Duration</TableHead>
+                        <TableHead className="text-right">Price Impact</TableHead>
+                        <TableHead className="text-right">Value Impact</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {fundsWithDuration.sort((a: any, b: any) => (b.modifiedDuration || 0) - (a.modifiedDuration || 0)).map((f: any) => {
+                        const impact = -rateChange * f.modifiedDuration;
+                        const valueImpact = (f.currentValue || 0) * impact / 100;
+                        return (
+                          <TableRow key={f.id}>
+                            <TableCell className="text-sm font-medium max-w-[200px] truncate">{f.fundName}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{f.modifiedDuration.toFixed(2)} yrs</TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${impact >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                              {impact >= 0 ? "+" : ""}{impact.toFixed(2)}%
+                            </TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${valueImpact >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                              {fmtCurrency(valueImpact)}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Clock className="h-4 w-4" /> Maturity Ladder
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {fundsWithMaturity.length === 0 ? (
+                  <div className="text-center text-muted-foreground py-6">
+                    <p className="text-sm">No maturity data available.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {[
+                      { label: "< 3 months", min: 0, max: 0.25 },
+                      { label: "3-6 months", min: 0.25, max: 0.5 },
+                      { label: "6-12 months", min: 0.5, max: 1 },
+                      { label: "1-3 years", min: 1, max: 3 },
+                      { label: "3-5 years", min: 3, max: 5 },
+                      { label: "5-10 years", min: 5, max: 10 },
+                      { label: "10+ years", min: 10, max: 100 },
+                    ].map(bucket => {
+                      const bucketFunds = fundsWithMaturity.filter((f: any) => f.averageMaturity >= bucket.min && f.averageMaturity < bucket.max);
+                      const bucketValue = bucketFunds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
+                      const pctOfTotal = totalCurrent > 0 ? (bucketValue / totalCurrent) * 100 : 0;
+                      return (
+                        <div key={bucket.label} className="flex items-center gap-3">
+                          <div className="w-28 text-sm text-muted-foreground shrink-0">{bucket.label}</div>
+                          <div className="flex-1 h-6 bg-muted rounded-full overflow-hidden">
+                            <div className="h-full bg-blue-500 rounded-full flex items-center justify-end px-2 transition-all"
+                              style={{ width: `${Math.max(pctOfTotal, 0)}%`, minWidth: pctOfTotal > 0 ? "60px" : "0" }}>
+                              {pctOfTotal > 3 && <span className="text-white text-xs font-medium">{pctOfTotal.toFixed(0)}%</span>}
+                            </div>
+                          </div>
+                          <div className="w-24 text-right font-mono text-sm">{fmtCurrency(bucketValue)}</div>
+                          <div className="w-12 text-right text-xs text-muted-foreground">{bucketFunds.length} fund{bucketFunds.length !== 1 ? "s" : ""}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="category">
+          {Object.keys(categoryGroups).length === 0 ? (
+            <Card>
+              <CardContent className="p-8 text-center text-muted-foreground">
+                <p>No funds to categorize</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {Object.entries(categoryGroups).sort(([, a], [, b]) =>
+                b.reduce((s: number, f: any) => s + (f.currentValue || 0), 0) - a.reduce((s: number, f: any) => s + (f.currentValue || 0), 0)
+              ).map(([cat, catFunds]) => {
+                const catInvested = catFunds.reduce((s: number, f: any) => s + (f.investedAmount || 0), 0);
+                const catCurrent = catFunds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
+                const catGain = catCurrent - catInvested;
+                const catPct = totalCurrent > 0 ? (catCurrent / totalCurrent) * 100 : 0;
+                return (
+                  <Card key={cat}>
+                    <CardHeader className="py-3">
+                      <div className="flex items-center justify-between">
+                        <CardTitle className="text-sm flex items-center gap-2">
+                          {categoryBadge(cat)}
+                          <span className="text-muted-foreground font-normal">({catFunds.length} fund{catFunds.length !== 1 ? "s" : ""})</span>
+                        </CardTitle>
+                        <div className="flex items-center gap-4 text-sm">
+                          <span className="font-mono">{fmtCurrency(catCurrent)}</span>
+                          <span className={`font-mono ${catGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            {catGain >= 0 ? "+" : ""}{catGain > 0 ? fmtCurrency(catGain) : fmtCurrency(catGain)}
+                          </span>
+                          <Badge variant="outline">{catPct.toFixed(1)}% of portfolio</Badge>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className="pt-0">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Fund Name</TableHead>
+                            <TableHead className="text-right">Invested</TableHead>
+                            <TableHead className="text-right">Current</TableHead>
+                            <TableHead className="text-right">YTM</TableHead>
+                            <TableHead className="text-right">Duration</TableHead>
+                            <TableHead className="text-right">Expense</TableHead>
+                            <TableHead className="text-right">1Y Return</TableHead>
+                            <TableHead className="text-right">3Y Return</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {catFunds.map((f: any) => (
+                            <TableRow key={f.id}>
+                              <TableCell className="text-sm">{f.fundName}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
+                              <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{f.modifiedDuration ? `${f.modifiedDuration.toFixed(2)}` : "—"}</TableCell>
+                              <TableCell className="text-right font-mono text-sm">{f.expenseRatio ? `${f.expenseRatio.toFixed(2)}%` : "—"}</TableCell>
+                              <TableCell className={`text-right font-mono text-sm ${returnColor(f.return1y)}`}>{fmtPct(f.return1y)}</TableCell>
+                              <TableCell className={`text-right font-mono text-sm ${returnColor(f.return3y)}`}>{f.return3y != null ? `${f.return3y.toFixed(2)}%` : "—"}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={showDialog} onOpenChange={setShowDialog}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="dialog-title">{editId ? "Edit Debt Fund" : "Add Debt Fund"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label>Search Fund (optional)</Label>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input placeholder="Search by fund name..." value={searchQuery} onChange={e => handleSearch(e.target.value)}
+                  className="pl-9" data-testid="input-search-fund" />
+              </div>
+              {searchResults.length > 0 && (
+                <div className="border rounded-md mt-1 max-h-48 overflow-y-auto bg-background shadow-md">
+                  {searchResults.map((r: any, i: number) => (
+                    <div key={i} className="px-3 py-2 hover:bg-muted cursor-pointer text-sm border-b last:border-0"
+                      onClick={() => selectFromSearch(r)} data-testid={`search-result-${i}`}>
+                      <div className="font-medium">{r.schemeName || r.name}</div>
+                      {r.schemeCode && <div className="text-xs text-muted-foreground">Code: {r.schemeCode}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {isSearching && <div className="text-xs text-muted-foreground mt-1"><Loader2 className="h-3 w-3 inline animate-spin mr-1" />Searching...</div>}
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2">
+                <Label>Fund Name *</Label>
+                <Input value={form.fundName} onChange={e => setForm(f => ({ ...f, fundName: e.target.value }))} data-testid="input-fund-name" />
+              </div>
+              <div>
+                <Label>Scheme Code</Label>
+                <Input value={form.schemeCode} onChange={e => setForm(f => ({ ...f, schemeCode: e.target.value }))} data-testid="input-scheme-code" />
+              </div>
+              <div>
+                <Label>Category</Label>
+                <Select value={form.category} onValueChange={v => setForm(f => ({ ...f, category: v }))}>
+                  <SelectTrigger data-testid="select-category"><SelectValue placeholder="Select category" /></SelectTrigger>
+                  <SelectContent>
+                    {DEBT_CATEGORIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Invested Amount (₹) *</Label>
+                <Input type="number" value={form.investedAmount} onChange={e => setForm(f => ({ ...f, investedAmount: e.target.value }))} data-testid="input-invested" />
+              </div>
+              <div>
+                <Label>Current Value (₹) *</Label>
+                <Input type="number" value={form.currentValue} onChange={e => setForm(f => ({ ...f, currentValue: e.target.value }))} data-testid="input-current-value" />
+              </div>
+              <div>
+                <Label>Units</Label>
+                <Input type="number" step="0.001" value={form.units} onChange={e => setForm(f => ({ ...f, units: e.target.value }))} data-testid="input-units" />
+              </div>
+              <div>
+                <Label>Purchase Date</Label>
+                <Input type="date" value={form.purchaseDate} onChange={e => setForm(f => ({ ...f, purchaseDate: e.target.value }))} data-testid="input-purchase-date" />
+              </div>
+            </div>
+
+            <div className="border-t pt-3">
+              <h4 className="text-sm font-semibold mb-3">Debt-Specific Metrics</h4>
+              <div className="grid grid-cols-4 gap-3">
+                <div>
+                  <Label>YTM (%)</Label>
+                  <Input type="number" step="0.01" value={form.ytm} onChange={e => setForm(f => ({ ...f, ytm: e.target.value }))} data-testid="input-ytm" />
+                </div>
+                <div>
+                  <Label>Modified Duration (yrs)</Label>
+                  <Input type="number" step="0.01" value={form.modifiedDuration} onChange={e => setForm(f => ({ ...f, modifiedDuration: e.target.value }))} data-testid="input-mod-duration" />
+                </div>
+                <div>
+                  <Label>Avg Maturity (yrs)</Label>
+                  <Input type="number" step="0.01" value={form.averageMaturity} onChange={e => setForm(f => ({ ...f, averageMaturity: e.target.value }))} data-testid="input-avg-maturity" />
+                </div>
+                <div>
+                  <Label>Risk Level</Label>
+                  <Select value={form.riskLevel} onValueChange={v => setForm(f => ({ ...f, riskLevel: v }))}>
+                    <SelectTrigger data-testid="select-risk-level"><SelectValue placeholder="Risk level" /></SelectTrigger>
+                    <SelectContent>
+                      {RISK_LEVELS.map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t pt-3">
+              <h4 className="text-sm font-semibold mb-3">Credit Quality (% allocation)</h4>
+              <div className="grid grid-cols-4 gap-3">
+                <div>
+                  <Label>Sovereign %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualitySovereign} onChange={e => setForm(f => ({ ...f, creditQualitySovereign: e.target.value }))} data-testid="input-cq-sovereign" />
+                </div>
+                <div>
+                  <Label>AAA %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityAAA} onChange={e => setForm(f => ({ ...f, creditQualityAAA: e.target.value }))} data-testid="input-cq-aaa" />
+                </div>
+                <div>
+                  <Label>AA %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityAA} onChange={e => setForm(f => ({ ...f, creditQualityAA: e.target.value }))} data-testid="input-cq-aa" />
+                </div>
+                <div>
+                  <Label>A %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityA} onChange={e => setForm(f => ({ ...f, creditQualityA: e.target.value }))} data-testid="input-cq-a" />
+                </div>
+                <div>
+                  <Label>BBB %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityBBB} onChange={e => setForm(f => ({ ...f, creditQualityBBB: e.target.value }))} data-testid="input-cq-bbb" />
+                </div>
+                <div>
+                  <Label>Below BBB %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityBelowBBB} onChange={e => setForm(f => ({ ...f, creditQualityBelowBBB: e.target.value }))} data-testid="input-cq-below-bbb" />
+                </div>
+                <div>
+                  <Label>Cash & Equiv. %</Label>
+                  <Input type="number" step="0.1" value={form.creditQualityCash} onChange={e => setForm(f => ({ ...f, creditQualityCash: e.target.value }))} data-testid="input-cq-cash" />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <Label>Notes</Label>
+              <Textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} data-testid="input-notes" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setShowDialog(false); setEditId(null); setForm(EMPTY_FORM); }} data-testid="button-cancel">Cancel</Button>
+            <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || createMutation.isPending || updateMutation.isPending}
+              data-testid="button-submit-fund">
+              {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+              {editId ? "Update" : "Add Fund"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={!!deleteId}
+        onOpenChange={() => setDeleteId(null)}
+        onConfirm={() => deleteId && deleteMutation.mutate(deleteId)}
+        title="Remove Debt Fund"
+        description="Are you sure you want to remove this debt fund from your portfolio?"
+      />
+    </div>
+  );
+}

@@ -4413,5 +4413,139 @@ RULES:
     res.json({ ok: true });
   });
 
+  // ─── Debt Funds ─────────────────────────────────────────
+  app.get("/api/debt-funds", async (_req: Request, res: Response) => {
+    const funds = await storage.getDebtFunds();
+    res.json(funds);
+  });
+
+  app.get("/api/debt-funds/:id", async (req: Request, res: Response) => {
+    const fund = await storage.getDebtFund(param(req, "id"));
+    if (!fund) return res.status(404).json({ message: "Not found" });
+    res.json(fund);
+  });
+
+  app.post("/api/debt-funds", async (req: Request, res: Response) => {
+    try {
+      const { insertDebtFundSchema } = await import("@shared/schema");
+      const parsed = insertDebtFundSchema.parse(req.body);
+      const created = await storage.createDebtFund(parsed);
+      res.json(created);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/debt-funds/:id", async (req: Request, res: Response) => {
+    try {
+      const { insertDebtFundSchema } = await import("@shared/schema");
+      const parsed = insertDebtFundSchema.partial().parse(req.body);
+      const updated = await storage.updateDebtFund(param(req, "id"), parsed);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/debt-funds/:id", async (req: Request, res: Response) => {
+    await storage.deleteDebtFund(param(req, "id"));
+    res.json({ ok: true });
+  });
+
+  app.post("/api/debt-funds/:id/populate", async (req: Request, res: Response) => {
+    try {
+      const fund = await storage.getDebtFund(param(req, "id"));
+      if (!fund) return res.status(404).json({ message: "Not found" });
+
+      const { fetchGrowwFundDetails } = await import("./mf-data");
+      const details = await fetchGrowwFundDetails(fund.fundName, fund.schemeCode || undefined);
+
+      const updateData: any = {};
+      if (details) {
+        if (details.fundHouse) updateData.fundHouse = details.fundHouse;
+        if (details.fundManager) updateData.fundManager = details.fundManager;
+        if (details.category) updateData.category = details.category;
+        if (details.subCategory) updateData.subCategory = details.subCategory;
+        if (details.benchmark) updateData.benchmark = details.benchmark;
+        if (details.aum) updateData.aum = details.aum;
+        if (details.expenseRatio) updateData.expenseRatio = details.expenseRatio;
+        if (details.exitLoad) updateData.exitLoad = details.exitLoad;
+        if (details.growwRating) updateData.growwRating = details.growwRating;
+        if (details.schemeCode) updateData.schemeCode = details.schemeCode;
+      }
+
+      if (fund.schemeCode || details?.schemeCode) {
+        const code = fund.schemeCode || details?.schemeCode;
+        try {
+          const navRes = await fetch(`https://api.mfapi.in/mf/${code}`);
+          if (navRes.ok) {
+            const navData = await navRes.json();
+            if (navData?.data?.length > 0) {
+              const latestNav = parseFloat(navData.data[0].nav);
+              updateData.nav = latestNav;
+
+              const navMap = new Map<string, number>();
+              for (const entry of navData.data) {
+                navMap.set(entry.date, parseFloat(entry.nav));
+              }
+
+              const findNavNearDate = (daysAgo: number): number | null => {
+                const target = new Date();
+                target.setDate(target.getDate() - daysAgo);
+                for (let offset = 0; offset <= 7; offset++) {
+                  const d = new Date(target);
+                  d.setDate(d.getDate() - offset);
+                  const key = `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+                  const nav = navMap.get(key);
+                  if (nav) return nav;
+                }
+                return null;
+              };
+
+              const calcSimpleReturn = (daysAgo: number): number | null => {
+                const oldNav = findNavNearDate(daysAgo);
+                if (!oldNav) return null;
+                return Math.round(((latestNav - oldNav) / oldNav) * 10000) / 100;
+              };
+
+              updateData.return1m = calcSimpleReturn(30);
+              updateData.return3m = calcSimpleReturn(90);
+              updateData.return6m = calcSimpleReturn(180);
+              updateData.return1y = calcSimpleReturn(365);
+
+              const nav3y = findNavNearDate(365 * 3);
+              if (nav3y) updateData.return3y = Math.round((Math.pow(latestNav / nav3y, 1 / 3) - 1) * 10000) / 100;
+
+              const nav5y = findNavNearDate(365 * 5);
+              if (nav5y) updateData.return5y = Math.round((Math.pow(latestNav / nav5y, 1 / 5) - 1) * 10000) / 100;
+            }
+          }
+        } catch {}
+      }
+
+      if (Object.keys(updateData).length > 0) {
+        const updated = await storage.updateDebtFund(fund.id, updateData);
+        res.json(updated);
+      } else {
+        res.json(fund);
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.get("/api/debt-funds-search", async (req: Request, res: Response) => {
+    const q = (req.query.q as string) || "";
+    if (!q.trim()) { res.json([]); return; }
+    try {
+      const { searchMutualFunds } = await import("./mf-data");
+      const results = await searchMutualFunds(q);
+      res.json(results);
+    } catch (error: any) {
+      res.json([]);
+    }
+  });
+
   return httpServer;
 }

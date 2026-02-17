@@ -31,6 +31,7 @@ import {
   Crosshair,
   Target,
   History,
+  Banknote,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -58,6 +59,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
+  { label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },

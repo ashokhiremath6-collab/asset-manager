@@ -36,6 +36,7 @@ import ExitCalendar from "@/pages/ExitCalendar";
 import InsiderActivity from "@/pages/InsiderActivity";
 import Reports from "@/pages/Reports";
 import AiInsights from "@/pages/AiInsights";
+import DebtFunds from "@/pages/DebtFunds";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
@@ -73,6 +74,7 @@ function Router() {
         <Route path="/reports" component={Reports} />
         <Route path="/audit-trail" component={AuditTrail} />
         <Route path="/ai-insights" component={AiInsights} />
+        <Route path="/debt-funds" component={DebtFunds} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>
