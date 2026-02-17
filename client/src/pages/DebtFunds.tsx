@@ -209,9 +209,18 @@ export default function DebtFunds() {
       if (!confirmRes.ok) { const e = await confirmRes.json().catch(() => ({ message: "Import failed" })); throw new Error(e.message); }
       const res = await confirmRes.json();
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
-      toast({ title: "Import successful", description: `Imported ${res.created} of ${res.total} debt funds` });
+      toast({ title: "Import successful", description: `Imported ${res.created} of ${res.total} debt funds. Auto-populating details...` });
       setShowImportPreview(false);
       setImportPreview(null);
+      if (res.fundIds?.length > 0) {
+        for (const fid of res.fundIds) {
+          try {
+            await fetch(`/api/debt-funds/${fid}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+          } catch { /* best effort */ }
+        }
+        queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+        toast({ title: "Auto-populate complete", description: "Fund details have been fetched from external sources" });
+      }
     } catch (err: any) {
       toast({ title: "Import failed", description: err.message, variant: "destructive" });
     } finally {
@@ -236,6 +245,22 @@ export default function DebtFunds() {
       toast({ title: "Error", description: e.message, variant: "destructive" });
     }
     setPopulatingId(null);
+  };
+
+  const [populatingAll, setPopulatingAll] = useState(false);
+  const handlePopulateAll = async () => {
+    if (funds.length === 0) return;
+    setPopulatingAll(true);
+    let success = 0;
+    for (const f of funds) {
+      try {
+        await fetch(`/api/debt-funds/${f.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        success++;
+      } catch { /* skip */ }
+    }
+    queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+    toast({ title: "Populate complete", description: `Refreshed data for ${success} of ${funds.length} funds` });
+    setPopulatingAll(false);
   };
 
   const openEdit = (f: any) => {
@@ -374,6 +399,11 @@ export default function DebtFunds() {
         <div className="flex gap-2">
           <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-debt-excel-upload" />
           <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-debt-screenshot-upload" />
+          {funds.length > 0 && (
+            <Button variant="outline" onClick={handlePopulateAll} disabled={populatingAll} data-testid="button-populate-all">
+              {populatingAll ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Populating...</> : <><RefreshCw className="h-4 w-4 mr-2" /> Populate All</>}
+            </Button>
+          )}
           <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-debt-excel">
             {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><FileSpreadsheet className="h-4 w-4 mr-2" /> Import Excel/PDF</>}
           </Button>

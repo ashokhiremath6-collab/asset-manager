@@ -4657,15 +4657,7 @@ Respond with ONLY valid JSON:
         }
       }
 
-      res.json({ created: created.length, total: funds.length });
-
-      // Auto-populate in background after responding
-      for (const fund of created) {
-        try {
-          const populateRes = await fetch(`http://localhost:5000/api/debt-funds/${fund.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-          if (populateRes.ok) console.log(`[debt-funds-import] Auto-populated ${fund.fundName}`);
-        } catch { /* best effort */ }
-      }
+      res.json({ created: created.length, total: funds.length, fundIds: created.map((f: any) => f.id) });
     } catch (err: any) {
       console.error("[debt-funds-import-confirm] Error:", err);
       res.status(500).json({ message: err.message || "Failed to import funds" });
@@ -4732,6 +4724,45 @@ Respond with ONLY valid JSON:
         if (details.exitLoad) updateData.exitLoad = details.exitLoad;
         if (details.growwRating) updateData.growwRating = details.growwRating;
         if (details.schemeCode) updateData.schemeCode = details.schemeCode;
+        if (details.ytm) updateData.ytm = details.ytm;
+        if (details.modifiedDuration) updateData.modifiedDuration = details.modifiedDuration;
+        if (details.averageMaturity) updateData.averageMaturity = details.averageMaturity;
+      }
+
+      // Fetch debt-specific data (credit quality) from Groww holdings endpoint
+      if (details?.searchId) {
+        try {
+          const { growwFetch } = await import("./mf-data");
+          const { fetchMfHoldings } = await import("./mf-data");
+          const holdingsResult = await fetchMfHoldings(details.searchId);
+          if (holdingsResult && holdingsResult.holdings?.length > 0) {
+            let aaa = 0, aa = 0, a = 0, bbb = 0, belowBbb = 0, sovereign = 0, cash = 0;
+            for (const h of holdingsResult.holdings) {
+              const instrument = (h.instrument || "").toUpperCase();
+              const pct = h.corpusPct || 0;
+              if (instrument.includes("SOV") || instrument.includes("SOVEREIGN") || instrument.includes("G-SEC") || instrument.includes("GSEC") || instrument.includes("GOI")) {
+                sovereign += pct;
+              } else if (instrument.includes("AAA") || instrument === "DEBENTURES" || instrument === "NCD") {
+                aaa += pct;
+              } else if (instrument.includes("AA")) {
+                aa += pct;
+              } else if (instrument.includes("CASH") || instrument.includes("CBLO") || instrument.includes("TREPS") || instrument.includes("NET") || instrument.includes("REVERSE REPO")) {
+                cash += pct;
+              } else if (instrument.includes("CP") || instrument.includes("CD") || instrument.includes("BILL") || instrument.includes("TREASURY") || instrument.includes("T-BILL")) {
+                aaa += pct;
+              }
+            }
+            if (aaa > 0) updateData.creditQualityAAA = Math.round(aaa * 100) / 100;
+            if (aa > 0) updateData.creditQualityAA = Math.round(aa * 100) / 100;
+            if (a > 0) updateData.creditQualityA = Math.round(a * 100) / 100;
+            if (bbb > 0) updateData.creditQualityBBB = Math.round(bbb * 100) / 100;
+            if (belowBbb > 0) updateData.creditQualityBelowBBB = Math.round(belowBbb * 100) / 100;
+            if (sovereign > 0) updateData.creditQualitySovereign = Math.round(sovereign * 100) / 100;
+            if (cash > 0) updateData.creditQualityCash = Math.round(cash * 100) / 100;
+          }
+        } catch (e) {
+          console.log("[debt-funds-populate] Could not fetch holdings data:", (e as any).message);
+        }
       }
 
       if (fund.schemeCode || details?.schemeCode) {

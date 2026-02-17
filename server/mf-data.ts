@@ -29,9 +29,12 @@ export interface GrowwFundDetails {
   fundReturn5y: number | null;
   analysisPros: string[];
   analysisCons: string[];
+  ytm: number | null;
+  modifiedDuration: number | null;
+  averageMaturity: number | null;
 }
 
-async function growwFetch(url: string): Promise<any> {
+export async function growwFetch(url: string): Promise<any> {
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -111,6 +114,30 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       }
     }
 
+    let ytm: number | null = null;
+    let modifiedDuration: number | null = null;
+    let averageMaturity: number | null = null;
+    if (detailRes.ytm != null) ytm = parseFloat(detailRes.ytm) || null;
+    if (detailRes.yield_to_maturity != null) ytm = parseFloat(detailRes.yield_to_maturity) || null;
+    if (detailRes.modified_duration != null) modifiedDuration = parseFloat(detailRes.modified_duration) || null;
+    if (detailRes.macaulay_duration != null && !modifiedDuration) modifiedDuration = parseFloat(detailRes.macaulay_duration) || null;
+    if (detailRes.average_maturity != null) averageMaturity = parseFloat(detailRes.average_maturity) || null;
+    if (detailRes.avg_maturity != null) averageMaturity = parseFloat(detailRes.avg_maturity) || null;
+
+    if (Array.isArray(detailRes.stats)) {
+      for (const stat of detailRes.stats) {
+        if (stat.type === "YTM" || stat.ytm != null) {
+          ytm = ytm || parseFloat(stat.ytm || stat.value || stat.stat_1y) || null;
+        }
+        if (stat.type === "MODIFIED_DURATION" || stat.modified_duration != null) {
+          modifiedDuration = modifiedDuration || parseFloat(stat.modified_duration || stat.value || stat.stat_1y) || null;
+        }
+        if (stat.type === "AVERAGE_MATURITY" || stat.average_maturity != null) {
+          averageMaturity = averageMaturity || parseFloat(stat.average_maturity || stat.value || stat.stat_1y) || null;
+        }
+      }
+    }
+
     const details: GrowwFundDetails = {
       fundManager: detailRes.fund_manager || null,
       aum: detailRes.aum ? Math.round(detailRes.aum * 100) / 100 : null,
@@ -135,6 +162,9 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       fundReturn5y,
       analysisPros,
       analysisCons,
+      ytm,
+      modifiedDuration,
+      averageMaturity,
     };
 
     growwCache.set(cacheKey, { data: details, ts: Date.now() });
