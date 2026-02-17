@@ -61,6 +61,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
+  { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },
   { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },

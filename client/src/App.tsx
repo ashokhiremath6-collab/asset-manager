@@ -23,6 +23,7 @@ import Journal from "@/pages/Journal";
 import Settings from "@/pages/Settings";
 import MfDecisionEngine from "@/pages/MfDecisionEngine";
 import PmsLeagueTable from "@/pages/PmsLeagueTable";
+import PeLeagueTable from "@/pages/PeLeagueTable";
 import PortfolioXRay from "@/pages/PortfolioXRay";
 import SectorHeatmap from "@/pages/SectorHeatmap";
 import EarningsCalendar from "@/pages/EarningsCalendar";
@@ -61,6 +62,7 @@ function Router() {
         <Route path="/journal" component={Journal} />
         <Route path="/mf-decision-engine" component={MfDecisionEngine} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
+        <Route path="/pe-league-table" component={PeLeagueTable} />
         <Route path="/portfolio-xray" component={PortfolioXRay} />
         <Route path="/sector-heatmap" component={SectorHeatmap} />
         <Route path="/earnings-calendar" component={EarningsCalendar} />
