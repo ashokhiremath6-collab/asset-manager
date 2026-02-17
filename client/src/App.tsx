@@ -35,6 +35,7 @@ import StressTest from "@/pages/StressTest";
 import ExitCalendar from "@/pages/ExitCalendar";
 import InsiderActivity from "@/pages/InsiderActivity";
 import Reports from "@/pages/Reports";
+import AiInsights from "@/pages/AiInsights";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
@@ -71,6 +72,7 @@ function Router() {
         <Route path="/insider-activity" component={InsiderActivity} />
         <Route path="/reports" component={Reports} />
         <Route path="/audit-trail" component={AuditTrail} />
+        <Route path="/ai-insights" component={AiInsights} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

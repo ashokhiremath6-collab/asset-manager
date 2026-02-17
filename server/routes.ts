@@ -4301,6 +4301,71 @@ RULES:
     }
   });
 
+  // ─── AI Insights ─────────────
+  app.get("/api/ai-insights", async (req: Request, res: Response) => {
+    try {
+      const type = req.query.type as string | undefined;
+      const insights = type ? await storage.getAiInsightsByType(type) : await storage.getAiInsights();
+      res.json(insights);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/ai-insights/generate", async (req: Request, res: Response) => {
+    try {
+      const validTypes = ["portfolio_health", "decision_review", "opportunities", "risk_analysis", "custom"];
+      const { type, question } = req.body;
+      if (!type || !validTypes.includes(type)) {
+        return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
+      }
+      if (type === "custom" && (!question || typeof question !== "string" || !question.trim())) {
+        return res.status(400).json({ message: "question is required for custom type" });
+      }
+
+      const { generateInsight, getInsightTitle } = await import("./ai-insights");
+      const stream = await generateInsight({ type, question });
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+
+      let fullContent = "";
+
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta?.content || "";
+        if (delta) {
+          fullContent += delta;
+          res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
+        }
+      }
+
+      const title = getInsightTitle(type, question);
+      const saved = await storage.createAiInsight({
+        type,
+        title,
+        content: fullContent,
+        context: { question: question || null },
+      });
+
+      res.write(`data: ${JSON.stringify({ done: true, insightId: saved.id })}\n\n`);
+      res.end();
+    } catch (error: any) {
+      console.error("[ai-insights] Error:", error.message);
+      if (!res.headersSent) {
+        res.status(500).json({ message: error.message });
+      } else {
+        res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
+        res.end();
+      }
+    }
+  });
+
+  app.delete("/api/ai-insights/:id", async (req: Request, res: Response) => {
+    await storage.deleteAiInsight(param(req, "id"));
+    res.json({ ok: true });
+  });
+
   // ─── FX Rates ─────────────
   app.get("/api/fx-rates", async (req: Request, res: Response) => {
     try {

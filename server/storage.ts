@@ -29,6 +29,7 @@ import {
   rebalanceTargets, type RebalanceTarget, type InsertRebalanceTarget,
   auditEvents, type AuditEvent, type InsertAuditEvent,
   pmsChurn, type PmsChurn, type InsertPmsChurn,
+  aiInsights, type AiInsight, type InsertAiInsight,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -674,6 +675,20 @@ export class DatabaseStorage implements IStorage {
   }
   async deletePmsChurn(id: string): Promise<void> {
     await db.delete(pmsChurn).where(eq(pmsChurn.id, id));
+  }
+  // ─── AI Insights ──────────────────────────────────────
+  async getAiInsights(limit = 50): Promise<AiInsight[]> {
+    return db.select().from(aiInsights).orderBy(desc(aiInsights.createdAt)).limit(limit);
+  }
+  async getAiInsightsByType(type: string): Promise<AiInsight[]> {
+    return db.select().from(aiInsights).where(eq(aiInsights.type, type)).orderBy(desc(aiInsights.createdAt)).limit(20);
+  }
+  async createAiInsight(data: InsertAiInsight): Promise<AiInsight> {
+    const [row] = await db.insert(aiInsights).values(data).returning();
+    return row;
+  }
+  async deleteAiInsight(id: string): Promise<void> {
+    await db.delete(aiInsights).where(eq(aiInsights.id, id));
   }
 }
 

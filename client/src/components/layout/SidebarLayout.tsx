@@ -17,6 +17,7 @@ import {
   Globe,
   FlaskConical,
   Brain,
+  Sparkles,
   Trophy,
   BarChart3,
   Calendar,
@@ -52,6 +53,7 @@ const PORTFOLIO_TYPES = [
 ];
 
 const OTHER_NAV_ITEMS = [
+  { label: "AI Insights", icon: Sparkles, href: "/ai-insights" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
