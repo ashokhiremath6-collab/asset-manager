@@ -4413,6 +4413,265 @@ RULES:
     res.json({ ok: true });
   });
 
+  // ─── Debt Funds Import ──────────────────────────────────
+  app.post("/api/debt-funds/import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No file uploaded" });
+        return;
+      }
+      const file = files[0];
+      let excelBuffer = file.buffer;
+      const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
+
+      if (isPdf) {
+        try {
+          const pdfPassword = req.body?.password || undefined;
+          let pdfResult;
+          if (pdfPassword) {
+            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
+          } else {
+            try {
+              pdfResult = await convertPdfToExcelBuffer(file.buffer);
+            } catch (firstErr: any) {
+              if (firstErr.code === "PASSWORD_REQUIRED") {
+                const allEntities = await storage.getEntities();
+                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
+                let unlocked = false;
+                for (const pan of panNumbers) {
+                  try { pdfResult = await convertPdfToExcelBuffer(file.buffer, pan); unlocked = true; break; } catch { continue; }
+                }
+                if (!unlocked) throw firstErr;
+              } else { throw firstErr; }
+            }
+          }
+          excelBuffer = pdfResult!.excelBuffer;
+        } catch (pdfErr: any) {
+          res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
+          return;
+        }
+      }
+
+      const result = parseExcelBuffer(excelBuffer);
+      if (result.holdings.length === 0) {
+        res.status(400).json({ message: result.errors.join(", ") || "No holdings found in the uploaded file" });
+        return;
+      }
+
+      const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|long duration|dynamic bond|corporate bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity/i;
+
+      const debtFunds = result.holdings
+        .filter((h: any) => {
+          const name = (h.companyName || h.rawHoldingText || "").toLowerCase();
+          return DEBT_KEYWORDS.test(name);
+        })
+        .map((h: any) => ({
+          fundName: h.companyName || h.rawHoldingText || "Unknown Fund",
+          investedAmount: h.purchaseValue || 0,
+          currentValue: h.currentValue || 0,
+          units: h.quantity || 0,
+          nav: h.marketPrice || null,
+          entityName: h.entityName || "",
+          accountId: h.accountId || "",
+        }));
+
+      if (debtFunds.length === 0) {
+        const allFunds = result.holdings.map((h: any) => ({
+          fundName: h.companyName || h.rawHoldingText || "Unknown Fund",
+          investedAmount: h.purchaseValue || 0,
+          currentValue: h.currentValue || 0,
+          units: h.quantity || 0,
+          nav: h.marketPrice || null,
+          entityName: h.entityName || "",
+          accountId: h.accountId || "",
+        }));
+        res.json({
+          funds: allFunds,
+          totalFunds: allFunds.length,
+          errors: [...result.errors, "No debt-specific funds detected. Showing all holdings — please review and remove non-debt funds before importing."],
+          asOfDate: result.asOfDate,
+        });
+        return;
+      }
+
+      res.json({
+        funds: debtFunds,
+        totalFunds: debtFunds.length,
+        errors: result.errors,
+        asOfDate: result.asOfDate,
+      });
+    } catch (err: any) {
+      console.error("[debt-funds-import-excel] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  app.post("/api/debt-funds/import-screenshot", upload.array("file", 10), async (req: Request, res: Response) => {
+    try {
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) {
+        res.status(400).json({ message: "No files uploaded" });
+        return;
+      }
+      const imageFiles = files.filter(f =>
+        f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || "")
+      );
+      if (imageFiles.length === 0) {
+        res.status(400).json({ message: "No image files found. Please upload screenshots." });
+        return;
+      }
+
+      const { openai } = await import("./replit_integrations/image/client");
+      const DEBT_FUND_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of debt/fixed-income mutual fund holdings and extract all fund data into structured JSON.
+
+Extract EVERY debt/fixed-income fund holding visible in the image. For each fund, extract:
+- fundName: Full scheme name (e.g., "ICICI Prudential Liquid Fund Direct Plan Growth")
+- investedAmount: Total cost/investment value (number, no commas/symbols)
+- currentValue: Current market value (number)
+- units: Number of units held (can be decimal)
+- nav: Current NAV per unit (number)
+- entityName: Account holder name if visible
+- accountId: Folio/account number if visible
+- isDebtFund: true if this is a debt/fixed-income fund, false if it's an equity fund
+
+RULES:
+1. Extract ALL rows — every single fund must be captured
+2. Numbers should be plain numbers without commas or currency symbols
+3. If a field is not visible, use null
+4. Debt fund indicators: Liquid, Ultra Short Duration, Short Duration, Low Duration, Corporate Bond, Gilt, Banking & PSU, Credit Risk, Dynamic Bond, Money Market, Overnight, Floater, Medium Duration, Medium to Long Duration, Long Duration, Fixed Income, Debt, Constant Maturity
+5. Equity fund indicators: Flexi Cap, Large Cap, Mid Cap, Small Cap, Multi Cap, ELSS, Equity, Index Fund (equity-based), Thematic, Sectoral, Value, Contra, Focused, Dividend Yield
+6. Mark isDebtFund = true for debt funds and false for equity funds
+
+Respond with ONLY valid JSON:
+{
+  "funds": [
+    {
+      "fundName": "string",
+      "investedAmount": number or null,
+      "currentValue": number or null,
+      "units": number or null,
+      "nav": number or null,
+      "entityName": "string or empty",
+      "accountId": "string or empty",
+      "isDebtFund": boolean
+    }
+  ],
+  "asOfDate": "string or null"
+}`;
+
+      const allFunds: any[] = [];
+      const errors: string[] = [];
+      let asOfDate: string | null = null;
+
+      for (const img of imageFiles) {
+        try {
+          const base64Image = img.buffer.toString("base64");
+          const mediaType = img.mimetype?.startsWith("image/") ? img.mimetype : "image/png";
+          const response = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [{
+              role: "user",
+              content: [
+                { type: "text", text: DEBT_FUND_PROMPT },
+                { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
+              ],
+            }],
+            max_tokens: 4096,
+            temperature: 0,
+          });
+
+          const responseText = response.choices[0]?.message?.content || "";
+          const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed.funds?.length > 0) {
+              allFunds.push(...parsed.funds);
+            }
+            if (parsed.asOfDate && !asOfDate) asOfDate = parsed.asOfDate;
+          }
+        } catch (imgErr: any) {
+          errors.push(`Failed to parse image: ${imgErr.message}`);
+        }
+      }
+
+      if (allFunds.length === 0) {
+        res.status(400).json({ message: errors.join(", ") || "No debt funds found in screenshots" });
+        return;
+      }
+
+      const debtOnly = allFunds.filter((f: any) => f.isDebtFund !== false);
+      const DEBT_KW = /liquid|ultra short|short duration|low duration|money market|medium duration|long duration|dynamic bond|corporate bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity/i;
+      const filteredFunds = debtOnly.length > 0 ? debtOnly : allFunds.filter((f: any) => DEBT_KW.test(f.fundName || ""));
+      const finalFunds = filteredFunds.length > 0 ? filteredFunds : allFunds;
+      if (finalFunds === allFunds && allFunds.length > 0) {
+        errors.push("Could not identify debt-specific funds. Showing all holdings — please review and remove non-debt funds before importing.");
+      }
+
+      res.json({
+        funds: finalFunds,
+        totalFunds: finalFunds.length,
+        errors,
+        asOfDate,
+      });
+    } catch (err: any) {
+      console.error("[debt-funds-import-screenshot] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse screenshots" });
+    }
+  });
+
+  app.post("/api/debt-funds/import-confirm", async (req: Request, res: Response) => {
+    try {
+      const { funds } = req.body;
+      if (!funds || !Array.isArray(funds) || funds.length === 0) {
+        res.status(400).json({ message: "No funds provided" });
+        return;
+      }
+
+      const created: any[] = [];
+      for (const f of funds) {
+        try {
+          const fund = await storage.createDebtFund({
+            fundName: f.fundName || "Unknown Fund",
+            investedAmount: f.investedAmount ? parseFloat(String(f.investedAmount)) : 0,
+            currentValue: f.currentValue ? parseFloat(String(f.currentValue)) : 0,
+            units: f.units ? parseFloat(String(f.units)) : null,
+            nav: f.nav ? parseFloat(String(f.nav)) : null,
+            schemeCode: f.schemeCode || null,
+            category: f.category || null,
+            subCategory: f.subCategory || null,
+            fundHouse: f.fundHouse || null,
+            fundManager: f.fundManager || null,
+            benchmark: f.benchmark || null,
+            purchaseDate: f.purchaseDate || null,
+            ytm: null, modifiedDuration: null, averageMaturity: null, macaulayDuration: null,
+            aum: null, expenseRatio: null, exitLoad: null, growwRating: null,
+            creditQualityAAA: null, creditQualityAA: null, creditQualityA: null,
+            creditQualityBBB: null, creditQualityBelowBBB: null, creditQualitySovereign: null, creditQualityCash: null,
+            riskLevel: null, notes: null,
+            return1m: null, return3m: null, return6m: null, return1y: null, return3y: null, return5y: null,
+          });
+          created.push(fund);
+        } catch (e: any) {
+          console.error(`[debt-funds-import-confirm] Error creating ${f.fundName}:`, e.message);
+        }
+      }
+
+      res.json({ created: created.length, total: funds.length });
+
+      // Auto-populate in background after responding
+      for (const fund of created) {
+        try {
+          const populateRes = await fetch(`http://localhost:5000/api/debt-funds/${fund.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+          if (populateRes.ok) console.log(`[debt-funds-import] Auto-populated ${fund.fundName}`);
+        } catch { /* best effort */ }
+      }
+    } catch (err: any) {
+      console.error("[debt-funds-import-confirm] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to import funds" });
+    }
+  });
+
   // ─── Debt Funds ─────────────────────────────────────────
   app.get("/api/debt-funds", async (_req: Request, res: Response) => {
     const funds = await storage.getDebtFunds();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
@@ -19,7 +19,7 @@ import {
   Plus, Trash2, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
-  Banknote, BarChart3, Info
+  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X
 } from "lucide-react";
 
 const DEBT_CATEGORIES = [
@@ -95,6 +95,12 @@ export default function DebtFunds() {
   const [populatingId, setPopulatingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [rateChangeInput, setRateChangeInput] = useState("1.0");
+  const [uploading, setUploading] = useState(false);
+  const [importPreview, setImportPreview] = useState<any>(null);
+  const [showImportPreview, setShowImportPreview] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
   const { data: funds = [], isLoading } = useQuery({
     queryKey: ["debt-funds"],
@@ -153,6 +159,69 @@ export default function DebtFunds() {
     }));
     setSearchResults([]);
     setSearchQuery("");
+  };
+
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", files[0]);
+      const res = await fetch("/api/debt-funds/import-excel", { method: "POST", body: formData });
+      if (!res.ok) { const err = await res.json().catch(() => ({ message: "Upload failed" })); throw new Error(err.message); }
+      const result = await res.json();
+      setImportPreview(result);
+      setShowImportPreview(true);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse file", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (excelInputRef.current) excelInputRef.current.value = "";
+    }
+  };
+
+  const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      for (const f of Array.from(files)) formData.append("file", f);
+      const res = await fetch("/api/debt-funds/import-screenshot", { method: "POST", body: formData });
+      if (!res.ok) { const err = await res.json().catch(() => ({ message: "Upload failed" })); throw new Error(err.message); }
+      const result = await res.json();
+      setImportPreview(result);
+      setShowImportPreview(true);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse screenshots", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (screenshotInputRef.current) screenshotInputRef.current.value = "";
+    }
+  };
+
+  const handleImportConfirm = async () => {
+    if (!importPreview?.funds?.length) return;
+    setConfirming(true);
+    try {
+      const res = await api.post("/api/debt-funds/import-confirm", { funds: importPreview.funds });
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      toast({ title: "Import successful", description: `Imported ${res.created} of ${res.total} debt funds` });
+      setShowImportPreview(false);
+      setImportPreview(null);
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const removeFromImportPreview = (index: number) => {
+    if (!importPreview) return;
+    const newFunds = [...importPreview.funds];
+    newFunds.splice(index, 1);
+    setImportPreview({ ...importPreview, funds: newFunds, totalFunds: newFunds.length });
   };
 
   const handlePopulate = async (id: string) => {
@@ -300,9 +369,19 @@ export default function DebtFunds() {
           </h1>
           <p className="text-sm text-muted-foreground mt-1">Track and analyze your fixed-income mutual fund investments</p>
         </div>
-        <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
-          <Plus className="h-4 w-4 mr-1" /> Add Fund
-        </Button>
+        <div className="flex gap-2">
+          <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-debt-excel-upload" />
+          <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-debt-screenshot-upload" />
+          <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-debt-excel">
+            {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><FileSpreadsheet className="h-4 w-4 mr-2" /> Import Excel/PDF</>}
+          </Button>
+          <Button variant="outline" onClick={() => screenshotInputRef.current?.click()} disabled={uploading} data-testid="button-import-debt-screenshot">
+            {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><Camera className="h-4 w-4 mr-2" /> Screenshot</>}
+          </Button>
+          <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
+            <Plus className="h-4 w-4 mr-1" /> Add Fund
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -993,6 +1072,67 @@ export default function DebtFunds() {
         title="Remove Debt Fund"
         description="Are you sure you want to remove this debt fund from your portfolio?"
       />
+
+      <Dialog open={showImportPreview} onOpenChange={(open) => { if (!open) { setShowImportPreview(false); setImportPreview(null); } }}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="dialog-import-preview">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Upload className="h-5 w-5" />
+              Debt Fund Import Preview
+            </DialogTitle>
+          </DialogHeader>
+          {importPreview && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4 text-sm">
+                <Badge variant="outline">{importPreview.totalFunds} fund(s) found</Badge>
+                {importPreview.asOfDate && <span className="text-muted-foreground">As of: {importPreview.asOfDate}</span>}
+              </div>
+              {importPreview.errors?.length > 0 && (
+                <div className="bg-amber-500/10 border border-amber-500/20 rounded-md p-3 text-sm text-amber-700">
+                  {importPreview.errors.map((e: string, i: number) => <div key={i}>{e}</div>)}
+                </div>
+              )}
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Fund Name</TableHead>
+                    <TableHead className="text-right">Invested</TableHead>
+                    <TableHead className="text-right">Current Value</TableHead>
+                    <TableHead className="text-right">Units</TableHead>
+                    <TableHead className="text-right">NAV</TableHead>
+                    <TableHead className="w-10"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {importPreview.funds?.map((f: any, i: number) => (
+                    <TableRow key={i} data-testid={`import-row-${i}`}>
+                      <TableCell>
+                        <div className="font-medium text-sm">{f.fundName}</div>
+                        {f.entityName && <div className="text-xs text-muted-foreground">{f.entityName}{f.accountId ? ` • ${f.accountId}` : ""}</div>}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.investedAmount ? fmtCurrency(f.investedAmount) : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.currentValue ? fmtCurrency(f.currentValue) : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.units ? fmtNum(f.units, 3) : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.nav ? fmtNum(f.nav, 4) : "—"}</TableCell>
+                      <TableCell>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeFromImportPreview(i)} data-testid={`button-remove-import-${i}`}>
+                          <X className="h-3 w-3" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => { setShowImportPreview(false); setImportPreview(null); }}>Cancel</Button>
+                <Button onClick={handleImportConfirm} disabled={confirming || !importPreview.funds?.length} data-testid="button-confirm-import">
+                  {confirming ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Importing...</> : <><Upload className="h-4 w-4 mr-2" /> Import {importPreview.totalFunds} Fund(s)</>}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
