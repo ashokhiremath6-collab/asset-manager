@@ -30,6 +30,7 @@ import {
   auditEvents, type AuditEvent, type InsertAuditEvent,
   pmsChurn, type PmsChurn, type InsertPmsChurn,
   aiInsights, type AiInsight, type InsertAiInsight,
+  debtFunds, type DebtFund, type InsertDebtFund,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -168,6 +169,12 @@ export interface IStorage {
   // Audit Events
   getAuditEvents(limit?: number): Promise<AuditEvent[]>;
   createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent>;
+  // Debt Funds
+  getDebtFunds(): Promise<DebtFund[]>;
+  getDebtFund(id: string): Promise<DebtFund | undefined>;
+  createDebtFund(data: InsertDebtFund): Promise<DebtFund>;
+  updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined>;
+  deleteDebtFund(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -689,6 +696,25 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteAiInsight(id: string): Promise<void> {
     await db.delete(aiInsights).where(eq(aiInsights.id, id));
+  }
+  // ─── Debt Funds ────────────────────────────────────────
+  async getDebtFunds(): Promise<DebtFund[]> {
+    return db.select().from(debtFunds).orderBy(desc(debtFunds.currentValue));
+  }
+  async getDebtFund(id: string): Promise<DebtFund | undefined> {
+    const [row] = await db.select().from(debtFunds).where(eq(debtFunds.id, id));
+    return row;
+  }
+  async createDebtFund(data: InsertDebtFund): Promise<DebtFund> {
+    const [row] = await db.insert(debtFunds).values(data).returning();
+    return row;
+  }
+  async updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined> {
+    const [row] = await db.update(debtFunds).set({ ...data, updatedAt: new Date() }).where(eq(debtFunds.id, id)).returning();
+    return row;
+  }
+  async deleteDebtFund(id: string): Promise<void> {
+    await db.delete(debtFunds).where(eq(debtFunds.id, id));
   }
 }
 

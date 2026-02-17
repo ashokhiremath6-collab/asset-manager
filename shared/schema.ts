@@ -578,3 +578,49 @@ export const aiInsights = pgTable("ai_insights", {
 export const insertAiInsightSchema = createInsertSchema(aiInsights).omit({ id: true, createdAt: true });
 export type AiInsight = typeof aiInsights.$inferSelect;
 export type InsertAiInsight = z.infer<typeof insertAiInsightSchema>;
+
+// ─── Debt Funds ──────────────────────────────────────────
+export const debtFunds = pgTable("debt_funds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  fundName: text("fund_name").notNull(),
+  schemeCode: text("scheme_code"),
+  category: text("category"),
+  subCategory: text("sub_category"),
+  fundHouse: text("fund_house"),
+  fundManager: text("fund_manager"),
+  benchmark: text("benchmark"),
+  investedAmount: real("invested_amount").notNull(),
+  currentValue: real("current_value").notNull(),
+  units: real("units"),
+  nav: real("nav"),
+  purchaseDate: text("purchase_date"),
+  ytm: real("ytm"),
+  modifiedDuration: real("modified_duration"),
+  averageMaturity: real("average_maturity"),
+  macaulayDuration: real("macaulay_duration"),
+  aum: real("aum"),
+  expenseRatio: real("expense_ratio"),
+  exitLoad: text("exit_load"),
+  creditQualityAAA: real("credit_quality_aaa"),
+  creditQualityAA: real("credit_quality_aa"),
+  creditQualityA: real("credit_quality_a"),
+  creditQualityBBB: real("credit_quality_bbb"),
+  creditQualityBelowBBB: real("credit_quality_below_bbb"),
+  creditQualitySovereign: real("credit_quality_sovereign"),
+  creditQualityCash: real("credit_quality_cash"),
+  return1m: real("return_1m"),
+  return3m: real("return_3m"),
+  return6m: real("return_6m"),
+  return1y: real("return_1y"),
+  return3y: real("return_3y"),
+  return5y: real("return_5y"),
+  riskLevel: text("risk_level"),
+  growwRating: real("groww_rating"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertDebtFundSchema = createInsertSchema(debtFunds).omit({ id: true, createdAt: true, updatedAt: true });
+export type DebtFund = typeof debtFunds.$inferSelect;
+export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
