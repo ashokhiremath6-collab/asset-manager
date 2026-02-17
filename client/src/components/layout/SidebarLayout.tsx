@@ -48,7 +48,8 @@ const PORTFOLIO_TYPES = [
   { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
-  { type: "MUTUAL_FUND", label: "Mutual Funds", icon: Building2, href: "/mutual-funds" },
+  { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
+  { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity" },
 ];
@@ -59,7 +60,6 @@ const OTHER_NAV_ITEMS = [
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
-  { label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },
