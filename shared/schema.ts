@@ -498,6 +498,43 @@ export const insertPmsIndustrySchemeSchema = createInsertSchema(pmsIndustrySchem
 export type PmsIndustryScheme = typeof pmsIndustrySchemes.$inferSelect;
 export type InsertPmsIndustryScheme = z.infer<typeof insertPmsIndustrySchemeSchema>;
 
+// ─── PE/AIF Industry Funds ────────────────────────────────
+export const peIndustryFunds = pgTable("pe_industry_funds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  fundName: text("fund_name").notNull(),
+  fundManager: text("fund_manager").notNull(),
+  category: text("category"),
+  strategy: text("strategy"),
+  vintageYear: integer("vintage_year"),
+  fundSizeCr: real("fund_size_cr"),
+  deployedCr: real("deployed_cr"),
+  realizedValueCr: real("realized_value_cr"),
+  unrealizedValueCr: real("unrealized_value_cr"),
+  tvpiGross: real("tvpi_gross"),
+  tvpiNet: real("tvpi_net"),
+  dpiNet: real("dpi_net"),
+  rvpiNet: real("rvpi_net"),
+  irrGross: real("irr_gross"),
+  irrNet: real("irr_net"),
+  moic: real("moic"),
+  pmeAlpha: real("pme_alpha"),
+  benchmark: text("benchmark"),
+  currency: text("currency").default("INR"),
+  status: text("status").default("Active"),
+  sebiCategory: text("sebi_category"),
+  numPortfolioCompanies: integer("num_portfolio_companies"),
+  numExits: integer("num_exits"),
+  inceptionDate: text("inception_date"),
+  source: text("source"),
+  asOfDate: text("as_of_date"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertPeIndustryFundSchema = createInsertSchema(peIndustryFunds).omit({ id: true, createdAt: true, updatedAt: true });
+export type PeIndustryFund = typeof peIndustryFunds.$inferSelect;
+export type InsertPeIndustryFund = z.infer<typeof insertPeIndustryFundSchema>;
+
 // ─── Financial Goals ─────────────────────────────────────
 export const goals = pgTable("goals", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

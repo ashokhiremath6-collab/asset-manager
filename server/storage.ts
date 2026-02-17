@@ -25,6 +25,7 @@ import {
   mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
+  peIndustryFunds, type PeIndustryFund, type InsertPeIndustryFund,
   goals, type Goal, type InsertGoal,
   rebalanceTargets, type RebalanceTarget, type InsertRebalanceTarget,
   auditEvents, type AuditEvent, type InsertAuditEvent,
@@ -155,6 +156,8 @@ export interface IStorage {
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
   deletePmsIndustryScheme(id: string): Promise<void>;
   bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]>;
+  getPeIndustryFunds(): Promise<PeIndustryFund[]>;
+  bulkUpsertPeIndustryFunds(funds: InsertPeIndustryFund[]): Promise<PeIndustryFund[]>;
   // Goals
   getGoals(): Promise<Goal[]>;
   getGoal(id: string): Promise<Goal | undefined>;
@@ -621,6 +624,32 @@ export class DatabaseStorage implements IStorage {
         results.push(updated);
       } else {
         const [created] = await db.insert(pmsIndustrySchemes).values(scheme).returning();
+        results.push(created);
+      }
+    }
+    return results;
+  }
+  // ─── PE Industry Funds ──────────────────────────────
+  async getPeIndustryFunds(): Promise<PeIndustryFund[]> {
+    return db.select().from(peIndustryFunds).orderBy(desc(peIndustryFunds.tvpiNet));
+  }
+  async bulkUpsertPeIndustryFunds(funds: InsertPeIndustryFund[]): Promise<PeIndustryFund[]> {
+    if (funds.length === 0) return [];
+    const results: PeIndustryFund[] = [];
+    for (const fund of funds) {
+      const existing = await db.select().from(peIndustryFunds)
+        .where(and(
+          eq(peIndustryFunds.fundName, fund.fundName),
+          eq(peIndustryFunds.fundManager, fund.fundManager),
+        ));
+      if (existing.length > 0) {
+        const [updated] = await db.update(peIndustryFunds)
+          .set({ ...fund, updatedAt: new Date() })
+          .where(eq(peIndustryFunds.id, existing[0].id))
+          .returning();
+        results.push(updated);
+      } else {
+        const [created] = await db.insert(peIndustryFunds).values(fund).returning();
         results.push(created);
       }
     }

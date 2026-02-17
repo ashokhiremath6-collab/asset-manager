@@ -296,6 +296,8 @@ export const api = {
     fetchAPI(`/portfolios/${portfolioId}/real-irr`),
   getPmsIndustrySchemes: () =>
     fetchAPI("/pms-industry-schemes"),
+  getPeIndustryFunds: () =>
+    fetchAPI("/pe-industry-funds"),
   createPmsIndustryScheme: (data: any) =>
     fetchAPI("/pms-industry-schemes", { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
   updatePmsIndustryScheme: (id: string, data: any) =>

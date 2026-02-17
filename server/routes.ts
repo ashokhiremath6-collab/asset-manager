@@ -7,6 +7,7 @@ import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
+import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -90,6 +91,9 @@ export async function registerRoutes(
   });
   seedPmsIndustrySchemes().catch((err) => {
     console.error("[seed] PMS industry schemes seeding error:", err.message);
+  });
+  seedPeIndustryFunds().catch((err) => {
+    console.error("[seed] PE industry funds seeding error:", err.message);
   });
 
   // ─── Portfolios ────────────────────────────────────
@@ -3032,6 +3036,16 @@ RULES:
     try {
       await storage.deletePrivateEquityFund(param(req, "id"));
       res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ─── PE Industry Funds ─────────────────────────────
+  app.get("/api/pe-industry-funds", async (_req: Request, res: Response) => {
+    try {
+      const funds = await storage.getPeIndustryFunds();
+      res.json(funds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
