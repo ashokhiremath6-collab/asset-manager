@@ -19,6 +19,118 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
+async function buildMfFundInputs(): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[] }> {
+  const allPortfolios = await storage.getPortfolios();
+  const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
+
+  if (mfPortfolios.length === 0) {
+    return { fundInputs: [], skippedCount: 0, skippedNames: [], deduplicatedNames: [] };
+  }
+
+  const allSnapshots = await storage.getSnapshots();
+  const allEntities = await storage.getEntities();
+  const entityMap: Record<string, string> = {};
+  allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
+
+  const latestSnapshotByPortfolio: Record<string, any> = {};
+  for (const s of allSnapshots) {
+    if (!s.portfolioId) continue;
+    const portfolio = mfPortfolios.find((p: any) => p.id === s.portfolioId);
+    if (!portfolio) continue;
+    const existing = latestSnapshotByPortfolio[s.portfolioId];
+    if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
+      latestSnapshotByPortfolio[s.portfolioId] = s;
+    }
+  }
+
+  const fundInputs: FundInput[] = [];
+  const seenSchemes = new Set<string>();
+  const allCompanies = await storage.getCompanies();
+  let skippedCount = 0;
+  const skippedNames: string[] = [];
+  const deduplicatedNames: string[] = [];
+
+  for (const portfolio of mfPortfolios) {
+    const snapshot = latestSnapshotByPortfolio[portfolio.id];
+    if (!snapshot) continue;
+
+    const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
+    const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
+
+    for (const h of holdings) {
+      const holdingNameLower = h.companyName.toLowerCase().trim();
+      const company = allCompanies.find((c: any) =>
+        c.name.toLowerCase().trim() === holdingNameLower ||
+        (h.ticker && c.ticker === h.ticker) ||
+        holdingNameLower.includes(c.name.toLowerCase().trim()) ||
+        c.name.toLowerCase().trim().includes(holdingNameLower)
+      );
+
+      let schemeCode: string | null = null;
+      if (company) {
+        const mfData = await storage.getMutualFundData(company.id);
+        schemeCode = mfData?.schemeCode || null;
+      }
+
+      if (!schemeCode) {
+        try {
+          const match = await searchAndMatchScheme(h.companyName);
+          if (match) {
+            schemeCode = String(match.schemeCode);
+            if (company) {
+              await storage.upsertMutualFundData({
+                companyId: company.id,
+                schemeCode,
+                fundHouse: null,
+                category: null,
+              });
+            }
+            console.log(`[mf-decision] Auto-resolved scheme for "${h.companyName}": ${schemeCode}`);
+          }
+        } catch (e) {
+          console.warn(`[mf-decision] Failed to auto-resolve scheme for "${h.companyName}":`, e);
+        }
+      }
+
+      if (!schemeCode) {
+        skippedCount++;
+        if (!skippedNames.includes(h.companyName)) {
+          skippedNames.push(h.companyName);
+        }
+        console.warn(`[mf-decision] Skipping "${h.companyName}" - no scheme code found`);
+        continue;
+      }
+      if (seenSchemes.has(schemeCode)) {
+        const existing = fundInputs.find(f => f.schemeCode === schemeCode);
+        if (existing) {
+          existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
+          existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
+          existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
+        }
+        if (!deduplicatedNames.includes(h.companyName)) {
+          deduplicatedNames.push(h.companyName);
+        }
+        continue;
+      }
+      seenSchemes.add(schemeCode);
+
+      fundInputs.push({
+        companyId: company?.id || "",
+        companyName: h.companyName,
+        schemeCode,
+        portfolioName: portfolio.name,
+        entityName,
+        currentValue: h.currentValue ?? null,
+        investedValue: h.purchaseValue ?? null,
+        units: h.quantity ?? null,
+        purchaseDate: null,
+      });
+    }
+  }
+
+  return { fundInputs, skippedCount, skippedNames, deduplicatedNames };
+}
+
 function parseNseDate(dateStr: string): string {
   const parts = dateStr.split("-");
   if (parts.length === 3) {
@@ -3336,113 +3448,7 @@ RULES:
   // ─── MF Decision Engine ─────────────────────────────────
   app.post("/api/mf-decision-engine", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios();
-      const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
-
-      if (mfPortfolios.length === 0) {
-        return res.status(400).json({ message: "No mutual fund portfolios found" });
-      }
-
-      const allSnapshots = await storage.getSnapshots();
-      const allEntities = await storage.getEntities();
-      const entityMap: Record<string, string> = {};
-      allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
-
-      const latestSnapshotByPortfolio: Record<string, any> = {};
-      for (const s of allSnapshots) {
-        if (!s.portfolioId) continue;
-        const portfolio = mfPortfolios.find((p: any) => p.id === s.portfolioId);
-        if (!portfolio) continue;
-        const existing = latestSnapshotByPortfolio[s.portfolioId];
-        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
-          latestSnapshotByPortfolio[s.portfolioId] = s;
-        }
-      }
-
-      const fundInputs: FundInput[] = [];
-      const seenSchemes = new Set<string>();
-      const allCompanies = await storage.getCompanies();
-      let skippedCount = 0;
-      const skippedNames: string[] = [];
-      const deduplicatedNames: string[] = [];
-
-      for (const portfolio of mfPortfolios) {
-        const snapshot = latestSnapshotByPortfolio[portfolio.id];
-        if (!snapshot) continue;
-
-        const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
-        const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
-
-        for (const h of holdings) {
-          const holdingNameLower = h.companyName.toLowerCase().trim();
-          const company = allCompanies.find((c: any) =>
-            c.name.toLowerCase().trim() === holdingNameLower ||
-            (h.ticker && c.ticker === h.ticker) ||
-            holdingNameLower.includes(c.name.toLowerCase().trim()) ||
-            c.name.toLowerCase().trim().includes(holdingNameLower)
-          );
-
-          let schemeCode: string | null = null;
-          if (company) {
-            const mfData = await storage.getMutualFundData(company.id);
-            schemeCode = mfData?.schemeCode || null;
-          }
-
-          if (!schemeCode) {
-            try {
-              const match = await searchAndMatchScheme(h.companyName);
-              if (match) {
-                schemeCode = String(match.schemeCode);
-                if (company) {
-                  await storage.upsertMutualFundData({
-                    companyId: company.id,
-                    schemeCode,
-                    fundHouse: null,
-                    category: null,
-                  });
-                }
-                console.log(`[mf-decision] Auto-resolved scheme for "${h.companyName}": ${schemeCode}`);
-              }
-            } catch (e) {
-              console.warn(`[mf-decision] Failed to auto-resolve scheme for "${h.companyName}":`, e);
-            }
-          }
-
-          if (!schemeCode) {
-            skippedCount++;
-            if (!skippedNames.includes(h.companyName)) {
-              skippedNames.push(h.companyName);
-            }
-            console.warn(`[mf-decision] Skipping "${h.companyName}" - no scheme code found`);
-            continue;
-          }
-          if (seenSchemes.has(schemeCode)) {
-            const existing = fundInputs.find(f => f.schemeCode === schemeCode);
-            if (existing) {
-              existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
-              existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
-              existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
-            }
-            if (!deduplicatedNames.includes(h.companyName)) {
-              deduplicatedNames.push(h.companyName);
-            }
-            continue;
-          }
-          seenSchemes.add(schemeCode);
-
-          fundInputs.push({
-            companyId: company?.id || "",
-            companyName: h.companyName,
-            schemeCode,
-            portfolioName: portfolio.name,
-            entityName,
-            currentValue: h.currentValue ?? null,
-            investedValue: h.purchaseValue ?? null,
-            units: h.quantity ?? null,
-            purchaseDate: null,
-          });
-        }
-      }
+      const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs();
 
       if (fundInputs.length === 0) {
         return res.status(400).json({ message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." });
@@ -5007,88 +5013,19 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const { runDecisionEngine } = await import("./mf-decision-engine");
-      const { searchAndMatchScheme } = await import("./mf-data");
-      const allPortfolios = await storage.getPortfolios();
-      const mfPortfolios = allPortfolios.filter(p => p.type === "MUTUAL_FUND");
-      const allSnapshots = await storage.getSnapshots();
-      const allCompanies = await storage.getCompanies();
-      const entities = await storage.getEntities();
-      const entityMap: Record<string, string> = {};
-      for (const e of entities) entityMap[e.id] = e.shortName || e.name;
-
-      const latestSnapshotByPortfolio: Record<string, any> = {};
-      for (const s of allSnapshots) {
-        if (!s.portfolioId) continue;
-        const portfolio = mfPortfolios.find((p: any) => p.id === s.portfolioId);
-        if (!portfolio) continue;
-        const existing = latestSnapshotByPortfolio[s.portfolioId];
-        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
-          latestSnapshotByPortfolio[s.portfolioId] = s;
-        }
-      }
-
-      const fundInputs: any[] = [];
-      const seenSchemes = new Set<string>();
-
-      for (const portfolio of mfPortfolios) {
-        const snapshot = latestSnapshotByPortfolio[portfolio.id];
-        if (!snapshot) continue;
-        const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
-        const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
-
-        for (const h of holdings) {
-          const holdingNameLower = h.companyName.toLowerCase().trim();
-          const company = allCompanies.find((c: any) =>
-            c.name.toLowerCase().trim() === holdingNameLower ||
-            (h.ticker && c.ticker === h.ticker) ||
-            holdingNameLower.includes(c.name.toLowerCase().trim()) ||
-            c.name.toLowerCase().trim().includes(holdingNameLower)
-          );
-
-          let schemeCode: string | null = null;
-          if (company) {
-            const mfData = await storage.getMutualFundData(company.id);
-            schemeCode = mfData?.schemeCode || null;
-          }
-          if (!schemeCode) {
-            try {
-              const match = await searchAndMatchScheme(h.companyName);
-              if (match) schemeCode = String(match.schemeCode);
-            } catch {}
-          }
-          if (!schemeCode) continue;
-          if (seenSchemes.has(schemeCode)) {
-            const existing = fundInputs.find((f: any) => f.schemeCode === schemeCode);
-            if (existing) {
-              existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
-              existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
-              existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
-            }
-            continue;
-          }
-          seenSchemes.add(schemeCode);
-          fundInputs.push({
-            companyId: company?.id || "",
-            companyName: h.companyName,
-            schemeCode,
-            portfolioName: portfolio.name,
-            entityName,
-            currentValue: h.currentValue ?? null,
-            investedValue: h.purchaseValue ?? null,
-            units: h.quantity ?? null,
-            purchaseDate: null,
-          });
-        }
-      }
+      const { fundInputs } = await buildMfFundInputs();
+      console.log(`[perf-tracker] Built ${fundInputs.length} fund inputs from current MF portfolios`);
 
       let currentResult: any = null;
       if (fundInputs.length > 0) {
         try {
           currentResult = await runDecisionEngine(fundInputs);
+          console.log(`[perf-tracker] Decision engine returned ${currentResult?.funds?.length || 0} funds, totalValue=${currentResult?.portfolioSummary?.totalCurrentValue}`);
         } catch (err) {
           console.error("[perf-tracker] Decision engine failed:", err);
         }
+      } else {
+        console.warn("[perf-tracker] No fund inputs found from current MF portfolios");
       }
 
       const baselineTotalValue = baselineFundsLive.reduce((s: number, f: any) => s + (f.liveValue || 0), 0);
