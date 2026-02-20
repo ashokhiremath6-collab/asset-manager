@@ -189,6 +189,7 @@ export interface IStorage {
   // MF Performance Checkpoints
   getMfPerformanceCheckpoints(trackerId: string): Promise<MfPerformanceCheckpoint[]>;
   createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint>;
+  deleteMfPerformanceCheckpoint(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -782,6 +783,9 @@ export class DatabaseStorage implements IStorage {
   async createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint> {
     const [row] = await db.insert(mfPerformanceCheckpoints).values(data).returning();
     return row;
+  }
+  async deleteMfPerformanceCheckpoint(id: string): Promise<void> {
+    await db.delete(mfPerformanceCheckpoints).where(eq(mfPerformanceCheckpoints.id, id));
   }
 }
 

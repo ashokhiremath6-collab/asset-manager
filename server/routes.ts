@@ -4929,6 +4929,11 @@ Respond with ONLY valid JSON:
     res.json(checkpoints);
   });
 
+  app.delete("/api/mf-performance-checkpoints/:id", async (req: Request, res: Response) => {
+    await storage.deleteMfPerformanceCheckpoint(req.params.id);
+    res.json({ success: true });
+  });
+
   app.post("/api/mf-performance-trackers/:id/run-checkpoint", async (req: Request, res: Response) => {
     try {
       const tracker = await storage.getMfPerformanceTracker(req.params.id);
@@ -5040,12 +5045,26 @@ Respond with ONLY valid JSON:
       const baselineDateMs = new Date(baselineSnapshot.snapshotDate).getTime();
       const nowMs = Date.now();
       const yearsElapsed = Math.max((nowMs - baselineDateMs) / (365.25 * 24 * 60 * 60 * 1000), 0.01);
-      const baselineIrr = baselineOriginalTotal > 0 && baselineTotalValue > 0
-        ? Math.round((Math.pow(baselineTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100
-        : null;
-      const currentIrr = currentTotalInvested > 0 && currentTotalValue > 0
-        ? Math.round((Math.pow(currentTotalValue / currentTotalInvested, 1 / yearsElapsed) - 1) * 10000) / 100
-        : null;
+
+      let baselineIrr: number | null = null;
+      if (baselineOriginalTotal > 0 && baselineTotalValue > 0) {
+        const simpleReturn = ((baselineTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 100;
+        if (yearsElapsed >= 1) {
+          baselineIrr = Math.round((Math.pow(baselineTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100;
+        } else {
+          baselineIrr = Math.round(simpleReturn * 100) / 100;
+        }
+      }
+
+      let currentIrr: number | null = null;
+      if (currentTotalInvested > 0 && currentTotalValue > 0) {
+        const simpleReturn = ((currentTotalValue - currentTotalInvested) / currentTotalInvested) * 100;
+        if (yearsElapsed >= 1) {
+          currentIrr = Math.round((Math.pow(currentTotalValue / currentTotalInvested, 1 / yearsElapsed) - 1) * 10000) / 100;
+        } else {
+          currentIrr = Math.round(simpleReturn * 100) / 100;
+        }
+      }
 
       const avgBaseSortino = baselineFunds.filter(f => f.sortinoRatio != null).length > 0
         ? baselineFunds.reduce((s, f) => s + (f.sortinoRatio || 0), 0) / baselineFunds.filter(f => f.sortinoRatio != null).length

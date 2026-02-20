@@ -131,6 +131,8 @@ const fmtINR = (v: number | null) => {
 
 const fmtPct = (v: number | null, decimals = 1) => {
   if (v == null) return "--";
+  if (v > 9999) return ">9999%";
+  if (v < -9999) return "<-9999%";
   return `${v >= 0 ? "+" : ""}${v.toFixed(decimals)}%`;
 };
 
@@ -1773,6 +1775,14 @@ function PerformanceTracker() {
     },
   });
 
+  const deleteCheckpoint = useMutation({
+    mutationFn: (id: string) => fetch(`/api/mf-performance-checkpoints/${id}`, { method: "DELETE" }).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-performance-trackers"] });
+      if (expandedTrackerId) queryClient.invalidateQueries({ queryKey: ["mf-tracker-detail", expandedTrackerId] });
+    },
+  });
+
   const runCheckpoint = useMutation({
     mutationFn: (trackerId: string) => api.runMfPerformanceCheckpoint(trackerId),
     onSuccess: () => {
@@ -1923,9 +1933,9 @@ function PerformanceTracker() {
                   color={(tracker.latestCheckpoint.currentAvgSortino || 0) >= (tracker.latestCheckpoint.baselineAvgSortino || 0) ? "green" : "red"}
                 />
                 <MetricCard
-                  label="Relative IRR"
+                  label="Return Since Baseline"
                   value={`${fmtPct(tracker.latestCheckpoint.baselineIrr)} → ${fmtPct(tracker.latestCheckpoint.currentIrr)}`}
-                  sub="Annualized Return"
+                  sub="Orig → Current"
                   color={(tracker.latestCheckpoint.currentIrr || 0) >= (tracker.latestCheckpoint.baselineIrr || 0) ? "green" : "red"}
                 />
               </div>
@@ -2111,9 +2121,10 @@ function PerformanceTracker() {
                             <TableHead className="text-right text-xs">Curr Sortino</TableHead>
                             <TableHead className="text-right text-xs">Orig Sharpe</TableHead>
                             <TableHead className="text-right text-xs">Curr Sharpe</TableHead>
-                            <TableHead className="text-right text-xs">Orig IRR</TableHead>
-                            <TableHead className="text-right text-xs">Curr IRR</TableHead>
+                            <TableHead className="text-right text-xs">Orig Return</TableHead>
+                            <TableHead className="text-right text-xs">Curr Return</TableHead>
                             <TableHead className="text-right text-xs">Winner</TableHead>
+                            <TableHead className="text-right text-xs"></TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -2138,6 +2149,17 @@ function PerformanceTracker() {
                                   <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-green-500 border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
                                     {winner === "current" ? "Reconfigured" : winner === "baseline" ? "Original" : "Tie"}
                                   </Badge>
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                                    onClick={() => { if (confirm("Delete this checkpoint?")) deleteCheckpoint.mutate(cp.id); }}
+                                    data-testid={`button-delete-checkpoint-${cp.id}`}
+                                  >
+                                    <Trash2 className="size-3" />
+                                  </Button>
                                 </TableCell>
                               </TableRow>
                             );
