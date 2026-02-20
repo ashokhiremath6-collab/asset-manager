@@ -479,6 +479,8 @@ export const mfPerformanceCheckpoints = pgTable("mf_performance_checkpoints", {
   currentAvgSharpe: real("current_avg_sharpe"),
   baselineMaxDrawdown: real("baseline_max_drawdown"),
   currentMaxDrawdown: real("current_max_drawdown"),
+  baselineIrr: real("baseline_irr"),
+  currentIrr: real("current_irr"),
   baselineFundCount: integer("baseline_fund_count"),
   currentFundCount: integer("current_fund_count"),
   baselineFundsJson: text("baseline_funds_json"),

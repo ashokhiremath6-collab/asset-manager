@@ -1923,10 +1923,10 @@ function PerformanceTracker() {
                   color={(tracker.latestCheckpoint.currentAvgSortino || 0) >= (tracker.latestCheckpoint.baselineAvgSortino || 0) ? "green" : "red"}
                 />
                 <MetricCard
-                  label="Avg Sharpe"
-                  value={`${fmtNum(tracker.latestCheckpoint.baselineAvgSharpe)} → ${fmtNum(tracker.latestCheckpoint.currentAvgSharpe)}`}
-                  sub="Risk-Adj Quality"
-                  color={(tracker.latestCheckpoint.currentAvgSharpe || 0) >= (tracker.latestCheckpoint.baselineAvgSharpe || 0) ? "green" : "red"}
+                  label="Relative IRR"
+                  value={`${fmtPct(tracker.latestCheckpoint.baselineIrr)} → ${fmtPct(tracker.latestCheckpoint.currentIrr)}`}
+                  sub="Annualized Return"
+                  color={(tracker.latestCheckpoint.currentIrr || 0) >= (tracker.latestCheckpoint.baselineIrr || 0) ? "green" : "red"}
                 />
               </div>
             )}
@@ -2111,6 +2111,8 @@ function PerformanceTracker() {
                             <TableHead className="text-right text-xs">Curr Sortino</TableHead>
                             <TableHead className="text-right text-xs">Orig Sharpe</TableHead>
                             <TableHead className="text-right text-xs">Curr Sharpe</TableHead>
+                            <TableHead className="text-right text-xs">Orig IRR</TableHead>
+                            <TableHead className="text-right text-xs">Curr IRR</TableHead>
                             <TableHead className="text-right text-xs">Winner</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -2130,6 +2132,8 @@ function PerformanceTracker() {
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSortino)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgSharpe)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSharpe)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineIrr || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(cp.baselineIrr)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.currentIrr || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(cp.currentIrr)}</TableCell>
                                 <TableCell className="text-right">
                                   <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-green-500 border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
                                     {winner === "current" ? "Reconfigured" : winner === "baseline" ? "Original" : "Tie"}

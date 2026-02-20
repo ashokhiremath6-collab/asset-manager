@@ -5010,7 +5010,7 @@ Respond with ONLY valid JSON:
       const { runDecisionEngine } = await import("./mf-decision-engine");
       const { searchAndMatchScheme } = await import("./mf-data");
       const allPortfolios = await storage.getPortfolios();
-      const mfPortfolios = allPortfolios.filter(p => p.type === "mutual_fund");
+      const mfPortfolios = allPortfolios.filter(p => p.type === "MUTUAL_FUND");
       const allSnapshots = await storage.getSnapshots();
       const allCompanies = await storage.getCompanies();
       const entities = await storage.getEntities();
@@ -5100,6 +5100,16 @@ Respond with ONLY valid JSON:
       const currentTotalInvested = currentResult?.portfolioSummary?.totalInvestedValue || 0;
       const currentReturnPct = currentTotalInvested > 0 ? Math.round(((currentTotalValue - currentTotalInvested) / currentTotalInvested) * 10000) / 100 : 0;
 
+      const baselineDateMs = new Date(baselineSnapshot.snapshotDate).getTime();
+      const nowMs = Date.now();
+      const yearsElapsed = Math.max((nowMs - baselineDateMs) / (365.25 * 24 * 60 * 60 * 1000), 0.01);
+      const baselineIrr = baselineOriginalTotal > 0 && baselineTotalValue > 0
+        ? Math.round((Math.pow(baselineTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100
+        : null;
+      const currentIrr = currentTotalInvested > 0 && currentTotalValue > 0
+        ? Math.round((Math.pow(currentTotalValue / currentTotalInvested, 1 / yearsElapsed) - 1) * 10000) / 100
+        : null;
+
       const avgBaseSortino = baselineFunds.filter(f => f.sortinoRatio != null).length > 0
         ? baselineFunds.reduce((s, f) => s + (f.sortinoRatio || 0), 0) / baselineFunds.filter(f => f.sortinoRatio != null).length
         : null;
@@ -5127,6 +5137,8 @@ Respond with ONLY valid JSON:
         currentAvgSharpe: currentResult?.portfolioSummary?.avgSharpe ? Math.round(currentResult.portfolioSummary.avgSharpe * 100) / 100 : null,
         baselineMaxDrawdown: avgBaseDD ? Math.round(avgBaseDD * 100) / 100 : null,
         currentMaxDrawdown: null,
+        baselineIrr: baselineIrr,
+        currentIrr: currentIrr,
         baselineFundCount: baselineFunds.length,
         currentFundCount: currentResult?.funds?.length || 0,
         baselineFundsJson: JSON.stringify(baselineFundsLive),
