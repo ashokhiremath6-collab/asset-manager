@@ -5040,9 +5040,67 @@ Respond with ONLY valid JSON:
 
       const currentTotalValue = currentResult?.portfolioSummary?.totalCurrentValue || 0;
       const currentTotalInvested = currentResult?.portfolioSummary?.totalInvestedValue || 0;
-      const currentReturnPct = currentTotalInvested > 0 ? Math.round(((currentTotalValue - currentTotalInvested) / currentTotalInvested) * 10000) / 100 : 0;
 
-      const baselineDateMs = new Date(baselineSnapshot.snapshotDate).getTime();
+      let currentValueAtBaseline = 0;
+      const snapshotDate = baselineSnapshot.snapshotDate;
+      if (currentResult?.funds?.length > 0) {
+        for (const fund of currentResult.funds) {
+          if (!fund.schemeCode || !fund.currentValue) {
+            currentValueAtBaseline += (fund.currentValue || 0);
+            continue;
+          }
+          try {
+            const navData = await fetchNavHistory(fund.schemeCode);
+            if (!navData?.data?.length) {
+              currentValueAtBaseline += (fund.currentValue || 0);
+              continue;
+            }
+            const latestNav = parseFloat(navData.data[0].nav);
+            if (!latestNav || latestNav <= 0) {
+              currentValueAtBaseline += (fund.currentValue || 0);
+              continue;
+            }
+            const units = fund.currentValue / latestNav;
+
+            let baseNav: number | null = null;
+            const sd = new Date(snapshotDate);
+            let closest: any = null;
+            let closestDiff = Infinity;
+            for (const entry of navData.data) {
+              const parts = entry.date.split("-");
+              let d: Date;
+              if (parts.length === 3 && parts[1].length <= 2) {
+                d = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+              } else {
+                d = new Date(entry.date);
+              }
+              const diff = Math.abs(d.getTime() - sd.getTime());
+              if (diff < closestDiff) {
+                closestDiff = diff;
+                closest = entry;
+              }
+            }
+            if (closest) baseNav = parseFloat(closest.nav);
+
+            if (baseNav && baseNav > 0) {
+              currentValueAtBaseline += units * baseNav;
+            } else {
+              currentValueAtBaseline += (fund.currentValue || 0);
+            }
+          } catch {
+            currentValueAtBaseline += (fund.currentValue || 0);
+          }
+        }
+      }
+
+      const currentReturnPct = currentValueAtBaseline > 0
+        ? Math.round(((currentTotalValue - currentValueAtBaseline) / currentValueAtBaseline) * 10000) / 100
+        : 0;
+
+      console.log(`[perf-tracker] Baseline: original=${baselineOriginalTotal}, live=${baselineTotalValue}, return=${baselineReturnPct}%`);
+      console.log(`[perf-tracker] Current: valueAtBaseline=${currentValueAtBaseline}, liveNow=${currentTotalValue}, return=${currentReturnPct}%`);
+
+      const baselineDateMs = new Date(snapshotDate).getTime();
       const nowMs = Date.now();
       const yearsElapsed = Math.max((nowMs - baselineDateMs) / (365.25 * 24 * 60 * 60 * 1000), 0.01);
 
@@ -5057,10 +5115,10 @@ Respond with ONLY valid JSON:
       }
 
       let currentIrr: number | null = null;
-      if (currentTotalInvested > 0 && currentTotalValue > 0) {
-        const simpleReturn = ((currentTotalValue - currentTotalInvested) / currentTotalInvested) * 100;
+      if (currentValueAtBaseline > 0 && currentTotalValue > 0) {
+        const simpleReturn = ((currentTotalValue - currentValueAtBaseline) / currentValueAtBaseline) * 100;
         if (yearsElapsed >= 1) {
-          currentIrr = Math.round((Math.pow(currentTotalValue / currentTotalInvested, 1 / yearsElapsed) - 1) * 10000) / 100;
+          currentIrr = Math.round((Math.pow(currentTotalValue / currentValueAtBaseline, 1 / yearsElapsed) - 1) * 10000) / 100;
         } else {
           currentIrr = Math.round(simpleReturn * 100) / 100;
         }
@@ -5082,7 +5140,7 @@ Respond with ONLY valid JSON:
         baselineTotalValue: Math.round(baselineTotalValue * 100) / 100,
         currentTotalValue: Math.round(currentTotalValue * 100) / 100,
         baselineTotalInvested: Math.round(baselineTotalInvested * 100) / 100,
-        currentTotalInvested: Math.round(currentTotalInvested * 100) / 100,
+        currentTotalInvested: Math.round(currentValueAtBaseline * 100) / 100,
         baselineReturnPct,
         currentReturnPct,
         baselineAvgScore: baselineSnapshot.avgScore,
