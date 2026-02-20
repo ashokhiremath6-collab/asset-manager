@@ -3529,6 +3529,29 @@ RULES:
     }
   });
 
+  // ─── MF Decision Engine — Fund Holdings ────────────────────
+  app.get("/api/mf-decision-engine/holdings/:schemeCode", async (req: Request, res: Response) => {
+    try {
+      const schemeCode = req.params.schemeCode;
+      const fundName = req.query.fundName as string || "";
+
+      const growwDetails = await fetchGrowwFundDetails(fundName, schemeCode);
+      if (!growwDetails?.searchId) {
+        return res.json({ error: "not_found", message: "Could not find fund details" });
+      }
+
+      const holdings = await fetchMfHoldings(growwDetails.searchId);
+      if (!holdings) {
+        return res.json({ error: "no_holdings", message: "No holdings data available" });
+      }
+
+      res.json(holdings);
+    } catch (err: any) {
+      console.error("[mf-holdings] Error:", err);
+      res.status(500).json({ message: "Failed to fetch fund holdings" });
+    }
+  });
+
   // ─── MF Portfolio Snapshots ────────────────────────────────
   app.get("/api/mf-snapshots", async (_req: Request, res: Response) => {
     const snapshots = await storage.getMfPortfolioSnapshots();

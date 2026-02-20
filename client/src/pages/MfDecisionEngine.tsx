@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, Fragment } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -187,7 +187,74 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
   );
 }
 
+function FundHoldingsPanel({ schemeCode, fundName }: { schemeCode: string; fundName: string }) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["/api/mf-decision-engine/holdings", schemeCode, fundName],
+    queryFn: () => api.getMfDecisionHoldings(schemeCode, fundName),
+    staleTime: 6 * 60 * 60 * 1000,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center gap-2 py-4 px-6 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" /> Loading underlying holdings...
+      </div>
+    );
+  }
+
+  if (error || !data || data.error) {
+    return (
+      <div className="py-3 px-6 text-xs text-muted-foreground">
+        Holdings data not available for this fund
+      </div>
+    );
+  }
+
+  const equityHoldings = data.holdings?.filter((h: any) => h.instrument === "Equity" || h.corpusPct >= 1) || [];
+  const topHoldings = equityHoldings.slice(0, 20);
+  const remainingCount = equityHoldings.length - topHoldings.length;
+
+  return (
+    <div className="px-6 py-3 bg-muted/20 border-t" data-testid={`holdings-panel-${schemeCode}`}>
+      <div className="flex items-center gap-4 mb-2">
+        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Underlying Holdings</span>
+        {data.portfolioDate && (
+          <span className="text-xs text-muted-foreground">as of {data.portfolioDate}</span>
+        )}
+        <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
+          <span>Equity: {data.equityPct?.toFixed(1)}%</span>
+          {data.debtPct > 0 && <span>Debt: {data.debtPct?.toFixed(1)}%</span>}
+          <span>{data.totalHoldings} stocks</span>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-1">
+        {topHoldings.map((h: any, i: number) => (
+          <div key={i} className="flex items-center justify-between text-xs py-0.5" data-testid={`holding-stock-${i}`}>
+            <span className="truncate mr-2 text-foreground" title={h.companyName} data-testid={`text-stock-name-${i}`}>{h.companyName}</span>
+            <span className="font-mono text-muted-foreground shrink-0" data-testid={`text-stock-pct-${i}`}>{h.corpusPct.toFixed(1)}%</span>
+          </div>
+        ))}
+      </div>
+      {remainingCount > 0 && (
+        <p className="text-xs text-muted-foreground mt-1">+ {remainingCount} more holdings</p>
+      )}
+      {data.topSectors && data.topSectors.length > 0 && (
+        <div className="mt-2 pt-2 border-t border-border/50">
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
+          <div className="flex flex-wrap gap-2 mt-1">
+            {data.topSectors.slice(0, 6).map((s: any, i: number) => (
+              <Badge key={i} variant="outline" className="text-xs font-mono">{s.sector} {s.pct.toFixed(1)}%</Badge>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: string; label: string }) {
+  const [expandedFund, setExpandedFund] = useState<string | null>(null);
+
   if (funds.length === 0) return null;
 
   const DecisionIcon = decision === "BUY" ? ArrowUpCircle : decision === "SELL" ? ArrowDownCircle : decision === "HOLD_ACCUMULATE" ? CheckCircle2 : decision === "HOLD_WATCH" ? Eye : decision === "REDUCE" ? MinusCircle : MinusCircle;
@@ -207,6 +274,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-6"></TableHead>
                 <TableHead className="min-w-[200px]">Fund</TableHead>
                 <TableHead className="text-right">Value</TableHead>
                 <TableHead className="text-right">Gain (Inv.)</TableHead>
@@ -221,44 +289,64 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
               </TableRow>
             </TableHeader>
             <TableBody>
-              {funds.map((fund) => (
-                <TableRow key={fund.schemeCode} data-testid={`fund-row-${fund.schemeCode}`}>
-                  <TableCell>
-                    <div>
-                      <p className="font-medium text-sm truncate max-w-[250px]" title={fund.fundName}>{fund.fundName}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {fund.portfolioName}{fund.entityName ? ` · ${fund.entityName}` : ""}
-                        {fund.category ? ` · ${fund.category}` : ""}
-                      </p>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fmtINR(fund.currentValue)}</TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(fund.unrealisedGainPct ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                    {fmtPct(fund.unrealisedGainPct)}
-                  </TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                    {fmtPct(fund.alpha3y)}
-                  </TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                    {fmtPct(fund.alpha5y)}
-                  </TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                    {fmtPct(fund.return1y)}
-                  </TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                    {fmtPct(fund.return3y)}
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
-                  <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
-                  <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
-                  <TableCell className="text-right">
-                    <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
-                      {fund.compositeScore.toFixed(2)}
-                    </Badge>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {funds.map((fund) => {
+                const isExpanded = expandedFund === fund.schemeCode;
+                return (
+                  <Fragment key={fund.schemeCode}>
+                    <TableRow
+                      data-testid={`fund-row-${fund.schemeCode}`}
+                      className="cursor-pointer hover:bg-muted/40 transition-colors"
+                      onClick={() => setExpandedFund(isExpanded ? null : fund.schemeCode)}
+                    >
+                      <TableCell className="px-2">
+                        {isExpanded ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
+                      </TableCell>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium text-sm truncate max-w-[250px]" title={fund.fundName}>{fund.fundName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {fund.portfolioName}{fund.entityName ? ` · ${fund.entityName}` : ""}
+                            {fund.category ? ` · ${fund.category}` : ""}
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-sm">{fmtINR(fund.currentValue)}</TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.unrealisedGainPct ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                        {fmtPct(fund.unrealisedGainPct)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                        {fmtPct(fund.alpha3y)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                        {fmtPct(fund.alpha5y)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                        {fmtPct(fund.return1y)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                        {fmtPct(fund.return3y)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                      <TableCell className="text-right">
+                        <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
+                          {fund.compositeScore.toFixed(2)}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                    {isExpanded && (
+                      <TableRow key={`${fund.schemeCode}-holdings`}>
+                        <TableCell colSpan={12} className="p-0">
+                          <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                );
+              })}
               <TableRow className="bg-muted/30 border-t-2 font-semibold">
+                <TableCell />
                 <TableCell className="text-sm">Total ({funds.length} funds)</TableCell>
                 <TableCell className="text-right font-mono text-sm">{fmtINR(funds.reduce((s, f) => s + (f.currentValue ?? 0), 0))}</TableCell>
                 <TableCell />
@@ -298,6 +386,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
   marketFunds: FundScore[];
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string } | null;
 }) {
+  const [expandedCompareFund, setExpandedCompareFund] = useState<string | null>(null);
   const merged = useMemo(() => {
     const portfolioSchemes = new Set(portfolioFunds.map(f => f.schemeCode));
     const tagged: MergedFund[] = [
@@ -401,60 +490,74 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                   const isPortfolio = fund.source === "portfolio";
                   const isWeak = isPortfolio && (fund.decision === "SELL" || fund.decision === "REDUCE");
                   const isUpgrade = !isPortfolio && (fund.decision === "BUY" || fund.decision === "HOLD_ACCUMULATE");
+                  const compareKey = `${fund.source}-${fund.schemeCode}`;
+                  const isExpanded = expandedCompareFund === compareKey;
                   return (
-                    <TableRow
-                      key={`${fund.source}-${fund.schemeCode}`}
-                      className={`${isPortfolio ? "bg-primary/[0.03]" : ""} ${isWeak ? "bg-red-500/[0.04]" : ""} ${isUpgrade ? "bg-green-500/[0.03]" : ""}`}
-                      data-testid={`compare-row-${fund.source}-${fund.schemeCode}`}
-                    >
-                      <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
-                      <TableCell className="text-center px-1">
-                        {isPortfolio ? (
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-primary/15 text-primary border-primary/40 font-semibold">YOURS</Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-muted/60 text-muted-foreground border-muted-foreground/30 font-medium">MKT</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div>
-                          <p className={`font-semibold text-[13px] truncate max-w-[260px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
-                          <p className="text-[11px] text-muted-foreground">
-                            {fund.category || ""}
-                          </p>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-[13px] text-foreground">
-                        {isPortfolio ? fmtLacs(fund.currentValue) : ""}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {fmtPct(fund.alpha3y)}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {fmtPct(fund.alpha5y)}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return1y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {fmtPct(fund.return1y)}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {fmtPct(fund.return3y)}
-                      </TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] ${(fund.return5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {fmtPct(fund.return5y)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sortinoRatio)}</TableCell>
-                      <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sharpeRatio)}</TableCell>
-                      <TableCell className="text-right font-mono text-[13px] text-red-400 font-medium">{fmtPct(fund.maxDrawdown)}</TableCell>
-                      <TableCell className="text-right">
-                        <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-green-400" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
-                          {fund.compositeScore.toFixed(2)}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Badge variant="outline" className={`text-xs px-2 py-0.5 font-semibold ${decisionColors[fund.decision]}`}>
-                          {fund.decisionLabel}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
+                    <Fragment key={compareKey}>
+                      <TableRow
+                        className={`cursor-pointer hover:bg-muted/40 transition-colors ${isPortfolio ? "bg-primary/[0.03]" : ""} ${isWeak ? "bg-red-500/[0.04]" : ""} ${isUpgrade ? "bg-green-500/[0.03]" : ""}`}
+                        data-testid={`compare-row-${fund.source}-${fund.schemeCode}`}
+                        onClick={() => setExpandedCompareFund(isExpanded ? null : compareKey)}
+                      >
+                        <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
+                        <TableCell className="text-center px-1">
+                          {isPortfolio ? (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-primary/15 text-primary border-primary/40 font-semibold">YOURS</Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0.5 bg-muted/60 text-muted-foreground border-muted-foreground/30 font-medium">MKT</Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-1.5">
+                            {isExpanded ? <ChevronDown className="size-3.5 text-muted-foreground shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
+                            <div>
+                              <p className={`font-semibold text-[13px] truncate max-w-[240px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {fund.category || ""}
+                              </p>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-[13px] text-foreground">
+                          {isPortfolio ? fmtLacs(fund.currentValue) : ""}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {fmtPct(fund.alpha3y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {fmtPct(fund.alpha5y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return1y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {fmtPct(fund.return1y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return3y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {fmtPct(fund.return3y)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return5y ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {fmtPct(fund.return5y)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sortinoRatio)}</TableCell>
+                        <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sharpeRatio)}</TableCell>
+                        <TableCell className="text-right font-mono text-[13px] text-red-400 font-medium">{fmtPct(fund.maxDrawdown)}</TableCell>
+                        <TableCell className="text-right">
+                          <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-green-400" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
+                            {fund.compositeScore.toFixed(2)}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Badge variant="outline" className={`text-xs px-2 py-0.5 font-semibold ${decisionColors[fund.decision]}`}>
+                            {fund.decisionLabel}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                      {isExpanded && (
+                        <TableRow>
+                          <TableCell colSpan={14} className="p-0">
+                            <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </Fragment>
                   );
                 })}
               {(() => {
@@ -529,6 +632,7 @@ export default function MfDecisionEngine() {
   const [snapshotNotes, setSnapshotNotes] = useState("");
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
   const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
+  const [expandedTopMarketFund, setExpandedTopMarketFund] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const runEngine = useMutation({
@@ -1194,46 +1298,65 @@ export default function MfDecisionEngine() {
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {topMarketResult.funds.map((fund, idx) => (
-                          <TableRow key={fund.schemeCode} data-testid={`top-fund-row-${fund.schemeCode}`}>
-                            <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
-                            <TableCell>
-                              <div>
-                                <p className="font-medium text-sm truncate max-w-[280px]" title={fund.fundName}>{fund.fundName}</p>
-                                <p className="text-xs text-muted-foreground">
-                                  {fund.entityName || ""}
-                                  {fund.category ? `${fund.entityName ? " · " : ""}${fund.category}` : ""}
-                                </p>
-                              </div>
-                            </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                              {fmtPct(fund.alpha3y)}
-                            </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                              {fmtPct(fund.alpha5y)}
-                            </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                              {fmtPct(fund.return1y)}
-                            </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                              {fmtPct(fund.return3y)}
-                            </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
-                              {fmtPct(fund.return5y)}
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
-                            <TableCell className="text-right">
-                              <span className="font-mono font-medium">{fund.compositeScore.toFixed(2)}</span>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>
-                                {fund.decisionLabel}
-                              </Badge>
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                        {topMarketResult.funds.map((fund, idx) => {
+                          const isExpanded = expandedTopMarketFund === fund.schemeCode;
+                          return (
+                            <Fragment key={fund.schemeCode}>
+                              <TableRow
+                                data-testid={`top-fund-row-${fund.schemeCode}`}
+                                className="cursor-pointer hover:bg-muted/40 transition-colors"
+                                onClick={() => setExpandedTopMarketFund(isExpanded ? null : fund.schemeCode)}
+                              >
+                                <TableCell className="text-center text-muted-foreground font-mono text-sm">{idx + 1}</TableCell>
+                                <TableCell>
+                                  <div className="flex items-center gap-1.5">
+                                    {isExpanded ? <ChevronDown className="size-3.5 text-muted-foreground shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
+                                    <div>
+                                      <p className="font-medium text-sm truncate max-w-[260px]" title={fund.fundName}>{fund.fundName}</p>
+                                      <p className="text-xs text-muted-foreground">
+                                        {fund.entityName || ""}
+                                        {fund.category ? `${fund.entityName ? " · " : ""}${fund.category}` : ""}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                  {fmtPct(fund.alpha3y)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                  {fmtPct(fund.alpha5y)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                  {fmtPct(fund.return1y)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                  {fmtPct(fund.return3y)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                  {fmtPct(fund.return5y)}
+                                </TableCell>
+                                <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
+                                <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
+                                <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                                <TableCell className="text-right">
+                                  <span className="font-mono font-medium">{fund.compositeScore.toFixed(2)}</span>
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>
+                                    {fund.decisionLabel}
+                                  </Badge>
+                                </TableCell>
+                              </TableRow>
+                              {isExpanded && (
+                                <TableRow>
+                                  <TableCell colSpan={12} className="p-0">
+                                    <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                                  </TableCell>
+                                </TableRow>
+                              )}
+                            </Fragment>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </div>

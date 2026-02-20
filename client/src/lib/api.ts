@@ -193,6 +193,8 @@ export const api = {
     fetchAPI(`/companies/${companyId}/mf-purchase-date`, { method: "POST", body: JSON.stringify({ purchaseDate }) }),
   getMfFundDetails: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-fund-details`),
   getMfHoldings: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-holdings`),
+  getMfDecisionHoldings: (schemeCode: string, fundName: string) =>
+    fetchAPI(`/mf-decision-engine/holdings/${encodeURIComponent(schemeCode)}?fundName=${encodeURIComponent(fundName)}`),
   autoPopulateMfData: (companyId: string) =>
     fetchAPI(`/companies/${companyId}/mf-auto-populate`, { method: "POST" }),
   getBulkMfData: () => fetchAPI("/mf-data/bulk"),
