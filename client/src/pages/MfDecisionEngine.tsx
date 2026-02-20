@@ -1891,7 +1891,7 @@ function PerformanceTracker() {
             </div>
 
             {tracker.latestCheckpoint && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-3">
                 <MetricCard
                   label="Original Value"
                   value={fmtLakhs(tracker.latestCheckpoint.baselineTotalValue)}
@@ -1907,7 +1907,7 @@ function PerformanceTracker() {
                 <MetricCard
                   label="Value Difference"
                   value={fmtLakhs((tracker.latestCheckpoint.currentTotalValue || 0) - (tracker.latestCheckpoint.baselineTotalValue || 0))}
-                  sub="Current - Original"
+                  sub="Current − Original"
                   color={(tracker.latestCheckpoint.currentTotalValue || 0) >= (tracker.latestCheckpoint.baselineTotalValue || 0) ? "green" : "red"}
                 />
                 <MetricCard
@@ -1915,6 +1915,18 @@ function PerformanceTracker() {
                   value={`${((tracker.latestCheckpoint.currentAvgScore || 0) - (tracker.latestCheckpoint.baselineAvgScore || 0)).toFixed(2)}`}
                   sub={`${fmtNum(tracker.latestCheckpoint.baselineAvgScore)} → ${fmtNum(tracker.latestCheckpoint.currentAvgScore)}`}
                   color={(tracker.latestCheckpoint.currentAvgScore || 0) >= (tracker.latestCheckpoint.baselineAvgScore || 0) ? "green" : "red"}
+                />
+                <MetricCard
+                  label="Avg Sortino"
+                  value={`${fmtNum(tracker.latestCheckpoint.baselineAvgSortino)} → ${fmtNum(tracker.latestCheckpoint.currentAvgSortino)}`}
+                  sub="Risk-Adj Return"
+                  color={(tracker.latestCheckpoint.currentAvgSortino || 0) >= (tracker.latestCheckpoint.baselineAvgSortino || 0) ? "green" : "red"}
+                />
+                <MetricCard
+                  label="Avg Sharpe"
+                  value={`${fmtNum(tracker.latestCheckpoint.baselineAvgSharpe)} → ${fmtNum(tracker.latestCheckpoint.currentAvgSharpe)}`}
+                  sub="Risk-Adj Quality"
+                  color={(tracker.latestCheckpoint.currentAvgSharpe || 0) >= (tracker.latestCheckpoint.baselineAvgSharpe || 0) ? "green" : "red"}
                 />
               </div>
             )}
@@ -2089,12 +2101,16 @@ function PerformanceTracker() {
                         <TableHeader>
                           <TableRow>
                             <TableHead className="text-xs">Date</TableHead>
-                            <TableHead className="text-right text-xs">Original Value</TableHead>
-                            <TableHead className="text-right text-xs">Current Value</TableHead>
-                            <TableHead className="text-right text-xs">Original Return</TableHead>
-                            <TableHead className="text-right text-xs">Current Return</TableHead>
+                            <TableHead className="text-right text-xs">Orig Value</TableHead>
+                            <TableHead className="text-right text-xs">Curr Value</TableHead>
+                            <TableHead className="text-right text-xs">Orig Return</TableHead>
+                            <TableHead className="text-right text-xs">Curr Return</TableHead>
                             <TableHead className="text-right text-xs">Orig Score</TableHead>
                             <TableHead className="text-right text-xs">Curr Score</TableHead>
+                            <TableHead className="text-right text-xs">Orig Sortino</TableHead>
+                            <TableHead className="text-right text-xs">Curr Sortino</TableHead>
+                            <TableHead className="text-right text-xs">Orig Sharpe</TableHead>
+                            <TableHead className="text-right text-xs">Curr Sharpe</TableHead>
                             <TableHead className="text-right text-xs">Winner</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -2110,6 +2126,10 @@ function PerformanceTracker() {
                                 <TableCell className={`text-right text-xs font-mono ${(cp.currentReturnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(cp.currentReturnPct)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgScore)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgScore)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgSortino)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSortino)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgSharpe)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSharpe)}</TableCell>
                                 <TableCell className="text-right">
                                   <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-green-500 border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
                                     {winner === "current" ? "Reconfigured" : winner === "baseline" ? "Original" : "Tie"}
@@ -2134,9 +2154,9 @@ function PerformanceTracker() {
 
 function MetricCard({ label, value, sub, color }: { label: string; value: string; sub: string; color: "green" | "red" }) {
   return (
-    <div className="rounded-lg border p-2.5">
+    <div className="rounded-lg border p-2.5" data-testid={`metric-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
-      <p className={`text-base font-bold font-mono ${color === "green" ? "text-green-500" : "text-red-500"}`}>{value}</p>
+      <p className={`text-sm font-bold font-mono ${color === "green" ? "text-green-500" : "text-red-500"}`}>{value}</p>
       <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>
     </div>
   );
