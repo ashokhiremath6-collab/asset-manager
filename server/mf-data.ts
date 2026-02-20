@@ -651,9 +651,13 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
     stdDeviation = dailyStd * Math.sqrt(252) * 100;
     const riskFreeRate = 0.065 / 252;
     sharpeRatio = dailyStd > 0 ? ((mean - riskFreeRate) / dailyStd) * Math.sqrt(252) : null;
-    const downsideReturns = dailyReturns.filter(r => r < riskFreeRate);
-    if (downsideReturns.length > 5) {
-      const downsideVariance = downsideReturns.reduce((a, b) => a + (b - riskFreeRate) ** 2, 0) / downsideReturns.length;
+    const downsideSquaredSum = dailyReturns.reduce((sum, r) => {
+      const diff = r - riskFreeRate;
+      return diff < 0 ? sum + diff * diff : sum;
+    }, 0);
+    const downsideCount = dailyReturns.filter(r => r < riskFreeRate).length;
+    if (downsideCount > 5) {
+      const downsideVariance = downsideSquaredSum / dailyReturns.length;
       const downsideStd = Math.sqrt(downsideVariance);
       sortinoRatio = downsideStd > 0 ? ((mean - riskFreeRate) / downsideStd) * Math.sqrt(252) : null;
     }
