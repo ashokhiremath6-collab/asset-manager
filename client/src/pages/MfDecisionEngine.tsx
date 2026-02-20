@@ -1956,6 +1956,87 @@ function PerformanceTracker() {
                 </div>
               );
             })()}
+
+            {tracker.latestCheckpoint?.baselineFundsJson && tracker.latestCheckpoint?.currentFundsJson && (() => {
+              const cp = tracker.latestCheckpoint;
+              let baseFunds: any[] = [];
+              let currFunds: any[] = [];
+              try { baseFunds = JSON.parse(cp.baselineFundsJson); } catch {}
+              try { currFunds = JSON.parse(cp.currentFundsJson); } catch {}
+              if (!baseFunds.length && !currFunds.length) return null;
+
+              const fundMap = new Map<string, { name: string; baseline: any | null; current: any | null }>();
+              for (const f of baseFunds) {
+                const key = f.schemeCode || f.fundName;
+                fundMap.set(key, { name: f.fundName, baseline: f, current: null });
+              }
+              for (const f of currFunds) {
+                const key = f.schemeCode || f.fundName;
+                const existing = fundMap.get(key);
+                if (existing) { existing.current = f; } else { fundMap.set(key, { name: f.fundName, baseline: null, current: f }); }
+              }
+              const fundRows = Array.from(fundMap.values()).sort((a, b) => {
+                const va = a.current?.currentValue ?? a.baseline?.liveValue ?? 0;
+                const vb = b.current?.currentValue ?? b.baseline?.liveValue ?? 0;
+                return vb - va;
+              });
+              const retained = fundRows.filter(f => f.baseline && f.current).length;
+              const added = fundRows.filter(f => !f.baseline && f.current).length;
+              const removed = fundRows.filter(f => f.baseline && !f.current).length;
+
+              return (
+                <div className="mt-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-xs font-medium text-muted-foreground">Fund-wise Performance</p>
+                    <div className="flex gap-3 text-[10px] text-muted-foreground">
+                      <span>{retained} retained</span>
+                      {added > 0 && <span className="text-green-500">+{added} added</span>}
+                      {removed > 0 && <span className="text-red-500">-{removed} removed</span>}
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto max-h-[280px] overflow-y-auto border rounded-md">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="text-xs min-w-[140px] sticky top-0 bg-background">Fund</TableHead>
+                          <TableHead className="text-right text-xs sticky top-0 bg-background">Status</TableHead>
+                          <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Orig Value</TableHead>
+                          <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Live Value</TableHead>
+                          <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Return</TableHead>
+                          <TableHead className="text-right text-xs text-green-400 sticky top-0 bg-background">Curr Value</TableHead>
+                          <TableHead className="text-right text-xs text-green-400 sticky top-0 bg-background">Score</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {fundRows.map((row, idx) => {
+                          const isAdded = !row.baseline;
+                          const isRemoved = !row.current;
+                          return (
+                            <TableRow key={idx} className={isAdded ? "bg-green-500/5" : isRemoved ? "bg-red-500/5" : ""}>
+                              <TableCell>
+                                <span className="text-xs truncate block max-w-[180px]" title={row.name}>{row.name}</span>
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {isAdded && <Badge variant="outline" className="text-[9px] text-green-500 border-green-500/40">NEW</Badge>}
+                                {isRemoved && <Badge variant="outline" className="text-[9px] text-red-500 border-red-500/40">REMOVED</Badge>}
+                                {!isAdded && !isRemoved && <Badge variant="outline" className="text-[9px] text-muted-foreground">RETAINED</Badge>}
+                              </TableCell>
+                              <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.originalValue || row.baseline.currentValue) : "--"}</TableCell>
+                              <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.liveValue) : "--"}</TableCell>
+                              <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                                {row.baseline?.returnPct != null ? fmtPct(row.baseline.returnPct) : "--"}
+                              </TableCell>
+                              <TableCell className="text-right text-xs font-mono">{row.current ? fmtLakhs(row.current.currentValue) : "--"}</TableCell>
+                              <TableCell className="text-right text-xs font-mono">{row.current ? fmtNum(row.current.compositeScore) : "--"}</TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              );
+            })()}
           </CardHeader>
 
           {expandedTrackerId === tracker.id && detail && (
