@@ -4851,5 +4851,287 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── MF Performance Trackers ──────────────────────────────
+  app.get("/api/mf-performance-trackers", async (_req: Request, res: Response) => {
+    const trackers = await storage.getMfPerformanceTrackers();
+    const enriched = await Promise.all(trackers.map(async (t) => {
+      const checkpoints = await storage.getMfPerformanceCheckpoints(t.id);
+      const snapshot = await storage.getMfPortfolioSnapshot(t.baselineSnapshotId);
+      return { ...t, checkpointCount: checkpoints.length, latestCheckpoint: checkpoints[0] || null, baselineSnapshot: snapshot || null };
+    }));
+    res.json(enriched);
+  });
+
+  app.get("/api/mf-performance-trackers/:id", async (req: Request, res: Response) => {
+    const tracker = await storage.getMfPerformanceTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ message: "Tracker not found" });
+    const checkpoints = await storage.getMfPerformanceCheckpoints(tracker.id);
+    const snapshot = await storage.getMfPortfolioSnapshot(tracker.baselineSnapshotId);
+    const baselineFunds = await storage.getMfSnapshotFunds(tracker.baselineSnapshotId);
+    res.json({ ...tracker, checkpoints, baselineSnapshot: snapshot, baselineFunds });
+  });
+
+  app.post("/api/mf-performance-trackers", async (req: Request, res: Response) => {
+    try {
+      const { name, baselineSnapshotId, notes } = req.body;
+      if (!name || !baselineSnapshotId) return res.status(400).json({ message: "name and baselineSnapshotId are required" });
+      const snapshot = await storage.getMfPortfolioSnapshot(baselineSnapshotId);
+      if (!snapshot) return res.status(404).json({ message: "Baseline snapshot not found" });
+      const tracker = await storage.createMfPerformanceTracker({
+        name,
+        baselineSnapshotId,
+        baselineDate: snapshot.snapshotDate,
+        notes: notes || null,
+        status: "active",
+      });
+      res.json(tracker);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to create tracker" });
+    }
+  });
+
+  app.delete("/api/mf-performance-trackers/:id", async (req: Request, res: Response) => {
+    await storage.deleteMfPerformanceTracker(req.params.id);
+    res.json({ success: true });
+  });
+
+  app.get("/api/mf-performance-trackers/:id/checkpoints", async (req: Request, res: Response) => {
+    const checkpoints = await storage.getMfPerformanceCheckpoints(req.params.id);
+    res.json(checkpoints);
+  });
+
+  app.post("/api/mf-performance-trackers/:id/run-checkpoint", async (req: Request, res: Response) => {
+    try {
+      const tracker = await storage.getMfPerformanceTracker(req.params.id);
+      if (!tracker) return res.status(404).json({ message: "Tracker not found" });
+
+      const baselineFunds = await storage.getMfSnapshotFunds(tracker.baselineSnapshotId);
+      const baselineSnapshot = await storage.getMfPortfolioSnapshot(tracker.baselineSnapshotId);
+      if (!baselineSnapshot || baselineFunds.length === 0) return res.status(400).json({ message: "No baseline data" });
+
+      const { fetchNavHistory } = await import("./mf-data");
+
+      const baselineFundsLive: any[] = [];
+      for (const fund of baselineFunds) {
+        if (!fund.schemeCode) {
+          baselineFundsLive.push({ ...fund, liveValue: fund.currentValue, liveNav: null });
+          continue;
+        }
+        const navData = await fetchNavHistory(fund.schemeCode);
+        if (!navData || !navData.data || navData.data.length === 0) {
+          baselineFundsLive.push({ ...fund, liveValue: fund.currentValue, liveNav: null });
+          continue;
+        }
+        const latestNav = parseFloat(navData.data[0].nav);
+        const snapshotDate = baselineSnapshot.snapshotDate;
+        let snapshotNav: number | null = null;
+        for (const entry of navData.data) {
+          const entryDate = entry.date;
+          if (entryDate === snapshotDate) {
+            snapshotNav = parseFloat(entry.nav);
+            break;
+          }
+        }
+        if (!snapshotNav) {
+          const sd = new Date(snapshotDate);
+          let closest: any = null;
+          let closestDiff = Infinity;
+          for (const entry of navData.data) {
+            const parts = entry.date.split("-");
+            let d: Date;
+            if (parts.length === 3 && parts[1].length <= 2) {
+              d = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+            } else {
+              d = new Date(entry.date);
+            }
+            const diff = Math.abs(d.getTime() - sd.getTime());
+            if (diff < closestDiff) {
+              closestDiff = diff;
+              closest = entry;
+            }
+          }
+          if (closest) snapshotNav = parseFloat(closest.nav);
+        }
+
+        if (snapshotNav && snapshotNav > 0 && fund.currentValue) {
+          const units = fund.currentValue / snapshotNav;
+          const liveValue = units * latestNav;
+          baselineFundsLive.push({
+            fundName: fund.fundName,
+            schemeCode: fund.schemeCode,
+            category: fund.category,
+            originalValue: fund.currentValue,
+            investedValue: fund.investedValue,
+            liveValue: Math.round(liveValue * 100) / 100,
+            liveNav: latestNav,
+            snapshotNav,
+            units: Math.round(units * 1000) / 1000,
+            returnPct: Math.round(((liveValue - fund.currentValue) / fund.currentValue) * 10000) / 100,
+          });
+        } else {
+          baselineFundsLive.push({
+            fundName: fund.fundName,
+            schemeCode: fund.schemeCode,
+            category: fund.category,
+            originalValue: fund.currentValue,
+            investedValue: fund.investedValue,
+            liveValue: fund.currentValue,
+            liveNav: latestNav,
+            snapshotNav: null,
+            units: null,
+            returnPct: 0,
+          });
+        }
+      }
+
+      const { runDecisionEngine } = await import("./mf-decision-engine");
+      const { searchAndMatchScheme } = await import("./mf-data");
+      const allPortfolios = await storage.getPortfolios();
+      const mfPortfolios = allPortfolios.filter(p => p.type === "mutual_fund");
+      const allSnapshots = await storage.getSnapshots();
+      const allCompanies = await storage.getCompanies();
+      const entities = await storage.getEntities();
+      const entityMap: Record<string, string> = {};
+      for (const e of entities) entityMap[e.id] = e.shortName || e.name;
+
+      const latestSnapshotByPortfolio: Record<string, any> = {};
+      for (const s of allSnapshots) {
+        if (!s.portfolioId) continue;
+        const portfolio = mfPortfolios.find((p: any) => p.id === s.portfolioId);
+        if (!portfolio) continue;
+        const existing = latestSnapshotByPortfolio[s.portfolioId];
+        if (!existing || new Date(s.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
+          latestSnapshotByPortfolio[s.portfolioId] = s;
+        }
+      }
+
+      const fundInputs: any[] = [];
+      const seenSchemes = new Set<string>();
+
+      for (const portfolio of mfPortfolios) {
+        const snapshot = latestSnapshotByPortfolio[portfolio.id];
+        if (!snapshot) continue;
+        const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
+        const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
+
+        for (const h of holdings) {
+          const holdingNameLower = h.companyName.toLowerCase().trim();
+          const company = allCompanies.find((c: any) =>
+            c.name.toLowerCase().trim() === holdingNameLower ||
+            (h.ticker && c.ticker === h.ticker) ||
+            holdingNameLower.includes(c.name.toLowerCase().trim()) ||
+            c.name.toLowerCase().trim().includes(holdingNameLower)
+          );
+
+          let schemeCode: string | null = null;
+          if (company) {
+            const mfData = await storage.getMutualFundData(company.id);
+            schemeCode = mfData?.schemeCode || null;
+          }
+          if (!schemeCode) {
+            try {
+              const match = await searchAndMatchScheme(h.companyName);
+              if (match) schemeCode = String(match.schemeCode);
+            } catch {}
+          }
+          if (!schemeCode) continue;
+          if (seenSchemes.has(schemeCode)) {
+            const existing = fundInputs.find((f: any) => f.schemeCode === schemeCode);
+            if (existing) {
+              existing.currentValue = (existing.currentValue ?? 0) + (h.currentValue ?? 0);
+              existing.investedValue = (existing.investedValue ?? 0) + (h.purchaseValue ?? 0);
+              existing.units = (existing.units ?? 0) + (h.quantity ?? 0);
+            }
+            continue;
+          }
+          seenSchemes.add(schemeCode);
+          fundInputs.push({
+            companyId: company?.id || "",
+            companyName: h.companyName,
+            schemeCode,
+            portfolioName: portfolio.name,
+            entityName,
+            currentValue: h.currentValue ?? null,
+            investedValue: h.purchaseValue ?? null,
+            units: h.quantity ?? null,
+            purchaseDate: null,
+          });
+        }
+      }
+
+      let currentResult: any = null;
+      if (fundInputs.length > 0) {
+        try {
+          currentResult = await runDecisionEngine(fundInputs);
+        } catch (err) {
+          console.error("[perf-tracker] Decision engine failed:", err);
+        }
+      }
+
+      const baselineTotalValue = baselineFundsLive.reduce((s: number, f: any) => s + (f.liveValue || 0), 0);
+      const baselineTotalInvested = baselineFundsLive.reduce((s: number, f: any) => s + (f.investedValue || 0), 0);
+      const baselineOriginalTotal = baselineFundsLive.reduce((s: number, f: any) => s + (f.originalValue || 0), 0);
+      const baselineReturnPct = baselineOriginalTotal > 0 ? Math.round(((baselineTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 10000) / 100 : 0;
+
+      const currentTotalValue = currentResult?.portfolioSummary?.totalCurrentValue || 0;
+      const currentTotalInvested = currentResult?.portfolioSummary?.totalInvestedValue || 0;
+      const currentReturnPct = currentTotalInvested > 0 ? Math.round(((currentTotalValue - currentTotalInvested) / currentTotalInvested) * 10000) / 100 : 0;
+
+      const avgBaseSortino = baselineFunds.filter(f => f.sortinoRatio != null).length > 0
+        ? baselineFunds.reduce((s, f) => s + (f.sortinoRatio || 0), 0) / baselineFunds.filter(f => f.sortinoRatio != null).length
+        : null;
+      const avgBaseSharpe = baselineFunds.filter(f => f.sharpeRatio != null).length > 0
+        ? baselineFunds.reduce((s, f) => s + (f.sharpeRatio || 0), 0) / baselineFunds.filter(f => f.sharpeRatio != null).length
+        : null;
+      const avgBaseDD = baselineFunds.filter(f => f.maxDrawdown != null).length > 0
+        ? baselineFunds.reduce((s, f) => s + (f.maxDrawdown || 0), 0) / baselineFunds.filter(f => f.maxDrawdown != null).length
+        : null;
+
+      const checkpoint = await storage.createMfPerformanceCheckpoint({
+        trackerId: tracker.id,
+        checkpointDate: new Date().toISOString().split("T")[0],
+        baselineTotalValue: Math.round(baselineTotalValue * 100) / 100,
+        currentTotalValue: Math.round(currentTotalValue * 100) / 100,
+        baselineTotalInvested: Math.round(baselineTotalInvested * 100) / 100,
+        currentTotalInvested: Math.round(currentTotalInvested * 100) / 100,
+        baselineReturnPct,
+        currentReturnPct,
+        baselineAvgScore: baselineSnapshot.avgScore,
+        currentAvgScore: currentResult?.portfolioSummary?.avgCompositeScore ? Math.round(currentResult.portfolioSummary.avgCompositeScore * 100) / 100 : null,
+        baselineAvgSortino: avgBaseSortino ? Math.round(avgBaseSortino * 100) / 100 : null,
+        currentAvgSortino: currentResult?.portfolioSummary?.avgSortino ? Math.round(currentResult.portfolioSummary.avgSortino * 100) / 100 : null,
+        baselineAvgSharpe: avgBaseSharpe ? Math.round(avgBaseSharpe * 100) / 100 : null,
+        currentAvgSharpe: currentResult?.portfolioSummary?.avgSharpe ? Math.round(currentResult.portfolioSummary.avgSharpe * 100) / 100 : null,
+        baselineMaxDrawdown: avgBaseDD ? Math.round(avgBaseDD * 100) / 100 : null,
+        currentMaxDrawdown: null,
+        baselineFundCount: baselineFunds.length,
+        currentFundCount: currentResult?.funds?.length || 0,
+        baselineFundsJson: JSON.stringify(baselineFundsLive),
+        currentFundsJson: currentResult ? JSON.stringify(currentResult.funds.map((f: any) => ({
+          fundName: f.fundName,
+          schemeCode: f.schemeCode,
+          category: f.category,
+          currentValue: f.currentValue,
+          investedValue: f.investedValue,
+          compositeScore: f.compositeScore,
+          decision: f.decision,
+          return1y: f.return1y,
+          return3y: f.return3y,
+          return5y: f.return5y,
+          sortinoRatio: f.sortinoRatio,
+          sharpeRatio: f.sharpeRatio,
+          maxDrawdown: f.maxDrawdown,
+        }))) : null,
+      });
+
+      await storage.updateMfPerformanceTracker(tracker.id, { lastCheckpointAt: new Date() } as any);
+
+      res.json(checkpoint);
+    } catch (err: any) {
+      console.error("[perf-tracker] Checkpoint error:", err);
+      res.status(500).json({ message: err.message || "Failed to run checkpoint" });
+    }
+  });
+
   return httpServer;
 }

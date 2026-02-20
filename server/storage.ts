@@ -23,6 +23,8 @@ import {
   simulationHoldings, type SimulationHolding, type InsertSimulationHolding,
   mfPortfolioSnapshots, type MfPortfolioSnapshot, type InsertMfPortfolioSnapshot,
   mfSnapshotFunds, type MfSnapshotFund, type InsertMfSnapshotFund,
+  mfPerformanceTrackers, type MfPerformanceTracker, type InsertMfPerformanceTracker,
+  mfPerformanceCheckpoints, type MfPerformanceCheckpoint, type InsertMfPerformanceCheckpoint,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
   peIndustryFunds, type PeIndustryFund, type InsertPeIndustryFund,
@@ -178,6 +180,15 @@ export interface IStorage {
   createDebtFund(data: InsertDebtFund): Promise<DebtFund>;
   updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined>;
   deleteDebtFund(id: string): Promise<void>;
+  // MF Performance Trackers
+  getMfPerformanceTrackers(): Promise<MfPerformanceTracker[]>;
+  getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined>;
+  createMfPerformanceTracker(data: InsertMfPerformanceTracker): Promise<MfPerformanceTracker>;
+  updateMfPerformanceTracker(id: string, data: Partial<InsertMfPerformanceTracker>): Promise<MfPerformanceTracker | undefined>;
+  deleteMfPerformanceTracker(id: string): Promise<void>;
+  // MF Performance Checkpoints
+  getMfPerformanceCheckpoints(trackerId: string): Promise<MfPerformanceCheckpoint[]>;
+  createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -744,6 +755,33 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteDebtFund(id: string): Promise<void> {
     await db.delete(debtFunds).where(eq(debtFunds.id, id));
+  }
+  // ─── MF Performance Trackers ────────────────────────────
+  async getMfPerformanceTrackers(): Promise<MfPerformanceTracker[]> {
+    return db.select().from(mfPerformanceTrackers).orderBy(desc(mfPerformanceTrackers.createdAt));
+  }
+  async getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined> {
+    const [row] = await db.select().from(mfPerformanceTrackers).where(eq(mfPerformanceTrackers.id, id));
+    return row;
+  }
+  async createMfPerformanceTracker(data: InsertMfPerformanceTracker): Promise<MfPerformanceTracker> {
+    const [row] = await db.insert(mfPerformanceTrackers).values(data).returning();
+    return row;
+  }
+  async updateMfPerformanceTracker(id: string, data: Partial<InsertMfPerformanceTracker>): Promise<MfPerformanceTracker | undefined> {
+    const [row] = await db.update(mfPerformanceTrackers).set(data).where(eq(mfPerformanceTrackers.id, id)).returning();
+    return row;
+  }
+  async deleteMfPerformanceTracker(id: string): Promise<void> {
+    await db.delete(mfPerformanceTrackers).where(eq(mfPerformanceTrackers.id, id));
+  }
+  // ─── MF Performance Checkpoints ─────────────────────────
+  async getMfPerformanceCheckpoints(trackerId: string): Promise<MfPerformanceCheckpoint[]> {
+    return db.select().from(mfPerformanceCheckpoints).where(eq(mfPerformanceCheckpoints.trackerId, trackerId)).orderBy(desc(mfPerformanceCheckpoints.checkpointDate));
+  }
+  async createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint> {
+    const [row] = await db.insert(mfPerformanceCheckpoints).values(data).returning();
+    return row;
   }
 }
 

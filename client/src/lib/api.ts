@@ -334,6 +334,17 @@ export const api = {
   getCorrelationMatrix: () => fetchAPI("/analytics/correlation"),
   getInsiderActivity: () => fetchAPI("/market/insider-activity"),
 
+  getMfPerformanceTrackers: () => fetchAPI("/mf-performance-trackers"),
+  getMfPerformanceTracker: (id: string) => fetchAPI(`/mf-performance-trackers/${id}`),
+  createMfPerformanceTracker: (data: any) =>
+    fetchAPI("/mf-performance-trackers", { method: "POST", body: JSON.stringify(data) }),
+  deleteMfPerformanceTracker: (id: string) =>
+    fetchAPI(`/mf-performance-trackers/${id}`, { method: "DELETE" }),
+  getMfPerformanceCheckpoints: (trackerId: string) =>
+    fetchAPI(`/mf-performance-trackers/${trackerId}/checkpoints`),
+  runMfPerformanceCheckpoint: (trackerId: string) =>
+    fetchAPI(`/mf-performance-trackers/${trackerId}/run-checkpoint`, { method: "POST" }),
+
   getPmsChurn: (fy: string) => fetchAPI(`/pms-churn?fy=${fy}`),
   createPmsChurn: (data: any) =>
     fetchAPI("/pms-churn", { method: "POST", body: JSON.stringify(data) }),

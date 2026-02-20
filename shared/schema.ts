@@ -444,6 +444,52 @@ export const insertMfSnapshotFundSchema = createInsertSchema(mfSnapshotFunds).om
 export type MfSnapshotFund = typeof mfSnapshotFunds.$inferSelect;
 export type InsertMfSnapshotFund = z.infer<typeof insertMfSnapshotFundSchema>;
 
+// ─── MF Performance Trackers ─────────────────────────────
+export const mfPerformanceTrackers = pgTable("mf_performance_trackers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  baselineSnapshotId: varchar("baseline_snapshot_id").notNull().references(() => mfPortfolioSnapshots.id, { onDelete: "cascade" }),
+  baselineDate: text("baseline_date").notNull(),
+  notes: text("notes"),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  lastCheckpointAt: timestamp("last_checkpoint_at"),
+});
+
+export const insertMfPerformanceTrackerSchema = createInsertSchema(mfPerformanceTrackers).omit({ id: true, createdAt: true, lastCheckpointAt: true });
+export type MfPerformanceTracker = typeof mfPerformanceTrackers.$inferSelect;
+export type InsertMfPerformanceTracker = z.infer<typeof insertMfPerformanceTrackerSchema>;
+
+// ─── MF Performance Checkpoints ──────────────────────────
+export const mfPerformanceCheckpoints = pgTable("mf_performance_checkpoints", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  trackerId: varchar("tracker_id").notNull().references(() => mfPerformanceTrackers.id, { onDelete: "cascade" }),
+  checkpointDate: text("checkpoint_date").notNull(),
+  baselineTotalValue: real("baseline_total_value"),
+  currentTotalValue: real("current_total_value"),
+  baselineTotalInvested: real("baseline_total_invested"),
+  currentTotalInvested: real("current_total_invested"),
+  baselineReturnPct: real("baseline_return_pct"),
+  currentReturnPct: real("current_return_pct"),
+  baselineAvgScore: real("baseline_avg_score"),
+  currentAvgScore: real("current_avg_score"),
+  baselineAvgSortino: real("baseline_avg_sortino"),
+  currentAvgSortino: real("current_avg_sortino"),
+  baselineAvgSharpe: real("baseline_avg_sharpe"),
+  currentAvgSharpe: real("current_avg_sharpe"),
+  baselineMaxDrawdown: real("baseline_max_drawdown"),
+  currentMaxDrawdown: real("current_max_drawdown"),
+  baselineFundCount: integer("baseline_fund_count"),
+  currentFundCount: integer("current_fund_count"),
+  baselineFundsJson: text("baseline_funds_json"),
+  currentFundsJson: text("current_funds_json"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertMfPerformanceCheckpointSchema = createInsertSchema(mfPerformanceCheckpoints).omit({ id: true, createdAt: true });
+export type MfPerformanceCheckpoint = typeof mfPerformanceCheckpoints.$inferSelect;
+export type InsertMfPerformanceCheckpoint = z.infer<typeof insertMfPerformanceCheckpointSchema>;
+
 // ─── PMS Cash Flows (for Real IRR) ──────────────────────
 export const pmsCashFlows = pgTable("pms_cash_flows", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

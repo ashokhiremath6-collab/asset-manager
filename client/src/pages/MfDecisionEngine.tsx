@@ -37,6 +37,9 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  LineChart,
+  Play,
+  Plus,
 } from "lucide-react";
 
 interface FundScore {
@@ -140,6 +143,7 @@ const fmtLacs = (v: number | null) => {
   if (v == null) return "--";
   return (v / 100000).toFixed(1) + "L";
 };
+const fmtLakhs = fmtLacs;
 
 const decisionColors: Record<string, string> = {
   SELL: "bg-red-600/25 text-red-500 border-red-500/60 font-bold",
@@ -652,6 +656,10 @@ export default function MfDecisionEngine() {
             <TabsTrigger value="snapshots" className="gap-1.5" data-testid="tab-snapshots">
               <Camera className="size-3.5" />
               Snapshots
+            </TabsTrigger>
+            <TabsTrigger value="tracker" className="gap-1.5" data-testid="tab-tracker">
+              <LineChart className="size-3.5" />
+              Performance Tracker
             </TabsTrigger>
           </TabsList>
           <div className="flex items-center gap-2">
@@ -1596,7 +1604,511 @@ export default function MfDecisionEngine() {
             </div>
           )}
         </TabsContent>
+
+        <TabsContent value="tracker" className="mt-4 space-y-4">
+          <PerformanceTracker />
+        </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+function PerformanceTracker() {
+  const queryClient = useQueryClient();
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [trackerName, setTrackerName] = useState("");
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>("");
+  const [expandedTrackerId, setExpandedTrackerId] = useState<string | null>(null);
+
+  const trackersQuery = useQuery({
+    queryKey: ["mf-performance-trackers"],
+    queryFn: () => api.getMfPerformanceTrackers(),
+  });
+
+  const snapshotsQuery = useQuery({
+    queryKey: ["mf-snapshots"],
+    queryFn: () => api.getMfSnapshots(),
+  });
+
+  const trackerDetailQuery = useQuery({
+    queryKey: ["mf-performance-tracker-detail", expandedTrackerId],
+    queryFn: () => expandedTrackerId ? api.getMfPerformanceTracker(expandedTrackerId) : null,
+    enabled: !!expandedTrackerId,
+  });
+
+  const createTracker = useMutation({
+    mutationFn: (data: { name: string; baselineSnapshotId: string }) =>
+      api.createMfPerformanceTracker(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-performance-trackers"] });
+      setShowCreateForm(false);
+      setTrackerName("");
+      setSelectedSnapshotId("");
+    },
+  });
+
+  const deleteTracker = useMutation({
+    mutationFn: (id: string) => api.deleteMfPerformanceTracker(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-performance-trackers"] });
+      if (expandedTrackerId) setExpandedTrackerId(null);
+    },
+  });
+
+  const runCheckpoint = useMutation({
+    mutationFn: (trackerId: string) => api.runMfPerformanceCheckpoint(trackerId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["mf-performance-trackers"] });
+      if (expandedTrackerId) queryClient.invalidateQueries({ queryKey: ["mf-performance-tracker-detail", expandedTrackerId] });
+    },
+  });
+
+  const trackers = trackersQuery.data || [];
+  const snapshots = snapshotsQuery.data || [];
+  const detail = trackerDetailQuery.data;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-lg font-semibold" data-testid="text-tracker-title">Performance Tracker</h3>
+          <p className="text-sm text-muted-foreground">Compare your original portfolio against reconfigured portfolio over time</p>
+        </div>
+        <Button onClick={() => setShowCreateForm(!showCreateForm)} size="sm" data-testid="button-create-tracker">
+          <Plus className="mr-1.5 size-3.5" />
+          New Tracker
+        </Button>
+      </div>
+
+      {showCreateForm && (
+        <Card>
+          <CardContent className="pt-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-muted-foreground mb-1 block">Tracker Name</label>
+                <Input
+                  value={trackerName}
+                  onChange={(e) => setTrackerName(e.target.value)}
+                  placeholder="e.g., Feb 2026 Rebalance"
+                  data-testid="input-tracker-name"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-muted-foreground mb-1 block">Baseline Snapshot (Original Portfolio)</label>
+                <select
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  value={selectedSnapshotId}
+                  onChange={(e) => setSelectedSnapshotId(e.target.value)}
+                  data-testid="select-baseline-snapshot"
+                >
+                  <option value="">Select a snapshot...</option>
+                  {snapshots.map((s: any) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.snapshotDate}) — {s.fundCount} funds
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => trackerName.trim() && selectedSnapshotId && createTracker.mutate({ name: trackerName.trim(), baselineSnapshotId: selectedSnapshotId })}
+                disabled={!trackerName.trim() || !selectedSnapshotId || createTracker.isPending}
+                data-testid="button-save-tracker"
+              >
+                {createTracker.isPending ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+                Create Tracker
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setShowCreateForm(false)}>Cancel</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {trackers.length === 0 && !showCreateForm && (
+        <Card>
+          <CardContent className="py-12 text-center text-muted-foreground">
+            <LineChart className="mx-auto size-10 mb-3 opacity-40" />
+            <p className="text-sm">No performance trackers yet.</p>
+            <p className="text-xs mt-1">Save a portfolio snapshot first, then create a tracker to monitor how changes perform over time.</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {trackers.map((tracker: any) => (
+        <Card key={tracker.id} className={expandedTrackerId === tracker.id ? "ring-1 ring-primary/30" : ""}>
+          <CardHeader className="pb-2 cursor-pointer" onClick={() => setExpandedTrackerId(expandedTrackerId === tracker.id ? null : tracker.id)}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {expandedTrackerId === tracker.id ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                <div>
+                  <CardTitle className="text-sm">{tracker.name}</CardTitle>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Baseline: {tracker.baselineSnapshot?.name || "Unknown"} ({tracker.baselineDate}) — {tracker.checkpointCount} checkpoint{tracker.checkpointCount !== 1 ? "s" : ""}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => runCheckpoint.mutate(tracker.id)}
+                  disabled={runCheckpoint.isPending}
+                  data-testid={`button-run-checkpoint-${tracker.id}`}
+                >
+                  {runCheckpoint.isPending ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Play className="mr-1.5 size-3.5" />}
+                  Run Checkpoint
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={() => { if (confirm("Delete this tracker and all its checkpoints?")) deleteTracker.mutate(tracker.id); }}
+                  data-testid={`button-delete-tracker-${tracker.id}`}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {tracker.latestCheckpoint && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
+                <MetricCard
+                  label="Original Value"
+                  value={fmtLakhs(tracker.latestCheckpoint.baselineTotalValue)}
+                  sub={`Return: ${fmtPct(tracker.latestCheckpoint.baselineReturnPct)}`}
+                  color={tracker.latestCheckpoint.baselineReturnPct >= 0 ? "green" : "red"}
+                />
+                <MetricCard
+                  label="Current Value"
+                  value={fmtLakhs(tracker.latestCheckpoint.currentTotalValue)}
+                  sub={`Return: ${fmtPct(tracker.latestCheckpoint.currentReturnPct)}`}
+                  color={tracker.latestCheckpoint.currentReturnPct >= 0 ? "green" : "red"}
+                />
+                <MetricCard
+                  label="Value Difference"
+                  value={fmtLakhs((tracker.latestCheckpoint.currentTotalValue || 0) - (tracker.latestCheckpoint.baselineTotalValue || 0))}
+                  sub="Current - Original"
+                  color={(tracker.latestCheckpoint.currentTotalValue || 0) >= (tracker.latestCheckpoint.baselineTotalValue || 0) ? "green" : "red"}
+                />
+                <MetricCard
+                  label="Score Improvement"
+                  value={`${((tracker.latestCheckpoint.currentAvgScore || 0) - (tracker.latestCheckpoint.baselineAvgScore || 0)).toFixed(2)}`}
+                  sub={`${fmtNum(tracker.latestCheckpoint.baselineAvgScore)} → ${fmtNum(tracker.latestCheckpoint.currentAvgScore)}`}
+                  color={(tracker.latestCheckpoint.currentAvgScore || 0) >= (tracker.latestCheckpoint.baselineAvgScore || 0) ? "green" : "red"}
+                />
+              </div>
+            )}
+          </CardHeader>
+
+          {expandedTrackerId === tracker.id && detail && (
+            <CardContent className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Card className="border-blue-500/20 bg-blue-500/5">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm text-blue-400">Original Portfolio (Baseline)</CardTitle>
+                    <p className="text-xs text-muted-foreground">{detail.baselineSnapshot?.name} — {detail.baselineDate}</p>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {detail.checkpoints?.[0] && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Total Value:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtLakhs(detail.checkpoints[0].baselineTotalValue)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Return:</span>
+                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].baselineReturnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(detail.checkpoints[0].baselineReturnPct)}
+                          </span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Score:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgScore)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Funds:</span>
+                          <span className="ml-1 font-mono">{detail.checkpoints[0].baselineFundCount}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Sortino:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSortino)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Sharpe:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSharpe)}</span>
+                        </div>
+                      </div>
+                    )}
+                    {detail.baselineFunds?.length > 0 && (
+                      <div className="mt-3">
+                        <p className="text-xs font-medium mb-1.5">Fund Holdings ({detail.baselineFunds.length})</p>
+                        <div className="max-h-[200px] overflow-y-auto">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead className="text-xs">Fund</TableHead>
+                                <TableHead className="text-right text-xs">Value</TableHead>
+                                <TableHead className="text-right text-xs">Score</TableHead>
+                                <TableHead className="text-right text-xs">Decision</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {detail.baselineFunds.map((f: any, i: number) => (
+                                <TableRow key={i}>
+                                  <TableCell className="text-xs truncate max-w-[150px]" title={f.fundName}>{f.fundName}</TableCell>
+                                  <TableCell className="text-right text-xs font-mono">{fmtLakhs(f.currentValue)}</TableCell>
+                                  <TableCell className="text-right text-xs font-mono">{fmtNum(f.compositeScore)}</TableCell>
+                                  <TableCell className="text-right">
+                                    <Badge variant="outline" className={`text-[9px] ${decisionColors[f.decision] || ""}`}>{f.decisionLabel || f.decision}</Badge>
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="border-green-500/20 bg-green-500/5">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm text-green-400">Current Portfolio (Reconfigured)</CardTitle>
+                    <p className="text-xs text-muted-foreground">As of latest checkpoint</p>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {detail.checkpoints?.[0] && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Total Value:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtLakhs(detail.checkpoints[0].currentTotalValue)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Return:</span>
+                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].currentReturnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                            {fmtPct(detail.checkpoints[0].currentReturnPct)}
+                          </span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Score:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].currentAvgScore)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Funds:</span>
+                          <span className="ml-1 font-mono">{detail.checkpoints[0].currentFundCount}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Sortino:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].currentAvgSortino)}</span>
+                        </div>
+                        <div className="text-xs">
+                          <span className="text-muted-foreground">Avg Sharpe:</span>
+                          <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].currentAvgSharpe)}</span>
+                        </div>
+                      </div>
+                    )}
+                    {detail.checkpoints?.[0]?.currentFundsJson && (() => {
+                      const currentFunds = JSON.parse(detail.checkpoints[0].currentFundsJson);
+                      return currentFunds.length > 0 ? (
+                        <div className="mt-3">
+                          <p className="text-xs font-medium mb-1.5">Fund Holdings ({currentFunds.length})</p>
+                          <div className="max-h-[200px] overflow-y-auto">
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead className="text-xs">Fund</TableHead>
+                                  <TableHead className="text-right text-xs">Value</TableHead>
+                                  <TableHead className="text-right text-xs">Score</TableHead>
+                                  <TableHead className="text-right text-xs">Decision</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {currentFunds.map((f: any, i: number) => (
+                                  <TableRow key={i}>
+                                    <TableCell className="text-xs truncate max-w-[150px]" title={f.fundName}>{f.fundName}</TableCell>
+                                    <TableCell className="text-right text-xs font-mono">{fmtLakhs(f.currentValue)}</TableCell>
+                                    <TableCell className="text-right text-xs font-mono">{fmtNum(f.compositeScore)}</TableCell>
+                                    <TableCell className="text-right">
+                                      <Badge variant="outline" className={`text-[9px] ${decisionColors[f.decision] || ""}`}>{f.decision}</Badge>
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                              </TableBody>
+                            </Table>
+                          </div>
+                        </div>
+                      ) : null;
+                    })()}
+                  </CardContent>
+                </Card>
+              </div>
+
+              {detail.checkpoints?.[0]?.baselineFundsJson && detail.checkpoints?.[0]?.currentFundsJson && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Side-by-Side Comparison</CardTitle>
+                    <p className="text-xs text-muted-foreground">How original funds perform today vs your reconfigured portfolio</p>
+                  </CardHeader>
+                  <CardContent>
+                    <PerformanceComparisonDetail
+                      baselineFundsJson={detail.checkpoints[0].baselineFundsJson}
+                      currentFundsJson={detail.checkpoints[0].currentFundsJson}
+                    />
+                  </CardContent>
+                </Card>
+              )}
+
+              {detail.checkpoints?.length > 1 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">Checkpoint History</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead className="text-xs">Date</TableHead>
+                            <TableHead className="text-right text-xs">Original Value</TableHead>
+                            <TableHead className="text-right text-xs">Current Value</TableHead>
+                            <TableHead className="text-right text-xs">Original Return</TableHead>
+                            <TableHead className="text-right text-xs">Current Return</TableHead>
+                            <TableHead className="text-right text-xs">Orig Score</TableHead>
+                            <TableHead className="text-right text-xs">Curr Score</TableHead>
+                            <TableHead className="text-right text-xs">Winner</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {detail.checkpoints.map((cp: any, i: number) => {
+                            const winner = (cp.currentReturnPct || 0) > (cp.baselineReturnPct || 0) ? "current" : (cp.currentReturnPct || 0) < (cp.baselineReturnPct || 0) ? "baseline" : "tie";
+                            return (
+                              <TableRow key={i}>
+                                <TableCell className="text-xs">{cp.checkpointDate}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtLakhs(cp.baselineTotalValue)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtLakhs(cp.currentTotalValue)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineReturnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(cp.baselineReturnPct)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.currentReturnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>{fmtPct(cp.currentReturnPct)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgScore)}</TableCell>
+                                <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgScore)}</TableCell>
+                                <TableCell className="text-right">
+                                  <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-green-500 border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
+                                    {winner === "current" ? "Reconfigured" : winner === "baseline" ? "Original" : "Tie"}
+                                  </Badge>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+            </CardContent>
+          )}
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function MetricCard({ label, value, sub, color }: { label: string; value: string; sub: string; color: "green" | "red" }) {
+  return (
+    <div className="rounded-lg border p-2.5">
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
+      <p className={`text-base font-bold font-mono ${color === "green" ? "text-green-500" : "text-red-500"}`}>{value}</p>
+      <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>
+    </div>
+  );
+}
+
+function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { baselineFundsJson: string; currentFundsJson: string }) {
+  const baselineFunds = useMemo(() => {
+    try { return JSON.parse(baselineFundsJson); } catch { return []; }
+  }, [baselineFundsJson]);
+  const currentFunds = useMemo(() => {
+    try { return JSON.parse(currentFundsJson); } catch { return []; }
+  }, [currentFundsJson]);
+
+  const allFunds = useMemo(() => {
+    const map = new Map<string, { name: string; baseline: any | null; current: any | null }>();
+    for (const f of baselineFunds) {
+      const key = f.schemeCode || f.fundName;
+      map.set(key, { name: f.fundName, baseline: f, current: null });
+    }
+    for (const f of currentFunds) {
+      const key = f.schemeCode || f.fundName;
+      const existing = map.get(key);
+      if (existing) {
+        existing.current = f;
+      } else {
+        map.set(key, { name: f.fundName, baseline: null, current: f });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      const va = (a.current?.currentValue ?? a.baseline?.liveValue ?? 0);
+      const vb = (b.current?.currentValue ?? b.baseline?.liveValue ?? 0);
+      return vb - va;
+    });
+  }, [baselineFunds, currentFunds]);
+
+  const retained = allFunds.filter(f => f.baseline && f.current);
+  const removed = allFunds.filter(f => f.baseline && !f.current);
+  const added = allFunds.filter(f => !f.baseline && f.current);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-4 text-xs text-muted-foreground">
+        <span>{retained.length} retained</span>
+        {added.length > 0 && <span className="text-green-500">+{added.length} added</span>}
+        {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
+      </div>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="min-w-[160px] text-xs">Fund</TableHead>
+              <TableHead className="text-right text-xs">Status</TableHead>
+              <TableHead className="text-right text-xs text-blue-400">Orig Value</TableHead>
+              <TableHead className="text-right text-xs text-blue-400">Orig Live</TableHead>
+              <TableHead className="text-right text-xs text-blue-400">Orig Return</TableHead>
+              <TableHead className="text-right text-xs text-green-400">Curr Value</TableHead>
+              <TableHead className="text-right text-xs text-green-400">Curr Score</TableHead>
+              <TableHead className="text-right text-xs text-green-400">Curr Decision</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {allFunds.map((row, idx) => {
+              const isAdded = !row.baseline;
+              const isRemoved = !row.current;
+              return (
+                <TableRow key={idx} className={isAdded ? "bg-green-500/5" : isRemoved ? "bg-red-500/5" : ""}>
+                  <TableCell>
+                    <span className="text-xs font-medium truncate block max-w-[200px]" title={row.name}>{row.name}</span>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {isAdded && <Badge variant="outline" className="text-[9px] text-green-500 border-green-500/40">NEW</Badge>}
+                    {isRemoved && <Badge variant="outline" className="text-[9px] text-red-500 border-red-500/40">REMOVED</Badge>}
+                    {!isAdded && !isRemoved && <Badge variant="outline" className="text-[9px] text-muted-foreground">RETAINED</Badge>}
+                  </TableCell>
+                  <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.originalValue || row.baseline.currentValue) : "--"}</TableCell>
+                  <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.liveValue) : "--"}</TableCell>
+                  <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-green-500" : "text-red-500"}`}>
+                    {row.baseline?.returnPct != null ? fmtPct(row.baseline.returnPct) : "--"}
+                  </TableCell>
+                  <TableCell className="text-right text-xs font-mono">{row.current ? fmtLakhs(row.current.currentValue) : "--"}</TableCell>
+                  <TableCell className="text-right text-xs font-mono">{row.current ? fmtNum(row.current.compositeScore) : "--"}</TableCell>
+                  <TableCell className="text-right">
+                    {row.current ? <Badge variant="outline" className={`text-[9px] ${decisionColors[row.current.decision] || ""}`}>{row.current.decision}</Badge> : "--"}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }
