@@ -210,9 +210,7 @@ function FundHoldingsPanel({ schemeCode, fundName }: { schemeCode: string; fundN
     );
   }
 
-  const equityHoldings = data.holdings?.filter((h: any) => h.instrument === "Equity" || h.corpusPct >= 1) || [];
-  const topHoldings = equityHoldings.slice(0, 20);
-  const remainingCount = equityHoldings.length - topHoldings.length;
+  const allHoldings = data.holdings || [];
 
   return (
     <div className="px-6 py-3 bg-muted/20 border-t" data-testid={`holdings-panel-${schemeCode}`}>
@@ -228,16 +226,13 @@ function FundHoldingsPanel({ schemeCode, fundName }: { schemeCode: string; fundN
         </div>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-1">
-        {topHoldings.map((h: any, i: number) => (
+        {allHoldings.map((h: any, i: number) => (
           <div key={i} className="flex items-center justify-between text-xs py-0.5" data-testid={`holding-stock-${i}`}>
             <span className="truncate mr-2 text-foreground" title={h.companyName} data-testid={`text-stock-name-${i}`}>{h.companyName}</span>
             <span className="font-mono text-muted-foreground shrink-0" data-testid={`text-stock-pct-${i}`}>{h.corpusPct.toFixed(1)}%</span>
           </div>
         ))}
       </div>
-      {remainingCount > 0 && (
-        <p className="text-xs text-muted-foreground mt-1">+ {remainingCount} more holdings</p>
-      )}
       {data.topSectors && data.topSectors.length > 0 && (
         <div className="mt-2 pt-2 border-t border-border/50">
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
