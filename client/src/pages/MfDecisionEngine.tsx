@@ -1900,46 +1900,62 @@ function PerformanceTracker() {
               </div>
             </div>
 
-            {tracker.latestCheckpoint && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-3">
-                <MetricCard
-                  label="Original Value"
-                  value={fmtLakhs(tracker.latestCheckpoint.baselineTotalValue)}
-                  sub={`Return: ${fmtPct(tracker.latestCheckpoint.baselineReturnPct)}`}
-                  color={tracker.latestCheckpoint.baselineReturnPct >= 0 ? "green" : "red"}
-                />
-                <MetricCard
-                  label="Current Value"
-                  value={fmtLakhs(tracker.latestCheckpoint.currentTotalValue)}
-                  sub={`Return: ${fmtPct(tracker.latestCheckpoint.currentReturnPct)}`}
-                  color={tracker.latestCheckpoint.currentReturnPct >= 0 ? "green" : "red"}
-                />
-                <MetricCard
-                  label="Value Difference"
-                  value={fmtLakhs((tracker.latestCheckpoint.currentTotalValue || 0) - (tracker.latestCheckpoint.baselineTotalValue || 0))}
-                  sub="Current − Original"
-                  color={(tracker.latestCheckpoint.currentTotalValue || 0) >= (tracker.latestCheckpoint.baselineTotalValue || 0) ? "green" : "red"}
-                />
-                <MetricCard
-                  label="Score Improvement"
-                  value={`${((tracker.latestCheckpoint.currentAvgScore || 0) - (tracker.latestCheckpoint.baselineAvgScore || 0)).toFixed(2)}`}
-                  sub={`${fmtNum(tracker.latestCheckpoint.baselineAvgScore)} → ${fmtNum(tracker.latestCheckpoint.currentAvgScore)}`}
-                  color={(tracker.latestCheckpoint.currentAvgScore || 0) >= (tracker.latestCheckpoint.baselineAvgScore || 0) ? "green" : "red"}
-                />
-                <MetricCard
-                  label="Avg Sortino"
-                  value={`${fmtNum(tracker.latestCheckpoint.baselineAvgSortino)} → ${fmtNum(tracker.latestCheckpoint.currentAvgSortino)}`}
-                  sub="Risk-Adj Return"
-                  color={(tracker.latestCheckpoint.currentAvgSortino || 0) >= (tracker.latestCheckpoint.baselineAvgSortino || 0) ? "green" : "red"}
-                />
-                <MetricCard
-                  label="Return Since Baseline"
-                  value={`${fmtPct(tracker.latestCheckpoint.baselineIrr)} → ${fmtPct(tracker.latestCheckpoint.currentIrr)}`}
-                  sub="Orig → Current"
-                  color={(tracker.latestCheckpoint.currentIrr || 0) >= (tracker.latestCheckpoint.baselineIrr || 0) ? "green" : "red"}
-                />
-              </div>
-            )}
+            {tracker.latestCheckpoint && (() => {
+              const cp = tracker.latestCheckpoint;
+              const valueDiff = (cp.currentTotalValue || 0) - (cp.baselineTotalValue || 0);
+              const returnDiff = (cp.currentReturnPct || 0) - (cp.baselineReturnPct || 0);
+              const sameFunds = cp.baselineFundCount === cp.currentFundCount;
+              return (
+                <div className="mt-3 space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <MetricCard
+                      label="Original Portfolio"
+                      value={fmtLakhs(cp.baselineTotalValue)}
+                      sub={`${cp.baselineFundCount} funds · Return: ${fmtPct(cp.baselineReturnPct)}`}
+                      color={cp.baselineReturnPct >= 0 ? "green" : "red"}
+                    />
+                    <MetricCard
+                      label="Current Portfolio"
+                      value={fmtLakhs(cp.currentTotalValue)}
+                      sub={`${cp.currentFundCount} funds · Return: ${fmtPct(cp.currentReturnPct)}`}
+                      color={cp.currentReturnPct >= 0 ? "green" : "red"}
+                    />
+                    <MetricCard
+                      label="Value Difference"
+                      value={fmtLakhs(valueDiff)}
+                      sub={`Return diff: ${returnDiff >= 0 ? "+" : ""}${returnDiff.toFixed(2)}%`}
+                      color={valueDiff >= 0 ? "green" : "red"}
+                    />
+                    <MetricCard
+                      label="Return Since Baseline"
+                      value={`${fmtPct(cp.baselineIrr)} → ${fmtPct(cp.currentIrr)}`}
+                      sub="Orig → Current"
+                      color={(cp.currentIrr || 0) >= (cp.baselineIrr || 0) ? "green" : "red"}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <MetricCard
+                      label="Avg Score"
+                      value={`${fmtNum(cp.baselineAvgScore)} → ${fmtNum(cp.currentAvgScore)}`}
+                      sub={sameFunds ? "Recalculated with latest data" : "Different fund compositions"}
+                      color={(cp.currentAvgScore || 0) >= (cp.baselineAvgScore || 0) ? "green" : "red"}
+                    />
+                    <MetricCard
+                      label="Avg Sortino"
+                      value={`${fmtNum(cp.baselineAvgSortino)} → ${fmtNum(cp.currentAvgSortino)}`}
+                      sub={sameFunds ? "Recalculated with latest data" : "Different fund compositions"}
+                      color={(cp.currentAvgSortino || 0) >= (cp.baselineAvgSortino || 0) ? "green" : "red"}
+                    />
+                    <MetricCard
+                      label="Fund Count"
+                      value={sameFunds ? `${cp.baselineFundCount} funds (same)` : `${cp.baselineFundCount} → ${cp.currentFundCount}`}
+                      sub={sameFunds ? "Portfolio unchanged" : "Portfolio reconfigured"}
+                      color={sameFunds ? "green" : "red"}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </CardHeader>
 
           {expandedTrackerId === tracker.id && detail && (
@@ -1964,7 +1980,7 @@ function PerformanceTracker() {
                           </span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Score:</span>
+                          <span className="text-muted-foreground">Avg Score (at snapshot):</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgScore)}</span>
                         </div>
                         <div className="text-xs">
@@ -1972,11 +1988,11 @@ function PerformanceTracker() {
                           <span className="ml-1 font-mono">{detail.checkpoints[0].baselineFundCount}</span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Sortino:</span>
+                          <span className="text-muted-foreground">Avg Sortino (at snapshot):</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSortino)}</span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Sharpe:</span>
+                          <span className="text-muted-foreground">Avg Sharpe (at snapshot):</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSharpe)}</span>
                         </div>
                       </div>
