@@ -5124,15 +5124,59 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const avgBaseSortino = baselineFunds.filter(f => f.sortinoRatio != null).length > 0
-        ? baselineFunds.reduce((s, f) => s + (f.sortinoRatio || 0), 0) / baselineFunds.filter(f => f.sortinoRatio != null).length
+      const engineLookup = new Map<string, any>();
+      if (currentResult?.funds) {
+        for (const f of currentResult.funds) {
+          if (f.schemeCode) engineLookup.set(String(f.schemeCode), f);
+        }
+      }
+
+      const baselineFreshMetrics = baselineFunds.map((f: any) => {
+        const engineFund = f.schemeCode ? engineLookup.get(String(f.schemeCode)) : null;
+        return {
+          sortinoRatio: engineFund?.sortinoRatio ?? f.sortinoRatio ?? null,
+          sharpeRatio: engineFund?.sharpeRatio ?? f.sharpeRatio ?? null,
+          maxDrawdown: engineFund?.maxDrawdown ?? f.maxDrawdown ?? null,
+          compositeScore: engineFund?.compositeScore ?? f.compositeScore ?? null,
+        };
+      });
+
+      const freshSortinos = baselineFreshMetrics.filter(m => m.sortinoRatio != null);
+      const avgBaseSortino = freshSortinos.length > 0
+        ? freshSortinos.reduce((s, m) => s + m.sortinoRatio, 0) / freshSortinos.length
         : null;
-      const avgBaseSharpe = baselineFunds.filter(f => f.sharpeRatio != null).length > 0
-        ? baselineFunds.reduce((s, f) => s + (f.sharpeRatio || 0), 0) / baselineFunds.filter(f => f.sharpeRatio != null).length
+      const freshSharpes = baselineFreshMetrics.filter(m => m.sharpeRatio != null);
+      const avgBaseSharpe = freshSharpes.length > 0
+        ? freshSharpes.reduce((s, m) => s + m.sharpeRatio, 0) / freshSharpes.length
         : null;
-      const avgBaseDD = baselineFunds.filter(f => f.maxDrawdown != null).length > 0
-        ? baselineFunds.reduce((s, f) => s + (f.maxDrawdown || 0), 0) / baselineFunds.filter(f => f.maxDrawdown != null).length
+      const freshDDs = baselineFreshMetrics.filter(m => m.maxDrawdown != null);
+      const avgBaseDD = freshDDs.length > 0
+        ? freshDDs.reduce((s, m) => s + m.maxDrawdown, 0) / freshDDs.length
         : null;
+      const freshScores = baselineFreshMetrics.filter(m => m.compositeScore != null);
+      const avgBaseScore = freshScores.length > 0
+        ? freshScores.reduce((s, m) => s + m.compositeScore, 0) / freshScores.length
+        : null;
+
+      const baselineMatchCount = baselineFunds.filter((f: any) => f.schemeCode && engineLookup.has(String(f.schemeCode))).length;
+      const fullCoverage = baselineMatchCount === baselineFunds.length && baselineFunds.length > 0;
+      console.log(`[perf-tracker] Engine coverage: ${baselineMatchCount}/${baselineFunds.length} baseline funds matched (fullCoverage=${fullCoverage})`);
+
+      const baselineFundsLiveEnriched = baselineFundsLive.map((f: any) => {
+        const engineFund = f.schemeCode ? engineLookup.get(String(f.schemeCode)) : null;
+        if (engineFund) {
+          return {
+            ...f,
+            compositeScore: engineFund.compositeScore ?? f.compositeScore ?? null,
+            sortinoRatio: engineFund.sortinoRatio ?? f.sortinoRatio ?? null,
+            sharpeRatio: engineFund.sharpeRatio ?? f.sharpeRatio ?? null,
+            maxDrawdown: engineFund.maxDrawdown ?? f.maxDrawdown ?? null,
+            decision: engineFund.decision ?? f.decision ?? null,
+            decisionLabel: engineFund.decisionLabel ?? f.decisionLabel ?? null,
+          };
+        }
+        return { ...f };
+      });
 
       const checkpoint = await storage.createMfPerformanceCheckpoint({
         trackerId: tracker.id,
@@ -5143,19 +5187,19 @@ Respond with ONLY valid JSON:
         currentTotalInvested: Math.round(currentValueAtBaseline * 100) / 100,
         baselineReturnPct,
         currentReturnPct,
-        baselineAvgScore: baselineSnapshot.avgScore,
+        baselineAvgScore: avgBaseScore ? Math.round(avgBaseScore * 100) / 100 : baselineSnapshot.avgScore,
         currentAvgScore: currentResult?.portfolioSummary?.avgCompositeScore ? Math.round(currentResult.portfolioSummary.avgCompositeScore * 100) / 100 : null,
-        baselineAvgSortino: avgBaseSortino ? Math.round(avgBaseSortino * 100) / 100 : null,
+        baselineAvgSortino: avgBaseSortino != null ? Math.round(avgBaseSortino * 100) / 100 : null,
         currentAvgSortino: currentResult?.portfolioSummary?.avgSortino ? Math.round(currentResult.portfolioSummary.avgSortino * 100) / 100 : null,
-        baselineAvgSharpe: avgBaseSharpe ? Math.round(avgBaseSharpe * 100) / 100 : null,
+        baselineAvgSharpe: avgBaseSharpe != null ? Math.round(avgBaseSharpe * 100) / 100 : null,
         currentAvgSharpe: currentResult?.portfolioSummary?.avgSharpe ? Math.round(currentResult.portfolioSummary.avgSharpe * 100) / 100 : null,
-        baselineMaxDrawdown: avgBaseDD ? Math.round(avgBaseDD * 100) / 100 : null,
+        baselineMaxDrawdown: avgBaseDD != null ? Math.round(avgBaseDD * 100) / 100 : null,
         currentMaxDrawdown: null,
         baselineIrr: baselineIrr,
         currentIrr: currentIrr,
         baselineFundCount: baselineFunds.length,
         currentFundCount: currentResult?.funds?.length || 0,
-        baselineFundsJson: JSON.stringify(baselineFundsLive),
+        baselineFundsJson: JSON.stringify(baselineFundsLiveEnriched),
         currentFundsJson: currentResult ? JSON.stringify(currentResult.funds.map((f: any) => ({
           fundName: f.fundName,
           schemeCode: f.schemeCode,

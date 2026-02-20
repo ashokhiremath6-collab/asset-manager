@@ -1937,13 +1937,13 @@ function PerformanceTracker() {
                     <MetricCard
                       label="Avg Score"
                       value={`${fmtNum(cp.baselineAvgScore)} → ${fmtNum(cp.currentAvgScore)}`}
-                      sub={sameFunds ? "Recalculated with latest data" : "Different fund compositions"}
+                      sub={sameFunds ? "Orig → Current" : "Different fund compositions"}
                       color={(cp.currentAvgScore || 0) >= (cp.baselineAvgScore || 0) ? "green" : "red"}
                     />
                     <MetricCard
                       label="Avg Sortino"
                       value={`${fmtNum(cp.baselineAvgSortino)} → ${fmtNum(cp.currentAvgSortino)}`}
-                      sub={sameFunds ? "Recalculated with latest data" : "Different fund compositions"}
+                      sub={sameFunds ? "Orig → Current" : "Different fund compositions"}
                       color={(cp.currentAvgSortino || 0) >= (cp.baselineAvgSortino || 0) ? "green" : "red"}
                     />
                     <MetricCard
@@ -2061,7 +2061,7 @@ function PerformanceTracker() {
                           </span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Score (at snapshot):</span>
+                          <span className="text-muted-foreground">Avg Score:</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgScore)}</span>
                         </div>
                         <div className="text-xs">
@@ -2069,11 +2069,11 @@ function PerformanceTracker() {
                           <span className="ml-1 font-mono">{detail.checkpoints[0].baselineFundCount}</span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Sortino (at snapshot):</span>
+                          <span className="text-muted-foreground">Avg Sortino:</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSortino)}</span>
                         </div>
                         <div className="text-xs">
-                          <span className="text-muted-foreground">Avg Sharpe (at snapshot):</span>
+                          <span className="text-muted-foreground">Avg Sharpe:</span>
                           <span className="ml-1 font-mono font-medium">{fmtNum(detail.checkpoints[0].baselineAvgSharpe)}</span>
                         </div>
                       </div>
