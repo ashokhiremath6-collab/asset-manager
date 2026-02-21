@@ -69,12 +69,12 @@ const fmtCr = (v: number | null | undefined) => {
 
 function colorClass(v: number | null | undefined, threshold: number = 0) {
   if (v == null) return "text-muted-foreground";
-  return v > threshold ? "text-green-700" : v < threshold ? "text-red-500" : "text-muted-foreground";
+  return v > threshold ? "text-emerald-700 font-semibold" : v < threshold ? "text-red-500" : "text-muted-foreground";
 }
 
 function tvpiColor(v: number | null | undefined) {
   if (v == null) return "text-muted-foreground";
-  if (v >= 2.5) return "text-green-700";
+  if (v >= 2.5) return "text-emerald-700 font-semibold";
   if (v >= 2.0) return "text-emerald-700";
   if (v >= 1.5) return "text-yellow-500";
   if (v >= 1.0) return "text-orange-400";
@@ -255,7 +255,7 @@ function ComparisonView({ funds, onClose, onRemove }: { funds: PeIndustryFund[];
                         return (
                           <td key={f.id} className={`p-3 text-center font-mono text-xs ${isBest ? "bg-green-500/5" : ""}`}>
                             <div className="flex items-center justify-center gap-1">
-                              <span className={isBest ? "font-bold text-green-700" : ""}>
+                              <span className={isBest ? "font-bold text-emerald-700 font-semibold" : ""}>
                                 {formatComparisonValue(f, metric)}
                               </span>
                               {isBest && <Crown className="h-3 w-3 text-yellow-500" />}
@@ -575,11 +575,11 @@ export default function PeLeagueTable() {
           <SummaryTile label="PE/AIF Funds" value={String(summary.totalFunds)} icon={Briefcase} />
           <SummaryTile label="Total Fund Size" value={fmtCr(summary.totalFundSize)} icon={Target} />
           <SummaryTile label="Total Deployed" value={fmtCr(summary.totalDeployed)} icon={DollarSign} />
-          <SummaryTile label="Total Realized" value={fmtCr(summary.totalRealized)} icon={TrendingUp} className="text-green-700" />
+          <SummaryTile label="Total Realized" value={fmtCr(summary.totalRealized)} icon={TrendingUp} className="text-emerald-700 font-semibold" />
           <SummaryTile label="Avg TVPI (Net)" value={fmtMultiple(summary.avgTvpi)} icon={Activity} className={tvpiColor(summary.avgTvpi)} />
           <SummaryTile label="Median TVPI" value={fmtMultiple(summary.medianTvpi)} icon={BarChart3} className={tvpiColor(summary.medianTvpi)} />
           <SummaryTile label="Avg Net IRR" value={fmtPct(summary.avgIrr)} icon={Shield} className={colorClass(summary.avgIrr)} />
-          <SummaryTile label="Top Quartile TVPI" value={fmtMultiple(summary.topQuartileTvpi)} icon={Trophy} className="text-green-700" />
+          <SummaryTile label="Top Quartile TVPI" value={fmtMultiple(summary.topQuartileTvpi)} icon={Trophy} className="text-emerald-700 font-semibold" />
         </div>
       )}
 

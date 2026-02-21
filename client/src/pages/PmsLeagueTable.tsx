@@ -88,8 +88,8 @@ const fmtAum = (v: number | null | undefined) => {
 
 function colorClass(v: number | null | undefined, invert = false) {
   if (v == null) return "text-muted-foreground";
-  if (invert) return v > 0 ? "text-red-500" : "text-green-700";
-  return v > 0 ? "text-green-700" : v < 0 ? "text-red-500" : "text-muted-foreground";
+  if (invert) return v > 0 ? "text-red-500" : "text-emerald-700 font-semibold";
+  return v > 0 ? "text-emerald-700 font-semibold" : v < 0 ? "text-red-500" : "text-muted-foreground";
 }
 
 function rankBadge(rank: number) {

@@ -99,7 +99,7 @@ const FLOW_TYPES = [
   { value: "INVESTMENT", label: "Investment", icon: DollarSign, color: "text-blue-400" },
   { value: "TAX_PAYMENT", label: "Tax Payment", icon: Receipt, color: "text-red-400" },
   { value: "WITHDRAWAL", label: "Withdrawal", icon: TrendingDown, color: "text-amber-400" },
-  { value: "DISTRIBUTION", label: "Distribution", icon: TrendingUp, color: "text-green-700" },
+  { value: "DISTRIBUTION", label: "Distribution", icon: TrendingUp, color: "text-emerald-700 font-semibold" },
 ];
 
 function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string; currency: string }) {
@@ -263,7 +263,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             <MetricTile label="Total Invested" value={fmtAmt(irrData.totalInvested)} />
             <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${irrData.asOfDate}` : undefined} />
             <MetricTile label="Taxes Paid" value={fmtAmt(irrData.totalTaxPaid)} className="text-red-400" />
-            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-green-700" : "text-red-400"} />
+            <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
             <MetricTile
               label="Stated IRR"
               value={fmtPct(irrData.statedIRR)}
@@ -273,7 +273,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             <MetricTile
               label="Real IRR"
               value={fmtPct(irrData.realIRR)}
-              className={irrData.realIRR != null && irrData.realIRR >= 0 ? "text-green-700" : "text-red-400"}
+              className={irrData.realIRR != null && irrData.realIRR >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
               sub="Post-tax"
               highlight
             />

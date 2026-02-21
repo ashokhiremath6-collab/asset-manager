@@ -35,7 +35,7 @@ const emptyForm: TargetFormData = {
 function getDriftStatus(drift: number, threshold: number): { label: string; color: string; badgeClass: string } {
   const absDrift = Math.abs(drift);
   if (absDrift <= threshold * 0.5) {
-    return { label: "On Target", color: "text-emerald-700 dark:text-emerald-700", badgeClass: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-700" };
+    return { label: "On Target", color: "text-emerald-700 dark:text-emerald-700 font-semibold", badgeClass: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-700 font-semibold" };
   }
   if (absDrift <= threshold) {
     return { label: drift > 0 ? "Over" : "Under", color: "text-amber-600 dark:text-amber-400", badgeClass: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400" };
@@ -252,10 +252,10 @@ export default function Rebalancing() {
         <Card data-testid="card-on-track">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">On Track</CardTitle>
-            <Check className="h-4 w-4 text-emerald-700" />
+            <Check className="h-4 w-4 text-emerald-700 font-semibold" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-emerald-700" data-testid="text-on-track">{onTrack}</div>
+            <div className="text-2xl font-bold text-emerald-700 font-semibold" data-testid="text-on-track">{onTrack}</div>
           </CardContent>
         </Card>
         <Card data-testid="card-over-allocated">

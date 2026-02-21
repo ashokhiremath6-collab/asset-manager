@@ -344,7 +344,7 @@ export default function Reports() {
                   </div>
                   <div className="p-4 border rounded-lg">
                     <p className="text-xs text-muted-foreground">Total Gain/Loss</p>
-                    <p className={`text-lg font-bold font-mono ${totalGain >= 0 ? "text-emerald-700" : "text-red-600"}`} data-testid="text-report-gain">
+                    <p className={`text-lg font-bold font-mono ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`} data-testid="text-report-gain">
                       {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)}
                     </p>
                   </div>
@@ -430,7 +430,7 @@ export default function Reports() {
                         <TableCell className="text-right font-mono">
                           {formatCurrency(h.currentValue)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                        <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
                           {h.gainPct !== null && h.gainPct !== undefined
                             ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(1)}%`
                             : "—"}
@@ -616,7 +616,7 @@ export default function Reports() {
                               {formatCurrency(g.currentAmount)}
                             </TableCell>
                             <TableCell className="text-right font-mono">
-                              <span className={pct >= 75 ? "text-emerald-700" : pct >= 50 ? "text-amber-600" : "text-red-600"}>
+                              <span className={pct >= 75 ? "text-emerald-700 font-semibold" : pct >= 50 ? "text-amber-600" : "text-red-600"}>
                                 {pct.toFixed(1)}%
                               </span>
                             </TableCell>

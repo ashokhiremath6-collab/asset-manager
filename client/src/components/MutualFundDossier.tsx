@@ -43,8 +43,8 @@ function ReturnBadge({ value, label, benchmarkValue }: { value: number | null | 
     <div className={`text-center p-3 rounded-lg ${isPositive ? "bg-emerald-500/5 border border-emerald-500/20" : "bg-red-500/5 border border-red-500/20"}`}>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
       <div className="flex items-center justify-center gap-1">
-        {isPositive ? <ArrowUpRight className="size-3.5 text-emerald-700" /> : <ArrowDownRight className="size-3.5 text-red-500" />}
-        <p className={`text-lg font-mono font-semibold ${isPositive ? "text-emerald-700" : "text-red-500"}`}>
+        {isPositive ? <ArrowUpRight className="size-3.5 text-emerald-700 font-semibold" /> : <ArrowDownRight className="size-3.5 text-red-500" />}
+        <p className={`text-lg font-mono font-semibold ${isPositive ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
           {fmtPct(value)}
         </p>
       </div>
@@ -52,7 +52,7 @@ function ReturnBadge({ value, label, benchmarkValue }: { value: number | null | 
         <div className="mt-1.5 pt-1.5 border-t border-border/30">
           <p className="text-[9px] text-muted-foreground">N500: {fmtPct(benchmarkValue)}</p>
           {alpha != null && (
-            <p className={`text-[10px] font-mono font-medium ${alphaPositive ? "text-emerald-700" : "text-red-500"}`}>
+            <p className={`text-[10px] font-mono font-medium ${alphaPositive ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
               {alphaPositive ? "+" : ""}{alpha.toFixed(1)}% α
             </p>
           )}
@@ -174,7 +174,7 @@ function computeFundAssessment(perf: any): FundAssessment | null {
   );
 
   const grade = compositeScore >= 80 ? "A" : compositeScore >= 65 ? "B" : compositeScore >= 50 ? "C" : compositeScore >= 35 ? "D" : "F";
-  const gradeColor = compositeScore >= 80 ? "text-emerald-700" : compositeScore >= 65 ? "text-blue-600" : compositeScore >= 50 ? "text-amber-600" : "text-red-500";
+  const gradeColor = compositeScore >= 80 ? "text-emerald-700 font-semibold" : compositeScore >= 65 ? "text-blue-600" : compositeScore >= 50 ? "text-amber-600" : "text-red-500";
 
   const strengths: string[] = [];
   const watchouts: string[] = [];
@@ -207,7 +207,7 @@ function computeFundAssessment(perf: any): FundAssessment | null {
 
 function ScoreBar({ label, score, icon }: { label: string; score: number; icon: React.ReactNode }) {
   const color = score >= 70 ? "bg-emerald-500" : score >= 50 ? "bg-amber-500" : "bg-red-500";
-  const textColor = score >= 70 ? "text-emerald-700" : score >= 50 ? "text-amber-600" : "text-red-500";
+  const textColor = score >= 70 ? "text-emerald-700 font-semibold" : score >= 50 ? "text-amber-600" : "text-red-500";
   return (
     <div className="space-y-1" data-testid={`score-bar-${label.toLowerCase().replace(/\s/g, '-')}`}>
       <div className="flex items-center justify-between">
@@ -572,7 +572,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                 </span>
                 <div className="flex items-center gap-1.5">
                   {perf.purchaseNav != null ? (
-                    <span className="font-mono text-[11px] text-emerald-700">
+                    <span className="font-mono text-[11px] text-emerald-700 font-semibold">
                       Purchase NAV ₹{perf.purchaseNav.toFixed(2)}
                       {perf.purchaseDate && (
                         <span className="text-[10px] text-muted-foreground ml-1">
@@ -653,7 +653,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               {perf.investmentCurrentValue && perf.investmentCost && perf.investmentCost > 0 && (
                 <div data-testid="text-investment-gain">
                   <span className="text-[10px] text-muted-foreground block">Gain</span>
-                  <span className={`font-mono text-sm font-medium ${(perf.investmentCurrentValue - perf.investmentCost) >= 0 ? "text-emerald-700" : "text-red-600"}`}>
+                  <span className={`font-mono text-sm font-medium ${(perf.investmentCurrentValue - perf.investmentCost) >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
                     {((perf.investmentCurrentValue - perf.investmentCost) / perf.investmentCost * 100).toFixed(1)}%
                   </span>
                 </div>
@@ -722,7 +722,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <p className="text-xs text-muted-foreground">1Y Alpha</p>
-                        <p className={`text-lg font-mono font-semibold ${(perf.return1y || 0) - (mfData.benchReturn1y || 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                        <p className={`text-lg font-mono font-semibold ${(perf.return1y || 0) - (mfData.benchReturn1y || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                           {fmtPct((perf.return1y || 0) - (mfData.benchReturn1y || 0))}
                         </p>
                         <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return1y)} | Bench: {fmtPct(mfData.benchReturn1y)}</p>
@@ -730,7 +730,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                       {mfData.benchReturn3y != null && perf.return3y != null && (
                         <div>
                           <p className="text-xs text-muted-foreground">3Y Alpha</p>
-                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) - (mfData.benchReturn3y || 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) - (mfData.benchReturn3y || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                             {fmtPct((perf.return3y || 0) - (mfData.benchReturn3y || 0))}
                           </p>
                           <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return3y)} | Bench: {fmtPct(mfData.benchReturn3y)}</p>
@@ -884,7 +884,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                             <svg viewBox="0 0 120 120" className="size-24">
                               <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" strokeWidth="6" className="text-muted/30" />
                               <circle cx="60" cy="60" r="50" fill="none" strokeWidth="6" strokeLinecap="round"
-                                className={assessment.compositeScore >= 70 ? "text-emerald-700" : assessment.compositeScore >= 50 ? "text-amber-500" : "text-red-500"}
+                                className={assessment.compositeScore >= 70 ? "text-emerald-700 font-semibold" : assessment.compositeScore >= 50 ? "text-amber-500" : "text-red-500"}
                                 stroke="currentColor"
                                 strokeDasharray={`${assessment.compositeScore * 3.14} 314`}
                                 transform="rotate(-90 60 60)" />
@@ -904,14 +904,14 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                             <ScoreBar label="Alpha Generation" score={assessment.alphaScore} icon={<Zap className="size-3 text-amber-500" />} />
                             <ScoreBar label="Risk Management" score={assessment.riskScore} icon={<ShieldCheck className="size-3 text-blue-500" />} />
                             <ScoreBar label="Consistency" score={assessment.consistencyScore} icon={<Activity className="size-3 text-purple-500" />} />
-                            <ScoreBar label="Downside Protection" score={assessment.downsideScore} icon={<Shield className="size-3 text-emerald-700" />} />
+                            <ScoreBar label="Downside Protection" score={assessment.downsideScore} icon={<Shield className="size-3 text-emerald-700 font-semibold" />} />
                           </div>
 
                           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border/40">
                             {assessment.strengths.length > 0 && (
                               <div data-testid="fund-strengths">
                                 <div className="flex items-center gap-1 mb-1.5">
-                                  <ThumbsUp className="size-3 text-emerald-700" />
+                                  <ThumbsUp className="size-3 text-emerald-700 font-semibold" />
                                   <span className="text-[10px] font-medium text-emerald-700 uppercase tracking-wider">Strengths</span>
                                 </div>
                                 <ul className="space-y-1">
@@ -955,42 +955,42 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-sharpe">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Sharpe Ratio</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        perf.sharpeRatio != null ? perf.sharpeRatio > 1 ? "text-emerald-700" : perf.sharpeRatio > 0.5 ? "text-amber-600" : "text-red-500" : ""
+                        perf.sharpeRatio != null ? perf.sharpeRatio > 1 ? "text-emerald-700 font-semibold" : perf.sharpeRatio > 0.5 ? "text-amber-600" : "text-red-500" : ""
                       }`}>{perf.sharpeRatio != null ? fmtNum(perf.sharpeRatio) : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">{perf.sharpeRatio != null ? perf.sharpeRatio > 1 ? "Excellent" : perf.sharpeRatio > 0.5 ? "Fair" : "Poor" : ""}</p>
                     </div>
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-sortino">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Sortino Ratio</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        perf.sortinoRatio != null ? perf.sortinoRatio > 1.5 ? "text-emerald-700" : perf.sortinoRatio > 0.8 ? "text-amber-600" : "text-red-500" : ""
+                        perf.sortinoRatio != null ? perf.sortinoRatio > 1.5 ? "text-emerald-700 font-semibold" : perf.sortinoRatio > 0.8 ? "text-amber-600" : "text-red-500" : ""
                       }`}>{perf.sortinoRatio != null ? fmtNum(perf.sortinoRatio) : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">{perf.sortinoRatio != null ? perf.sortinoRatio > 1.5 ? "Excellent" : perf.sortinoRatio > 0.8 ? "Fair" : "Poor" : ""}</p>
                     </div>
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-volatility">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Volatility</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        perf.stdDeviation != null ? perf.stdDeviation < 12 ? "text-emerald-700" : perf.stdDeviation < 18 ? "text-amber-600" : "text-red-500" : ""
+                        perf.stdDeviation != null ? perf.stdDeviation < 12 ? "text-emerald-700 font-semibold" : perf.stdDeviation < 18 ? "text-amber-600" : "text-red-500" : ""
                       }`}>{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">{perf.stdDeviation != null ? perf.stdDeviation < 12 ? "Low" : perf.stdDeviation < 18 ? "Medium" : "High" : ""}</p>
                     </div>
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-drawdown">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Max Drawdown</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-700" : Math.abs(perf.maxDrawdown) < 20 ? "text-amber-600" : "text-red-500" : ""
+                        perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-700 font-semibold" : Math.abs(perf.maxDrawdown) < 20 ? "text-amber-600" : "text-red-500" : ""
                       }`}>{perf.maxDrawdown != null ? `${fmtNum(perf.maxDrawdown)}%` : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">1Y peak-to-trough</p>
                     </div>
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-alpha-3y">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Alpha (3Y)</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        alpha3y != null ? alpha3y > 0 ? "text-emerald-700" : "text-red-500" : ""
+                        alpha3y != null ? alpha3y > 0 ? "text-emerald-700 font-semibold" : "text-red-500" : ""
                       }`}>{alpha3y != null ? fmtPct(alpha3y, 1) : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">vs Nifty 500 TRI</p>
                     </div>
                     <div className="p-3 rounded-lg bg-muted/30 border text-center" data-testid="kpi-alpha-1y">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Alpha (1Y)</p>
                       <p className={`text-lg font-mono font-bold mt-0.5 ${
-                        alpha1y != null ? alpha1y > 0 ? "text-emerald-700" : "text-red-500" : ""
+                        alpha1y != null ? alpha1y > 0 ? "text-emerald-700 font-semibold" : "text-red-500" : ""
                       }`}>{alpha1y != null ? fmtPct(alpha1y, 1) : "—"}</p>
                       <p className="text-[9px] text-muted-foreground">vs Nifty 500 TRI</p>
                     </div>
@@ -1029,12 +1029,12 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                   <td className="py-2 font-medium">{row.label}</td>
                                   <td className="text-right font-mono py-2">{row.fund != null ? fmtPct(row.fund) : "—"}</td>
                                   <td className="text-right font-mono py-2 text-muted-foreground">{row.bench != null ? fmtPct(row.bench) : "—"}</td>
-                                  <td className={`text-right font-mono font-semibold py-2 ${alpha != null ? alpha >= 0 ? "text-emerald-700" : "text-red-500" : ""}`}>
+                                  <td className={`text-right font-mono font-semibold py-2 ${alpha != null ? alpha >= 0 ? "text-emerald-700 font-semibold" : "text-red-500" : ""}`}>
                                     {alpha != null ? `${alpha >= 0 ? "+" : ""}${alpha.toFixed(2)}%` : "—"}
                                   </td>
                                   <td className="text-right py-2">
                                     {alpha != null && (
-                                      <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${alpha >= 2 ? "border-emerald-500/40 text-emerald-700" : alpha >= 0 ? "border-blue-500/40 text-blue-600" : alpha >= -2 ? "border-amber-500/40 text-amber-600" : "border-red-500/40 text-red-500"}`}>
+                                      <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${alpha >= 2 ? "border-emerald-500/40 text-emerald-700 font-semibold" : alpha >= 0 ? "border-blue-500/40 text-blue-600" : alpha >= -2 ? "border-amber-500/40 text-amber-600" : "border-red-500/40 text-red-500"}`}>
                                         {alpha >= 2 ? "Outperform" : alpha >= 0 ? "Inline" : alpha >= -2 ? "Lag" : "Underperform"}
                                       </Badge>
                                     )}
@@ -1210,7 +1210,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                     const rest = line.substring(label.length).trim();
                                     return (
                                       <div key={i} className="mb-1.5">
-                                        <span className={`text-xs font-semibold ${line.startsWith("Strengths") ? "text-emerald-700" : line.startsWith("Watchouts") ? "text-amber-600" : "text-blue-600"}`}>{label}</span>
+                                        <span className={`text-xs font-semibold ${line.startsWith("Strengths") ? "text-emerald-700 font-semibold" : line.startsWith("Watchouts") ? "text-amber-600" : "text-blue-600"}`}>{label}</span>
                                         <span className="text-sm ml-1">{rest}</span>
                                       </div>
                                     );
@@ -1266,10 +1266,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                     </TableCell>
                                     <TableCell className="text-xs text-muted-foreground">{fund.subCategory || fund.category || "—"}</TableCell>
                                     <TableCell className="text-xs text-right font-mono">{fund.categoryRank1y != null ? `#${fund.categoryRank1y}` : "—"}</TableCell>
-                                    <TableCell className={`text-xs text-right font-mono font-medium ${(fund.return1y || 0) > 0 ? "text-emerald-700" : (fund.return1y || 0) < 0 ? "text-red-600" : ""}`}>
+                                    <TableCell className={`text-xs text-right font-mono font-medium ${(fund.return1y || 0) > 0 ? "text-emerald-700 font-semibold" : (fund.return1y || 0) < 0 ? "text-red-600" : ""}`}>
                                       {fund.return1y != null ? `${fund.return1y >= 0 ? "+" : ""}${Number(fund.return1y).toFixed(1)}%` : "—"}
                                     </TableCell>
-                                    <TableCell className={`text-xs text-right font-mono ${(fund.return3y || 0) > 0 ? "text-emerald-700" : (fund.return3y || 0) < 0 ? "text-red-600" : ""}`}>
+                                    <TableCell className={`text-xs text-right font-mono ${(fund.return3y || 0) > 0 ? "text-emerald-700 font-semibold" : (fund.return3y || 0) < 0 ? "text-red-600" : ""}`}>
                                       {fund.return3y != null ? `${fund.return3y >= 0 ? "+" : ""}${Number(fund.return3y).toFixed(1)}%` : "—"}
                                     </TableCell>
                                   </TableRow>
@@ -1386,7 +1386,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                             <CompareCell value={perf.sharpeRatio} allValues={[perf.sharpeRatio, ...compareData.map((d: any) => d.sharpeRatio)]} isSharpe />
                             <CompareCell value={perf.sortinoRatio} allValues={[perf.sortinoRatio, ...compareData.map((d: any) => d.sortinoRatio)]} isSharpe />
                             <TableCell className="text-xs text-right font-mono">{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</TableCell>
-                            <TableCell className={`text-xs text-right font-mono ${perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-700" : "text-red-500" : ""}`}>
+                            <TableCell className={`text-xs text-right font-mono ${perf.maxDrawdown != null ? Math.abs(perf.maxDrawdown) < 10 ? "text-emerald-700 font-semibold" : "text-red-500" : ""}`}>
                               {perf.maxDrawdown != null ? `${fmtNum(perf.maxDrawdown)}%` : "—"}
                             </TableCell>
                           </TableRow>
@@ -1415,7 +1415,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                               <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
                               <CompareCell value={d.sortinoRatio} allValues={[perf?.sortinoRatio, ...compareData.map((c: any) => c.sortinoRatio)]} isSharpe />
                               <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
-                              <TableCell className={`text-xs text-right font-mono ${d.maxDrawdown != null ? Math.abs(d.maxDrawdown) < 10 ? "text-emerald-700" : "text-red-500" : ""}`}>
+                              <TableCell className={`text-xs text-right font-mono ${d.maxDrawdown != null ? Math.abs(d.maxDrawdown) < 10 ? "text-emerald-700 font-semibold" : "text-red-500" : ""}`}>
                                 {d.maxDrawdown != null ? `${fmtNum(d.maxDrawdown)}%` : "—"}
                               </TableCell>
                             </TableRow>
@@ -1639,7 +1639,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 border-t border-border/30">
                             {factors.slice(0, 4).map((f, i) => (
                               <div key={i} className="text-[10px] text-muted-foreground">
-                                <span className={f.includes("Current") ? "text-emerald-700" : f.includes("Alternative") ? "text-amber-600" : ""}>{f}</span>
+                                <span className={f.includes("Current") ? "text-emerald-700 font-semibold" : f.includes("Alternative") ? "text-amber-600" : ""}>{f}</span>
                               </div>
                             ))}
                           </div>
@@ -1739,7 +1739,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     <div className="space-y-3">
                       <div className="p-3 rounded-lg border bg-muted/20">
                         <p className="text-xs text-muted-foreground">1Y vs 3Y CAGR Spread</p>
-                        <p className={`text-lg font-mono font-semibold ${Math.abs((perf.return1y || 0) - (perf.return3y || 0)) < 5 ? "text-emerald-700" : "text-amber-600"}`}>
+                        <p className={`text-lg font-mono font-semibold ${Math.abs((perf.return1y || 0) - (perf.return3y || 0)) < 5 ? "text-emerald-700 font-semibold" : "text-amber-600"}`}>
                           {fmtNum(Math.abs((perf.return1y || 0) - (perf.return3y || 0)))} pp
                         </p>
                         <p className="text-[10px] text-muted-foreground">
@@ -1751,7 +1751,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                       {perf.return5y != null && (
                         <div className="p-3 rounded-lg border bg-muted/20">
                           <p className="text-xs text-muted-foreground">5Y CAGR Trajectory</p>
-                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) > (perf.return5y || 0) ? "text-emerald-700" : "text-amber-600"}`}>
+                          <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) > (perf.return5y || 0) ? "text-emerald-700 font-semibold" : "text-amber-600"}`}>
                             {(perf.return3y || 0) > (perf.return5y || 0) ? "Improving" : "Declining"}
                           </p>
                           <p className="text-[10px] text-muted-foreground">
@@ -1782,7 +1782,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               </div>
               <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label className="text-sm font-medium mb-1.5 block text-emerald-700">Bull Case</label>
+                  <label className="text-sm font-medium mb-1.5 block text-emerald-700 font-semibold">Bull Case</label>
                   <Textarea value={bullCase} onChange={(e) => setBullCase(e.target.value)} placeholder="Best case scenario for this fund..." rows={3} data-testid="textarea-mf-bull" />
                 </div>
                 <div>
@@ -2004,7 +2004,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
         </div>
         <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Equity</p>
-          <p className="text-lg font-mono font-semibold text-emerald-700">{data.equityPct.toFixed(1)}%</p>
+          <p className="text-lg font-mono font-semibold text-emerald-700 font-semibold">{data.equityPct.toFixed(1)}%</p>
         </div>
         <div className="bg-blue-500/5 border border-blue-500/20 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Debt</p>
@@ -2111,7 +2111,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
                         )}
                       </TableCell>
                       <TableCell>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded ${h.instrument === "Equity" || h.instrument === "EQ" ? "bg-emerald-500/10 text-emerald-700" : "bg-blue-500/10 text-blue-500"}`}>
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded ${h.instrument === "Equity" || h.instrument === "EQ" ? "bg-emerald-500/10 text-emerald-700 font-semibold" : "bg-blue-500/10 text-blue-500"}`}>
                           {h.instrument}
                         </span>
                       </TableCell>

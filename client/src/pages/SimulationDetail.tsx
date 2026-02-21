@@ -232,7 +232,7 @@ export default function SimulationDetail({ params }: { params: { id: string } })
           <Card>
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Total P&L</p>
-              <p data-testid="text-summary-pnl" className={cn("text-lg font-bold font-mono", summary.totalGain >= 0 ? "text-emerald-700" : "text-red-600")}>
+              <p data-testid="text-summary-pnl" className={cn("text-lg font-bold font-mono", summary.totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
                 {fmtCurrency(summary.totalGain, currency)}
               </p>
             </CardContent>
@@ -240,7 +240,7 @@ export default function SimulationDetail({ params }: { params: { id: string } })
           <Card>
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Return</p>
-              <p data-testid="text-summary-return" className={cn("text-lg font-bold font-mono flex items-center gap-1", summary.totalGainPct >= 0 ? "text-emerald-700" : "text-red-600")}>
+              <p data-testid="text-summary-return" className={cn("text-lg font-bold font-mono flex items-center gap-1", summary.totalGainPct >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
                 {summary.totalGainPct >= 0 ? <TrendingUp className="size-4" /> : <TrendingDown className="size-4" />}
                 {fmtPct(summary.totalGainPct)}
               </p>
@@ -301,13 +301,13 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                         {h.livePrice ? fmtCurrency(h.livePrice, h.currency || currency) : <span className="text-muted-foreground text-xs">N/A</span>}
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm font-semibold">{fmtCurrency(h.currentValue, h.currency || currency)}</TableCell>
-                      <TableCell className={cn("text-right font-mono text-sm", h.gainValue >= 0 ? "text-emerald-700" : "text-red-600")}>
+                      <TableCell className={cn("text-right font-mono text-sm", h.gainValue >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
                         {fmtCurrency(h.gainValue, h.currency || currency)}
                       </TableCell>
-                      <TableCell className={cn("text-right font-mono text-sm font-semibold", h.gainPct >= 0 ? "text-emerald-700" : "text-red-600")}>
+                      <TableCell className={cn("text-right font-mono text-sm font-semibold", h.gainPct >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
                         {fmtPct(h.gainPct)}
                       </TableCell>
-                      <TableCell className={cn("text-right font-mono text-xs", h.dayChange != null ? (h.dayChange >= 0 ? "text-emerald-700" : "text-red-600") : "text-muted-foreground")}>
+                      <TableCell className={cn("text-right font-mono text-xs", h.dayChange != null ? (h.dayChange >= 0 ? "text-emerald-700 font-semibold" : "text-red-600") : "text-muted-foreground")}>
                         {h.dayChange != null ? fmtPct(h.dayChange) : "—"}
                       </TableCell>
                       <TableCell>

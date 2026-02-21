@@ -243,7 +243,7 @@ export default function Goals() {
         <Card data-testid="card-summary-total-current">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Current</CardTitle>
-            <TrendingUp className="h-4 w-4 text-emerald-700" />
+            <TrendingUp className="h-4 w-4 text-emerald-700 font-semibold" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono" data-testid="text-total-current">{formatCurrency(totalCurrent)}</div>
@@ -363,7 +363,7 @@ export default function Goals() {
                         variant="outline"
                         className={`text-[10px] ${
                           status === "On track" || status === "Completed"
-                            ? "border-emerald-500 text-emerald-700"
+                            ? "border-emerald-500 text-emerald-700 font-semibold"
                             : "border-red-500 text-red-600"
                         }`}
                         data-testid={`badge-status-${goal.id}`}

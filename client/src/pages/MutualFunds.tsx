@@ -473,7 +473,7 @@ export default function MutualFunds() {
                             </div>
                           )}
                           {allGood && (
-                            <div className="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-700">
+                            <div className="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-700 font-semibold">
                               <CheckCircle className="size-3.5 shrink-0" />
                               <span>Verification passed — totals and count match the source</span>
                             </div>
@@ -532,7 +532,7 @@ export default function MutualFunds() {
                         </div>
                         <div className="text-right">
                           <p className="font-semibold text-sm">{formatCurrency(totalValue)}</p>
-                          <p className={`text-xs ${totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                          <p className={`text-xs ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                             {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(1)}%)
                           </p>
                         </div>
@@ -586,7 +586,7 @@ export default function MutualFunds() {
                                     <TableCell className="text-right font-mono">
                                       {formatCurrency(h.currentValue)}
                                     </TableCell>
-                                    <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                                    <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                                       {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${Number(h.gainPct).toFixed(1)}%` : "--"}
                                     </TableCell>
                                   </TableRow>

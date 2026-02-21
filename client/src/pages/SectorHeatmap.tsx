@@ -146,10 +146,10 @@ export default function SectorHeatmap() {
         <Card data-testid="card-sectors-up">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Sectors Up</CardTitle>
-            <TrendingUp className="h-4 w-4 text-emerald-700" />
+            <TrendingUp className="h-4 w-4 text-emerald-700 font-semibold" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-700" data-testid="text-sectors-up">{sectorsUp}</div>
+            <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-700 font-semibold" data-testid="text-sectors-up">{sectorsUp}</div>
           </CardContent>
         </Card>
 
@@ -166,13 +166,13 @@ export default function SectorHeatmap() {
         <Card data-testid="card-best-performing">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Best Performing</CardTitle>
-            <ArrowUpRight className="h-4 w-4 text-emerald-700" />
+            <ArrowUpRight className="h-4 w-4 text-emerald-700 font-semibold" />
           </CardHeader>
           <CardContent>
             {bestSector ? (
               <>
                 <div className="text-lg font-bold" data-testid="text-best-sector-name">{bestSector.name}</div>
-                <p className="text-sm font-mono text-emerald-700 dark:text-emerald-700" data-testid="text-best-sector-change">
+                <p className="text-sm font-mono text-emerald-700 dark:text-emerald-700 font-semibold" data-testid="text-best-sector-change">
                   {formatChange(view === "day" ? bestSector.dayChange : bestSector.weekChange)}
                 </p>
               </>

@@ -369,7 +369,7 @@ export default function Dashboard() {
                   <div className="text-right">
                     <p className="text-sm font-mono font-medium">{formatCurrency(h.currentValue)}</p>
                     {h.gainPct !== null && (
-                      <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
+                      <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
                         {h.gainPct?.toFixed(1)}%
                       </p>
@@ -399,7 +399,7 @@ export default function Dashboard() {
                       <p className="text-xs text-muted-foreground">{h.portfolioName}</p>
                     </div>
                     <div className="text-right">
-                      <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
+                      <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
                       </div>
                       <p className="text-xs text-muted-foreground font-mono">{formatCurrency(h.gainValue)}</p>

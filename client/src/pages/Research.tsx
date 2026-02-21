@@ -620,7 +620,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                     const mf = c.mf;
                     const retColor = (v: number | null | undefined) => {
                       if (v === null || v === undefined) return "";
-                      return v >= 0 ? "text-emerald-700" : "text-red-500";
+                      return v >= 0 ? "text-emerald-700 font-semibold" : "text-red-500";
                     };
                     return (
                       <TableRow
@@ -641,7 +641,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                           <div className="flex flex-col items-end">
                             <span>{fmtPct(mf?.return1y)}</span>
                             {mf?.return1y != null && benchmarkData?.return1y != null && (
-                              <span className={`text-[9px] ${(mf.return1y - benchmarkData.return1y) >= 0 ? "text-emerald-700" : "text-red-400"}`}>
+                              <span className={`text-[9px] ${(mf.return1y - benchmarkData.return1y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
                                 {(mf.return1y - benchmarkData.return1y) >= 0 ? "+" : ""}{(mf.return1y - benchmarkData.return1y).toFixed(1)}α
                               </span>
                             )}
@@ -651,7 +651,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                           <div className="flex flex-col items-end">
                             <span>{fmtPct(mf?.return3y)}</span>
                             {mf?.return3y != null && benchmarkData?.return3y != null && (
-                              <span className={`text-[9px] ${(mf.return3y - benchmarkData.return3y) >= 0 ? "text-emerald-700" : "text-red-400"}`}>
+                              <span className={`text-[9px] ${(mf.return3y - benchmarkData.return3y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
                                 {(mf.return3y - benchmarkData.return3y) >= 0 ? "+" : ""}{(mf.return3y - benchmarkData.return3y).toFixed(1)}α
                               </span>
                             )}
@@ -661,7 +661,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                           <div className="flex flex-col items-end">
                             <span>{fmtPct(mf?.return5y)}</span>
                             {mf?.return5y != null && benchmarkData?.return5y != null && (
-                              <span className={`text-[9px] ${(mf.return5y - benchmarkData.return5y) >= 0 ? "text-emerald-700" : "text-red-400"}`}>
+                              <span className={`text-[9px] ${(mf.return5y - benchmarkData.return5y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
                                 {(mf.return5y - benchmarkData.return5y) >= 0 ? "+" : ""}{(mf.return5y - benchmarkData.return5y).toFixed(1)}α
                               </span>
                             )}
@@ -839,22 +839,22 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                         <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice, detectCurrencyFromTicker(c.ticker, c.exchange))}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true, currency: detectCurrencyFromTicker(c.ticker, c.exchange) })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${c.sectorPE && m.trailingPE ? (m.trailingPE < c.sectorPE ? "text-emerald-700" : m.trailingPE > c.sectorPE * 1.5 ? "text-red-500" : "text-amber-600") : ""}`}>
+                        <TableCell className={`text-right font-mono text-xs ${c.sectorPE && m.trailingPE ? (m.trailingPE < c.sectorPE ? "text-emerald-700 font-semibold" : m.trailingPE > c.sectorPE * 1.5 ? "text-red-500" : "text-amber-600") : ""}`}>
                           {c.sectorPE ? fmt(c.sectorPE, { decimals: 1 }) : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.forwardPE, { decimals: 1 })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.evToEbitda, { decimals: 1 })}</TableCell>
                         <TableCell className="text-right font-mono text-xs">{fmt(m.priceToBook, { decimals: 2 })}</TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${m.roe > 0.15 ? "text-emerald-700" : m.roe < 0.05 ? "text-red-500" : ""}`}>
+                        <TableCell className={`text-right font-mono text-xs ${m.roe > 0.15 ? "text-emerald-700 font-semibold" : m.roe < 0.05 ? "text-red-500" : ""}`}>
                           {fmt(m.roe, { pct: true })}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${m.roce > 0.15 ? "text-emerald-700" : m.roce < 0.05 ? "text-red-500" : ""}`}>
+                        <TableCell className={`text-right font-mono text-xs ${m.roce > 0.15 ? "text-emerald-700 font-semibold" : m.roce < 0.05 ? "text-red-500" : ""}`}>
                           {fmt(m.roce, { pct: true })}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${m.netMargin > 0.15 ? "text-emerald-700" : m.netMargin < 0 ? "text-red-500" : ""}`}>
+                        <TableCell className={`text-right font-mono text-xs ${m.netMargin > 0.15 ? "text-emerald-700 font-semibold" : m.netMargin < 0 ? "text-red-500" : ""}`}>
                           {fmt(m.netMargin, { pct: true })}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${m.revenueGrowth > 0.1 ? "text-emerald-700" : m.revenueGrowth < 0 ? "text-red-500" : ""}`}>
+                        <TableCell className={`text-right font-mono text-xs ${m.revenueGrowth > 0.1 ? "text-emerald-700 font-semibold" : m.revenueGrowth < 0 ? "text-red-500" : ""}`}>
                           {fmt(m.revenueGrowth, { pct: true })}
                         </TableCell>
                         <TableCell>
@@ -1158,7 +1158,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
               {screenerData.pros?.length > 0 && (
                 <Card>
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-sm font-medium text-emerald-700">Strengths</CardTitle>
+                    <CardTitle className="text-sm font-medium text-emerald-700 font-semibold">Strengths</CardTitle>
                   </CardHeader>
                   <CardContent>
                     <ul className="space-y-1.5">
@@ -1403,7 +1403,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
               </div>
               <div className="grid gap-4 md:grid-cols-3">
                 <div>
-                  <label className="text-sm font-medium mb-1.5 block text-emerald-700">Bull Case</label>
+                  <label className="text-sm font-medium mb-1.5 block text-emerald-700 font-semibold">Bull Case</label>
                   <Textarea value={bullCase} onChange={(e) => setBullCase(e.target.value)} placeholder="Best case scenario..." rows={3} data-testid="textarea-bull-case" />
                 </div>
                 <div>

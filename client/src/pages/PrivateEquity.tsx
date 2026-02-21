@@ -641,7 +641,7 @@ export default function PrivateEquity() {
                 )}
               </div>
               <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <IndianRupee className="size-5 text-emerald-700" />
+                <IndianRupee className="size-5 text-emerald-700 font-semibold" />
               </div>
             </div>
           </CardContent>
@@ -779,7 +779,7 @@ export default function PrivateEquity() {
                           </TableCell>
                           <TableCell className="text-right font-mono text-xs" data-testid={`text-pe-irr-${fund.id}`}>
                             {fund.irr != null ? (
-                              <span className={fund.irr >= 0 ? "text-emerald-700" : "text-red-600"}>
+                              <span className={fund.irr >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}>
                                 {fmtPct(fund.irr)}
                               </span>
                             ) : "—"}
