@@ -40,6 +40,7 @@ import {
   LineChart,
   Play,
   Plus,
+  PieChart,
 } from "lucide-react";
 
 interface FundScore {
@@ -91,6 +92,17 @@ interface MarketRegime {
   volatilityRegime: string;
 }
 
+interface PortfolioAnalytics {
+  marketCapDistribution: { category: string; pct: number; value: number; count: number }[];
+  sectorAllocation: { sector: string; pct: number }[];
+  expenseRatioSummary: {
+    weightedAvg: number | null;
+    min: number | null;
+    max: number | null;
+    fundExpenseRatios: { fundName: string; expenseRatio: number | null; weight: number }[];
+  };
+}
+
 interface EngineResult {
   marketRegime: MarketRegime;
   funds: FundScore[];
@@ -108,6 +120,7 @@ interface EngineResult {
     avgSortino: number | null;
     fundCount: number;
   };
+  portfolioAnalytics?: PortfolioAnalytics;
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
   skippedFunds: number;
   skippedFundNames: string[];
@@ -287,6 +300,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableHead className="text-right">Sortino</TableHead>
                 <TableHead className="text-right">Sharpe</TableHead>
                 <TableHead className="text-right">Max DD</TableHead>
+                <TableHead className="text-right">ER</TableHead>
                 <TableHead className="text-right">Score</TableHead>
               </TableRow>
             </TableHeader>
@@ -332,6 +346,11 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                       <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                       <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">
+                        <span className={`${(fund.expenseRatio ?? 0) <= 0.5 ? "text-green-500" : (fund.expenseRatio ?? 0) <= 1.0 ? "" : "text-red-400"}`}>
+                          {fund.expenseRatio != null ? `${fund.expenseRatio.toFixed(2)}%` : "--"}
+                        </span>
+                      </TableCell>
                       <TableCell className="text-right">
                         <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
                           {fund.compositeScore.toFixed(2)}
@@ -340,7 +359,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                     </TableRow>
                     {isExpanded && (
                       <TableRow key={`${fund.schemeCode}-holdings`}>
-                        <TableCell colSpan={12} className="p-0">
+                        <TableCell colSpan={13} className="p-0">
                           <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                         </TableCell>
                       </TableRow>
@@ -352,6 +371,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableCell />
                 <TableCell className="text-sm">Total ({funds.length} funds)</TableCell>
                 <TableCell className="text-right font-mono text-sm">{fmtINR(funds.reduce((s, f) => s + (f.currentValue ?? 0), 0))}</TableCell>
+                <TableCell />
                 <TableCell />
                 <TableCell />
                 <TableCell />
@@ -1097,6 +1117,98 @@ export default function MfDecisionEngine() {
                         )}
                       </div>
                     )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {result.portfolioAnalytics && (
+                <Card data-testid="portfolio-analytics">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <PieChart className="size-4" />
+                      Portfolio Analytics
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                      <div>
+                        <h4 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wide">Market Cap Distribution</h4>
+                        <div className="space-y-2">
+                          {result.portfolioAnalytics.marketCapDistribution.map((mc) => (
+                            <div key={mc.category} data-testid={`mcap-${mc.category}`}>
+                              <div className="flex items-center justify-between text-xs mb-0.5">
+                                <span className="font-medium">{mc.category} <span className="text-muted-foreground">({mc.count})</span></span>
+                                <span className="font-mono">{mc.pct.toFixed(1)}%</span>
+                              </div>
+                              <div className="h-2 bg-muted/40 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-primary/70 transition-all"
+                                  style={{ width: `${Math.min(mc.pct, 100)}%` }}
+                                />
+                              </div>
+                              <p className="text-[10px] text-muted-foreground mt-0.5">{fmtLacs(mc.value)}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <h4 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wide">Sector Allocation</h4>
+                        {result.portfolioAnalytics.sectorAllocation.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {result.portfolioAnalytics.sectorAllocation.map((s) => (
+                              <div key={s.sector} className="flex items-center gap-2" data-testid={`sector-${s.sector}`}>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between text-xs mb-0.5">
+                                    <span className="font-medium truncate max-w-[160px]" title={s.sector}>{s.sector}</span>
+                                    <span className="font-mono ml-2 shrink-0">{s.pct.toFixed(1)}%</span>
+                                  </div>
+                                  <div className="h-1.5 bg-muted/40 rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-blue-500/60 transition-all"
+                                      style={{ width: `${Math.min(s.pct, 100)}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground italic">Sector data unavailable. Run the engine to fetch fund holdings.</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wide">Expense Ratios</h4>
+                        <div className="grid grid-cols-3 gap-2 mb-4">
+                          <div className="text-center p-2 bg-muted/30 rounded">
+                            <p className="text-[10px] text-muted-foreground">Wtd Avg</p>
+                            <p className="text-sm font-bold font-mono">{result.portfolioAnalytics.expenseRatioSummary.weightedAvg != null ? `${result.portfolioAnalytics.expenseRatioSummary.weightedAvg.toFixed(2)}%` : "--"}</p>
+                          </div>
+                          <div className="text-center p-2 bg-muted/30 rounded">
+                            <p className="text-[10px] text-muted-foreground">Min</p>
+                            <p className="text-sm font-bold font-mono text-green-500">{result.portfolioAnalytics.expenseRatioSummary.min != null ? `${result.portfolioAnalytics.expenseRatioSummary.min.toFixed(2)}%` : "--"}</p>
+                          </div>
+                          <div className="text-center p-2 bg-muted/30 rounded">
+                            <p className="text-[10px] text-muted-foreground">Max</p>
+                            <p className="text-sm font-bold font-mono text-red-500">{result.portfolioAnalytics.expenseRatioSummary.max != null ? `${result.portfolioAnalytics.expenseRatioSummary.max.toFixed(2)}%` : "--"}</p>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          {result.portfolioAnalytics.expenseRatioSummary.fundExpenseRatios.map((f) => (
+                            <div key={f.fundName} className="flex items-center justify-between text-xs" data-testid={`expense-${f.fundName}`}>
+                              <span className="truncate max-w-[140px] text-muted-foreground" title={f.fundName}>{f.fundName}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[10px] text-muted-foreground/70">{f.weight.toFixed(1)}%</span>
+                                <span className={`font-mono font-medium ${(f.expenseRatio ?? 0) <= 0.5 ? "text-green-500" : (f.expenseRatio ?? 0) <= 1.0 ? "text-foreground" : "text-red-500"}`}>
+                                  {f.expenseRatio != null ? `${f.expenseRatio.toFixed(2)}%` : "--"}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </CardContent>
                 </Card>
               )}

@@ -1,4 +1,4 @@
-import { calculateMfPerformance, calculateBenchmarkReturns, fetchGrowwFundDetails, fetchNavHistory } from "./mf-data";
+import { calculateMfPerformance, calculateBenchmarkReturns, fetchGrowwFundDetails, fetchNavHistory, fetchMfHoldings } from "./mf-data";
 
 export interface FundInput {
   companyId: string;
@@ -63,6 +63,17 @@ export interface MarketRegime {
   volatilityRegime: string;
 }
 
+export interface PortfolioAnalytics {
+  marketCapDistribution: { category: string; pct: number; value: number; count: number }[];
+  sectorAllocation: { sector: string; pct: number }[];
+  expenseRatioSummary: {
+    weightedAvg: number | null;
+    min: number | null;
+    max: number | null;
+    fundExpenseRatios: { fundName: string; expenseRatio: number | null; weight: number }[];
+  };
+}
+
 export interface DecisionEngineResult {
   marketRegime: MarketRegime;
   funds: FundScore[];
@@ -80,6 +91,7 @@ export interface DecisionEngineResult {
     avgSortino: number | null;
     fundCount: number;
   };
+  portfolioAnalytics?: PortfolioAnalytics;
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
   generatedAt: string;
 }
@@ -536,6 +548,97 @@ function applyRegimeAdjustment(
   return Math.round((composite + adjustment) * 100) / 100;
 }
 
+function classifyMarketCap(category: string | null): string {
+  if (!category) return "Other";
+  const c = category.toLowerCase();
+  if (c.includes("large") && c.includes("mid")) return "Large & Mid Cap";
+  if (c.includes("large")) return "Large Cap";
+  if (c.includes("small")) return "Small Cap";
+  if (c.includes("mid")) return "Mid Cap";
+  if (c.includes("flexi") || c.includes("flexible")) return "Flexi Cap";
+  if (c.includes("multi")) return "Multi Cap";
+  if (c.includes("elss") || c.includes("tax")) return "ELSS";
+  if (c.includes("value") || c.includes("contra") || c.includes("focused") || c.includes("dividend")) return "Value / Contra";
+  if (c.includes("sector") || c.includes("thematic") || c.includes("banking") || c.includes("pharma") || c.includes("tech") || c.includes("infrastructure")) return "Sectoral / Thematic";
+  if (c.includes("balanced") || c.includes("hybrid") || c.includes("multi asset") || c.includes("dynamic")) return "Hybrid / Multi Asset";
+  return "Other";
+}
+
+function computePortfolioAnalytics(
+  funds: FundScore[],
+  holdingsResults: Map<string, { sectors: { sector: string; pct: number }[] }>,
+  totalValue: number
+): PortfolioAnalytics {
+  const portfolioFunds = funds.filter(f => f.currentValue != null && f.currentValue > 0);
+
+  const capMap = new Map<string, { value: number; count: number }>();
+  for (const f of portfolioFunds) {
+    const cap = classifyMarketCap(f.category);
+    const existing = capMap.get(cap) || { value: 0, count: 0 };
+    existing.value += f.currentValue!;
+    existing.count += 1;
+    capMap.set(cap, existing);
+  }
+  const marketCapDistribution = Array.from(capMap.entries())
+    .map(([category, { value, count }]) => ({
+      category,
+      pct: totalValue > 0 ? Math.round((value / totalValue) * 10000) / 100 : 0,
+      value: Math.round(value),
+      count,
+    }))
+    .sort((a, b) => b.pct - a.pct);
+
+  const sectorMap = new Map<string, number>();
+  let coveredValue = 0;
+  for (const f of portfolioFunds) {
+    const holdings = holdingsResults.get(f.schemeCode);
+    if (!holdings) continue;
+    coveredValue += f.currentValue!;
+    const fundWeight = totalValue > 0 ? (f.currentValue! / totalValue) : 0;
+    for (const s of holdings.sectors) {
+      sectorMap.set(s.sector, (sectorMap.get(s.sector) || 0) + s.pct * fundWeight);
+    }
+  }
+  const coveragePct = totalValue > 0 ? Math.round((coveredValue / totalValue) * 10000) / 100 : 0;
+  const sectorNormFactor = coveredValue > 0 && totalValue > 0 ? (totalValue / coveredValue) : 1;
+  const sectorAllocation = Array.from(sectorMap.entries())
+    .map(([sector, rawPct]) => ({
+      sector,
+      pct: Math.round(rawPct * sectorNormFactor * 100) / 100,
+    }))
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, 15);
+
+  const expenseRatios = portfolioFunds.map(f => f.expenseRatio).filter((e): e is number => e != null);
+  let weightedAvgExpense: number | null = null;
+  if (portfolioFunds.some(f => f.expenseRatio != null) && totalValue > 0) {
+    let weightedSum = 0;
+    let weightTotal = 0;
+    for (const f of portfolioFunds) {
+      if (f.expenseRatio != null && f.currentValue) {
+        weightedSum += f.expenseRatio * f.currentValue;
+        weightTotal += f.currentValue;
+      }
+    }
+    if (weightTotal > 0) weightedAvgExpense = Math.round((weightedSum / weightTotal) * 100) / 100;
+  }
+
+  return {
+    marketCapDistribution,
+    sectorAllocation,
+    expenseRatioSummary: {
+      weightedAvg: weightedAvgExpense,
+      min: expenseRatios.length > 0 ? Math.min(...expenseRatios) : null,
+      max: expenseRatios.length > 0 ? Math.max(...expenseRatios) : null,
+      fundExpenseRatios: portfolioFunds.map(f => ({
+        fundName: f.fundName,
+        expenseRatio: f.expenseRatio,
+        weight: totalValue > 0 ? Math.round((f.currentValue! / totalValue) * 10000) / 100 : 0,
+      })).sort((a, b) => (b.expenseRatio ?? 0) - (a.expenseRatio ?? 0)),
+    },
+  };
+}
+
 export async function runDecisionEngine(fundInputs: FundInput[]): Promise<DecisionEngineResult> {
   const [regime, benchmarkData] = await Promise.all([
     detectMarketRegime(),
@@ -549,6 +652,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
   const navSeries = new Map<string, Map<string, number>>();
   const perfResults = new Map<string, any>();
   const growwResults = new Map<string, any>();
+  const holdingsResults = new Map<string, { sectors: { sector: string; pct: number }[] }>();
 
   const benchmarkNavData = await fetchNavHistory(NIFTY_500_TRI_SCHEME);
   const benchmarkSeries = new Map<string, number>();
@@ -576,6 +680,15 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
             series.set(entry.date, parseFloat(entry.nav));
           }
           navSeries.set(fund.schemeCode, series);
+        }
+
+        if (groww?.searchId && fund.currentValue != null) {
+          try {
+            const holdings = await fetchMfHoldings(groww.searchId);
+            if (holdings?.topSectors) {
+              holdingsResults.set(fund.schemeCode, { sectors: holdings.topSectors });
+            }
+          } catch {}
         }
       } catch (err) {
         console.error(`[mf-decision] Error fetching data for ${fund.companyName}:`, err);
@@ -686,6 +799,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
   const sharpes = funds.filter(f => f.sharpeRatio != null).map(f => f.sharpeRatio!);
   const sortinos = funds.filter(f => f.sortinoRatio != null).map(f => f.sortinoRatio!);
 
+  const portfolioAnalytics = computePortfolioAnalytics(funds, holdingsResults, totalCurrent);
+
   return {
     marketRegime: regime,
     funds,
@@ -709,6 +824,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
         : null,
       fundCount: funds.length,
     },
+    portfolioAnalytics,
     benchmarkReturns: {
       return1y: bmReturn1y != null ? Math.round(bmReturn1y * 100) / 100 : null,
       return3y: bmReturn3y != null ? Math.round(bmReturn3y * 100) / 100 : null,
