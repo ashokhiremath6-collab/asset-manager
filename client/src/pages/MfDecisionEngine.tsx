@@ -304,6 +304,9 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableHead className="text-right">Sharpe</TableHead>
                 <TableHead className="text-right">Max DD</TableHead>
                 <TableHead className="text-right">ER</TableHead>
+                <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
+                <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
+                <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
                 <TableHead className="text-right">Score</TableHead>
               </TableRow>
             </TableHeader>
@@ -354,6 +357,15 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                           {fund.expenseRatio != null ? `${fund.expenseRatio.toFixed(2)}%` : "--"}
                         </span>
                       </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-green-500" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                        {fund.scoreAUM.toFixed(1)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-green-500" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                        {fund.scoreFundAge.toFixed(1)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-green-500" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                        {fund.scoreConcentration.toFixed(1)}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
                           {fund.compositeScore.toFixed(2)}
@@ -362,7 +374,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                     </TableRow>
                     {isExpanded && (
                       <TableRow key={`${fund.schemeCode}-holdings`}>
-                        <TableCell colSpan={13} className="p-0">
+                        <TableCell colSpan={16} className="p-0">
                           <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                         </TableCell>
                       </TableRow>
@@ -374,6 +386,9 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableCell />
                 <TableCell className="text-sm">Total ({funds.length} funds)</TableCell>
                 <TableCell className="text-right font-mono text-sm">{fmtINR(funds.reduce((s, f) => s + (f.currentValue ?? 0), 0))}</TableCell>
+                <TableCell />
+                <TableCell />
+                <TableCell />
                 <TableCell />
                 <TableCell />
                 <TableCell />
@@ -507,6 +522,9 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                   <TableHead className="text-right">Sortino</TableHead>
                   <TableHead className="text-right">Sharpe</TableHead>
                   <TableHead className="text-right">Max DD</TableHead>
+                  <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
                   <TableHead className="text-right">Score</TableHead>
                   <TableHead className="text-right">Decision</TableHead>
                 </TableRow>
@@ -565,6 +583,15 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                         <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sortinoRatio)}</TableCell>
                         <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sharpeRatio)}</TableCell>
                         <TableCell className="text-right font-mono text-[13px] text-red-400 font-medium">{fmtPct(fund.maxDrawdown)}</TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreAUM >= 4 ? "text-green-400" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                          {fund.scoreAUM.toFixed(1)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreFundAge >= 4 ? "text-green-400" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                          {fund.scoreFundAge.toFixed(1)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreConcentration >= 4 ? "text-green-400" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                          {fund.scoreConcentration.toFixed(1)}
+                        </TableCell>
                         <TableCell className="text-right">
                           <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-green-400" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
                             {fund.compositeScore.toFixed(2)}
@@ -578,7 +605,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                       </TableRow>
                       {isExpanded && (
                         <TableRow>
-                          <TableCell colSpan={14} className="p-0">
+                          <TableCell colSpan={17} className="p-0">
                             <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                           </TableCell>
                         </TableRow>
@@ -594,7 +621,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                     <TableCell />
                     <TableCell className="text-sm">Total (Your Funds)</TableCell>
                     <TableCell className="text-right font-mono text-[13px] font-bold">{fmtLacs(portfolioTotal)}</TableCell>
-                    <TableCell colSpan={9} />
+                    <TableCell colSpan={12} />
                   </TableRow>
                 );
               })()}
@@ -1484,6 +1511,9 @@ export default function MfDecisionEngine() {
                           <TableHead className="text-right">Sortino</TableHead>
                           <TableHead className="text-right">Sharpe</TableHead>
                           <TableHead className="text-right">Max DD</TableHead>
+                          <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
                           <TableHead className="text-right">Score</TableHead>
                           <TableHead className="text-right">Decision</TableHead>
                         </TableRow>
@@ -1530,6 +1560,15 @@ export default function MfDecisionEngine() {
                                 <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
                                 <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                                 <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-green-500" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                                  {fund.scoreAUM.toFixed(1)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-green-500" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                                  {fund.scoreFundAge.toFixed(1)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-green-500" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                                  {fund.scoreConcentration.toFixed(1)}
+                                </TableCell>
                                 <TableCell className="text-right">
                                   <span className="font-mono font-medium">{fund.compositeScore.toFixed(2)}</span>
                                 </TableCell>
@@ -1541,7 +1580,7 @@ export default function MfDecisionEngine() {
                               </TableRow>
                               {isExpanded && (
                                 <TableRow>
-                                  <TableCell colSpan={12} className="p-0">
+                                  <TableCell colSpan={15} className="p-0">
                                     <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                                   </TableCell>
                                 </TableRow>
