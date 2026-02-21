@@ -147,6 +147,13 @@ const fmtLacs = (v: number | null) => {
 };
 const fmtLakhs = fmtLacs;
 
+const fmtAum = (v: number | null) => {
+  if (v == null) return null;
+  if (v >= 10000) return `₹${(v / 10000).toFixed(1)}L Cr`;
+  if (v >= 1000) return `₹${(v / 1000).toFixed(1)}K Cr`;
+  return `₹${v.toFixed(0)} Cr`;
+};
+
 const decisionColors: Record<string, string> = {
   SELL: "bg-red-600/25 text-red-500 border-red-500/60 font-bold",
   REDUCE: "bg-red-100/90 text-red-800 border-red-300 font-bold",
@@ -304,6 +311,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                           <p className="text-xs text-muted-foreground">
                             {fund.portfolioName}{fund.entityName ? ` · ${fund.entityName}` : ""}
                             {fund.category ? ` · ${fund.category}` : ""}
+                            {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                           </p>
                         </div>
                       </TableCell>
@@ -510,7 +518,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                             <div>
                               <p className={`font-semibold text-[13px] truncate max-w-[240px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
                               <p className="text-[11px] text-muted-foreground">
-                                {fund.category || ""}
+                                {fund.category || ""}{fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                               </p>
                             </div>
                           </div>
@@ -1313,6 +1321,7 @@ export default function MfDecisionEngine() {
                                       <p className="text-xs text-muted-foreground">
                                         {fund.entityName || ""}
                                         {fund.category ? `${fund.entityName ? " · " : ""}${fund.category}` : ""}
+                                        {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                                       </p>
                                     </div>
                                   </div>
