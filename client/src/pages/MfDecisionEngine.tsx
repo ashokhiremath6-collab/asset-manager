@@ -75,6 +75,9 @@ interface FundScore {
   scoreDrawdown: number;
   scoreDiversification: number;
   scoreCost: number;
+  scoreAUM: number;
+  scoreFundAge: number;
+  scoreConcentration: number;
   compositeScore: number;
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
@@ -656,6 +659,7 @@ export default function MfDecisionEngine() {
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
   const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
   const [expandedTopMarketFund, setExpandedTopMarketFund] = useState<string | null>(null);
+  const [methodologyOpen, setMethodologyOpen] = useState(false);
   const queryClient = useQueryClient();
 
   const runEngine = useMutation({
@@ -1238,18 +1242,90 @@ export default function MfDecisionEngine() {
                             </p>
                           )}
                         </div>
-                        <div className="flex-1 grid grid-cols-6 gap-3">
-                          <ScoreBar score={fund.scoreReturns} label="Returns (30%)" />
-                          <ScoreBar score={fund.scoreSortino} label="Sortino (25%)" />
-                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (15%)" />
-                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (15%)" />
-                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (10%)" />
-                          <ScoreBar score={fund.scoreCost} label="Cost (5%)" />
+                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+                          <ScoreBar score={fund.scoreReturns} label="Returns (25%)" />
+                          <ScoreBar score={fund.scoreSortino} label="Sortino (20%)" />
+                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (12%)" />
+                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (10%)" />
+                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (8%)" />
+                          <ScoreBar score={fund.scoreCost} label="Cost (8%)" />
+                          <ScoreBar score={fund.scoreConcentration} label="Position (7%)" />
+                          <ScoreBar score={fund.scoreAUM} label="AUM (5%)" />
+                          <ScoreBar score={fund.scoreFundAge} label="Age (5%)" />
                         </div>
                       </div>
                     ))}
                   </div>
                 </CardContent>
+              </Card>
+
+              <Card data-testid="methodology-panel">
+                <CardHeader className="pb-2 cursor-pointer" onClick={() => setMethodologyOpen(!methodologyOpen)}>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Shield className="size-4" />
+                    Scoring Methodology & Decision Framework
+                    {methodologyOpen ? <ChevronDown className="size-4 ml-auto" /> : <ChevronRight className="size-4 ml-auto" />}
+                  </CardTitle>
+                </CardHeader>
+                {methodologyOpen && (
+                  <CardContent>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+                      <div>
+                        <h4 className="text-sm font-semibold mb-2 text-primary">Composite Score (0–5)</h4>
+                        <p className="text-muted-foreground mb-3">Each fund is scored across 9 factors, weighted to balance alpha generation, risk management, cost efficiency, and portfolio construction.</p>
+                        <div className="space-y-1.5">
+                          {[
+                            { factor: "Returns", weight: "25%", desc: "5Y & 3Y alpha vs NIFTY 500 TRI, rolling consistency, absolute CAGR" },
+                            { factor: "Sortino Ratio", weight: "20%", desc: "Downside risk-adjusted return (penalises only bad volatility)" },
+                            { factor: "Max Drawdown", weight: "12%", desc: "Worst peak-to-trough decline — capital preservation" },
+                            { factor: "Sharpe Ratio", weight: "10%", desc: "Total risk-adjusted return efficiency" },
+                            { factor: "Diversification", weight: "8%", desc: "Avg correlation with other portfolio funds (lower = better)" },
+                            { factor: "Cost Efficiency", weight: "8%", desc: "Expense ratio — ongoing fee drag on returns" },
+                            { factor: "Position Size", weight: "7%", desc: "Fund weight vs ideal equal-weight — concentration penalty" },
+                            { factor: "AUM Size", weight: "5%", desc: "Larger AUM = better liquidity, lower impact cost" },
+                            { factor: "Fund Age", weight: "5%", desc: "Longer track record = more reliable assessment" },
+                          ].map(({ factor, weight, desc }) => (
+                            <div key={factor} className="flex items-start gap-2 py-1 border-b border-muted/30">
+                              <span className="font-mono font-semibold text-primary w-10 shrink-0">{weight}</span>
+                              <div>
+                                <span className="font-medium">{factor}</span>
+                                <span className="text-muted-foreground ml-1">— {desc}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-semibold mb-2 text-primary">Decision Thresholds</h4>
+                        <div className="space-y-2 mb-4">
+                          {[
+                            { decision: "BUY / ADD", threshold: "≥ 4.0", color: "text-green-500", desc: "Top-tier fund. Add to portfolio or increase allocation." },
+                            { decision: "HOLD / ACCUMULATE", threshold: "3.4 – 3.99", color: "text-blue-500", desc: "Strong fund. Maintain position, consider SIP increases." },
+                            { decision: "HOLD / WATCH", threshold: "3.0 – 3.39", color: "text-amber-500", desc: "Acceptable but not compelling. Monitor for improvement." },
+                            { decision: "REDUCE", threshold: "2.6 – 2.99", color: "text-orange-500", desc: "Below-par. Trim position, redeploy to stronger funds." },
+                            { decision: "SELL / REPLACE", threshold: "< 2.6", color: "text-red-500", desc: "Weak across factors. Exit and replace." },
+                          ].map(({ decision, threshold, color, desc }) => (
+                            <div key={decision} className="flex items-start gap-2 py-1">
+                              <span className={`font-mono font-semibold w-20 shrink-0 ${color}`}>{threshold}</span>
+                              <div>
+                                <span className={`font-medium ${color}`}>{decision}</span>
+                                <span className="text-muted-foreground ml-1">— {desc}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <h4 className="text-sm font-semibold mb-2 text-primary">Guardrails & Adjustments</h4>
+                        <div className="space-y-1 text-muted-foreground">
+                          <p>• <span className="text-foreground">Return floor:</span> Score capped at 3.0 if return score ≤ 2.0</p>
+                          <p>• <span className="text-foreground">Risk-return:</span> Capped at 2.8 if Sortino &lt; 0.7 and weak returns</p>
+                          <p>• <span className="text-foreground">Cost ceiling:</span> Capped at 3.2 if expense ratio &gt; 2.0%</p>
+                          <p>• <span className="text-foreground">Concentration:</span> Capped at 3.4 if severely overweight</p>
+                          <p>• <span className="text-foreground">Market regime:</span> Score adjusted ±0.15–0.25 based on NIFTY 500 trend, volatility, and fund category (aggressive funds penalised in bear/late-cycle)</p>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                )}
               </Card>
 
               <div className="space-y-4">
@@ -1509,13 +1585,16 @@ export default function MfDecisionEngine() {
                             </p>
                           )}
                         </div>
-                        <div className="flex-1 grid grid-cols-6 gap-3">
-                          <ScoreBar score={fund.scoreReturns} label="Returns (30%)" />
-                          <ScoreBar score={fund.scoreSortino} label="Sortino (25%)" />
-                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (15%)" />
-                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (15%)" />
-                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (10%)" />
-                          <ScoreBar score={fund.scoreCost} label="Cost (5%)" />
+                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+                          <ScoreBar score={fund.scoreReturns} label="Returns (25%)" />
+                          <ScoreBar score={fund.scoreSortino} label="Sortino (20%)" />
+                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (12%)" />
+                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (10%)" />
+                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (8%)" />
+                          <ScoreBar score={fund.scoreCost} label="Cost (8%)" />
+                          <ScoreBar score={fund.scoreConcentration} label="Position (7%)" />
+                          <ScoreBar score={fund.scoreAUM} label="AUM (5%)" />
+                          <ScoreBar score={fund.scoreFundAge} label="Age (5%)" />
                         </div>
                       </div>
                     ))}

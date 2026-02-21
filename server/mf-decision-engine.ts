@@ -46,6 +46,9 @@ export interface FundScore {
   scoreDrawdown: number;
   scoreDiversification: number;
   scoreCost: number;
+  scoreAUM: number;
+  scoreFundAge: number;
+  scoreConcentration: number;
   compositeScore: number;
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
@@ -328,23 +331,75 @@ function scoreCorrelation(avgCorr: number): number {
   return 1.5;
 }
 
+function scoreAUM(aum: number | null): number {
+  if (aum === null) return 3.0;
+  if (aum >= 50000) return 5.0;
+  if (aum >= 20000) return 4.5;
+  if (aum >= 10000) return 4.0;
+  if (aum >= 5000) return 3.5;
+  if (aum >= 2000) return 3.0;
+  if (aum >= 500) return 2.5;
+  return 2.0;
+}
+
+function scoreFundAge(fundAge: string | null): number {
+  if (!fundAge) return 3.0;
+  const years = parseFloat(fundAge);
+  if (isNaN(years)) return 3.0;
+  if (years >= 10) return 5.0;
+  if (years >= 7) return 4.5;
+  if (years >= 5) return 4.0;
+  if (years >= 3) return 3.0;
+  if (years >= 1) return 2.0;
+  return 1.5;
+}
+
+function scoreConcentration(
+  fundValue: number | null,
+  totalPortfolioValue: number,
+  fundCount: number
+): number {
+  if (fundValue == null || totalPortfolioValue <= 0 || fundCount <= 1) return 3.5;
+  const weightPct = (fundValue / totalPortfolioValue) * 100;
+  const idealWeight = 100 / fundCount;
+  const overweightRatio = weightPct / idealWeight;
+  if (overweightRatio <= 1.2) return 5.0;
+  if (overweightRatio <= 1.5) return 4.0;
+  if (overweightRatio <= 2.0) return 3.0;
+  if (overweightRatio <= 3.0) return 2.0;
+  return 1.0;
+}
+
 function computeComposite(
   sReturns: number,
   sSortino: number,
   sSharpe: number,
   sDrawdown: number,
   sDiversification: number,
-  sCost: number
+  sCost: number,
+  sAUM: number,
+  sFundAge: number,
+  sConcentration: number
 ): number {
   return Math.round(
-    (sReturns * 0.30 + sSortino * 0.25 + sSharpe * 0.15 + sDrawdown * 0.15 + sDiversification * 0.10 + sCost * 0.05) * 100
+    (sReturns * 0.25 +
+     sSortino * 0.20 +
+     sSharpe * 0.10 +
+     sDrawdown * 0.12 +
+     sDiversification * 0.08 +
+     sCost * 0.08 +
+     sAUM * 0.05 +
+     sFundAge * 0.05 +
+     sConcentration * 0.07) * 100
   ) / 100;
 }
 
 function applyGuardrails(
   finalScore: number,
   sReturns: number,
-  sortino: number | null
+  sortino: number | null,
+  expenseRatio: number | null,
+  sConcentration: number
 ): number {
   let capped = finalScore;
   if (sReturns <= 2.0) {
@@ -352,6 +407,12 @@ function applyGuardrails(
   }
   if ((sortino ?? 0) < 0.7 && sReturns < 3.0) {
     capped = Math.min(capped, 2.8);
+  }
+  if (expenseRatio != null && expenseRatio > 2.0) {
+    capped = Math.min(capped, 3.2);
+  }
+  if (sConcentration <= 1.5) {
+    capped = Math.min(capped, 3.4);
   }
   return Math.round(capped * 100) / 100;
 }
@@ -383,25 +444,35 @@ function getDecisionReason(fund: FundScore): string {
     if (fund.scoreSortino < 2.5) parts.push(`Poor Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) — risk not compensated`);
     if (fund.scoreSharpe < 2.5) parts.push(`Weak Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"}) — low return efficiency`);
     if (fund.scoreDrawdown < 2.5) parts.push(`Deep drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
+    if (fund.scoreCost < 2.5) parts.push(`High cost drag (ER: ${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+    if (fund.scoreAUM < 2.5) parts.push(`Small AUM (₹${fund.aum?.toLocaleString("en-IN") ?? "N/A"} Cr) — liquidity risk`);
   } else if (fund.decision === "REDUCE") {
     if (fund.scoreReturns < 3.0) parts.push(`Below-par alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
     if (fund.scoreSortino < 3.0 && fund.scoreReturns < 3.0) parts.push(`Weak Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"}) with poor returns — guardrail triggered`);
     if ((fund.correlationWithPortfolio ?? 0) > 0.85) parts.push("High correlation limits incremental benefit");
-    if (fund.scoreCost < 3.0) parts.push(`Cost drag (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+    if (fund.scoreCost < 3.0) parts.push(`Cost drag (ER: ${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+    if (fund.scoreConcentration <= 2.0) parts.push("Overweight position — consider trimming");
+    if (fund.scoreFundAge < 2.5) parts.push(`Young fund (${fund.fundAge ?? "N/A"} yrs) — limited track record`);
   } else if (fund.decision === "HOLD_WATCH") {
     parts.push(`Acceptable but not compelling (composite ${fund.compositeScore.toFixed(2)})`);
     if (fund.scoreReturns >= 3.0) parts.push(`Moderate alpha (3Y: ${fmtAlpha(fund.alpha3y)})`);
     if (fund.consistency != null && fund.consistency >= 0.55) parts.push(`${Math.round(fund.consistency * 100)}% rolling 12M hit-rate`);
+    if (fund.scoreConcentration <= 2.5) parts.push("Concentrated position — monitor weight");
+    if (fund.scoreCost < 3.0) parts.push(`Expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%) above avg`);
   } else if (fund.decision === "HOLD_ACCUMULATE") {
     parts.push(`Strong risk-adjusted profile (composite ${fund.compositeScore.toFixed(2)})`);
     if (fund.scoreReturns >= 3.5) parts.push(`Good alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
     if (fund.scoreSortino >= 3.5) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
+    if (fund.scoreAUM >= 4.0) parts.push(`Well-managed AUM (₹${fund.aum?.toLocaleString("en-IN") ?? "N/A"} Cr)`);
+    if (fund.scoreFundAge >= 4.0) parts.push(`Seasoned fund (${fund.fundAge ?? "N/A"} yrs)`);
   } else {
     if (fund.scoreReturns >= 4.0) parts.push(`Excellent alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
     if (fund.consistency != null && fund.consistency >= 0.65) parts.push(`Consistent: ${Math.round(fund.consistency * 100)}% rolling 12M hit-rate`);
     if (fund.scoreSortino >= 4.0) parts.push(`Strong Sortino (${fund.sortinoRatio?.toFixed(2) ?? "N/A"})`);
     if (fund.scoreSharpe >= 3.5) parts.push(`Good Sharpe (${fund.sharpeRatio?.toFixed(2) ?? "N/A"})`);
     if (fund.scoreDrawdown >= 4.0) parts.push(`Controlled drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
+    if (fund.scoreCost >= 4.0) parts.push(`Cost-efficient (ER: ${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
+    if (fund.scoreAUM >= 4.0 && fund.scoreFundAge >= 4.0) parts.push(`Established fund (${fund.fundAge ?? "N/A"} yrs, ₹${fund.aum?.toLocaleString("en-IN") ?? "N/A"} Cr AUM)`);
   }
   return parts.length > 0 ? parts.join(". ") + "." : `Composite score: ${fund.compositeScore.toFixed(2)}`;
 }
@@ -697,6 +768,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
   );
 
   const correlations = computeCorrelationMatrix(navSeries);
+  const precomputedTotalValue = fundInputs.reduce((s, f) => s + (f.currentValue ?? 0), 0);
 
   const funds: FundScore[] = fundInputs.map((fund) => {
     const perf = perfResults.get(fund.schemeCode);
@@ -731,10 +803,13 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const avgCorr = avgCorrelation(fund.schemeCode, correlations);
     const sDiversification = scoreCorrelation(avgCorr);
     const sCost = scoreCost(expense);
+    const sAUM = scoreAUM(aum);
+    const sFundAge = scoreFundAge(fundAge);
+    const sConcentration = scoreConcentration(fund.currentValue, precomputedTotalValue, fundInputs.length);
 
-    let composite = computeComposite(sReturns, sSortino, sSharpe, sDrawdown, sDiversification, sCost);
+    let composite = computeComposite(sReturns, sSortino, sSharpe, sDrawdown, sDiversification, sCost, sAUM, sFundAge, sConcentration);
     composite = applyRegimeAdjustment(composite, regime.regime, category, sortino, sharpe, maxDD);
-    composite = applyGuardrails(composite, sReturns, sortino);
+    composite = applyGuardrails(composite, sReturns, sortino, expense, sConcentration);
 
     const unrealisedGain = (fund.currentValue != null && fund.investedValue != null)
       ? fund.currentValue - fund.investedValue : null;
@@ -776,6 +851,9 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       scoreDrawdown: sDrawdown,
       scoreDiversification: sDiversification,
       scoreCost: sCost,
+      scoreAUM: sAUM,
+      scoreFundAge: sFundAge,
+      scoreConcentration: sConcentration,
       compositeScore: composite,
       decision,
       decisionLabel: getDecisionLabel(decision),
