@@ -247,7 +247,7 @@ export default function PortfolioXRay() {
             <Target className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className={`text-2xl font-bold font-mono ${topConcentration > 10 ? "text-amber-500" : "text-emerald-600 dark:text-emerald-400"}`} data-testid="text-top-concentration">
+            <div className={`text-2xl font-bold font-mono ${topConcentration > 10 ? "text-amber-500" : "text-emerald-700 dark:text-emerald-700"}`} data-testid="text-top-concentration">
               {topConcentration.toFixed(1)}%
             </div>
             <p className="text-xs text-muted-foreground mt-1">

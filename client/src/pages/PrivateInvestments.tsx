@@ -52,7 +52,7 @@ const EMPTY_FORM = {
 
 function statusColor(status: string) {
   switch (status) {
-    case "Active": return "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
+    case "Active": return "bg-emerald-500/10 text-emerald-700 border-emerald-500/20";
     case "Partially Exited": return "bg-blue-500/10 text-blue-600 border-blue-500/20";
     case "Exited": return "bg-amber-500/10 text-amber-600 border-amber-500/20";
     case "Written Off": return "bg-red-500/10 text-red-600 border-red-500/20";
@@ -628,14 +628,14 @@ export default function PrivateInvestments() {
                   {fmtCurrency(summary?.totalCurrentValue)}
                 </p>
                 {totalUnrealizedGainPct !== 0 && (
-                  <p className={`text-xs mt-1 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                  <p className={`text-xs mt-1 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-700" : "text-red-600"}`}>
                     {totalUnrealizedGainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
                     {Math.abs(totalUnrealizedGainPct).toFixed(1)}% unrealized
                   </p>
                 )}
               </div>
               <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <TrendingUp className="size-5 text-emerald-600" />
+                <TrendingUp className="size-5 text-emerald-700" />
               </div>
             </div>
           </CardContent>
@@ -782,14 +782,14 @@ export default function PrivateInvestments() {
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs">
                               {gPct !== null ? (
-                                <span className={gPct >= 0 ? "text-emerald-600" : "text-red-600"}>
+                                <span className={gPct >= 0 ? "text-emerald-700" : "text-red-600"}>
                                   {gPct >= 0 ? "+" : ""}{gPct.toFixed(1)}%
                                 </span>
                               ) : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs" data-testid={`text-pi-irr-${inv.id}`}>
                               {inv.irr != null ? (
-                                <span className={inv.irr >= 0 ? "text-emerald-600" : "text-red-600"}>
+                                <span className={inv.irr >= 0 ? "text-emerald-700" : "text-red-600"}>
                                   {inv.irr >= 0 ? "+" : ""}{inv.irr.toFixed(1)}%
                                 </span>
                               ) : "—"}

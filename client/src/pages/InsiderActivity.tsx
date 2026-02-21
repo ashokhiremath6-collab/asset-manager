@@ -217,7 +217,7 @@ export default function InsiderActivity() {
                       <TableCell className="font-mono text-sm">{item.ticker}</TableCell>
                       <TableCell className="text-right font-mono">
                         {item.promoterPct !== null ? (
-                          <span className={item.promoterPct > 50 ? "text-emerald-600 dark:text-emerald-400" : item.promoterPct < 25 ? "text-red-600 dark:text-red-400" : ""}>
+                          <span className={item.promoterPct > 50 ? "text-emerald-700 dark:text-emerald-700" : item.promoterPct < 25 ? "text-red-600 dark:text-red-400" : ""}>
                             {item.promoterPct.toFixed(1)}%
                           </span>
                         ) : (
@@ -238,7 +238,7 @@ export default function InsiderActivity() {
                       </TableCell>
                       <TableCell className="text-center">
                         {activity === "buying" ? (
-                          <div className="flex items-center justify-center gap-1 text-emerald-600 dark:text-emerald-400">
+                          <div className="flex items-center justify-center gap-1 text-emerald-700 dark:text-emerald-700">
                             <TrendingUp className="h-3.5 w-3.5" />
                             <span className="text-xs font-medium">Buying</span>
                           </div>

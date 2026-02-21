@@ -59,14 +59,14 @@ function fmtNum(val: number | null | undefined, decimals = 2) {
 
 function returnColor(val: number | null | undefined) {
   if (val == null) return "";
-  return val >= 0 ? "text-emerald-600" : "text-red-500";
+  return val >= 0 ? "text-emerald-700" : "text-red-500";
 }
 
 function riskBadge(level: string | null | undefined) {
   if (!level) return null;
   const colors: Record<string, string> = {
-    "Low": "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
-    "Low to Moderate": "bg-green-500/10 text-green-600 border-green-500/20",
+    "Low": "bg-emerald-500/10 text-emerald-700 border-emerald-500/20",
+    "Low to Moderate": "bg-green-500/10 text-green-700 border-green-500/20",
     "Moderate": "bg-amber-500/10 text-amber-600 border-amber-500/20",
     "Moderately High": "bg-orange-500/10 text-orange-600 border-orange-500/20",
     "High": "bg-red-500/10 text-red-600 border-red-500/20",
@@ -432,7 +432,7 @@ export default function DebtFunds() {
         <Card data-testid="card-total-returns">
           <CardContent className="p-4">
             <div className="text-xs text-muted-foreground mb-1">Total Returns</div>
-            <div className={`text-lg font-bold font-mono ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+            <div className={`text-lg font-bold font-mono ${totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
               {fmtCurrency(totalGain)}
               <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
             </div>
@@ -522,7 +522,7 @@ export default function DebtFunds() {
                             <TableCell>{categoryBadge(f.category)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                               {fmtCurrency(gain)}
                               <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
                             </TableCell>
@@ -774,14 +774,14 @@ export default function DebtFunds() {
                   </div>
                   <div className="p-4 bg-muted/40 rounded-lg">
                     <div className="text-sm text-muted-foreground mb-1">Estimated Portfolio Impact</div>
-                    <div className={`text-2xl font-bold font-mono ${rateChange > 0 ? "text-red-500" : rateChange < 0 ? "text-emerald-600" : ""}`}>
+                    <div className={`text-2xl font-bold font-mono ${rateChange > 0 ? "text-red-500" : rateChange < 0 ? "text-emerald-700" : ""}`}>
                       {weightedDuration != null
                         ? `${rateChange > 0 ? "" : "+"}${(-rateChange * weightedDuration).toFixed(2)}%`
                         : "No duration data"}
                     </div>
                     {weightedDuration != null && (
                       <div className="text-sm mt-1">
-                        Value change: <span className={`font-mono font-bold ${rateChange > 0 ? "text-red-500" : "text-emerald-600"}`}>
+                        Value change: <span className={`font-mono font-bold ${rateChange > 0 ? "text-red-500" : "text-emerald-700"}`}>
                           {fmtCurrency(totalCurrent * (-rateChange * weightedDuration) / 100)}
                         </span>
                       </div>
@@ -825,10 +825,10 @@ export default function DebtFunds() {
                           <TableRow key={f.id}>
                             <TableCell className="text-sm font-medium max-w-[200px] truncate">{f.fundName}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{f.modifiedDuration.toFixed(2)} yrs</TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${impact >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            <TableCell className={`text-right font-mono text-sm ${impact >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                               {impact >= 0 ? "+" : ""}{impact.toFixed(2)}%
                             </TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${valueImpact >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                            <TableCell className={`text-right font-mono text-sm ${valueImpact >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                               {fmtCurrency(valueImpact)}
                             </TableCell>
                           </TableRow>
@@ -912,7 +912,7 @@ export default function DebtFunds() {
                         </CardTitle>
                         <div className="flex items-center gap-4 text-sm">
                           <span className="font-mono">{fmtCurrency(catCurrent)}</span>
-                          <span className={`font-mono ${catGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                          <span className={`font-mono ${catGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                             {catGain >= 0 ? "+" : ""}{catGain > 0 ? fmtCurrency(catGain) : fmtCurrency(catGain)}
                           </span>
                           <Badge variant="outline">{catPct.toFixed(1)}% of portfolio</Badge>

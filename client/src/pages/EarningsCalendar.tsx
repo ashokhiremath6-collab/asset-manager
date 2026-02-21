@@ -60,7 +60,7 @@ function isReported(dateStr: string): boolean {
 
 function getStatusBadge(dateStr: string) {
   const diff = getDaysDiff(dateStr);
-  if (diff < 0) return <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20" data-testid="badge-reported">Reported</Badge>;
+  if (diff < 0) return <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-700 border-emerald-500/20" data-testid="badge-reported">Reported</Badge>;
   if (diff === 0) return <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20 animate-pulse" data-testid="badge-today">Today</Badge>;
   if (diff <= 6) return <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20" data-testid="badge-this-week">This Week</Badge>;
   return <Badge variant="outline" className="bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20" data-testid="badge-upcoming">Upcoming</Badge>;
@@ -184,7 +184,7 @@ export default function EarningsCalendar() {
         <Card data-testid="card-reported-this-month">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Reported This Month</CardTitle>
-            <TrendingUp className="h-4 w-4 text-emerald-500" />
+            <TrendingUp className="h-4 w-4 text-emerald-700" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold font-mono" data-testid="text-reported-this-month">{reportedThisMonth}</div>

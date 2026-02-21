@@ -21,7 +21,7 @@ function fmtNum(val: number | null | undefined, opts?: { decimals?: number; pct?
 
 function colorVal(val: number | null | undefined, good: number, ok: number) {
   if (val === null || val === undefined || isNaN(val)) return "";
-  if (val >= good) return "text-emerald-600 dark:text-emerald-400";
+  if (val >= good) return "text-emerald-700 dark:text-emerald-700";
   if (val >= ok) return "text-amber-600 dark:text-amber-400";
   if (val < 0) return "text-red-600 dark:text-red-400";
   return "";
@@ -87,7 +87,7 @@ export default function Opportunities() {
   };
 
   const getScoreColor = (score: number) => {
-    if (score >= 80) return "text-emerald-600 dark:text-emerald-400";
+    if (score >= 80) return "text-emerald-700 dark:text-emerald-700";
     if (score >= 60) return "text-amber-600 dark:text-amber-400";
     return "text-red-600 dark:text-red-400";
   };
@@ -408,12 +408,12 @@ function SectorSnapshot({ financials }: { financials: any[] }) {
   const divYld = vals("dividendYield", 100);
 
   const metrics = [
-    { label: "Median P/E", value: median(pe), fmt: (v: number) => v.toFixed(1) + "x", color: (v: number) => v < 20 ? "text-emerald-600" : v < 35 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg ROCE", value: avg(roce), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 10 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg ROE", value: avg(roe), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 10 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg OPM", value: avg(opm), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 8 ? "text-amber-600" : "text-red-600" },
-    { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-600" : v >= 5 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg D/E", value: avg(de), fmt: (v: number) => v.toFixed(2), color: (v: number) => v < 0.5 ? "text-emerald-600" : v < 1 ? "text-amber-600" : "text-red-600" },
+    { label: "Median P/E", value: median(pe), fmt: (v: number) => v.toFixed(1) + "x", color: (v: number) => v < 20 ? "text-emerald-700" : v < 35 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROCE", value: avg(roce), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROE", value: avg(roe), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg OPM", value: avg(opm), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700" : v >= 8 ? "text-amber-600" : "text-red-600" },
+    { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700" : v >= 5 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg D/E", value: avg(de), fmt: (v: number) => v.toFixed(2), color: (v: number) => v < 0.5 ? "text-emerald-700" : v < 1 ? "text-amber-600" : "text-red-600" },
     { label: "Avg Div Yield", value: avg(divYld), fmt: (v: number) => v.toFixed(2) + "%", color: () => "" },
     { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(1) + "L Cr" : v.toFixed(0) + " Cr", color: () => "" },
   ];

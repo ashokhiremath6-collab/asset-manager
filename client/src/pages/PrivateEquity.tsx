@@ -50,7 +50,7 @@ const EMPTY_FORM = {
 
 function statusColor(status: string) {
   switch (status) {
-    case "Active": return "bg-emerald-500/10 text-emerald-600 border-emerald-500/20";
+    case "Active": return "bg-emerald-500/10 text-emerald-700 border-emerald-500/20";
     case "Committed": return "bg-blue-500/10 text-blue-600 border-blue-500/20";
     case "Partially Realized": return "bg-amber-500/10 text-amber-600 border-amber-500/20";
     case "Fully Realized": return "bg-violet-500/10 text-violet-600 border-violet-500/20";
@@ -641,7 +641,7 @@ export default function PrivateEquity() {
                 )}
               </div>
               <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <IndianRupee className="size-5 text-emerald-600" />
+                <IndianRupee className="size-5 text-emerald-700" />
               </div>
             </div>
           </CardContent>
@@ -779,7 +779,7 @@ export default function PrivateEquity() {
                           </TableCell>
                           <TableCell className="text-right font-mono text-xs" data-testid={`text-pe-irr-${fund.id}`}>
                             {fund.irr != null ? (
-                              <span className={fund.irr >= 0 ? "text-emerald-600" : "text-red-600"}>
+                              <span className={fund.irr >= 0 ? "text-emerald-700" : "text-red-600"}>
                                 {fmtPct(fund.irr)}
                               </span>
                             ) : "—"}

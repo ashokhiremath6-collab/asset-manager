@@ -332,10 +332,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
-                              <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
                                 {isCash ? "—" : formatCurrencyPlain(h.gainValue, portfolioCurrency)}
                               </TableCell>
-                              <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
                                 {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">
@@ -365,10 +365,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : 0;
                             return (
                               <>
-                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
                                   {formatCurrencyPlain(totalGain, portfolioCurrency)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 dark:text-emerald-700" : "text-red-600 dark:text-red-400"}`}>
                                   {totalGainPct.toFixed(1)}%
                                 </TableCell>
                               </>
@@ -510,7 +510,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 <AlertTriangle className="mr-1 h-3 w-3" /> Review
                               </Badge>
                             ) : (
-                              <Badge variant="outline" className="text-emerald-600 border-emerald-600/30 text-xs">
+                              <Badge variant="outline" className="text-emerald-700 border-emerald-600/30 text-xs">
                                 <CheckCircle className="mr-1 h-3 w-3" /> OK
                               </Badge>
                             )}

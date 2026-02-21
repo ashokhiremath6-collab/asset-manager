@@ -178,7 +178,7 @@
   }
   
   .text-positive {
-    @apply text-emerald-600 dark:text-emerald-400;
+    @apply text-emerald-700 dark:text-emerald-700;
   }
   
   .text-negative {
