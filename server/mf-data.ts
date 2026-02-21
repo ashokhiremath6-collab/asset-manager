@@ -598,10 +598,11 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
   const daysSinceLatest = Math.floor((now.getTime() - latestParsed.getTime()) / (1000 * 60 * 60 * 24));
   const isStale = daysSinceLatest > 60;
 
-  const sixMonthsAgo = new Date(now); sixMonthsAgo.setMonth(now.getMonth() - 6);
-  const oneYearAgo = new Date(now); oneYearAgo.setFullYear(now.getFullYear() - 1);
-  const threeYearsAgo = new Date(now); threeYearsAgo.setFullYear(now.getFullYear() - 3);
-  const fiveYearsAgo = new Date(now); fiveYearsAgo.setFullYear(now.getFullYear() - 5);
+  const refDate = latestParsed;
+  const sixMonthsAgo = new Date(refDate); sixMonthsAgo.setMonth(refDate.getMonth() - 6);
+  const oneYearAgo = new Date(refDate); oneYearAgo.setFullYear(refDate.getFullYear() - 1);
+  const threeYearsAgo = new Date(refDate); threeYearsAgo.setFullYear(refDate.getFullYear() - 3);
+  const fiveYearsAgo = new Date(refDate); fiveYearsAgo.setFullYear(refDate.getFullYear() - 5);
 
   const nav6m = getNavOnOrBefore(entries, sixMonthsAgo);
   const nav1y = getNavOnOrBefore(entries, oneYearAgo);

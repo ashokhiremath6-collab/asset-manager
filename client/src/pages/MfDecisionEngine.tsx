@@ -149,9 +149,7 @@ const fmtLakhs = fmtLacs;
 
 const fmtAum = (v: number | null) => {
   if (v == null) return null;
-  if (v >= 10000) return `₹${(v / 10000).toFixed(1)}L Cr`;
-  if (v >= 1000) return `₹${(v / 1000).toFixed(1)}K Cr`;
-  return `₹${v.toFixed(0)} Cr`;
+  return `₹${Math.round(v).toLocaleString("en-IN")} Cr`;
 };
 
 const decisionColors: Record<string, string> = {
