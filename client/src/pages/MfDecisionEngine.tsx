@@ -179,8 +179,8 @@ const decisionColors: Record<string, string> = {
 };
 
 const regimeColors: Record<string, string> = {
-  BULL_EARLY: "bg-green-500/15 text-emerald-400 font-semibold border-green-500/30",
-  BULL_MID: "bg-green-500/15 text-emerald-400 font-semibold border-green-500/30",
+  BULL_EARLY: "bg-green-500/15 text-emerald-600 font-semibold border-green-500/30",
+  BULL_MID: "bg-green-500/15 text-emerald-600 font-semibold border-green-500/30",
   LATE_CYCLE: "bg-amber-500/15 text-amber-400 border-amber-500/30",
   RANGE_BOUND: "bg-blue-500/15 text-blue-400 border-blue-500/30",
   CORRECTING: "bg-orange-500/15 text-orange-400 border-orange-500/30",
@@ -338,42 +338,42 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtINR(fund.currentValue)}</TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.unrealisedGainPct ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.unrealisedGainPct ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(fund.unrealisedGainPct)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(fund.alpha3y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(fund.alpha5y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(fund.return1y)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(fund.return3y)}
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                       <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">
-                        <span className={`${(fund.expenseRatio ?? 0) <= 0.5 ? "text-emerald-500 font-semibold" : (fund.expenseRatio ?? 0) <= 1.0 ? "" : "text-red-400"}`}>
+                        <span className={`${(fund.expenseRatio ?? 0) <= 0.5 ? "text-emerald-600 font-semibold" : (fund.expenseRatio ?? 0) <= 1.0 ? "" : "text-red-400"}`}>
                           {fund.expenseRatio != null ? `${fund.expenseRatio.toFixed(2)}%` : "--"}
                         </span>
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-emerald-500 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-emerald-600 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
                         {fund.scoreAUM.toFixed(1)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-emerald-500 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-emerald-600 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
                         {fund.scoreFundAge.toFixed(1)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                         {fund.scoreConcentration.toFixed(1)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
                         {fund.scoreSectorConcentration.toFixed(1)}
                       </TableCell>
-                      <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
                         {fund.scoreCapConcentration.toFixed(1)}
                       </TableCell>
                       <TableCell className="text-right">
@@ -493,7 +493,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
         <Card className={upgradeCandidates.length > 0 ? "border-green-500/30" : ""}>
           <CardContent className="p-4 text-center">
             <p className="text-xs text-muted-foreground">Upgrade Options</p>
-            <p className={`text-xl font-bold ${upgradeCandidates.length > 0 ? "text-emerald-400 font-semibold" : ""}`}>{upgradeCandidates.length}</p>
+            <p className={`text-xl font-bold ${upgradeCandidates.length > 0 ? "text-emerald-600 font-semibold" : ""}`}>{upgradeCandidates.length}</p>
             <p className="text-[10px] text-muted-foreground mt-0.5">BUY/ADD rated market funds</p>
           </CardContent>
         </Card>
@@ -504,9 +504,9 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
           <CardContent className="py-3 px-4">
             <div className="flex items-center gap-4 text-xs">
               <span className="text-muted-foreground font-medium">Benchmark: {benchmarkReturns.label}</span>
-              <span className="text-muted-foreground">1Y: <span className={`font-mono ${(benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return1y)}</span></span>
-              <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return3y)}</span></span>
-              <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return5y)}</span></span>
+              <span className="text-muted-foreground">1Y: <span className={`font-mono ${(benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return1y)}</span></span>
+              <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return3y)}</span></span>
+              <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return5y)}</span></span>
               <span className="ml-auto text-muted-foreground">
                 <span className="inline-block w-2.5 h-2.5 rounded-sm bg-primary/20 border border-primary/40 mr-1 align-middle" /> Your Fund
                 <span className="inline-block w-2.5 h-2.5 rounded-sm bg-transparent border border-muted-foreground/30 ml-3 mr-1 align-middle" /> Market
@@ -579,41 +579,41 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                         <TableCell className="text-right font-mono text-[13px] text-foreground">
                           {isPortfolio ? fmtLacs(fund.currentValue) : ""}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400"}`}>
+                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-400"}`}>
                           {fmtPct(fund.alpha3y)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400"}`}>
+                        <TableCell className={`text-right font-mono text-[13px] font-medium ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-400"}`}>
                           {fmtPct(fund.alpha5y)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return1y ?? 0) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400"}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-400"}`}>
                           {fmtPct(fund.return1y)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return3y ?? 0) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400"}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-400"}`}>
                           {fmtPct(fund.return3y)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return5y ?? 0) >= 0 ? "text-emerald-400 font-semibold" : "text-red-400"}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${(fund.return5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-400"}`}>
                           {fmtPct(fund.return5y)}
                         </TableCell>
                         <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sortinoRatio)}</TableCell>
                         <TableCell className="text-right font-mono text-[13px] text-foreground">{fmtNum(fund.sharpeRatio)}</TableCell>
                         <TableCell className="text-right font-mono text-[13px] text-red-400 font-medium">{fmtPct(fund.maxDrawdown)}</TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreAUM >= 4 ? "text-emerald-400 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreAUM >= 4 ? "text-emerald-600 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
                           {fund.scoreAUM.toFixed(1)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreFundAge >= 4 ? "text-emerald-400 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreFundAge >= 4 ? "text-emerald-600 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
                           {fund.scoreFundAge.toFixed(1)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreConcentration >= 4 ? "text-emerald-400 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                           {fund.scoreConcentration.toFixed(1)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreSectorConcentration >= 4 ? "text-emerald-400 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreSectorConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
                           {fund.scoreSectorConcentration.toFixed(1)}
                         </TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreCapConcentration >= 4 ? "text-emerald-400 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreCapConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
                           {fund.scoreCapConcentration.toFixed(1)}
                         </TableCell>
                         <TableCell className="text-right">
-                          <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-emerald-400 font-semibold" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
+                          <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-emerald-600 font-semibold" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
                             {fund.compositeScore.toFixed(2)}
                           </span>
                         </TableCell>
@@ -674,7 +674,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
             )}
             {upgradeCandidates.length > 0 && (
               <div>
-                <p className="text-xs font-medium text-emerald-400 font-semibold mb-1.5">Consider Switching To ({upgradeCandidates.length} fund{upgradeCandidates.length !== 1 ? "s" : ""})</p>
+                <p className="text-xs font-medium text-emerald-600 font-semibold mb-1.5">Consider Switching To ({upgradeCandidates.length} fund{upgradeCandidates.length !== 1 ? "s" : ""})</p>
                 {upgradeCandidates.slice(0, 8).map(fund => (
                   <div key={fund.schemeCode} className="text-xs text-muted-foreground mb-1 pl-3 border-l-2 border-green-500/30">
                     <span className="font-medium text-foreground">{fund.fundName.split(" ").slice(0, 5).join(" ")}</span>{" "}
@@ -1045,25 +1045,25 @@ export default function MfDecisionEngine() {
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4">
                     <div className="text-center p-2 bg-muted/30 rounded">
                       <p className="text-xs text-muted-foreground">1M Return</p>
-                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn1m ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn1m ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(result.marketRegime.niftyReturn1m)}
                       </p>
                     </div>
                     <div className="text-center p-2 bg-muted/30 rounded">
                       <p className="text-xs text-muted-foreground">3M Return</p>
-                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn3m ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn3m ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(result.marketRegime.niftyReturn3m)}
                       </p>
                     </div>
                     <div className="text-center p-2 bg-muted/30 rounded">
                       <p className="text-xs text-muted-foreground">6M Return</p>
-                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn6m ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn6m ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(result.marketRegime.niftyReturn6m)}
                       </p>
                     </div>
                     <div className="text-center p-2 bg-muted/30 rounded">
                       <p className="text-xs text-muted-foreground">1Y Return</p>
-                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                      <p className={`text-sm font-mono font-medium ${(result.marketRegime.niftyReturn1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                         {fmtPct(result.marketRegime.niftyReturn1y)}
                       </p>
                     </div>
@@ -1105,7 +1105,7 @@ export default function MfDecisionEngine() {
                 <Card>
                   <CardContent className="p-4 text-center">
                     <p className="text-xs text-muted-foreground">Unrealised Gain</p>
-                    <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                    <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                       {fmtINR(result.portfolioSummary.totalUnrealisedGain)}
                     </p>
                   </CardContent>
@@ -1147,9 +1147,9 @@ export default function MfDecisionEngine() {
                   <CardContent className="py-3 px-4">
                     <div className="flex items-center gap-4 text-xs">
                       <span className="text-muted-foreground font-medium">Benchmark: {result.benchmarkReturns.label}</span>
-                      <span className="text-muted-foreground">1Y: <span className={`font-mono ${(result.benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return1y)}</span></span>
-                      <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return3y)}</span></span>
-                      <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return5y)}</span></span>
+                      <span className="text-muted-foreground">1Y: <span className={`font-mono ${(result.benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return1y)}</span></span>
+                      <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return3y)}</span></span>
+                      <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return5y)}</span></span>
                       <span className="text-muted-foreground ml-auto italic">Alpha = Fund CAGR - Benchmark CAGR</span>
                     </div>
                     {((result.skippedFundNames?.length ?? 0) > 0 || (result.deduplicatedFundNames?.length ?? 0) > 0) && (
@@ -1238,7 +1238,7 @@ export default function MfDecisionEngine() {
                           </div>
                           <div className="text-center p-2 bg-muted/30 rounded">
                             <p className="text-[10px] text-muted-foreground">Min</p>
-                            <p className="text-sm font-bold font-mono text-emerald-500 font-semibold">{result.portfolioAnalytics.expenseRatioSummary.min != null ? `${result.portfolioAnalytics.expenseRatioSummary.min.toFixed(2)}%` : "--"}</p>
+                            <p className="text-sm font-bold font-mono text-emerald-600 font-semibold">{result.portfolioAnalytics.expenseRatioSummary.min != null ? `${result.portfolioAnalytics.expenseRatioSummary.min.toFixed(2)}%` : "--"}</p>
                           </div>
                           <div className="text-center p-2 bg-muted/30 rounded">
                             <p className="text-[10px] text-muted-foreground">Max</p>
@@ -1251,7 +1251,7 @@ export default function MfDecisionEngine() {
                               <span className="truncate max-w-[140px] text-muted-foreground" title={f.fundName}>{f.fundName}</span>
                               <div className="flex items-center gap-2 shrink-0">
                                 <span className="text-[10px] text-muted-foreground/70">{f.weight.toFixed(1)}%</span>
-                                <span className={`font-mono font-medium ${(f.expenseRatio ?? 0) <= 0.5 ? "text-emerald-500 font-semibold" : (f.expenseRatio ?? 0) <= 1.0 ? "text-foreground" : "text-red-500"}`}>
+                                <span className={`font-mono font-medium ${(f.expenseRatio ?? 0) <= 0.5 ? "text-emerald-600 font-semibold" : (f.expenseRatio ?? 0) <= 1.0 ? "text-foreground" : "text-red-500"}`}>
                                   {f.expenseRatio != null ? `${f.expenseRatio.toFixed(2)}%` : "--"}
                                 </span>
                               </div>
@@ -1283,9 +1283,9 @@ export default function MfDecisionEngine() {
                           </div>
                           {(fund.alpha3y !== null || fund.alpha5y !== null) && (
                             <p className="text-[10px] text-muted-foreground mt-0.5">
-                              {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
+                              {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
                               {fund.alpha3y !== null && fund.alpha5y !== null && " "}
-                              {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
+                              {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
                             </p>
                           )}
                         </div>
@@ -1350,7 +1350,7 @@ export default function MfDecisionEngine() {
                         <h4 className="text-sm font-semibold mb-2 text-primary">Decision Thresholds</h4>
                         <div className="space-y-2 mb-4">
                           {[
-                            { decision: "BUY / ADD", threshold: "≥ 4.0", color: "text-emerald-500 font-semibold", desc: "Top-tier fund. Add to portfolio or increase allocation." },
+                            { decision: "BUY / ADD", threshold: "≥ 4.0", color: "text-emerald-600 font-semibold", desc: "Top-tier fund. Add to portfolio or increase allocation." },
                             { decision: "HOLD / ACCUMULATE", threshold: "3.4 – 3.99", color: "text-blue-500", desc: "Strong fund. Maintain position, consider SIP increases." },
                             { decision: "HOLD / WATCH", threshold: "3.0 – 3.39", color: "text-amber-500", desc: "Acceptable but not compelling. Monitor for improvement." },
                             { decision: "REDUCE", threshold: "2.6 – 2.99", color: "text-orange-500", desc: "Below-par. Trim position, redeploy to stronger funds." },
@@ -1405,7 +1405,7 @@ export default function MfDecisionEngine() {
                       </div>
                       <div className="text-right">
                         <p className="text-xs text-muted-foreground">Unrealised Gain</p>
-                        <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                        <p className={`text-lg font-bold font-mono ${result.portfolioSummary.totalUnrealisedGain >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                           {fmtINR(result.portfolioSummary.totalUnrealisedGain)}
                         </p>
                       </div>
@@ -1510,9 +1510,9 @@ export default function MfDecisionEngine() {
                   <CardContent className="py-3 px-4">
                     <div className="flex items-center gap-4 text-xs">
                       <span className="text-muted-foreground font-medium">Benchmark: {topMarketResult.benchmarkReturns.label}</span>
-                      <span className="text-muted-foreground">1Y: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return1y)}</span></span>
-                      <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return3y)}</span></span>
-                      <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return5y)}</span></span>
+                      <span className="text-muted-foreground">1Y: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return1y)}</span></span>
+                      <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return3y)}</span></span>
+                      <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(topMarketResult.benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(topMarketResult.benchmarkReturns.return5y)}</span></span>
                       <span className="text-muted-foreground ml-auto">{topMarketResult.funds.length} funds scored</span>
                     </div>
                   </CardContent>
@@ -1568,37 +1568,37 @@ export default function MfDecisionEngine() {
                                     </div>
                                   </div>
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                   {fmtPct(fund.alpha3y)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.alpha5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                   {fmtPct(fund.alpha5y)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                   {fmtPct(fund.return1y)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                   {fmtPct(fund.return3y)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                                <TableCell className={`text-right font-mono text-sm ${(fund.return5y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                   {fmtPct(fund.return5y)}
                                 </TableCell>
                                 <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sortinoRatio)}</TableCell>
                                 <TableCell className="text-right font-mono text-sm">{fmtNum(fund.sharpeRatio)}</TableCell>
                                 <TableCell className="text-right font-mono text-sm text-red-400">{fmtPct(fund.maxDrawdown)}</TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-emerald-500 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreAUM >= 4 ? "text-emerald-600 font-semibold" : fund.scoreAUM <= 2 ? "text-red-400" : ""}`}>
                                   {fund.scoreAUM.toFixed(1)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-emerald-500 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreFundAge >= 4 ? "text-emerald-600 font-semibold" : fund.scoreFundAge <= 2 ? "text-red-400" : ""}`}>
                                   {fund.scoreFundAge.toFixed(1)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                                   {fund.scoreConcentration.toFixed(1)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
                                   {fund.scoreSectorConcentration.toFixed(1)}
                                 </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-emerald-500 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-emerald-600 font-semibold" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
                                   {fund.scoreCapConcentration.toFixed(1)}
                                 </TableCell>
                                 <TableCell className="text-right">
@@ -1650,9 +1650,9 @@ export default function MfDecisionEngine() {
                           </div>
                           {(fund.alpha3y !== null || fund.alpha5y !== null) && (
                             <p className="text-[10px] text-muted-foreground mt-0.5">
-                              {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
+                              {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
                               {fund.alpha3y !== null && fund.alpha5y !== null && " "}
-                              {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
+                              {fund.alpha5y !== null && <span className={fund.alpha5y >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}>{`5Yα ${fmtPct(fund.alpha5y)}`}</span>}
                             </p>
                           )}
                         </div>
@@ -1858,7 +1858,7 @@ export default function MfDecisionEngine() {
                             <Card key={snap.id} className={idx === 0 ? "border-blue-500/30" : "border-green-500/30"}>
                               <CardContent className="py-3 px-4 space-y-1">
                                 <div className="flex items-center gap-2">
-                                  <Badge variant="outline" className={idx === 0 ? "text-blue-400 border-blue-400/40" : "text-emerald-400 font-semibold border-green-400/40"}>
+                                  <Badge variant="outline" className={idx === 0 ? "text-blue-400 border-blue-400/40" : "text-emerald-600 font-semibold border-green-400/40"}>
                                     {idx === 0 ? "Earlier" : "Later"}
                                   </Badge>
                                   <span className="font-medium text-sm">{snap.name}</span>
@@ -1949,9 +1949,9 @@ export default function MfDecisionEngine() {
                                         <p className="text-xs text-muted-foreground">{f.category || ""}{f.entityName ? ` · ${f.entityName}` : ""}</p>
                                       </TableCell>
                                       <TableCell className="text-right font-mono text-sm">{fmtINR(f.currentValue)}</TableCell>
-                                      <TableCell className={`text-right font-mono text-sm ${(f.return1y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(f.return1y)}</TableCell>
-                                      <TableCell className={`text-right font-mono text-sm ${(f.return3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(f.return3y)}</TableCell>
-                                      <TableCell className={`text-right font-mono text-sm ${(f.alpha3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(f.alpha3y)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.return1y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(f.return1y)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.return3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(f.return3y)}</TableCell>
+                                      <TableCell className={`text-right font-mono text-sm ${(f.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(f.alpha3y)}</TableCell>
                                       <TableCell className="text-right font-mono text-sm">{fmtNum(f.sortinoRatio)}</TableCell>
                                       <TableCell className="text-right">
                                         <Badge variant="outline" className={`font-mono text-xs ${decisionColors[f.decision] || ""}`}>
@@ -2261,7 +2261,7 @@ function PerformanceTracker() {
                     <p className="text-xs font-medium text-muted-foreground">Fund-wise Performance</p>
                     <div className="flex gap-3 text-[10px] text-muted-foreground">
                       <span>{retained} retained</span>
-                      {added > 0 && <span className="text-emerald-500 font-semibold">+{added} added</span>}
+                      {added > 0 && <span className="text-emerald-600 font-semibold">+{added} added</span>}
                       {removed > 0 && <span className="text-red-500">-{removed} removed</span>}
                     </div>
                   </div>
@@ -2274,8 +2274,8 @@ function PerformanceTracker() {
                           <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Orig Value</TableHead>
                           <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Live Value</TableHead>
                           <TableHead className="text-right text-xs text-blue-400 sticky top-0 bg-background">Return</TableHead>
-                          <TableHead className="text-right text-xs text-emerald-400 font-semibold sticky top-0 bg-background">Curr Value</TableHead>
-                          <TableHead className="text-right text-xs text-emerald-400 font-semibold sticky top-0 bg-background">Score</TableHead>
+                          <TableHead className="text-right text-xs text-emerald-600 font-semibold sticky top-0 bg-background">Curr Value</TableHead>
+                          <TableHead className="text-right text-xs text-emerald-600 font-semibold sticky top-0 bg-background">Score</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -2288,13 +2288,13 @@ function PerformanceTracker() {
                                 <span className="text-xs truncate block max-w-[180px]" title={row.name}>{row.name}</span>
                               </TableCell>
                               <TableCell className="text-right">
-                                {isAdded && <Badge variant="outline" className="text-[9px] text-emerald-500 font-semibold border-green-500/40">NEW</Badge>}
+                                {isAdded && <Badge variant="outline" className="text-[9px] text-emerald-600 font-semibold border-green-500/40">NEW</Badge>}
                                 {isRemoved && <Badge variant="outline" className="text-[9px] text-red-500 border-red-500/40">REMOVED</Badge>}
                                 {!isAdded && !isRemoved && <Badge variant="outline" className="text-[9px] text-muted-foreground">RETAINED</Badge>}
                               </TableCell>
                               <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.originalValue || row.baseline.currentValue) : "--"}</TableCell>
                               <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.liveValue) : "--"}</TableCell>
-                              <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                              <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                                 {row.baseline?.returnPct != null ? fmtPct(row.baseline.returnPct) : "--"}
                               </TableCell>
                               <TableCell className="text-right text-xs font-mono">{row.current ? fmtLakhs(row.current.currentValue) : "--"}</TableCell>
@@ -2327,7 +2327,7 @@ function PerformanceTracker() {
                         </div>
                         <div className="text-xs">
                           <span className="text-muted-foreground">Return:</span>
-                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].baselineReturnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].baselineReturnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                             {fmtPct(detail.checkpoints[0].baselineReturnPct)}
                           </span>
                         </div>
@@ -2383,7 +2383,7 @@ function PerformanceTracker() {
 
                 <Card className="border-green-500/20 bg-green-500/5">
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-sm text-emerald-400 font-semibold">Current Portfolio (Reconfigured)</CardTitle>
+                    <CardTitle className="text-sm text-emerald-600 font-semibold">Current Portfolio (Reconfigured)</CardTitle>
                     <p className="text-xs text-muted-foreground">As of latest checkpoint</p>
                   </CardHeader>
                   <CardContent className="space-y-2">
@@ -2395,7 +2395,7 @@ function PerformanceTracker() {
                         </div>
                         <div className="text-xs">
                           <span className="text-muted-foreground">Return:</span>
-                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].currentReturnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                          <span className={`ml-1 font-mono font-medium ${(detail.checkpoints[0].currentReturnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                             {fmtPct(detail.checkpoints[0].currentReturnPct)}
                           </span>
                         </div>
@@ -2503,18 +2503,18 @@ function PerformanceTracker() {
                                 <TableCell className="text-xs">{cp.checkpointDate}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtLakhs(cp.baselineTotalValue)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtLakhs(cp.currentTotalValue)}</TableCell>
-                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineReturnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(cp.baselineReturnPct)}</TableCell>
-                                <TableCell className={`text-right text-xs font-mono ${(cp.currentReturnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(cp.currentReturnPct)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineReturnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(cp.baselineReturnPct)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.currentReturnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(cp.currentReturnPct)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgScore)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgScore)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgSortino)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSortino)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.baselineAvgSharpe)}</TableCell>
                                 <TableCell className="text-right text-xs font-mono">{fmtNum(cp.currentAvgSharpe)}</TableCell>
-                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineIrr || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(cp.baselineIrr)}</TableCell>
-                                <TableCell className={`text-right text-xs font-mono ${(cp.currentIrr || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{fmtPct(cp.currentIrr)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.baselineIrr || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(cp.baselineIrr)}</TableCell>
+                                <TableCell className={`text-right text-xs font-mono ${(cp.currentIrr || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{fmtPct(cp.currentIrr)}</TableCell>
                                 <TableCell className="text-right">
-                                  <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-emerald-500 font-semibold border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
+                                  <Badge variant="outline" className={`text-[9px] ${winner === "current" ? "text-emerald-600 font-semibold border-green-500/40" : winner === "baseline" ? "text-blue-500 border-blue-500/40" : "text-muted-foreground"}`}>
                                     {winner === "current" ? "Reconfigured" : winner === "baseline" ? "Original" : "Tie"}
                                   </Badge>
                                 </TableCell>
@@ -2550,7 +2550,7 @@ function MetricCard({ label, value, sub, color }: { label: string; value: string
   return (
     <div className="rounded-lg border p-2.5" data-testid={`metric-${label.toLowerCase().replace(/\s+/g, "-")}`}>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
-      <p className={`text-sm font-bold font-mono ${color === "green" ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{value}</p>
+      <p className={`text-sm font-bold font-mono ${color === "green" ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{value}</p>
       <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>
     </div>
   );
@@ -2594,7 +2594,7 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
     <div className="space-y-3">
       <div className="flex gap-4 text-xs text-muted-foreground">
         <span>{retained.length} retained</span>
-        {added.length > 0 && <span className="text-emerald-500 font-semibold">+{added.length} added</span>}
+        {added.length > 0 && <span className="text-emerald-600 font-semibold">+{added.length} added</span>}
         {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
       </div>
       <div className="overflow-x-auto">
@@ -2606,9 +2606,9 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
               <TableHead className="text-right text-xs text-blue-400">Orig Value</TableHead>
               <TableHead className="text-right text-xs text-blue-400">Orig Live</TableHead>
               <TableHead className="text-right text-xs text-blue-400">Orig Return</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">Curr Value</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">Curr Score</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">Curr Decision</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">Curr Value</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">Curr Score</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">Curr Decision</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -2621,13 +2621,13 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
                     <span className="text-xs font-medium truncate block max-w-[200px]" title={row.name}>{row.name}</span>
                   </TableCell>
                   <TableCell className="text-right">
-                    {isAdded && <Badge variant="outline" className="text-[9px] text-emerald-500 font-semibold border-green-500/40">NEW</Badge>}
+                    {isAdded && <Badge variant="outline" className="text-[9px] text-emerald-600 font-semibold border-green-500/40">NEW</Badge>}
                     {isRemoved && <Badge variant="outline" className="text-[9px] text-red-500 border-red-500/40">REMOVED</Badge>}
                     {!isAdded && !isRemoved && <Badge variant="outline" className="text-[9px] text-muted-foreground">RETAINED</Badge>}
                   </TableCell>
                   <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.originalValue || row.baseline.currentValue) : "--"}</TableCell>
                   <TableCell className="text-right text-xs font-mono">{row.baseline ? fmtLakhs(row.baseline.liveValue) : "--"}</TableCell>
-                  <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>
+                  <TableCell className={`text-right text-xs font-mono ${(row.baseline?.returnPct || 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>
                     {row.baseline?.returnPct != null ? fmtPct(row.baseline.returnPct) : "--"}
                   </TableCell>
                   <TableCell className="text-right text-xs font-mono">{row.current ? fmtLakhs(row.current.currentValue) : "--"}</TableCell>
@@ -2681,7 +2681,7 @@ function ComparisonTable({ funds1, funds2, label1, label2 }: {
     <div className="space-y-3">
       <div className="flex gap-4 text-xs text-muted-foreground">
         <span>{common.length} common</span>
-        {added.length > 0 && <span className="text-emerald-500 font-semibold">+{added.length} added</span>}
+        {added.length > 0 && <span className="text-emerald-600 font-semibold">+{added.length} added</span>}
         {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
       </div>
 
@@ -2698,11 +2698,11 @@ function ComparisonTable({ funds1, funds2, label1, label2 }: {
             <TableRow>
               <TableHead />
               <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">{label2}</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">{label2}</TableHead>
               <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">{label2}</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">{label2}</TableHead>
               <TableHead className="text-right text-xs text-blue-400">{label1}</TableHead>
-              <TableHead className="text-right text-xs text-emerald-400 font-semibold">{label2}</TableHead>
+              <TableHead className="text-right text-xs text-emerald-600 font-semibold">{label2}</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -2716,21 +2716,21 @@ function ComparisonTable({ funds1, funds2, label1, label2 }: {
                   <TableCell>
                     <div className="flex items-center gap-1.5">
                       <span className="text-sm font-medium truncate max-w-[200px]" title={row.name}>{row.name}</span>
-                      {isAdded && <Badge variant="outline" className="text-[10px] text-emerald-500 font-semibold border-green-500/40">NEW</Badge>}
+                      {isAdded && <Badge variant="outline" className="text-[10px] text-emerald-600 font-semibold border-green-500/40">NEW</Badge>}
                       {isRemoved && <Badge variant="outline" className="text-[10px] text-red-500 border-red-500/40">REMOVED</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="text-right font-mono text-sm">{row.f1 ? fmtNum(row.f1.compositeScore) : "--"}</TableCell>
                   <TableCell className="text-right font-mono text-sm">{row.f2 ? fmtNum(row.f2.compositeScore) : "--"}</TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(row.f1?.alpha3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{row.f1 ? fmtPct(row.f1.alpha3y) : "--"}</TableCell>
-                  <TableCell className={`text-right font-mono text-sm ${(row.f2?.alpha3y ?? 0) >= 0 ? "text-emerald-500 font-semibold" : "text-red-500"}`}>{row.f2 ? fmtPct(row.f2.alpha3y) : "--"}</TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(row.f1?.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{row.f1 ? fmtPct(row.f1.alpha3y) : "--"}</TableCell>
+                  <TableCell className={`text-right font-mono text-sm ${(row.f2?.alpha3y ?? 0) >= 0 ? "text-emerald-600 font-semibold" : "text-red-500"}`}>{row.f2 ? fmtPct(row.f2.alpha3y) : "--"}</TableCell>
                   <TableCell className="text-right">
                     {row.f1 ? <Badge variant="outline" className={`text-[10px] ${decisionColors[row.f1.decision] || ""}`}>{row.f1.decisionLabel || row.f1.decision}</Badge> : "--"}
                   </TableCell>
                   <TableCell className="text-right">
                     {row.f2 ? <Badge variant="outline" className={`text-[10px] ${decisionColors[row.f2.decision] || ""}`}>{row.f2.decisionLabel || row.f2.decision}</Badge> : "--"}
                   </TableCell>
-                  <TableCell className={`text-right font-mono text-sm font-medium ${scoreDelta > 0 ? "text-emerald-500 font-semibold" : scoreDelta < 0 ? "text-red-500" : "text-muted-foreground"}`}>
+                  <TableCell className={`text-right font-mono text-sm font-medium ${scoreDelta > 0 ? "text-emerald-600 font-semibold" : scoreDelta < 0 ? "text-red-500" : "text-muted-foreground"}`}>
                     {!isAdded && !isRemoved ? (scoreDelta > 0 ? "+" : "") + scoreDelta.toFixed(2) : "--"}
                   </TableCell>
                 </TableRow>
