@@ -78,6 +78,8 @@ interface FundScore {
   scoreAUM: number;
   scoreFundAge: number;
   scoreConcentration: number;
+  scoreSectorConcentration: number;
+  scoreCapConcentration: number;
   compositeScore: number;
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
@@ -307,6 +309,8 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
                 <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
                 <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
+                <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
+                <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
                 <TableHead className="text-right">Score</TableHead>
               </TableRow>
             </TableHeader>
@@ -366,6 +370,12 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                       <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-green-500" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                         {fund.scoreConcentration.toFixed(1)}
                       </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-green-500" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                        {fund.scoreSectorConcentration.toFixed(1)}
+                      </TableCell>
+                      <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-green-500" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                        {fund.scoreCapConcentration.toFixed(1)}
+                      </TableCell>
                       <TableCell className="text-right">
                         <Badge variant="outline" className={`font-mono ${decisionColors[fund.decision]}`}>
                           {fund.compositeScore.toFixed(2)}
@@ -374,7 +384,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                     </TableRow>
                     {isExpanded && (
                       <TableRow key={`${fund.schemeCode}-holdings`}>
-                        <TableCell colSpan={16} className="p-0">
+                        <TableCell colSpan={18} className="p-0">
                           <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                         </TableCell>
                       </TableRow>
@@ -386,6 +396,8 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableCell />
                 <TableCell className="text-sm">Total ({funds.length} funds)</TableCell>
                 <TableCell className="text-right font-mono text-sm">{fmtINR(funds.reduce((s, f) => s + (f.currentValue ?? 0), 0))}</TableCell>
+                <TableCell />
+                <TableCell />
                 <TableCell />
                 <TableCell />
                 <TableCell />
@@ -525,6 +537,8 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                   <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
                   <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
                   <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
                   <TableHead className="text-right">Score</TableHead>
                   <TableHead className="text-right">Decision</TableHead>
                 </TableRow>
@@ -592,6 +606,12 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                         <TableCell className={`text-right font-mono text-[13px] ${fund.scoreConcentration >= 4 ? "text-green-400" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                           {fund.scoreConcentration.toFixed(1)}
                         </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreSectorConcentration >= 4 ? "text-green-400" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                          {fund.scoreSectorConcentration.toFixed(1)}
+                        </TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] ${fund.scoreCapConcentration >= 4 ? "text-green-400" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                          {fund.scoreCapConcentration.toFixed(1)}
+                        </TableCell>
                         <TableCell className="text-right">
                           <span className={`font-mono text-[14px] font-bold ${fund.compositeScore >= 4.0 ? "text-green-400" : fund.compositeScore >= 3.4 ? "text-blue-400" : fund.compositeScore >= 3.0 ? "text-yellow-400" : fund.compositeScore >= 2.6 ? "text-amber-400" : "text-red-400"}`}>
                             {fund.compositeScore.toFixed(2)}
@@ -605,7 +625,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                       </TableRow>
                       {isExpanded && (
                         <TableRow>
-                          <TableCell colSpan={17} className="p-0">
+                          <TableCell colSpan={19} className="p-0">
                             <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                           </TableCell>
                         </TableRow>
@@ -621,7 +641,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                     <TableCell />
                     <TableCell className="text-sm">Total (Your Funds)</TableCell>
                     <TableCell className="text-right font-mono text-[13px] font-bold">{fmtLacs(portfolioTotal)}</TableCell>
-                    <TableCell colSpan={12} />
+                    <TableCell colSpan={14} />
                   </TableRow>
                 );
               })()}
@@ -1269,16 +1289,18 @@ export default function MfDecisionEngine() {
                             </p>
                           )}
                         </div>
-                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
-                          <ScoreBar score={fund.scoreReturns} label="Returns (25%)" />
-                          <ScoreBar score={fund.scoreSortino} label="Sortino (20%)" />
-                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (12%)" />
-                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (10%)" />
-                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (8%)" />
-                          <ScoreBar score={fund.scoreCost} label="Cost (8%)" />
-                          <ScoreBar score={fund.scoreConcentration} label="Position (7%)" />
-                          <ScoreBar score={fund.scoreAUM} label="AUM (5%)" />
-                          <ScoreBar score={fund.scoreFundAge} label="Age (5%)" />
+                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-11 gap-2">
+                          <ScoreBar score={fund.scoreReturns} label="Returns (22%)" />
+                          <ScoreBar score={fund.scoreSortino} label="Sortino (18%)" />
+                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (10%)" />
+                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (8%)" />
+                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (7%)" />
+                          <ScoreBar score={fund.scoreCost} label="Cost (7%)" />
+                          <ScoreBar score={fund.scoreConcentration} label="Position (6%)" />
+                          <ScoreBar score={fund.scoreSectorConcentration} label="Sector (7%)" />
+                          <ScoreBar score={fund.scoreCapConcentration} label="Cap (7%)" />
+                          <ScoreBar score={fund.scoreAUM} label="AUM (4%)" />
+                          <ScoreBar score={fund.scoreFundAge} label="Age (4%)" />
                         </div>
                       </div>
                     ))}
@@ -1299,18 +1321,20 @@ export default function MfDecisionEngine() {
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
                       <div>
                         <h4 className="text-sm font-semibold mb-2 text-primary">Composite Score (0–5)</h4>
-                        <p className="text-muted-foreground mb-3">Each fund is scored across 9 factors, weighted to balance alpha generation, risk management, cost efficiency, and portfolio construction.</p>
+                        <p className="text-muted-foreground mb-3">Each fund is scored across 11 factors, weighted to balance alpha generation, risk management, cost efficiency, and portfolio construction.</p>
                         <div className="space-y-1.5">
                           {[
-                            { factor: "Returns", weight: "25%", desc: "5Y & 3Y alpha vs NIFTY 500 TRI, rolling consistency, absolute CAGR" },
-                            { factor: "Sortino Ratio", weight: "20%", desc: "Downside risk-adjusted return (penalises only bad volatility)" },
-                            { factor: "Max Drawdown", weight: "12%", desc: "Worst peak-to-trough decline — capital preservation" },
-                            { factor: "Sharpe Ratio", weight: "10%", desc: "Total risk-adjusted return efficiency" },
-                            { factor: "Diversification", weight: "8%", desc: "Avg correlation with other portfolio funds (lower = better)" },
-                            { factor: "Cost Efficiency", weight: "8%", desc: "Expense ratio — ongoing fee drag on returns" },
-                            { factor: "Position Size", weight: "7%", desc: "Fund weight vs ideal equal-weight — concentration penalty" },
-                            { factor: "AUM Size", weight: "5%", desc: "Larger AUM = better liquidity, lower impact cost" },
-                            { factor: "Fund Age", weight: "5%", desc: "Longer track record = more reliable assessment" },
+                            { factor: "Returns", weight: "22%", desc: "5Y & 3Y alpha vs NIFTY 500 TRI, rolling consistency, absolute CAGR" },
+                            { factor: "Sortino Ratio", weight: "18%", desc: "Downside risk-adjusted return (penalises only bad volatility)" },
+                            { factor: "Max Drawdown", weight: "10%", desc: "Worst peak-to-trough decline — capital preservation" },
+                            { factor: "Sharpe Ratio", weight: "8%", desc: "Total risk-adjusted return efficiency" },
+                            { factor: "Sector Concentration", weight: "7%", desc: "Penalises funds adding to sector overexposure (top sector > 25% of portfolio)" },
+                            { factor: "Cap Size Concentration", weight: "7%", desc: "Penalises cap-size tilt — rewards flexi/multi-cap, penalises >45% in one cap" },
+                            { factor: "Diversification", weight: "7%", desc: "Avg correlation with other portfolio funds (lower = better)" },
+                            { factor: "Cost Efficiency", weight: "7%", desc: "Expense ratio — ongoing fee drag on returns" },
+                            { factor: "Position Size", weight: "6%", desc: "Fund weight vs ideal equal-weight — concentration penalty" },
+                            { factor: "AUM Size", weight: "4%", desc: "Larger AUM = better liquidity, lower impact cost" },
+                            { factor: "Fund Age", weight: "4%", desc: "Longer track record = more reliable assessment" },
                           ].map(({ factor, weight, desc }) => (
                             <div key={factor} className="flex items-start gap-2 py-1 border-b border-muted/30">
                               <span className="font-mono font-semibold text-primary w-10 shrink-0">{weight}</span>
@@ -1514,6 +1538,8 @@ export default function MfDecisionEngine() {
                           <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
                           <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
                           <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
                           <TableHead className="text-right">Score</TableHead>
                           <TableHead className="text-right">Decision</TableHead>
                         </TableRow>
@@ -1569,6 +1595,12 @@ export default function MfDecisionEngine() {
                                 <TableCell className={`text-right font-mono text-sm ${fund.scoreConcentration >= 4 ? "text-green-500" : fund.scoreConcentration <= 2 ? "text-red-400" : ""}`}>
                                   {fund.scoreConcentration.toFixed(1)}
                                 </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreSectorConcentration >= 4 ? "text-green-500" : fund.scoreSectorConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                                  {fund.scoreSectorConcentration.toFixed(1)}
+                                </TableCell>
+                                <TableCell className={`text-right font-mono text-sm ${fund.scoreCapConcentration >= 4 ? "text-green-500" : fund.scoreCapConcentration <= 2.5 ? "text-red-400" : ""}`}>
+                                  {fund.scoreCapConcentration.toFixed(1)}
+                                </TableCell>
                                 <TableCell className="text-right">
                                   <span className="font-mono font-medium">{fund.compositeScore.toFixed(2)}</span>
                                 </TableCell>
@@ -1580,7 +1612,7 @@ export default function MfDecisionEngine() {
                               </TableRow>
                               {isExpanded && (
                                 <TableRow>
-                                  <TableCell colSpan={15} className="p-0">
+                                  <TableCell colSpan={17} className="p-0">
                                     <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
                                   </TableCell>
                                 </TableRow>
@@ -1624,16 +1656,18 @@ export default function MfDecisionEngine() {
                             </p>
                           )}
                         </div>
-                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
-                          <ScoreBar score={fund.scoreReturns} label="Returns (25%)" />
-                          <ScoreBar score={fund.scoreSortino} label="Sortino (20%)" />
-                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (12%)" />
-                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (10%)" />
-                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (8%)" />
-                          <ScoreBar score={fund.scoreCost} label="Cost (8%)" />
-                          <ScoreBar score={fund.scoreConcentration} label="Position (7%)" />
-                          <ScoreBar score={fund.scoreAUM} label="AUM (5%)" />
-                          <ScoreBar score={fund.scoreFundAge} label="Age (5%)" />
+                        <div className="flex-1 grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-11 gap-2">
+                          <ScoreBar score={fund.scoreReturns} label="Returns (22%)" />
+                          <ScoreBar score={fund.scoreSortino} label="Sortino (18%)" />
+                          <ScoreBar score={fund.scoreDrawdown} label="Drawdown (10%)" />
+                          <ScoreBar score={fund.scoreSharpe} label="Sharpe (8%)" />
+                          <ScoreBar score={fund.scoreDiversification} label="Diversif. (7%)" />
+                          <ScoreBar score={fund.scoreCost} label="Cost (7%)" />
+                          <ScoreBar score={fund.scoreConcentration} label="Position (6%)" />
+                          <ScoreBar score={fund.scoreSectorConcentration} label="Sector (7%)" />
+                          <ScoreBar score={fund.scoreCapConcentration} label="Cap (7%)" />
+                          <ScoreBar score={fund.scoreAUM} label="AUM (4%)" />
+                          <ScoreBar score={fund.scoreFundAge} label="Age (4%)" />
                         </div>
                       </div>
                     ))}

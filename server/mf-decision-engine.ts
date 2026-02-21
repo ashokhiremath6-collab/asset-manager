@@ -49,6 +49,8 @@ export interface FundScore {
   scoreAUM: number;
   scoreFundAge: number;
   scoreConcentration: number;
+  scoreSectorConcentration: number;
+  scoreCapConcentration: number;
   compositeScore: number;
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
@@ -370,6 +372,65 @@ function scoreConcentration(
   return 1.0;
 }
 
+function scoreSectorConcentration(
+  fundSchemeCode: string,
+  fundValue: number | null,
+  totalPortfolioValue: number,
+  holdingsResults: Map<string, { sectors: { sector: string; pct: number }[] }>,
+  portfolioSectorWeights: Map<string, number>
+): number {
+  if (fundValue == null || totalPortfolioValue <= 0) return 3.5;
+  const holdings = holdingsResults.get(fundSchemeCode);
+  if (!holdings || holdings.sectors.length === 0) return 3.5;
+
+  const fundWeight = fundValue / totalPortfolioValue;
+
+  let worstPenalty = 0;
+  for (const s of holdings.sectors) {
+    const portfolioSectorPct = portfolioSectorWeights.get(s.sector) || 0;
+    const fundContribution = (s.pct / 100) * fundWeight * 100;
+
+    if (portfolioSectorPct > 20 && fundContribution > 0) {
+      const fundShareOfSector = fundContribution / portfolioSectorPct;
+      const overexposure = portfolioSectorPct - 20;
+      const penalty = overexposure * fundShareOfSector;
+      worstPenalty = Math.max(worstPenalty, penalty);
+    }
+  }
+
+  const fundTopSectorPct = holdings.sectors[0]?.pct || 0;
+
+  if (worstPenalty > 8 || fundTopSectorPct > 55) return 1.5;
+  if (worstPenalty > 5 || fundTopSectorPct > 45) return 2.0;
+  if (worstPenalty > 3 || fundTopSectorPct > 40) return 2.5;
+  if (worstPenalty > 1.5 || fundTopSectorPct > 35) return 3.0;
+  if (worstPenalty > 0.5 || fundTopSectorPct > 30) return 3.5;
+  if (fundTopSectorPct > 25) return 4.0;
+  return 5.0;
+}
+
+function scoreCapConcentration(
+  category: string | null,
+  totalPortfolioValue: number,
+  capDistribution: Map<string, number>
+): number {
+  if (totalPortfolioValue <= 0 || capDistribution.size === 0) return 3.5;
+
+  const cap = classifyMarketCap(category);
+  const capPct = capDistribution.get(cap) || 0;
+
+  if (cap === "Flexi Cap" || cap === "Multi Cap" || cap === "Hybrid / Multi Asset") {
+    return 5.0;
+  }
+
+  if (capPct <= 25) return 5.0;
+  if (capPct <= 35) return 4.0;
+  if (capPct <= 45) return 3.5;
+  if (capPct <= 55) return 3.0;
+  if (capPct <= 70) return 2.0;
+  return 1.5;
+}
+
 function computeComposite(
   sReturns: number,
   sSortino: number,
@@ -379,18 +440,22 @@ function computeComposite(
   sCost: number,
   sAUM: number,
   sFundAge: number,
-  sConcentration: number
+  sConcentration: number,
+  sSectorConc: number,
+  sCapConc: number
 ): number {
   return Math.round(
-    (sReturns * 0.25 +
-     sSortino * 0.20 +
-     sSharpe * 0.10 +
-     sDrawdown * 0.12 +
-     sDiversification * 0.08 +
-     sCost * 0.08 +
-     sAUM * 0.05 +
-     sFundAge * 0.05 +
-     sConcentration * 0.07) * 100
+    (sReturns * 0.22 +
+     sSortino * 0.18 +
+     sSharpe * 0.08 +
+     sDrawdown * 0.10 +
+     sDiversification * 0.07 +
+     sCost * 0.07 +
+     sAUM * 0.04 +
+     sFundAge * 0.04 +
+     sConcentration * 0.06 +
+     sSectorConc * 0.07 +
+     sCapConc * 0.07) * 100
   ) / 100;
 }
 
@@ -453,12 +518,16 @@ function getDecisionReason(fund: FundScore): string {
     if (fund.scoreCost < 3.0) parts.push(`Cost drag (ER: ${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
     if (fund.scoreConcentration <= 2.0) parts.push("Overweight position — consider trimming");
     if (fund.scoreFundAge < 2.5) parts.push(`Young fund (${fund.fundAge ?? "N/A"} yrs) — limited track record`);
+    if (fund.scoreSectorConcentration <= 2.5) parts.push("Adds to sector overconcentration");
+    if (fund.scoreCapConcentration <= 2.5) parts.push("Adds to cap-size overexposure");
   } else if (fund.decision === "HOLD_WATCH") {
     parts.push(`Acceptable but not compelling (composite ${fund.compositeScore.toFixed(2)})`);
     if (fund.scoreReturns >= 3.0) parts.push(`Moderate alpha (3Y: ${fmtAlpha(fund.alpha3y)})`);
     if (fund.consistency != null && fund.consistency >= 0.55) parts.push(`${Math.round(fund.consistency * 100)}% rolling 12M hit-rate`);
     if (fund.scoreConcentration <= 2.5) parts.push("Concentrated position — monitor weight");
     if (fund.scoreCost < 3.0) parts.push(`Expense ratio (${fund.expenseRatio?.toFixed(2) ?? "N/A"}%) above avg`);
+    if (fund.scoreSectorConcentration <= 3.0) parts.push("Sector concentration risk — consider diversifying");
+    if (fund.scoreCapConcentration <= 3.0) parts.push("Cap-size tilt — consider rebalancing");
   } else if (fund.decision === "HOLD_ACCUMULATE") {
     parts.push(`Strong risk-adjusted profile (composite ${fund.compositeScore.toFixed(2)})`);
     if (fund.scoreReturns >= 3.5) parts.push(`Good alpha (3Y: ${fmtAlpha(fund.alpha3y)}, 5Y: ${fmtAlpha(fund.alpha5y)})`);
@@ -473,6 +542,8 @@ function getDecisionReason(fund: FundScore): string {
     if (fund.scoreDrawdown >= 4.0) parts.push(`Controlled drawdown (${fund.maxDrawdown?.toFixed(1) ?? "N/A"}%)`);
     if (fund.scoreCost >= 4.0) parts.push(`Cost-efficient (ER: ${fund.expenseRatio?.toFixed(2) ?? "N/A"}%)`);
     if (fund.scoreAUM >= 4.0 && fund.scoreFundAge >= 4.0) parts.push(`Established fund (${fund.fundAge ?? "N/A"} yrs, ₹${fund.aum?.toLocaleString("en-IN") ?? "N/A"} Cr AUM)`);
+    if (fund.scoreSectorConcentration >= 4.0) parts.push("Good sector diversification");
+    if (fund.scoreCapConcentration >= 4.0) parts.push("Balanced cap-size exposure");
   }
   return parts.length > 0 ? parts.join(". ") + "." : `Composite score: ${fund.compositeScore.toFixed(2)}`;
 }
@@ -770,6 +841,25 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
   const correlations = computeCorrelationMatrix(navSeries);
   const precomputedTotalValue = fundInputs.reduce((s, f) => s + (f.currentValue ?? 0), 0);
 
+  const portfolioSectorWeights = new Map<string, number>();
+  const portfolioCapWeights = new Map<string, number>();
+  for (const f of fundInputs) {
+    if (f.currentValue == null || f.currentValue <= 0 || precomputedTotalValue <= 0) continue;
+    const fundWeight = f.currentValue / precomputedTotalValue;
+    const holdings = holdingsResults.get(f.schemeCode);
+    if (holdings) {
+      for (const s of holdings.sectors) {
+        portfolioSectorWeights.set(s.sector, (portfolioSectorWeights.get(s.sector) || 0) + (s.pct / 100) * fundWeight * 100);
+      }
+    }
+    const groww = growwResults.get(f.schemeCode);
+    const perf = perfResults.get(f.schemeCode);
+    const cat = groww?.category || perf?.category || null;
+    const cap = classifyMarketCap(cat);
+    const capPct = precomputedTotalValue > 0 ? (f.currentValue / precomputedTotalValue) * 100 : 0;
+    portfolioCapWeights.set(cap, (portfolioCapWeights.get(cap) || 0) + capPct);
+  }
+
   const funds: FundScore[] = fundInputs.map((fund) => {
     const perf = perfResults.get(fund.schemeCode);
     const groww = growwResults.get(fund.schemeCode);
@@ -806,8 +896,10 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const sAUM = scoreAUM(aum);
     const sFundAge = scoreFundAge(fundAge);
     const sConcentration = scoreConcentration(fund.currentValue, precomputedTotalValue, fundInputs.length);
+    const sSectorConc = scoreSectorConcentration(fund.schemeCode, fund.currentValue, precomputedTotalValue, holdingsResults, portfolioSectorWeights);
+    const sCapConc = scoreCapConcentration(category, precomputedTotalValue, portfolioCapWeights);
 
-    let composite = computeComposite(sReturns, sSortino, sSharpe, sDrawdown, sDiversification, sCost, sAUM, sFundAge, sConcentration);
+    let composite = computeComposite(sReturns, sSortino, sSharpe, sDrawdown, sDiversification, sCost, sAUM, sFundAge, sConcentration, sSectorConc, sCapConc);
     composite = applyRegimeAdjustment(composite, regime.regime, category, sortino, sharpe, maxDD);
     composite = applyGuardrails(composite, sReturns, sortino, expense, sConcentration);
 
@@ -854,6 +946,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       scoreAUM: sAUM,
       scoreFundAge: sFundAge,
       scoreConcentration: sConcentration,
+      scoreSectorConcentration: sSectorConc,
+      scoreCapConcentration: sCapConc,
       compositeScore: composite,
       decision,
       decisionLabel: getDecisionLabel(decision),
