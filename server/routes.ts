@@ -3768,8 +3768,18 @@ RULES:
 
   app.post("/api/pms-industry-schemes", async (req: Request, res: Response) => {
     try {
+      const { validatePmsData } = await import("./pms-seed-data");
+      const warnings = validatePmsData(req.body);
+      const errors = warnings.filter(w => w.severity === "error");
+      if (errors.length > 0) {
+        return res.status(400).json({
+          message: "Data validation failed: mathematically inconsistent metrics detected",
+          errors: errors.map(e => `${e.field}: ${e.message}`)
+        });
+      }
       const scheme = await storage.createPmsIndustryScheme(req.body);
-      res.json(scheme);
+      const softWarnings = warnings.filter(w => w.severity === "warning");
+      res.json({ ...scheme, _warnings: softWarnings.length > 0 ? softWarnings.map(w => `${w.field}: ${w.message}`) : undefined });
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }
@@ -3777,9 +3787,23 @@ RULES:
 
   app.patch("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
     try {
+      const existing = await storage.getPmsIndustrySchemes();
+      const current = existing.find(s => s.id === param(req, "id"));
+      if (!current) return res.status(404).json({ message: "Not found" });
+      const merged = { ...current, ...req.body };
+      const { validatePmsData } = await import("./pms-seed-data");
+      const warnings = validatePmsData(merged);
+      const errors = warnings.filter(w => w.severity === "error");
+      if (errors.length > 0) {
+        return res.status(400).json({
+          message: "Data validation failed: mathematically inconsistent metrics detected",
+          errors: errors.map(e => `${e.field}: ${e.message}`)
+        });
+      }
       const updated = await storage.updatePmsIndustryScheme(param(req, "id"), req.body);
       if (!updated) return res.status(404).json({ message: "Not found" });
-      res.json(updated);
+      const softWarnings = warnings.filter(w => w.severity === "warning");
+      res.json({ ...updated, _warnings: softWarnings.length > 0 ? softWarnings.map(w => `${w.field}: ${w.message}`) : undefined });
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }
@@ -4242,8 +4266,20 @@ RULES:
     try {
       const { schemes } = req.body;
       if (!Array.isArray(schemes)) return res.status(400).json({ message: "schemes must be an array" });
-      const result = await storage.bulkUpsertPmsIndustrySchemes(schemes);
-      res.json({ count: result.length, schemes: result });
+      const { validatePmsData } = await import("./pms-seed-data");
+      const rejected: { scheme: string; errors: string[] }[] = [];
+      const validSchemes: any[] = [];
+      for (const s of schemes) {
+        const warnings = validatePmsData(s);
+        const errors = warnings.filter(w => w.severity === "error");
+        if (errors.length > 0) {
+          rejected.push({ scheme: `${s.strategyName} (${s.managerName})`, errors: errors.map(e => `${e.field}: ${e.message}`) });
+        } else {
+          validSchemes.push(s);
+        }
+      }
+      const result = validSchemes.length > 0 ? await storage.bulkUpsertPmsIndustrySchemes(validSchemes) : [];
+      res.json({ count: result.length, schemes: result, rejected: rejected.length > 0 ? rejected : undefined });
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }

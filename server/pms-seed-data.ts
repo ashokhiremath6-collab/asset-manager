@@ -1,5 +1,117 @@
 import { storage } from "./storage";
 
+const RISK_FREE_RATE = 7.0;
+
+interface PmsValidationWarning {
+  scheme: string;
+  field: string;
+  message: string;
+  severity: "error" | "warning";
+}
+
+function validatePmsScheme(d: typeof PMS_SEED_DATA[number]): PmsValidationWarning[] {
+  const warnings: PmsValidationWarning[] = [];
+  const label = `${d.strategyName} (${d.managerName})`;
+
+  const r1y = d.return1y;
+  const alpha = d.alpha1y;
+  const sharpe = d.sharpe1y;
+  const sd = d.sd1y;
+  const beta = d.beta1y;
+
+  if (r1y !== undefined && sharpe !== undefined && sd !== undefined) {
+    const expectedSharpeSign = r1y > RISK_FREE_RATE ? 1 : -1;
+    const actualSharpeSign = sharpe > 0 ? 1 : sharpe < 0 ? -1 : 0;
+    if (expectedSharpeSign === -1 && actualSharpeSign === 1 && sharpe > 0.5) {
+      warnings.push({ scheme: label, field: "sharpe1y", severity: "error",
+        message: `Sharpe ${sharpe} is strongly positive but 1Y return ${r1y}% is below risk-free rate ${RISK_FREE_RATE}%. Likely stale data.` });
+    }
+    if (expectedSharpeSign === 1 && actualSharpeSign === -1 && sharpe < -0.5) {
+      warnings.push({ scheme: label, field: "sharpe1y", severity: "error",
+        message: `Sharpe ${sharpe} is strongly negative but 1Y return ${r1y}% is well above risk-free rate ${RISK_FREE_RATE}%. Likely stale data.` });
+    }
+
+    if (r1y < -5 && sharpe > 1.0) {
+      warnings.push({ scheme: label, field: "sharpe1y", severity: "error",
+        message: `Sharpe ${sharpe} is impossibly high for a scheme with ${r1y}% 1Y return. Mathematically invalid.` });
+    }
+  }
+
+  if (alpha !== undefined && r1y !== undefined) {
+    if (r1y < 0 && alpha > 15) {
+      warnings.push({ scheme: label, field: "alpha1y", severity: "error",
+        message: `Alpha ${alpha}% is strongly positive but 1Y return is ${r1y}%. Very unlikely unless benchmark crashed harder.` });
+    }
+    if (r1y > 30 && alpha < -15) {
+      warnings.push({ scheme: label, field: "alpha1y", severity: "error",
+        message: `Alpha ${alpha}% is deeply negative but 1Y return is ${r1y}%. Inconsistent.` });
+    }
+  }
+
+  if (sd !== undefined) {
+    if (sd < 3) {
+      warnings.push({ scheme: label, field: "sd1y", severity: "warning",
+        message: `Standard deviation ${sd}% is unusually low for an equity PMS. Verify data.` });
+    }
+    if (sd > 50) {
+      warnings.push({ scheme: label, field: "sd1y", severity: "warning",
+        message: `Standard deviation ${sd}% is unusually high. Verify data.` });
+    }
+  }
+
+  if (beta !== undefined) {
+    if (beta < 0) {
+      warnings.push({ scheme: label, field: "beta1y", severity: "error",
+        message: `Beta ${beta} is negative. Equity PMS should have positive beta.` });
+    }
+    if (beta > 3) {
+      warnings.push({ scheme: label, field: "beta1y", severity: "warning",
+        message: `Beta ${beta} is extremely high. Verify data.` });
+    }
+  }
+
+  if (r1y !== undefined && sharpe !== undefined && sd !== undefined) {
+    const impliedSharpe = (r1y - RISK_FREE_RATE) / sd;
+    const sharpeDiff = Math.abs(sharpe - impliedSharpe);
+    if (sharpeDiff > 1.5 && Math.abs(sharpe) > 0.3) {
+      warnings.push({ scheme: label, field: "sharpe1y", severity: "warning",
+        message: `Sharpe ${sharpe} diverges significantly from implied value ${impliedSharpe.toFixed(2)} computed from return ${r1y}% and SD ${sd}%. Possible cross-metric staleness.` });
+    }
+  }
+
+  return warnings;
+}
+
+export function validatePmsData(data: Record<string, any>): PmsValidationWarning[] {
+  return validatePmsScheme(data as any);
+}
+
+function validateAllPmsData(data: typeof PMS_SEED_DATA): { valid: typeof PMS_SEED_DATA; warnings: PmsValidationWarning[] } {
+  const allWarnings: PmsValidationWarning[] = [];
+  const valid: typeof PMS_SEED_DATA = [];
+
+  for (const scheme of data) {
+    const w = validatePmsScheme(scheme);
+    const hasErrors = w.some(x => x.severity === "error");
+    allWarnings.push(...w);
+
+    if (hasErrors) {
+      const label = `${scheme.strategyName} (${scheme.managerName})`;
+      console.error(`[PMS Validation] REJECTED ${label}:`);
+      w.filter(x => x.severity === "error").forEach(e => console.error(`  ✗ ${e.field}: ${e.message}`));
+    } else {
+      valid.push(scheme);
+      if (w.length > 0) {
+        const label = `${scheme.strategyName} (${scheme.managerName})`;
+        console.warn(`[PMS Validation] WARNINGS for ${label}:`);
+        w.forEach(e => console.warn(`  ⚠ ${e.field}: ${e.message}`));
+      }
+    }
+  }
+
+  return { valid, warnings: allWarnings };
+}
+
 const PMS_SEED_DATA = [
   { strategyName: "Sterling Aggressive Portfolio", managerName: "ICICI Securities Ltd", category: "Multi Cap", aumCr: 328.6, return1m: -2.10, return3m: 1.20, return6m: 3.50, return1y: 12.05, return2y: 16.80, return3y: 18.50, return5y: 17.20, returnSI: 15.40, alpha1y: 4.72, alphaSI: 5.36, beta1y: 0.81, sd1y: 10.95, sharpe1y: 0.71, infoRatioSI: 1.62, relativeAlpha1y: 12.05, pctPositiveMonths: 65.79, consistencyRatio: 71.05, inceptionDate: "2018-07-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
   { strategyName: "India Opportunities Product", managerName: "Aequitas Investment Consultancy", category: "Multi Cap", aumCr: 4862.15, return1m: 3.80, return3m: 12.50, return6m: 22.30, return1y: 49.53, return2y: 32.10, return3y: 28.40, return5y: 25.60, returnSI: 24.80, alpha1y: 47.44, alphaSI: 20.19, beta1y: 0.08, sd1y: 8.95, sharpe1y: 4.27, infoRatioSI: 1.41, relativeAlpha1y: 49.53, pctPositiveMonths: 58.71, consistencyRatio: 60.0, inceptionDate: "2017-03-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
@@ -14,7 +126,7 @@ const PMS_SEED_DATA = [
   { strategyName: "Large and Midcap Portfolio", managerName: "SageOne Investment Managers", category: "Large & Mid Cap", aumCr: 189.73, return1m: -3.50, return3m: -4.80, return6m: -1.50, return1y: 3.68, return2y: 10.20, return3y: 16.80, return5y: 18.90, returnSI: 17.40, alpha1y: -4.00, alphaSI: 7.39, beta1y: 1.13, sd1y: 13.84, sharpe1y: 0.21, infoRatioSI: 0.74, relativeAlpha1y: 3.68, pctPositiveMonths: 57.78, consistencyRatio: 57.78, inceptionDate: "2018-06-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
   { strategyName: "Growth Plan", managerName: "Chanakya Capital Services", category: "Multi Cap", aumCr: 318.91, return1m: -2.80, return3m: -1.50, return6m: 3.40, return1y: 18.54, return2y: 16.20, return3y: 15.80, return5y: 14.60, returnSI: 13.90, alpha1y: 11.21, alphaSI: 3.37, beta1y: 0.98, sd1y: 14.65, sharpe1y: 0.97, infoRatioSI: 0.73, relativeAlpha1y: 18.54, pctPositiveMonths: 60.67, consistencyRatio: 59.55, inceptionDate: "2019-07-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
   { strategyName: "Value Strategy", managerName: "ICICI Prudential AMC", category: "Multi Cap", aumCr: 1021.59, return1m: -2.20, return3m: -1.80, return6m: 1.50, return1y: 10.75, return2y: 13.40, return3y: 14.80, return5y: 13.20, returnSI: 12.50, alpha1y: 3.42, alphaSI: 1.22, beta1y: 0.97, sd1y: 13.65, sharpe1y: 0.47, infoRatioSI: 0.73, relativeAlpha1y: 10.75, pctPositiveMonths: 52.65, consistencyRatio: 46.90, inceptionDate: "2014-12-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
-  { strategyName: "Large Cap Strategy", managerName: "ICICI Prudential AMC", category: "Large Cap", aumCr: 904.49, return1m: -1.60, return3m: -0.80, return6m: 1.80, return1y: 5.26, return2y: 11.80, return3y: 14.20, return5y: 13.60, returnSI: 12.80, alpha1y: 0.75, alphaSI: 2.66, beta1y: 1.14, sd1y: 13.65, sharpe1y: 0.56, infoRatioSI: 0.70, relativeAlpha1y: 5.26, pctPositiveMonths: 55.94, consistencyRatio: 55.94, inceptionDate: "2012-11-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
+  { strategyName: "Large Cap Strategy", managerName: "ICICI Prudential AMC", category: "Large Cap", aumCr: 904.49, return1m: -1.52, return3m: 0.04, return6m: 4.00, return1y: 13.74, return2y: 13.82, return3y: 21.38, return5y: 20.91, returnSI: 16.23, alpha1y: 4.58, alphaSI: 1.40, beta1y: 0.99, sd1y: 13.65, sharpe1y: 0.56, infoRatioSI: 0.19, relativeAlpha1y: 5.27, pctPositiveMonths: 64.85, consistencyRatio: 55.45, inceptionDate: "2009-03-17", source: "PMS AIF World QRC", asOfDate: "2026-01-31" },
   { strategyName: "Tulsian PMS", managerName: "Tulsian PMS Pvt Ltd", category: "Multi Cap", aumCr: 311.56, return1m: -5.20, return3m: -7.80, return6m: -3.50, return1y: 2.96, return2y: 16.80, return3y: 28.50, return5y: 26.40, returnSI: 24.80, alpha1y: -1.55, alphaSI: 13.57, beta1y: 2.05, sd1y: 26.26, sharpe1y: 0.20, infoRatioSI: 0.66, relativeAlpha1y: 2.96, pctPositiveMonths: 56.52, consistencyRatio: 56.52, inceptionDate: "2018-08-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
   { strategyName: "Phoenix PMS", managerName: "360 ONE Asset Management", category: "Multi Cap", aumCr: 1818.2, return1m: -3.40, return3m: -2.80, return6m: 0.80, return1y: 7.63, return2y: 12.50, return3y: 16.40, return5y: 15.80, returnSI: 14.20, alpha1y: 0.30, alphaSI: 3.56, beta1y: 0.93, sd1y: 13.55, sharpe1y: 0.25, infoRatioSI: 0.66, relativeAlpha1y: 7.63, pctPositiveMonths: 68.33, consistencyRatio: 63.33, inceptionDate: "2018-01-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
   { strategyName: "Healthcare Portfolio", managerName: "InCred Asset Management", category: "Thematic", aumCr: 508.5, return1m: -1.90, return3m: 0.50, return6m: 4.20, return1y: 14.14, return2y: 13.80, return3y: 16.20, return5y: 18.50, returnSI: 17.60, alpha1y: 5.79, alphaSI: 6.54, beta1y: 0.80, sd1y: 18.90, sharpe1y: 0.47, infoRatioSI: 0.61, relativeAlpha1y: 14.14, pctPositiveMonths: 49.15, consistencyRatio: 49.15, inceptionDate: "2019-01-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" },
@@ -45,20 +157,28 @@ const PMS_SEED_DATA = [
 ];
 
 export async function seedPmsIndustrySchemes() {
-  const existing = await storage.getPmsIndustrySchemes();
-  if (existing.length === 0) {
-    console.log(`[seed] Seeding ${PMS_SEED_DATA.length} PMS industry schemes...`);
-    await storage.bulkUpsertPmsIndustrySchemes(PMS_SEED_DATA as any[]);
-    console.log(`[seed] PMS industry schemes seeded successfully`);
+  console.log(`[PMS Validation] Running consistency checks on ${PMS_SEED_DATA.length} schemes...`);
+  const { valid, warnings } = validateAllPmsData(PMS_SEED_DATA);
+
+  const errorCount = warnings.filter(w => w.severity === "error").length;
+  const warnCount = warnings.filter(w => w.severity === "warning").length;
+  const rejectedCount = PMS_SEED_DATA.length - valid.length;
+
+  if (rejectedCount > 0) {
+    console.error(`[PMS Validation] REJECTED ${rejectedCount} schemes with mathematically impossible data. Fix seed data before they can be loaded.`);
+  }
+  if (warnCount > 0) {
+    console.warn(`[PMS Validation] ${warnCount} warnings across schemes (data loaded but should be verified).`);
+  }
+  if (errorCount === 0 && warnCount === 0) {
+    console.log(`[PMS Validation] All ${PMS_SEED_DATA.length} schemes passed consistency checks.`);
+  }
+
+  if (valid.length === 0) {
+    console.error(`[seed] No valid PMS schemes to seed after validation.`);
     return;
   }
-  console.log(`[seed] PMS industry schemes already seeded (${existing.length} entries), checking for updates...`);
-  const existingNames = new Set(existing.map(e => `${e.strategyName}::${e.managerName}`.toLowerCase()));
-  const newEntries = PMS_SEED_DATA.filter(d => !existingNames.has(`${d.strategyName}::${d.managerName}`.toLowerCase()));
-  if (newEntries.length > 0) {
-    console.log(`[seed] Adding ${newEntries.length} new PMS schemes...`);
-    await storage.bulkUpsertPmsIndustrySchemes(newEntries as any[]);
-  }
-  await storage.bulkUpsertPmsIndustrySchemes(PMS_SEED_DATA as any[]);
-  console.log(`[seed] PMS industry schemes synced (${PMS_SEED_DATA.length} total)`);
+
+  await storage.bulkUpsertPmsIndustrySchemes(valid as any[]);
+  console.log(`[seed] PMS industry schemes synced (${valid.length} valid of ${PMS_SEED_DATA.length} total)`);
 }
