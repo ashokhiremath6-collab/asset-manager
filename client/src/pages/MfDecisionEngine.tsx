@@ -290,28 +290,28 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
         </CardTitle>
       </CardHeader>
       <CardContent className="p-0">
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[75vh]">
           <Table>
-            <TableHeader>
+            <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
               <TableRow>
-                <TableHead className="w-6"></TableHead>
-                <TableHead className="min-w-[200px]">Fund</TableHead>
-                <TableHead className="text-right">Value</TableHead>
-                <TableHead className="text-right">Gain (Inv.)</TableHead>
-                <TableHead className="text-right">3Y α</TableHead>
-                <TableHead className="text-right">5Y α</TableHead>
-                <TableHead className="text-right">1Y</TableHead>
-                <TableHead className="text-right">3Y</TableHead>
-                <TableHead className="text-right">Sortino</TableHead>
-                <TableHead className="text-right">Sharpe</TableHead>
-                <TableHead className="text-right">Max DD</TableHead>
-                <TableHead className="text-right">ER</TableHead>
-                <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
-                <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
-                <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
-                <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
-                <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
-                <TableHead className="text-right">Score</TableHead>
+                <TableHead className="w-6 bg-background"></TableHead>
+                <TableHead className="min-w-[200px] bg-background">Fund</TableHead>
+                <TableHead className="text-right bg-background">Value</TableHead>
+                <TableHead className="text-right bg-background">Gain (Inv.)</TableHead>
+                <TableHead className="text-right bg-background">3Y α</TableHead>
+                <TableHead className="text-right bg-background">5Y α</TableHead>
+                <TableHead className="text-right bg-background">1Y</TableHead>
+                <TableHead className="text-right bg-background">3Y</TableHead>
+                <TableHead className="text-right bg-background">Sortino</TableHead>
+                <TableHead className="text-right bg-background">Sharpe</TableHead>
+                <TableHead className="text-right bg-background">Max DD</TableHead>
+                <TableHead className="text-right bg-background">ER</TableHead>
+                <TableHead className="text-right text-xs bg-background">AUM<br/>Score</TableHead>
+                <TableHead className="text-right text-xs bg-background">Age<br/>Score</TableHead>
+                <TableHead className="text-right text-xs bg-background">Pos.<br/>Score</TableHead>
+                <TableHead className="text-right text-xs bg-background">Sector<br/>Score</TableHead>
+                <TableHead className="text-right text-xs bg-background">Cap<br/>Score</TableHead>
+                <TableHead className="text-right bg-background">Score</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -518,29 +518,29 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
 
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[75vh]">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
                 <TableRow>
-                  <TableHead className="w-8 text-center">#</TableHead>
-                  <TableHead className="w-12"></TableHead>
-                  <TableHead className="min-w-[200px]">Fund</TableHead>
-                  <TableHead className="text-right">Value (₹L)</TableHead>
-                  <TableHead className="text-right">3Y α</TableHead>
-                  <TableHead className="text-right">5Y α</TableHead>
-                  <TableHead className="text-right">1Y</TableHead>
-                  <TableHead className="text-right">3Y</TableHead>
-                  <TableHead className="text-right">5Y</TableHead>
-                  <TableHead className="text-right">Sortino</TableHead>
-                  <TableHead className="text-right">Sharpe</TableHead>
-                  <TableHead className="text-right">Max DD</TableHead>
-                  <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
-                  <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
-                  <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
-                  <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
-                  <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
-                  <TableHead className="text-right">Score</TableHead>
-                  <TableHead className="text-right">Decision</TableHead>
+                  <TableHead className="w-8 text-center bg-background">#</TableHead>
+                  <TableHead className="w-12 bg-background"></TableHead>
+                  <TableHead className="min-w-[200px] bg-background">Fund</TableHead>
+                  <TableHead className="text-right bg-background">Value (₹L)</TableHead>
+                  <TableHead className="text-right bg-background">3Y α</TableHead>
+                  <TableHead className="text-right bg-background">5Y α</TableHead>
+                  <TableHead className="text-right bg-background">1Y</TableHead>
+                  <TableHead className="text-right bg-background">3Y</TableHead>
+                  <TableHead className="text-right bg-background">5Y</TableHead>
+                  <TableHead className="text-right bg-background">Sortino</TableHead>
+                  <TableHead className="text-right bg-background">Sharpe</TableHead>
+                  <TableHead className="text-right bg-background">Max DD</TableHead>
+                  <TableHead className="text-right text-xs bg-background">AUM<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs bg-background">Age<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs bg-background">Pos.<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs bg-background">Sector<br/>Score</TableHead>
+                  <TableHead className="text-right text-xs bg-background">Cap<br/>Score</TableHead>
+                  <TableHead className="text-right bg-background">Score</TableHead>
+                  <TableHead className="text-right bg-background">Decision</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1521,27 +1521,27 @@ export default function MfDecisionEngine() {
 
               <Card>
                 <CardContent className="p-0">
-                  <div className="overflow-x-auto">
+                  <div className="overflow-auto max-h-[75vh]">
                     <Table>
-                      <TableHeader>
+                      <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
                         <TableRow>
-                          <TableHead className="w-8 text-center">#</TableHead>
-                          <TableHead className="min-w-[220px]">Fund</TableHead>
-                          <TableHead className="text-right">3Y α</TableHead>
-                          <TableHead className="text-right">5Y α</TableHead>
-                          <TableHead className="text-right">1Y</TableHead>
-                          <TableHead className="text-right">3Y</TableHead>
-                          <TableHead className="text-right">5Y</TableHead>
-                          <TableHead className="text-right">Sortino</TableHead>
-                          <TableHead className="text-right">Sharpe</TableHead>
-                          <TableHead className="text-right">Max DD</TableHead>
-                          <TableHead className="text-right text-xs">AUM<br/>Score</TableHead>
-                          <TableHead className="text-right text-xs">Age<br/>Score</TableHead>
-                          <TableHead className="text-right text-xs">Pos.<br/>Score</TableHead>
-                          <TableHead className="text-right text-xs">Sector<br/>Score</TableHead>
-                          <TableHead className="text-right text-xs">Cap<br/>Score</TableHead>
-                          <TableHead className="text-right">Score</TableHead>
-                          <TableHead className="text-right">Decision</TableHead>
+                          <TableHead className="w-8 text-center bg-background">#</TableHead>
+                          <TableHead className="min-w-[220px] bg-background">Fund</TableHead>
+                          <TableHead className="text-right bg-background">3Y α</TableHead>
+                          <TableHead className="text-right bg-background">5Y α</TableHead>
+                          <TableHead className="text-right bg-background">1Y</TableHead>
+                          <TableHead className="text-right bg-background">3Y</TableHead>
+                          <TableHead className="text-right bg-background">5Y</TableHead>
+                          <TableHead className="text-right bg-background">Sortino</TableHead>
+                          <TableHead className="text-right bg-background">Sharpe</TableHead>
+                          <TableHead className="text-right bg-background">Max DD</TableHead>
+                          <TableHead className="text-right text-xs bg-background">AUM<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs bg-background">Age<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs bg-background">Pos.<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs bg-background">Sector<br/>Score</TableHead>
+                          <TableHead className="text-right text-xs bg-background">Cap<br/>Score</TableHead>
+                          <TableHead className="text-right bg-background">Score</TableHead>
+                          <TableHead className="text-right bg-background">Decision</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
