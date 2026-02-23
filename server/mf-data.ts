@@ -1104,6 +1104,25 @@ function expandAbbreviations(name: string): string {
   return result;
 }
 
+const MERGED_FUND_WORDS: [RegExp, string][] = [
+  [/\bflexi\s+cap\b/gi, "flexicap"],
+  [/\bmulti\s+cap\b/gi, "multicap"],
+  [/\bsmall\s+cap\b/gi, "smallcap"],
+  [/\bmid\s+cap\b/gi, "midcap"],
+  [/\blarge\s+cap\b/gi, "largecap"],
+  [/\blarge\s*&?\s*mid\s+cap\b/gi, "large & mid cap"],
+  [/\bmicro\s+cap\b/gi, "microcap"],
+  [/\bnano\s+cap\b/gi, "nanocap"],
+];
+
+function normalizeFundNameVariants(name: string): string {
+  let result = name;
+  for (const [pattern, replacement] of MERGED_FUND_WORDS) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
+}
+
 function extractCoreFundName(name: string): string {
   return name
     .replace(/\(G\)|\(D\)|\(IDCW\)/gi, "")
@@ -1144,15 +1163,20 @@ function isClosedEndedScheme(name: string): boolean {
 export async function searchAndMatchScheme(fundName: string): Promise<MfSearchResult | null> {
   const expandedName = expandAbbreviations(fundName);
   const coreName = extractCoreFundName(expandedName);
-  const inputKeyWords = getKeyWords(expandedName);
+  const normalizedCoreName = extractCoreFundName(normalizeFundNameVariants(expandedName));
+  const inputKeyWords = getKeyWords(normalizeFundNameVariants(expandedName));
   const wantRegular = isRegularPlan(fundName);
   const inputIsClosedEnded = isClosedEndedScheme(fundName);
 
-  const searchAttempts: string[] = [coreName];
-  const words = coreName.split(" ");
+  const searchAttempts: string[] = [];
+  if (normalizedCoreName !== coreName) {
+    searchAttempts.push(normalizedCoreName);
+  }
+  searchAttempts.push(coreName);
+  const words = normalizedCoreName.split(" ");
   if (words.length > 4) searchAttempts.push(words.slice(0, 4).join(" "));
   if (words.length > 3) searchAttempts.push(words.slice(0, 3).join(" "));
-  const distinctive = getDistinctiveKeyWords(expandedName);
+  const distinctive = getDistinctiveKeyWords(normalizeFundNameVariants(expandedName));
   if (distinctive.length >= 2) {
     const distinctiveSearch = distinctive.join(" ");
     if (!searchAttempts.includes(distinctiveSearch)) searchAttempts.push(distinctiveSearch);
