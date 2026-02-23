@@ -571,6 +571,8 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                             <div>
                               <p className={`font-semibold text-[13px] truncate max-w-[240px] ${isWeak ? "text-red-400" : "text-foreground"}`} title={fund.fundName}>{fund.fundName}</p>
                               <p className="text-[11px] text-muted-foreground">
+                                {isPortfolio && fund.entityName ? <span className="font-medium">{fund.entityName}</span> : null}
+                                {isPortfolio && fund.entityName && (fund.category || fund.aum) ? " · " : ""}
                                 {fund.category || ""}{fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                               </p>
                             </div>
