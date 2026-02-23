@@ -290,9 +290,9 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
         </CardTitle>
       </CardHeader>
       <CardContent className="p-0">
-        <div className="overflow-auto max-h-[75vh]">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
+        <div className="relative w-full overflow-auto max-h-[75vh]">
+          <table className="w-full caption-bottom text-sm">
+            <thead className="sticky top-0 z-10 bg-background [&_tr]:border-b shadow-[0_1px_3px_rgba(0,0,0,0.1)]">
               <TableRow>
                 <TableHead className="w-6 bg-background"></TableHead>
                 <TableHead className="min-w-[200px] bg-background">Fund</TableHead>
@@ -313,7 +313,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 <TableHead className="text-right text-xs bg-background">Cap<br/>Score</TableHead>
                 <TableHead className="text-right bg-background">Score</TableHead>
               </TableRow>
-            </TableHeader>
+            </thead>
             <TableBody>
               {funds.map((fund) => {
                 const isExpanded = expandedFund === fund.schemeCode;
@@ -415,7 +415,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                 </TableCell>
               </TableRow>
             </TableBody>
-          </Table>
+          </table>
         </div>
         <div className="p-4 border-t space-y-2">
           {funds.map((fund) => (
@@ -518,9 +518,9 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
 
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-auto max-h-[75vh]">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
+          <div className="relative w-full overflow-auto max-h-[75vh]">
+            <table className="w-full caption-bottom text-sm">
+              <thead className="sticky top-0 z-10 bg-background [&_tr]:border-b shadow-[0_1px_3px_rgba(0,0,0,0.1)]">
                 <TableRow>
                   <TableHead className="w-8 text-center bg-background">#</TableHead>
                   <TableHead className="w-12 bg-background"></TableHead>
@@ -542,7 +542,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                   <TableHead className="text-right bg-background">Score</TableHead>
                   <TableHead className="text-right bg-background">Decision</TableHead>
                 </TableRow>
-              </TableHeader>
+              </thead>
               <TableBody>
                 {merged.map((fund, idx) => {
                   const isPortfolio = fund.source === "portfolio";
@@ -646,7 +646,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns }: {
                 );
               })()}
               </TableBody>
-            </Table>
+            </table>
           </div>
         </CardContent>
       </Card>
@@ -1521,9 +1521,9 @@ export default function MfDecisionEngine() {
 
               <Card>
                 <CardContent className="p-0">
-                  <div className="overflow-auto max-h-[75vh]">
-                    <Table>
-                      <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
+                  <div className="relative w-full overflow-auto max-h-[75vh]">
+                    <table className="w-full caption-bottom text-sm">
+                      <thead className="sticky top-0 z-10 bg-background [&_tr]:border-b shadow-[0_1px_3px_rgba(0,0,0,0.1)]">
                         <TableRow>
                           <TableHead className="w-8 text-center bg-background">#</TableHead>
                           <TableHead className="min-w-[220px] bg-background">Fund</TableHead>
@@ -1543,7 +1543,7 @@ export default function MfDecisionEngine() {
                           <TableHead className="text-right bg-background">Score</TableHead>
                           <TableHead className="text-right bg-background">Decision</TableHead>
                         </TableRow>
-                      </TableHeader>
+                      </thead>
                       <TableBody>
                         {topMarketResult.funds.map((fund, idx) => {
                           const isExpanded = expandedTopMarketFund === fund.schemeCode;
@@ -1621,7 +1621,7 @@ export default function MfDecisionEngine() {
                           );
                         })}
                       </TableBody>
-                    </Table>
+                    </table>
                   </div>
                 </CardContent>
               </Card>
