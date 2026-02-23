@@ -11,7 +11,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import YahooFinanceDefault from "yahoo-finance2";
 const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
@@ -131,6 +131,49 @@ async function buildMfFundInputs(): Promise<{ fundInputs: FundInput[]; skippedCo
   return { fundInputs, skippedCount, skippedNames, deduplicatedNames };
 }
 
+async function validateAndFixSchemeCodeMappings() {
+  try {
+    const allCompanies = await storage.getCompanies();
+    const mfCompanies = allCompanies.filter((c: any) =>
+      c.name.toLowerCase().includes("fund") || c.name.toLowerCase().includes("etf")
+    );
+    let fixedCount = 0;
+    for (const company of mfCompanies) {
+      const mfData = await storage.getMutualFundData(company.id);
+      if (!mfData?.schemeCode) continue;
+
+      const inputAmc = extractAmcIdentifier(company.name);
+      if (!inputAmc) continue;
+
+      try {
+        const resp = await fetch(`https://api.mfapi.in/mf/${mfData.schemeCode}`);
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const schemeName = data?.meta?.scheme_name;
+        if (!schemeName) continue;
+
+        const schemeAmc = extractAmcIdentifier(schemeName);
+        if (!schemeAmc || inputAmc !== schemeAmc) {
+          console.log(`[scheme-fix] MISMATCH: "${company.name}" (${mfData.schemeCode}) → API says "${schemeName}" (AMC: ${schemeAmc}). Clearing scheme code for re-resolution.`);
+          await storage.upsertMutualFundData({
+            companyId: company.id,
+            schemeCode: "",
+            fundHouse: null,
+            category: null,
+          });
+          fixedCount++;
+        }
+      } catch (e) {
+      }
+    }
+    if (fixedCount > 0) {
+      console.log(`[scheme-fix] Fixed ${fixedCount} mismatched scheme codes. They will be re-resolved on next engine run.`);
+    }
+  } catch (e) {
+    console.warn("[scheme-fix] Validation failed:", e);
+  }
+}
+
 function parseNseDate(dateStr: string): string {
   const parts = dateStr.split("-");
   if (parts.length === 3) {
@@ -206,6 +249,9 @@ export async function registerRoutes(
   });
   seedPeIndustryFunds().catch((err) => {
     console.error("[seed] PE industry funds seeding error:", err.message);
+  });
+  validateAndFixSchemeCodeMappings().catch((err) => {
+    console.error("[scheme-fix] Startup validation error:", err.message);
   });
 
   // ─── Portfolios ────────────────────────────────────

@@ -1134,7 +1134,58 @@ function extractCoreFundName(name: string): string {
 }
 
 const STOP_WORDS = new Set(["fund", "the", "of", "and", "&", "a", "an", "in", "for", "to", "at", "on", "by", "with", "sun", "life", "mutual"]);
-const AMC_WORDS = new Set(["aditya", "birla", "hdfc", "icici", "prudential", "sbi", "uti", "kotak", "axis", "dsp", "mirae", "asset", "nippon", "india", "tata", "franklin", "templeton", "invesco", "canara", "robeco", "motilal", "oswal", "sundaram", "edelweiss", "ppfas", "parag", "parikh", "quant", "quantum", "mahindra", "manulife", "baroda", "bnp", "paribas", "pgim", "hsbc", "union", "iifl", "idbi", "jm", "financial", "bandhan"]);
+const AMC_WORDS = new Set(["aditya", "birla", "hdfc", "icici", "prudential", "sbi", "uti", "kotak", "axis", "dsp", "mirae", "asset", "nippon", "india", "tata", "franklin", "templeton", "invesco", "canara", "robeco", "motilal", "oswal", "sundaram", "edelweiss", "ppfas", "parag", "parikh", "quant", "quantum", "mahindra", "manulife", "baroda", "bnp", "paribas", "pgim", "hsbc", "union", "iifl", "idbi", "jm", "financial", "bandhan", "samco", "360", "groww", "navi", "zerodha", "trustmf", "whiteoak"]);
+
+const AMC_PATTERNS: { patterns: string[][]; canonical: string }[] = [
+  { patterns: [["aditya", "birla"]], canonical: "aditya_birla" },
+  { patterns: [["hdfc"]], canonical: "hdfc" },
+  { patterns: [["icici", "prudential"], ["icici", "pru"]], canonical: "icici_prudential" },
+  { patterns: [["sbi"]], canonical: "sbi" },
+  { patterns: [["uti"]], canonical: "uti" },
+  { patterns: [["kotak"]], canonical: "kotak" },
+  { patterns: [["axis"]], canonical: "axis" },
+  { patterns: [["dsp"]], canonical: "dsp" },
+  { patterns: [["mirae"]], canonical: "mirae" },
+  { patterns: [["nippon"]], canonical: "nippon" },
+  { patterns: [["tata"]], canonical: "tata" },
+  { patterns: [["franklin"]], canonical: "franklin" },
+  { patterns: [["invesco"]], canonical: "invesco" },
+  { patterns: [["canara", "robeco"], ["canara", "rob"]], canonical: "canara_robeco" },
+  { patterns: [["motilal", "oswal"]], canonical: "motilal_oswal" },
+  { patterns: [["sundaram"]], canonical: "sundaram" },
+  { patterns: [["edelweiss"]], canonical: "edelweiss" },
+  { patterns: [["ppfas"], ["parag", "parikh"]], canonical: "ppfas" },
+  { patterns: [["quant"]], canonical: "quant" },
+  { patterns: [["quantum"]], canonical: "quantum" },
+  { patterns: [["mahindra", "manulife"]], canonical: "mahindra_manulife" },
+  { patterns: [["baroda", "bnp"]], canonical: "baroda_bnp" },
+  { patterns: [["pgim"]], canonical: "pgim" },
+  { patterns: [["hsbc"]], canonical: "hsbc" },
+  { patterns: [["union"]], canonical: "union" },
+  { patterns: [["iifl"]], canonical: "iifl" },
+  { patterns: [["idbi"]], canonical: "idbi" },
+  { patterns: [["jm"]], canonical: "jm" },
+  { patterns: [["bandhan"]], canonical: "bandhan" },
+  { patterns: [["samco"]], canonical: "samco" },
+  { patterns: [["360"]], canonical: "360one" },
+  { patterns: [["groww"]], canonical: "groww" },
+  { patterns: [["navi"]], canonical: "navi" },
+  { patterns: [["zerodha"]], canonical: "zerodha" },
+  { patterns: [["whiteoak"]], canonical: "whiteoak" },
+  { patterns: [["taurus"]], canonical: "taurus" },
+];
+
+export function extractAmcIdentifier(name: string): string | null {
+  const lower = name.toLowerCase();
+  for (const amc of AMC_PATTERNS) {
+    for (const pattern of amc.patterns) {
+      if (pattern.every(w => lower.includes(w))) {
+        return amc.canonical;
+      }
+    }
+  }
+  return null;
+}
 
 function getKeyWords(name: string): string[] {
   return extractCoreFundName(name)
@@ -1196,6 +1247,8 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
 
   const inputDistinctive = getDistinctiveKeyWords(expandedName);
 
+  const inputAmc = extractAmcIdentifier(expandedName);
+
   for (const r of results) {
     const resultKeyWords = getKeyWords(r.schemeName);
     const resultDistinctive = getDistinctiveKeyWords(r.schemeName);
@@ -1203,6 +1256,11 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
 
     const resultIsClosedEnded = isClosedEndedScheme(r.schemeName);
     if (resultIsClosedEnded && !inputIsClosedEnded) continue;
+
+    if (inputAmc) {
+      const resultAmc = extractAmcIdentifier(r.schemeName);
+      if (!resultAmc || inputAmc !== resultAmc) continue;
+    }
 
     const inputMatched = inputKeyWords.filter((w) =>
       resultKeyWords.some((rw) => rw.includes(w) || w.includes(rw))
