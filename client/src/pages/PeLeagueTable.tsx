@@ -7,9 +7,6 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from "@/components/ui/table";
-import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -519,8 +516,8 @@ export default function PeLeagueTable() {
   }, [selectedIds]);
 
   const SortHeader = ({ label, sortField, className }: { label: string; sortField: SortKey; className?: string }) => (
-    <TableHead
-      className={`cursor-pointer hover:bg-muted/50 select-none whitespace-nowrap ${className || ""}`}
+    <th
+      className={`h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background cursor-pointer hover:bg-muted/50 select-none whitespace-nowrap ${className || ""}`}
       onClick={() => handleSort(sortField)}
       data-testid={`sort-${sortField}`}
     >
@@ -528,7 +525,7 @@ export default function PeLeagueTable() {
         {label}
         {sortKey === sortField && <ArrowUpDown className="h-3 w-3 text-primary" />}
       </div>
-    </TableHead>
+    </th>
   );
 
   if (loadingIndustry) {
@@ -651,15 +648,14 @@ export default function PeLeagueTable() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="text-xs">
-                  <TableHead className="w-10"><span className="sr-only">Select</span></TableHead>
-                  <TableHead className="w-8">#</TableHead>
-                  <TableHead className="min-w-[220px]">Fund / Manager</TableHead>
-                  <TableHead className="whitespace-nowrap">Category</TableHead>
+        <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
+            <table className="w-full caption-bottom text-sm">
+              <thead className="sticky top-0 z-20 [&_tr]:border-b">
+                <tr className="border-b transition-colors text-xs">
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-10"><span className="sr-only">Select</span></th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-8">#</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background min-w-[220px]">Fund / Manager</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Category</th>
                   <SortHeader label="Vintage" sortField="vintageYear" />
                   <SortHeader label="Fund Size" sortField="fundSizeCr" />
                   <SortHeader label="TVPI (Net)" sortField="tvpiNet" className="font-semibold" />
@@ -670,21 +666,21 @@ export default function PeLeagueTable() {
                   <SortHeader label="Gross IRR" sortField="irrGross" />
                   <SortHeader label="PME Alpha" sortField="pmeAlpha" />
                   <SortHeader label="MOIC" sortField="moic" />
-                  <TableHead className="w-6"></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-6"></th>
+                </tr>
+              </thead>
+              <tbody className="[&_tr:last-child]:border-0">
                 {filtered.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={15} className="text-center py-8 text-muted-foreground">
+                  <tr className="border-b">
+                    <td colSpan={15} className="text-center py-8 text-muted-foreground p-2">
                       {industryFunds.length === 0 ? (
                         <div className="flex flex-col items-center gap-2">
                           <Landmark className="h-8 w-8 text-muted-foreground/50" />
                           <p>No PE industry fund data available</p>
                         </div>
                       ) : "No funds match your filters"}
-                    </TableCell>
-                  </TableRow>
+                    </td>
+                  </tr>
                 ) : (
                   filtered.map((f, idx) => {
                     const rank = idx + 1;
@@ -693,22 +689,22 @@ export default function PeLeagueTable() {
                     const owned = isUserFund(f);
                     return (
                       <React.Fragment key={f.id}>
-                        <TableRow
-                          className={`text-xs cursor-pointer hover:bg-muted/50 ${owned ? "bg-blue-500/5 border-l-2 border-l-blue-500" : ""} ${isSelected ? "bg-primary/5" : ""}`}
+                        <tr
+                          className={`text-xs cursor-pointer border-b transition-colors hover:bg-muted/50 ${owned ? "bg-blue-500/5 border-l-2 border-l-blue-500" : ""} ${isSelected ? "bg-primary/5" : ""}`}
                           data-testid={`row-pe-${idx}`}
                         >
-                          <TableCell onClick={(e) => e.stopPropagation()}>
+                          <td className="p-2 align-middle" onClick={(e) => e.stopPropagation()}>
                             <Checkbox
                               checked={isSelected}
                               onCheckedChange={() => toggleSelect(f.id)}
                               disabled={!isSelected && selectedIds.size >= 5}
                               data-testid={`checkbox-select-pe-${idx}`}
                             />
-                          </TableCell>
-                          <TableCell className="font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {rankBadge(rank)}
-                          </TableCell>
-                          <TableCell onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             <div>
                               <div className="font-medium text-sm flex items-center gap-1.5">
                                 {f.fundName}
@@ -717,58 +713,57 @@ export default function PeLeagueTable() {
                               <div className="text-muted-foreground text-[11px]">{f.fundManager}</div>
                               <JCurveIndicator tvpi={f.tvpiNet} dpi={f.dpiNet} vintageYear={f.vintageYear} />
                             </div>
-                          </TableCell>
-                          <TableCell onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {f.category && <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{f.category}</Badge>}
-                          </TableCell>
-                          <TableCell className="text-center font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle text-center font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {f.vintageYear || "—"}
-                          </TableCell>
-                          <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtCr(f.fundSizeCr)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono font-semibold ${tvpiColor(f.tvpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono font-semibold ${tvpiColor(f.tvpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtMultiple(f.tvpiNet)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${tvpiColor(f.tvpiGross)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${tvpiColor(f.tvpiGross)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtMultiple(f.tvpiGross)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${tvpiColor(f.dpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${tvpiColor(f.dpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtMultiple(f.dpiNet)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${tvpiColor(f.rvpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${tvpiColor(f.rvpiNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtMultiple(f.rvpiNet)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono font-semibold ${colorClass(f.irrNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono font-semibold ${colorClass(f.irrNet)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtPct(f.irrNet)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(f.irrGross)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${colorClass(f.irrGross)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtPct(f.irrGross)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(f.pmeAlpha)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${colorClass(f.pmeAlpha)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtPct(f.pmeAlpha)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono ${tvpiColor(f.moic)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className={`p-2 align-middle text-right font-mono ${tvpiColor(f.moic)}`} onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {fmtMultiple(f.moic)}
-                          </TableCell>
-                          <TableCell onClick={() => setExpandedId(isExpanded ? null : f.id)}>
+                          </td>
+                          <td className="p-2 align-middle" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                          </TableCell>
-                        </TableRow>
+                          </td>
+                        </tr>
                         {isExpanded && (
-                          <TableRow className="bg-muted/20">
-                            <TableCell colSpan={15} className="p-4">
+                          <tr className="bg-muted/20 border-b">
+                            <td colSpan={15} className="p-4">
                               <ExpandedDetail fund={f} />
-                            </TableCell>
-                          </TableRow>
+                            </td>
+                          </tr>
                         )}
                       </React.Fragment>
                     );
                   })
                 )}
-              </TableBody>
-            </Table>
-          </div>
+              </tbody>
+            </table>
         </CardContent>
       </Card>
 
