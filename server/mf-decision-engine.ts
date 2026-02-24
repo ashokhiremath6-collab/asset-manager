@@ -445,17 +445,17 @@ function computeComposite(
   sCapConc: number
 ): number {
   return Math.round(
-    (sReturns * 0.22 +
-     sSortino * 0.18 +
-     sSharpe * 0.08 +
-     sDrawdown * 0.10 +
-     sDiversification * 0.07 +
-     sCost * 0.07 +
-     sAUM * 0.04 +
-     sFundAge * 0.04 +
-     sConcentration * 0.06 +
-     sSectorConc * 0.07 +
-     sCapConc * 0.07) * 100
+    (sReturns * 0.50 +
+     sSortino * 0.10 +
+     sSharpe * 0.05 +
+     sDrawdown * 0.07 +
+     sDiversification * 0.04 +
+     sCost * 0.05 +
+     sAUM * 0.03 +
+     sFundAge * 0.03 +
+     sConcentration * 0.04 +
+     sSectorConc * 0.04 +
+     sCapConc * 0.05) * 100
   ) / 100;
 }
 
