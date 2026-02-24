@@ -581,11 +581,11 @@ export default function PmsLeagueTable() {
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-20 bg-background shadow-[0_1px_3px_rgba(0,0,0,0.1)]">
                 <TableRow className="text-xs">
-                  <TableHead className="w-10">
+                  <TableHead className="w-10 bg-background">
                     <span className="sr-only">Select</span>
                   </TableHead>
                   <TableHead className="w-8">#</TableHead>
