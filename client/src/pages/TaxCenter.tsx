@@ -492,56 +492,54 @@ export default function TaxCenter() {
               <CardHeader>
                 <CardTitle className="text-lg">Position-wise Tax Impact</CardTitle>
               </CardHeader>
-              <CardContent className="p-0">
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="min-w-[180px]">Company</TableHead>
-                        <TableHead>Ticker</TableHead>
-                        <TableHead>Portfolio</TableHead>
-                        <TableHead className="text-right">Purchase Value</TableHead>
-                        <TableHead className="text-right">Current Value</TableHead>
-                        <TableHead className="text-right">Gain/Loss</TableHead>
-                        <TableHead className="text-right">Gain %</TableHead>
-                        <TableHead className="text-center">Classification</TableHead>
-                        <TableHead className="text-right">Tax Impact</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {taxSummary.positionsWithTax.map((p) => (
-                        <TableRow key={p.id} data-testid={`row-tax-position-${p.id}`}>
-                          <TableCell className="font-medium">{p.companyName}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground font-mono">{p.ticker || "—"}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {p.portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel(p.portfolioType)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm">{formatInr(p.purchaseValue)}</TableCell>
-                          <TableCell className="text-right font-mono text-sm">{formatInr(p.currentValue)}</TableCell>
-                          <TableCell className={`text-right font-mono text-sm ${p.gainLoss >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                            {formatInr(p.gainLoss)}
-                          </TableCell>
-                          <TableCell className={`text-right font-mono text-sm ${p.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                            {p.gainPct.toFixed(1)}%
-                          </TableCell>
-                          <TableCell className="text-center">
-                            <Badge
-                              variant={p.classification === "STCG" ? "destructive" : "secondary"}
-                              className="cursor-pointer select-none"
-                              onClick={() => toggleClassification(p.id)}
-                              data-testid={`badge-classification-${p.id}`}
-                            >
-                              {p.classification}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm font-semibold">
-                            {p.taxImpact > 0 ? formatInr(p.taxImpact) : "—"}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+              <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
+                <table className="w-full caption-bottom text-sm">
+                  <thead className="sticky top-0 z-20 [&_tr]:border-b">
+                    <tr className="border-b transition-colors hover:bg-muted/50">
+                      <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground min-w-[180px] bg-background">Company</th>
+                      <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background">Ticker</th>
+                      <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background">Portfolio</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Purchase Value</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Current Value</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Gain/Loss</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Gain %</th>
+                      <th className="h-10 px-2 text-center align-middle font-medium text-muted-foreground bg-background">Classification</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Tax Impact</th>
+                    </tr>
+                  </thead>
+                  <tbody className="[&_tr:last-child]:border-0">
+                    {taxSummary.positionsWithTax.map((p) => (
+                      <tr key={p.id} className="border-b transition-colors hover:bg-muted/50" data-testid={`row-tax-position-${p.id}`}>
+                        <td className="p-2 align-middle font-medium">{p.companyName}</td>
+                        <td className="p-2 align-middle text-xs text-muted-foreground font-mono">{p.ticker || "—"}</td>
+                        <td className="p-2 align-middle text-xs text-muted-foreground">
+                          {p.portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel(p.portfolioType)}
+                        </td>
+                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInr(p.purchaseValue)}</td>
+                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInr(p.currentValue)}</td>
+                        <td className={`p-2 align-middle text-right font-mono text-sm ${p.gainLoss >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
+                          {formatInr(p.gainLoss)}
+                        </td>
+                        <td className={`p-2 align-middle text-right font-mono text-sm ${p.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
+                          {p.gainPct.toFixed(1)}%
+                        </td>
+                        <td className="p-2 align-middle text-center">
+                          <Badge
+                            variant={p.classification === "STCG" ? "destructive" : "secondary"}
+                            className="cursor-pointer select-none"
+                            onClick={() => toggleClassification(p.id)}
+                            data-testid={`badge-classification-${p.id}`}
+                          >
+                            {p.classification}
+                          </Badge>
+                        </td>
+                        <td className="p-2 align-middle text-right font-mono text-sm font-semibold">
+                          {p.taxImpact > 0 ? formatInr(p.taxImpact) : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </CardContent>
             </Card>
           ) : (
