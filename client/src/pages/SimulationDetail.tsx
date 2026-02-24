@@ -266,7 +266,7 @@ export default function SimulationDetail({ params }: { params: { id: string } })
             <CardTitle className="text-base">Holdings ({holdings.length})</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-280px)]">
               <Table>
                 <TableHeader>
                   <TableRow className="text-xs">

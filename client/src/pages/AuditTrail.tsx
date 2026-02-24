@@ -150,7 +150,7 @@ export default function AuditTrail() {
       </div>
 
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
           <Table data-testid="table-audit-events">
             <TableHeader>
               <TableRow>

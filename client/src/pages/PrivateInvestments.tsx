@@ -525,7 +525,7 @@ export default function PrivateInvestments() {
                   {importSelected.size} of {importData.count} selected
                 </p>
               </div>
-              <div className="border rounded-lg overflow-hidden">
+              <div className="border rounded-lg overflow-auto max-h-[calc(100vh-280px)]">
                 <Table>
                   <TableHeader>
                     <TableRow className="text-xs">
@@ -736,7 +736,7 @@ export default function PrivateInvestments() {
                 </div>
               </CardHeader>
               {isExpanded && (
-                <CardContent className="pt-0 px-0">
+                <CardContent className="pt-0 px-0 overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow className="text-xs">

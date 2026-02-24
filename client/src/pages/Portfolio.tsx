@@ -286,7 +286,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             ) : filteredHoldings.length > 0 ? (
               <Card>
                 <CardContent className="p-0">
-                  <div className="overflow-x-auto">
+                  <div className="overflow-auto max-h-[calc(100vh-280px)]">
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -653,7 +653,7 @@ function ClassificationView({ data, currency = "INR" as CurrencyCode }: { data: 
           <CardDescription>Detailed classification for each holding</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <Table>
               <TableHeader>
                 <TableRow>

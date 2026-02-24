@@ -301,7 +301,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             <p className="text-xs mt-1">Add your investments and tax payments to calculate your Real IRR.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <Table>
               <TableHeader>
                 <TableRow>

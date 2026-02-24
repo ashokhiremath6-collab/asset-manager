@@ -1929,7 +1929,7 @@ export default function MfDecisionEngine() {
                         <div className="mt-3 border-t pt-3">
                           {snapshotDetailQuery.isLoading && <Loader2 className="size-4 animate-spin" />}
                           {snapshotDetailQuery.data.funds && (
-                            <div className="overflow-x-auto">
+                            <div className="overflow-auto max-h-[calc(100vh-280px)]">
                               <Table>
                                 <TableHeader>
                                   <TableRow>
@@ -2267,7 +2267,7 @@ function PerformanceTracker() {
                       {removed > 0 && <span className="text-red-500">-{removed} removed</span>}
                     </div>
                   </div>
-                  <div className="overflow-x-auto max-h-[280px] overflow-y-auto border rounded-md">
+                  <div className="overflow-auto max-h-[calc(100vh-280px)] border rounded-md">
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -2354,7 +2354,7 @@ function PerformanceTracker() {
                     {detail.baselineFunds?.length > 0 && (
                       <div className="mt-3">
                         <p className="text-xs font-medium mb-1.5">Fund Holdings ({detail.baselineFunds.length})</p>
-                        <div className="max-h-[200px] overflow-y-auto">
+                        <div className="overflow-auto max-h-[calc(100vh-280px)]">
                           <Table>
                             <TableHeader>
                               <TableRow>
@@ -2424,7 +2424,7 @@ function PerformanceTracker() {
                       return currentFunds.length > 0 ? (
                         <div className="mt-3">
                           <p className="text-xs font-medium mb-1.5">Fund Holdings ({currentFunds.length})</p>
-                          <div className="max-h-[200px] overflow-y-auto">
+                          <div className="overflow-auto max-h-[calc(100vh-280px)]">
                             <Table>
                               <TableHeader>
                                 <TableRow>
@@ -2476,7 +2476,7 @@ function PerformanceTracker() {
                     <CardTitle className="text-sm">Checkpoint History</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="overflow-x-auto">
+                    <div className="overflow-auto max-h-[calc(100vh-280px)]">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -2599,7 +2599,7 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
         {added.length > 0 && <span className="text-emerald-700 font-semibold">+{added.length} added</span>}
         {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[calc(100vh-280px)]">
         <Table>
           <TableHeader>
             <TableRow>
@@ -2687,7 +2687,7 @@ function ComparisonTable({ funds1, funds2, label1, label2 }: {
         {removed.length > 0 && <span className="text-red-500">-{removed.length} removed</span>}
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[calc(100vh-280px)]">
         <Table>
           <TableHeader>
             <TableRow>

@@ -617,7 +617,7 @@ export default function TaxCenter() {
                 <CardTitle className="text-lg">Loss Harvesting Opportunities</CardTitle>
               </CardHeader>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -798,7 +798,7 @@ export default function TaxCenter() {
             </CardHeader>
             <CardContent className="p-0">
               {Object.keys(churnByPms).length > 0 ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>

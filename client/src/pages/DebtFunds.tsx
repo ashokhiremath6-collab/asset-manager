@@ -486,7 +486,7 @@ export default function DebtFunds() {
             </Card>
           ) : (
             <Card>
-              <CardContent className="p-0">
+              <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
                 <Table data-testid="table-debt-funds">
                   <TableHeader>
                     <TableRow>
@@ -706,7 +706,7 @@ export default function DebtFunds() {
                   <PieChart className="h-4 w-4" /> Credit Quality by Fund
                 </CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="overflow-auto max-h-[calc(100vh-280px)]">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -808,6 +808,7 @@ export default function DebtFunds() {
                     <p className="text-sm">No duration data available. Add modified duration to your funds to see rate sensitivity.</p>
                   </div>
                 ) : (
+                  <div className="overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -836,6 +837,7 @@ export default function DebtFunds() {
                       })}
                     </TableBody>
                   </Table>
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -919,7 +921,7 @@ export default function DebtFunds() {
                         </div>
                       </div>
                     </CardHeader>
-                    <CardContent className="pt-0">
+                    <CardContent className="pt-0 overflow-auto max-h-[calc(100vh-280px)]">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1124,6 +1126,7 @@ export default function DebtFunds() {
                   {importPreview.errors.map((e: string, i: number) => <div key={i}>{e}</div>)}
                 </div>
               )}
+              <div className="overflow-auto max-h-[calc(100vh-280px)]">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -1155,6 +1158,7 @@ export default function DebtFunds() {
                   ))}
                 </TableBody>
               </Table>
+              </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => { setShowImportPreview(false); setImportPreview(null); }}>Cancel</Button>
                 <Button onClick={handleImportConfirm} disabled={confirming || !importPreview.funds?.length} data-testid="button-confirm-import">

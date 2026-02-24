@@ -183,7 +183,7 @@ export default function InsiderActivity() {
       </div>
 
       <Card data-testid="card-insider-table">
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
           <Table>
             <TableHeader>
               <TableRow>

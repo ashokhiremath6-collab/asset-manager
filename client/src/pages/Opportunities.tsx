@@ -197,7 +197,7 @@ export default function Opportunities() {
 
           <TabsContent value="shortlist">
             <Card>
-              <CardContent className="p-0">
+              <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -272,7 +272,7 @@ export default function Opportunities() {
                 ) : !financials || financials.length === 0 ? (
                   <p className="text-sm text-muted-foreground text-center py-8">No financial data available for companies without tickers.</p>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className="overflow-auto max-h-[calc(100vh-280px)]">
                     <Table>
                       <TableHeader>
                         <TableRow>

@@ -527,7 +527,7 @@ export default function PrivateEquity() {
                   {importSelected.size} of {importData.count} selected
                 </p>
               </div>
-              <div className="border rounded-lg overflow-hidden">
+              <div className="border rounded-lg overflow-auto max-h-[calc(100vh-280px)]">
                 <Table>
                   <TableHeader>
                     <TableRow className="text-xs">
@@ -733,7 +733,7 @@ export default function PrivateEquity() {
                 </div>
               </div>
               {isExpanded && (
-                <div className="border-t">
+                <div className="border-t overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow className="text-xs">

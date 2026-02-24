@@ -599,7 +599,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
       ) : (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-280px)]">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/30">
@@ -797,7 +797,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
       ) : (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-280px)]">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/30">
@@ -1239,7 +1239,7 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
                 {compsLoading ? (
                   <Skeleton className="h-40" />
                 ) : (peerComps || []).length > 0 ? (
-                  <div className="overflow-x-auto -mx-6 px-6">
+                  <div className="overflow-auto max-h-[calc(100vh-280px)] -mx-6 px-6">
                     <Table className="min-w-[700px]">
                       <TableHeader>
                         <TableRow>
@@ -1713,7 +1713,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
           <CardDescription>Detailed classification for each holding</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1890,7 +1890,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                   </div>
                 </button>
                 {expandedIndustry === industry && (
-                  <div className="bg-muted/30 border-t">
+                  <div className="bg-muted/30 border-t overflow-auto max-h-[calc(100vh-280px)]">
                     <Table>
                       <TableHeader>
                         <TableRow>

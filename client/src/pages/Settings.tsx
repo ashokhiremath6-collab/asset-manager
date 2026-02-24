@@ -105,6 +105,7 @@ export default function Settings() {
           </div>
 
           {(aliases || []).length > 0 ? (
+            <div className="overflow-auto max-h-[calc(100vh-280px)]">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -132,6 +133,7 @@ export default function Settings() {
                 })}
               </TableBody>
             </Table>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground text-center py-4">No custom aliases configured. Default aliases are built in.</p>
           )}

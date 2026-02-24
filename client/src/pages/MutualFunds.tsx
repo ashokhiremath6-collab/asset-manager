@@ -540,7 +540,7 @@ export default function MutualFunds() {
 
                       {isExpanded && (
                         <div className="border-t">
-                          <div className="overflow-x-auto">
+                          <div className="overflow-auto max-h-[calc(100vh-280px)]">
                             <Table>
                               <TableHeader>
                                 <TableRow className="text-xs">

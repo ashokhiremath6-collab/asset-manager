@@ -281,7 +281,7 @@ export default function PortfolioXRay() {
           {aggregatedStocks.length > 0 ? (
             <Card>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[calc(100vh-280px)]">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -412,7 +412,7 @@ export default function PortfolioXRay() {
               <CardHeader>
                 <CardTitle>Sector Details</CardTitle>
               </CardHeader>
-              <CardContent className="p-0">
+              <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
                 <Table>
                   <TableHeader>
                     <TableRow>
