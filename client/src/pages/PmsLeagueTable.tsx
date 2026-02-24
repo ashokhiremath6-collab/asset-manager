@@ -38,6 +38,12 @@ import {
   X,
   ArrowLeft,
   Crown,
+  Calendar,
+  IndianRupee,
+  Target,
+  Gauge,
+  TrendingDown,
+  CheckCircle2,
 } from "lucide-react";
 
 interface PmsScheme {
@@ -65,6 +71,8 @@ interface PmsScheme {
   consistencyRatio: number | null;
   benchmark: string | null;
   inceptionDate: string | null;
+  minInvestmentLacs: number | null;
+  feeStructure: string | null;
   source: string | null;
   asOfDate: string | null;
 }
@@ -709,43 +717,162 @@ export default function PmsLeagueTable() {
 }
 
 function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
+  const fundAge = s.inceptionDate
+    ? (() => {
+        const inc = new Date(s.inceptionDate + "T00:00:00");
+        const now = new Date();
+        const years = Math.floor((now.getTime() - inc.getTime()) / (365.25 * 24 * 60 * 60 * 1000));
+        const months = Math.floor(((now.getTime() - inc.getTime()) / (30.44 * 24 * 60 * 60 * 1000)) % 12);
+        return years > 0 ? `${years}y ${months}m` : `${months}m`;
+      })()
+    : null;
+
+  const riskLevel = (() => {
+    if (s.sd1y == null && s.beta1y == null) return { label: "Unknown", color: "text-muted-foreground", bg: "bg-muted/50" };
+    const sd = s.sd1y ?? 15;
+    const beta = s.beta1y ?? 1;
+    if (sd > 20 || beta > 1.1) return { label: "High", color: "text-red-500", bg: "bg-red-500/10" };
+    if (sd > 14 || beta > 0.9) return { label: "Moderate", color: "text-yellow-500", bg: "bg-yellow-500/10" };
+    return { label: "Low", color: "text-green-500", bg: "bg-green-500/10" };
+  })();
+
+  const alphaVerdict = (() => {
+    if (s.alphaSI == null) return null;
+    const a = s.alphaSI;
+    if (a > 10) return { label: "Strong Alpha Generator", Icon: CheckCircle2, color: "text-green-500" };
+    if (a > 5) return { label: "Consistent Alpha", Icon: TrendingUp, color: "text-green-500" };
+    if (a > 0) return { label: "Marginal Alpha", Icon: Target, color: "text-yellow-500" };
+    return { label: "Underperforming Benchmark", Icon: TrendingDown, color: "text-red-500" };
+  })();
+
+  const consistencyScore = s.pctPositiveMonths ?? 50;
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="expanded-detail">
-      <div>
-        <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">Returns</h4>
-        <div className="grid grid-cols-4 gap-2 text-xs">
-          <MetricItem label="1M" value={fmtPct(s.return1m)} color={colorClass(s.return1m)} />
-          <MetricItem label="3M" value={fmtPct(s.return3m)} color={colorClass(s.return3m)} />
-          <MetricItem label="6M" value={fmtPct(s.return6m)} color={colorClass(s.return6m)} />
-          <MetricItem label="1Y" value={fmtPct(s.return1y)} color={colorClass(s.return1y)} />
-          <MetricItem label="2Y" value={fmtPct(s.return2y)} color={colorClass(s.return2y)} />
-          <MetricItem label="3Y" value={fmtPct(s.return3y)} color={colorClass(s.return3y)} />
-          <MetricItem label="5Y" value={fmtPct(s.return5y)} color={colorClass(s.return5y)} />
-          <MetricItem label="SI" value={fmtPct(s.returnSI)} color={colorClass(s.returnSI)} />
+    <div className="space-y-4" data-testid="expanded-detail">
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <div className="flex items-center gap-1.5">
+          <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="text-muted-foreground">Inception:</span>
+          <span className="font-medium">
+            {s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" }) : "—"}
+          </span>
+          {fundAge && <Badge variant="outline" className="text-[10px] px-1.5">{fundAge} track record</Badge>}
         </div>
+        {s.benchmark && (
+          <div className="flex items-center gap-1.5">
+            <Target className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="text-muted-foreground">Benchmark:</span>
+            <span className="font-medium">{s.benchmark}</span>
+          </div>
+        )}
+        {s.aumCr != null && (
+          <div className="flex items-center gap-1.5">
+            <IndianRupee className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="text-muted-foreground">AUM:</span>
+            <span className="font-medium">{fmtAum(s.aumCr)}</span>
+          </div>
+        )}
+        <div className={`flex items-center gap-1 px-2 py-0.5 rounded-full ${riskLevel.bg}`}>
+          <Shield className={`h-3 w-3 ${riskLevel.color}`} />
+          <span className={`font-medium ${riskLevel.color}`}>{riskLevel.label} Risk</span>
+        </div>
+        {alphaVerdict && (() => {
+          const AlphaIcon = alphaVerdict.Icon;
+          return (
+            <div className="flex items-center gap-1">
+              <AlphaIcon className={`h-3.5 w-3.5 ${alphaVerdict.color}`} />
+              <span className={`font-medium ${alphaVerdict.color}`}>{alphaVerdict.label}</span>
+            </div>
+          );
+        })()}
       </div>
 
-      <div>
-        <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">Risk Metrics</h4>
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <MetricItem label="Alpha (1Y)" value={fmtPct(s.alpha1y)} color={colorClass(s.alpha1y)} />
-          <MetricItem label="Alpha (SI)" value={fmtPct(s.alphaSI)} color={colorClass(s.alphaSI)} />
-          <MetricItem label="Rel. Alpha" value={fmtPct(s.relativeAlpha1y)} color={colorClass(s.relativeAlpha1y)} />
-          <MetricItem label="Beta (1Y)" value={fmtNum(s.beta1y)} />
-          <MetricItem label="SD (1Y)" value={fmtPct(s.sd1y)} />
-          <MetricItem label="Sharpe (1Y)" value={fmtNum(s.sharpe1y)} color={colorClass(s.sharpe1y)} />
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div>
+          <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide flex items-center gap-1.5">
+            <TrendingUp className="h-3.5 w-3.5" /> Returns (CAGR)
+          </h4>
+          <div className="grid grid-cols-4 gap-1.5 text-xs">
+            <MetricItem label="1M" value={fmtPct(s.return1m)} color={colorClass(s.return1m)} />
+            <MetricItem label="3M" value={fmtPct(s.return3m)} color={colorClass(s.return3m)} />
+            <MetricItem label="6M" value={fmtPct(s.return6m)} color={colorClass(s.return6m)} />
+            <MetricItem label="1Y" value={fmtPct(s.return1y)} color={colorClass(s.return1y)} />
+            <MetricItem label="2Y" value={fmtPct(s.return2y)} color={colorClass(s.return2y)} />
+            <MetricItem label="3Y" value={fmtPct(s.return3y)} color={colorClass(s.return3y)} />
+            <MetricItem label="5Y" value={fmtPct(s.return5y)} color={colorClass(s.return5y)} />
+            <MetricItem label="Since Inception" value={fmtPct(s.returnSI)} color={colorClass(s.returnSI)} />
+          </div>
         </div>
-      </div>
 
-      <div>
-        <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide">Quality & Consistency</h4>
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <MetricItem label="Info Ratio (SI)" value={fmtNum(s.infoRatioSI)} color={colorClass(s.infoRatioSI)} />
-          <MetricItem label="+ve Months" value={s.pctPositiveMonths != null ? `${s.pctPositiveMonths.toFixed(1)}%` : "—"} />
-          <MetricItem label="Consistency" value={s.consistencyRatio != null ? `${s.consistencyRatio.toFixed(1)}` : "—"} />
-          <MetricItem label="Inception" value={s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—"} />
-          <MetricItem label="Source" value={s.source || "—"} />
-          <MetricItem label="As Of" value={s.asOfDate || "—"} />
+        <div>
+          <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide flex items-center gap-1.5">
+            <Shield className="h-3.5 w-3.5" /> Risk Metrics
+          </h4>
+          <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <MetricItem label="Alpha (1Y)" value={fmtPct(s.alpha1y)} color={colorClass(s.alpha1y)} />
+            <MetricItem label="Alpha (SI)" value={fmtPct(s.alphaSI)} color={colorClass(s.alphaSI)} />
+            <MetricItem label="Rel. Alpha (1Y)" value={fmtPct(s.relativeAlpha1y)} color={colorClass(s.relativeAlpha1y)} />
+            <MetricItem label="Beta (1Y)" value={fmtNum(s.beta1y)} color={s.beta1y != null ? (s.beta1y > 1.1 ? "text-red-500" : s.beta1y < 0.8 ? "text-blue-500" : "") : ""} />
+            <MetricItem label="Std Dev (1Y)" value={fmtPct(s.sd1y)} color={s.sd1y != null ? (s.sd1y > 20 ? "text-red-500" : s.sd1y < 12 ? "text-green-500" : "") : ""} />
+            <MetricItem label="Sharpe (1Y)" value={fmtNum(s.sharpe1y)} color={colorClass(s.sharpe1y)} />
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide flex items-center gap-1.5">
+            <Gauge className="h-3.5 w-3.5" /> Quality & Consistency
+          </h4>
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-1.5">
+              <MetricItem label="Info Ratio (SI)" value={fmtNum(s.infoRatioSI)} color={colorClass(s.infoRatioSI)} />
+              <MetricItem label="Consistency" value={s.consistencyRatio != null ? `${s.consistencyRatio.toFixed(1)}%` : "—"} />
+            </div>
+            <div>
+              <div className="flex justify-between mb-1">
+                <span className="text-[10px] text-muted-foreground">Positive Months</span>
+                <span className="text-[10px] font-mono font-medium">{s.pctPositiveMonths != null ? `${s.pctPositiveMonths.toFixed(1)}%` : "—"}</span>
+              </div>
+              <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${Math.min(100, Math.max(0, consistencyScore))}%` }} />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h4 className="text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wide flex items-center gap-1.5">
+            <IndianRupee className="h-3.5 w-3.5" /> Fund Details
+          </h4>
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Manager</span>
+              <span className="font-medium text-right max-w-[180px] truncate">{s.managerName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Category</span>
+              <span className="font-medium">{s.category || "—"}</span>
+            </div>
+            {s.minInvestmentLacs != null && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Min. Investment</span>
+                <span className="font-medium">₹{s.minInvestmentLacs} Lacs</span>
+              </div>
+            )}
+            {s.feeStructure && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Fee Structure</span>
+                <span className="font-medium text-right max-w-[180px]">{s.feeStructure}</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Data Source</span>
+              <span className="font-medium">{s.source || "—"}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">As Of</span>
+              <span className="font-medium">{s.asOfDate || "—"}</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
