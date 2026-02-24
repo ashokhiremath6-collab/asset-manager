@@ -452,8 +452,8 @@ export default function PmsLeagueTable() {
   }, [selectedIds]);
 
   const SortHeader = ({ label, sortField, className }: { label: string; sortField: SortKey; className?: string }) => (
-    <TableHead
-      className={`cursor-pointer hover:bg-muted/50 select-none whitespace-nowrap ${className || ""}`}
+    <th
+      className={`h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background cursor-pointer hover:bg-muted/50 select-none whitespace-nowrap ${className || ""}`}
       onClick={() => handleSort(sortField)}
     >
       <div className="flex items-center gap-1">
@@ -462,7 +462,7 @@ export default function PmsLeagueTable() {
           <ArrowUpDown className="h-3 w-3 text-primary" />
         )}
       </div>
-    </TableHead>
+    </th>
   );
 
   if (isLoading) {
@@ -580,18 +580,17 @@ export default function PmsLeagueTable() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-auto max-h-[calc(100vh-280px)]">
-            <Table>
-              <TableHeader className="sticky top-0 z-20 bg-background shadow-[0_1px_3px_rgba(0,0,0,0.1)] [&_th]:bg-background">
-                <TableRow className="text-xs">
-                  <TableHead className="w-10">
+        <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
+            <table className="w-full caption-bottom text-sm">
+              <thead className="sticky top-0 z-20 [&_tr]:border-b">
+                <tr className="text-xs">
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-10">
                     <span className="sr-only">Select</span>
-                  </TableHead>
-                  <TableHead className="w-8">#</TableHead>
-                  <TableHead className="min-w-[220px]">Strategy / Manager</TableHead>
-                  <TableHead className="whitespace-nowrap">Category</TableHead>
-                  <TableHead className="whitespace-nowrap">Inception</TableHead>
+                  </th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-8">#</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background min-w-[220px]">Strategy / Manager</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Category</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Inception</th>
                   <SortHeader label="AUM" sortField="aumCr" />
                   <SortHeader label="Return (1Y)" sortField="return1y" />
                   <SortHeader label="Return (3Y)" sortField="return3y" />
@@ -604,9 +603,9 @@ export default function PmsLeagueTable() {
                   <SortHeader label="SD (1Y)" sortField="sd1y" />
                   <SortHeader label="Consistency" sortField="consistencyRatio" />
                   <SortHeader label="+ve Months" sortField="pctPositiveMonths" />
-                  <TableHead className="w-6"></TableHead>
-                </TableRow>
-              </TableHeader>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-6"></th>
+                </tr>
+              </thead>
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
@@ -695,8 +694,7 @@ export default function PmsLeagueTable() {
                   })
                 )}
               </TableBody>
-            </Table>
-          </div>
+            </table>
         </CardContent>
       </Card>
 
