@@ -339,7 +339,7 @@ function VerdictSummary({ schemes }: { schemes: PmsScheme[] }) {
 export default function PmsLeagueTable() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [sortKey, setSortKey] = useState<SortKey>("infoRatioSI");
+  const [sortKey, setSortKey] = useState<SortKey>("alphaSI");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
