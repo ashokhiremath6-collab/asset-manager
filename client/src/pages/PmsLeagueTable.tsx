@@ -78,7 +78,23 @@ interface PmsScheme {
   asOfDate: string | null;
 }
 
-type SortKey = "infoRatioSI" | "sharpe1y" | "alpha1y" | "alphaSI" | "aumCr" | "return1y" | "return3y" | "return5y" | "returnSI" | "consistencyRatio" | "sd1y" | "beta1y" | "pctPositiveMonths" | "relativeAlpha1y";
+type SortKey = "compositeScore" | "infoRatioSI" | "sharpe1y" | "alpha1y" | "alphaSI" | "aumCr" | "return1y" | "return3y" | "return5y" | "returnSI" | "consistencyRatio" | "sd1y" | "beta1y" | "pctPositiveMonths" | "relativeAlpha1y";
+
+function computeCompositeScore(s: PmsScheme): number {
+  let score = 0;
+  let weight = 0;
+
+  if (s.alphaSI != null) { score += Math.min(s.alphaSI, 30) * 0.20; weight += 0.20; }
+  if (s.alpha1y != null) { score += Math.min(s.alpha1y, 30) * 0.15; weight += 0.15; }
+  if (s.return3y != null) { score += Math.min(s.return3y, 40) * 0.15; weight += 0.15; }
+  if (s.sharpe1y != null) { score += s.sharpe1y * 8 * 0.12; weight += 0.12; }
+  if (s.infoRatioSI != null) { score += s.infoRatioSI * 8 * 0.12; weight += 0.12; }
+  if (s.consistencyRatio != null) { score += (s.consistencyRatio / 100) * 10 * 0.10; weight += 0.10; }
+  if (s.return1y != null) { score += Math.min(s.return1y, 50) * 0.10; weight += 0.10; }
+  if (s.sd1y != null) { score += Math.max(0, (25 - s.sd1y)) * 0.06; weight += 0.06; }
+
+  return weight > 0 ? score / weight : 0;
+}
 
 const fmtPct = (v: number | null | undefined) => {
   if (v == null) return "—";
@@ -339,7 +355,7 @@ function VerdictSummary({ schemes }: { schemes: PmsScheme[] }) {
 export default function PmsLeagueTable() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const [sortKey, setSortKey] = useState<SortKey>("alphaSI");
+  const [sortKey, setSortKey] = useState<SortKey>("compositeScore");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -385,8 +401,8 @@ export default function PmsLeagueTable() {
       list = list.filter(s => s.category === categoryFilter);
     }
     list.sort((a, b) => {
-      const av = (a as any)[sortKey] ?? -Infinity;
-      const bv = (b as any)[sortKey] ?? -Infinity;
+      const av = sortKey === "compositeScore" ? computeCompositeScore(a) : ((a as any)[sortKey] ?? -Infinity);
+      const bv = sortKey === "compositeScore" ? computeCompositeScore(b) : ((b as any)[sortKey] ?? -Infinity);
       return sortDir === "desc" ? bv - av : av - bv;
     });
     return list;
@@ -603,6 +619,7 @@ export default function PmsLeagueTable() {
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background min-w-[220px]">Strategy / Manager</th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Category</th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Inception</th>
+                  <SortHeader label="Score" sortField="compositeScore" />
                   <SortHeader label="AUM" sortField="aumCr" />
                   <SortHeader label="Return (1Y)" sortField="return1y" />
                   <SortHeader label="Return (3Y)" sortField="return3y" />
@@ -621,7 +638,7 @@ export default function PmsLeagueTable() {
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={18} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={19} className="text-center py-8 text-muted-foreground">
                       No PMS schemes found
                     </TableCell>
                   </TableRow>
@@ -667,6 +684,11 @@ export default function PmsLeagueTable() {
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground" onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {s.inceptionDate ? new Date(s.inceptionDate + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "—"}
                           </TableCell>
+                          <TableCell className="text-right font-mono font-semibold" onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            <span className={computeCompositeScore(s) >= 10 ? "text-green-500" : computeCompositeScore(s) >= 5 ? "text-foreground" : "text-red-500"}>
+                              {computeCompositeScore(s).toFixed(1)}
+                            </span>
+                          </TableCell>
                           <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtAum(s.aumCr)}</TableCell>
                           <TableCell className={`text-right font-mono ${colorClass(s.return1y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtPct(s.return1y)}
@@ -699,7 +721,7 @@ export default function PmsLeagueTable() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={18} className="p-4">
+                            <TableCell colSpan={19} className="p-4">
                               <ExpandedDetail scheme={s} />
                             </TableCell>
                           </TableRow>
@@ -716,7 +738,7 @@ export default function PmsLeagueTable() {
       <div className="text-xs text-muted-foreground flex items-center gap-1.5 px-1">
         <Info className="h-3.5 w-3.5" />
         <span>
-          Select 2-5 schemes using checkboxes to compare side-by-side. Data sourced from PMS AIF World QRC rankings. Returns above 1 year are CAGR.
+          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%). Select 2-5 schemes to compare.
         </span>
       </div>
     </div>
