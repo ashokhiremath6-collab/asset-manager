@@ -112,6 +112,93 @@ function validateAllPmsData(data: typeof PMS_SEED_DATA): { valid: typeof PMS_SEE
   return { valid, warnings: allWarnings };
 }
 
+const FUND_MANAGER_PERSONS: Record<string, Record<string, string>> = {
+  "ICICI Securities Ltd": { "_default": "Pankaj Pandey" },
+  "Aequitas Investment Consultancy": { "_default": "Sagar Lele" },
+  "Counter Cyclical Investments": { "_default": "Harsh Doshi" },
+  "Carnelian Asset Management": { "_default": "Vikas Khemani" },
+  "ICICI Prudential AMC": { "Contra Strategy": "Anish Tawakley", "ACE Strategy": "Anish Tawakley", "Value Strategy": "S Naren", "Large Cap Strategy": "S Naren", "Growth Leaders Strategy": "Anish Tawakley" },
+  "Equitree Capital Advisors": { "_default": "Alok Agarwal" },
+  "Abakkus Asset Manager": { "_default": "Sunil Singhania" },
+  "2Point2 Capital": { "_default": "Amit Jeswani" },
+  "SageOne Investment Managers": { "_default": "Samit Vartak" },
+  "Chanakya Capital Services": { "_default": "Gaurav Dua" },
+  "Tulsian PMS Pvt Ltd": { "_default": "Arun Tulsian" },
+  "360 ONE Asset Management": { "_default": "Anup Maheshwari" },
+  "InCred Asset Management": { "_default": "Rupal Bhansali" },
+  "AlfAccurate Advisors": { "_default": "Rajesh Kothari" },
+  "Prescientcap Investment Advisors": { "_default": "Saurabh Mukherjea" },
+  "Maximal Capital": { "_default": "Aashish Khanna" },
+  "Capitalmind Financial Services": { "_default": "Deepak Shenoy" },
+  "Invasset LLP": { "_default": "Khushboo Jain" },
+  "Girik Wealth Advisors": { "_default": "Charandeep Singh" },
+  "Sundaram Alternate Assets": { "_default": "Madanagopal Ramu" },
+  "Kotak Mahindra Asset Management": { "_default": "Harsha Upadhyaya" },
+  "Invesco Asset Management": { "_default": "Amit Nigam" },
+  "Negen Capital Services": { "_default": "Aditya Khemka" },
+  "Alchemy Capital Management": { "_default": "Hiren Ved" },
+  "Ckredence Wealth Management": { "_default": "Vijay Kuppa" },
+  "Green Lantern Capital LLP": { "_default": "Siddharth Vora" },
+  "Wallfort PMS": { "_default": "Saurabh Jain" },
+  "Stallion Asset Pvt Ltd": { "_default": "Amit Jeswani" },
+  "Sameeksha Capital Pvt Ltd": { "_default": "Bhavin Shah" },
+  "IIFL / 360 ONE Asset": { "_default": "Anup Maheshwari" },
+  "Vallum Capital Advisors": { "_default": "Manish Bhandari" },
+  "UNIFI Capital": { "_default": "Baidik Sarkar" },
+  "Roha Asset Managers": { "_default": "Varun Daga" },
+  "Xponent Tribe LLP": { "_default": "Rajan Mehta" },
+  "ASK Investment Managers": { "_default": "Bharat Shah" },
+  "Enam Asset Management": { "_default": "Vallabh Bhanshali" },
+  "Renaissance Investment Managers": { "_default": "Atul Bhole" },
+  "ValueQuest Investment Advisors": { "_default": "Sanjay Bakshi" },
+  "Marcellus Investment Managers": { "Concentrated Compounders Portfolio": "Saurabh Mukherjea", "Kings of Capital": "Saurabh Mukherjea", "Little Champs": "Rakshit Ranjan", "Rising Giants": "Saurabh Mukherjea" },
+  "White Oak Capital Management": { "_default": "Prashant Khemka" },
+  "Motilal Oswal AMC": { "_default": "Rajat Rajgarhia" },
+  "DSP Investment Managers": { "_default": "Vinit Sambre" },
+  "Edelweiss Asset Management": { "_default": "Trideep Bhattacharya" },
+  "Ambit Capital": { "_default": "Saurabh Mukherjea" },
+  "Avendus Capital": { "_default": "Andrew Holland" },
+  "Old Bridge Capital Management": { "_default": "Kenneth Andrade" },
+  "Quant Money Managers": { "_default": "Sandeep Tandon" },
+  "SBI Funds Management": { "_default": "R Srinivasan" },
+  "Mirae Asset Investment Managers": { "_default": "Neelesh Surana" },
+  "Nippon India AMC": { "_default": "Sailesh Raj Bhan" },
+  "HDFC AMC": { "_default": "Prashant Jain" },
+  "UTI AMC": { "_default": "V Srivatsa" },
+  "Aditya Birla Sun Life AMC": { "_default": "Mahesh Patil" },
+  "True Beacon": { "_default": "Nikhil Kamath" },
+  "Bajaj Finserv AMC": { "_default": "Nimesh Chandan" },
+  "Valentis Advisors": { "_default": "Naveen Chandramohan" },
+  "Congruence Advisors": { "_default": "Manish Jain" },
+  "Sorin Investments": { "_default": "Ashish Kacholia" },
+  "Axis Capital Ltd": { "_default": "Neeraj Gaurh" },
+  "Emkay Investment Managers": { "_default": "Sachin Shah" },
+  "PhillipCapital India": { "_default": "Vinay Paharia" },
+  "PGIM India Asset Management": { "_default": "Aniruddha Naha" },
+  "Care Portfolio Managers": { "_default": "Amit Mantri" },
+  "Samvitti Capital": { "_default": "Prabhat Awasthi" },
+  "Green Portfolio PMS": { "_default": "Divam Sharma" },
+  "Bonanza Portfolio": { "_default": "Achin Goel" },
+  "Centrum Capital": { "_default": "Alok Churiwala" },
+  "Anand Rathi Wealth": { "_default": "Feroze Azeez" },
+  "Dalton Street Capital": { "_default": "Krishna Kumar Karwa" },
+  "Monarch Networth Capital": { "_default": "Aalap Shah" },
+  "Square64 Capital": { "_default": "Kaushal Shah" },
+  "Bastion Capital": { "_default": "Aditya Joshi" },
+  "Buoyant Capital": { "_default": "Alok Jain" },
+  "NAFA Capital Advisors": { "_default": "Anshul Saigal" },
+  "Prudent Corporate Advisory": { "_default": "Sanjay Shah" },
+  "Samatvam Capital Advisors": { "_default": "Kashyap Javeri" },
+  "Accuracap PMS": { "_default": "Shrikant Bhagavat" },
+  "Valcreate Capital": { "_default": "Karan Shah" },
+};
+
+function getFundManagerPerson(managerName: string, strategyName: string): string | undefined {
+  const entry = FUND_MANAGER_PERSONS[managerName];
+  if (!entry) return undefined;
+  return entry[strategyName] || entry["_default"];
+}
+
 const PMS_SEED_DATA = [
   { strategyName: "Sterling Aggressive Portfolio", managerName: "ICICI Securities Ltd", category: "Multi Cap", aumCr: 329, return1m: -2.10, return3m: 1.20, return6m: 3.50, return1y: 12.05, return2y: 16.80, return3y: 18.50, return5y: 17.20, returnSI: 15.40, alpha1y: 4.72, alphaSI: 5.36, beta1y: 0.81, sd1y: 10.95, sharpe1y: 0.71, infoRatioSI: 1.62, relativeAlpha1y: 12.05, pctPositiveMonths: 65.79, consistencyRatio: 71.05, inceptionDate: "2018-07-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" , benchmark: "BSE 500 TRI", minInvestmentLacs: 50, feeStructure: "2.5% fixed" },
   { strategyName: "India Opportunities Product", managerName: "Aequitas Investment Consultancy", category: "Small & Mid Cap", aumCr: 4064, return1m: 3.80, return3m: 12.50, return6m: 22.30, return1y: 49.53, return2y: 32.10, return3y: 28.40, return5y: 25.60, returnSI: 24.80, alpha1y: 47.44, alphaSI: 20.19, beta1y: 0.08, sd1y: 8.95, sharpe1y: 4.27, infoRatioSI: 1.41, relativeAlpha1y: 49.53, pctPositiveMonths: 58.71, consistencyRatio: 60.0, inceptionDate: "2013-02-01", source: "PMS AIF World QRC", asOfDate: "2025-12-31" , benchmark: "Nifty Smallcap 250 TRI", minInvestmentLacs: 50, feeStructure: "1.5% fixed + 20% above 10% hurdle" },
@@ -238,7 +325,11 @@ export async function seedPmsIndustrySchemes() {
     return;
   }
 
-  await storage.bulkUpsertPmsIndustrySchemes(valid as any[]);
+  const enriched = valid.map((s: any) => ({
+    ...s,
+    fundManagerPerson: getFundManagerPerson(s.managerName, s.strategyName) || null,
+  }));
+  await storage.bulkUpsertPmsIndustrySchemes(enriched as any[]);
 
   const validNames = valid.map((s: any) => s.strategyName);
   const { db: dbInstance } = await import("./db");

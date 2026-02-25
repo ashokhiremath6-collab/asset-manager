@@ -513,6 +513,7 @@ export const pmsIndustrySchemes = pgTable("pms_industry_schemes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   strategyName: text("strategy_name").notNull(),
   managerName: text("manager_name").notNull(),
+  fundManagerPerson: text("fund_manager_person"),
   category: text("category"),
   aumCr: real("aum_cr"),
   return1m: real("return_1m"),

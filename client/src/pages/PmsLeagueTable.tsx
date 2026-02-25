@@ -50,6 +50,7 @@ interface PmsScheme {
   id: string;
   strategyName: string;
   managerName: string;
+  fundManagerPerson: string | null;
   category: string | null;
   aumCr: number | null;
   return1m: number | null;
@@ -237,7 +238,10 @@ function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; 
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    <span className="text-[11px] text-muted-foreground font-normal">{s.managerName}</span>
+                    <span className="text-[11px] text-muted-foreground font-normal">
+                      {s.managerName}
+                      {s.fundManagerPerson && <span className="opacity-70"> · {s.fundManagerPerson}</span>}
+                    </span>
                     {s.category && <Badge variant="secondary" className="text-[10px]">{s.category}</Badge>}
                   </div>
                 </th>
@@ -650,7 +654,10 @@ export default function PmsLeagueTable() {
                                   {s.strategyName}
                                   {isOwned && <Badge variant="outline" className="text-[9px] px-1 border-blue-500 text-blue-500">In Portfolio</Badge>}
                                 </div>
-                                <div className="text-muted-foreground text-[11px]">{s.managerName}</div>
+                                <div className="text-muted-foreground text-[11px]">
+                                  {s.managerName}
+                                  {s.fundManagerPerson && <span className="text-muted-foreground/70"> · {s.fundManagerPerson}</span>}
+                                </div>
                               </div>
                             </div>
                           </TableCell>
