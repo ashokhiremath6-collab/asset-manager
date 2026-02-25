@@ -35,14 +35,26 @@ export interface GrowwFundDetails {
 }
 
 export async function growwFetch(url: string): Promise<any> {
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      "Accept": "application/json",
-    },
-  });
-  if (!res.ok) return null;
-  return res.json();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    return res.json();
+  } catch (err: any) {
+    clearTimeout(timeout);
+    if (err.name === "AbortError") {
+      console.warn(`[groww] Request timed out: ${url.substring(0, 80)}...`);
+    }
+    return null;
+  }
 }
 
 export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: string): Promise<GrowwFundDetails | null> {
@@ -471,14 +483,21 @@ export async function calculateBenchmarkReturns(sinceDate?: string | null): Prom
 
 export async function searchMutualFunds(query: string): Promise<MfSearchResult[]> {
   try {
-    const res = await fetch(`${MF_API_BASE}/search?q=${encodeURIComponent(query)}`);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(`${MF_API_BASE}/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+    clearTimeout(timeout);
     if (!res.ok) return [];
     const data = await res.json();
     return (data || []).slice(0, 20).map((item: any) => ({
       schemeCode: item.schemeCode,
       schemeName: item.schemeName,
     }));
-  } catch (err) {
+  } catch (err: any) {
+    if (err.name === "AbortError") {
+      console.warn(`[mfapi] Search timed out for: ${query}`);
+      return [];
+    }
     console.error("MF search error:", err);
     return [];
   }
@@ -489,7 +508,10 @@ export async function fetchNavHistory(schemeCode: string): Promise<MfApiResponse
   if (cached && Date.now() - cached.ts < NAV_CACHE_TTL) return cached.data;
 
   try {
-    const res = await fetch(`${MF_API_BASE}/${schemeCode}`);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch(`${MF_API_BASE}/${schemeCode}`, { signal: controller.signal });
+    clearTimeout(timeout);
     if (!res.ok) return null;
     const data: MfApiResponse = await res.json();
     if (data.status === "SUCCESS" && data.data?.length > 0) {
@@ -497,8 +519,12 @@ export async function fetchNavHistory(schemeCode: string): Promise<MfApiResponse
       return data;
     }
     return null;
-  } catch (err) {
-    console.error(`NAV fetch error for ${schemeCode}:`, err);
+  } catch (err: any) {
+    if (err.name === "AbortError") {
+      console.warn(`[mfapi] NAV fetch timed out for scheme ${schemeCode}`);
+    } else {
+      console.error(`NAV fetch error for ${schemeCode}:`, err);
+    }
     return null;
   }
 }

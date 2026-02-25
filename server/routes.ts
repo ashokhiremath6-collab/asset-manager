@@ -3493,90 +3493,120 @@ RULES:
 
   // ─── MF Decision Engine ─────────────────────────────────
   app.post("/api/mf-decision-engine", async (req: Request, res: Response) => {
+    const ENGINE_TIMEOUT = 120000;
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Decision engine timed out after 2 minutes. External APIs (mfapi.in, Groww) may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
+    );
+
     try {
-      const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs();
+      const result = await Promise.race([
+        (async () => {
+          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs();
 
-      if (fundInputs.length === 0) {
-        return res.status(400).json({ message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." });
+          if (fundInputs.length === 0) {
+            return { error: true, status: 400, message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." };
+          }
+
+          console.log(`[mf-decision] Running engine for ${fundInputs.length} funds (${skippedCount} skipped - no scheme)...`);
+          const engineResult = await runDecisionEngine(fundInputs);
+          console.log(`[mf-decision] Engine complete. ${engineResult.buyFunds.length} BUY, ${engineResult.holdAccumulateFunds.length} HOLD/ACC, ${engineResult.holdWatchFunds.length} HOLD/WATCH, ${engineResult.reduceFunds.length} REDUCE, ${engineResult.sellFunds.length} SELL`);
+
+          return { ...engineResult, skippedFunds: skippedCount, skippedFundNames: skippedNames, deduplicatedFundNames: deduplicatedNames };
+        })(),
+        timeoutPromise,
+      ]);
+
+      if ((result as any).error) {
+        return res.status((result as any).status).json({ message: (result as any).message });
       }
-
-      console.log(`[mf-decision] Running engine for ${fundInputs.length} funds (${skippedCount} skipped - no scheme)...`);
-      const result = await runDecisionEngine(fundInputs);
-      console.log(`[mf-decision] Engine complete. ${result.buyFunds.length} BUY, ${result.holdAccumulateFunds.length} HOLD/ACC, ${result.holdWatchFunds.length} HOLD/WATCH, ${result.reduceFunds.length} REDUCE, ${result.sellFunds.length} SELL`);
-
-      res.json({ ...result, skippedFunds: skippedCount, skippedFundNames: skippedNames, deduplicatedFundNames: deduplicatedNames });
+      res.json(result);
     } catch (err: any) {
-      console.error("[mf-decision] Error:", err);
+      console.error("[mf-decision] Error:", err.message);
       res.status(500).json({ message: err.message || "Decision engine failed" });
     }
   });
 
   // ─── MF Decision Engine — Top 20 Market-Wide ────────────
   app.post("/api/mf-decision-engine/top-market", async (_req: Request, res: Response) => {
+    const ENGINE_TIMEOUT = 120000;
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Top market analysis timed out after 2 minutes. External APIs may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
+    );
+
     try {
-      console.log("[mf-decision-top] Fetching top market funds...");
-      const topFunds = await fetchMarketTopFunds();
+      const result = await Promise.race([
+        (async () => {
+          console.log("[mf-decision-top] Fetching top market funds...");
+          const topFunds = await fetchMarketTopFunds();
 
-      if (topFunds.length === 0) {
-        return res.status(400).json({ message: "Could not fetch top market funds" });
+          if (topFunds.length === 0) {
+            return { error: true, status: 400, message: "Could not fetch top market funds" };
+          }
+
+          const fundInputs: FundInput[] = [];
+          let skippedCount = 0;
+          const skippedNames: string[] = [];
+
+          for (const tf of topFunds) {
+            let schemeCode = tf.schemeCode ? String(tf.schemeCode) : null;
+
+            if (!schemeCode) {
+              try {
+                const match = await searchAndMatchScheme(tf.name);
+                if (match) schemeCode = String(match.schemeCode);
+              } catch {}
+            }
+
+            if (!schemeCode) {
+              skippedCount++;
+              skippedNames.push(tf.name);
+              console.warn(`[mf-decision-top] Skipping "${tf.name}" - no scheme code`);
+              continue;
+            }
+
+            const existing = fundInputs.find(f => f.schemeCode === schemeCode);
+            if (existing) continue;
+
+            fundInputs.push({
+              companyId: "",
+              companyName: tf.name,
+              schemeCode,
+              portfolioName: "Market",
+              entityName: tf.fundHouse || null,
+              currentValue: null,
+              investedValue: null,
+              units: null,
+              purchaseDate: null,
+            });
+          }
+
+          if (fundInputs.length === 0) {
+            return { error: true, status: 400, message: "No funds could be resolved to AMFI scheme codes" };
+          }
+
+          console.log(`[mf-decision-top] Running engine for ${fundInputs.length} top market funds...`);
+          const engineResult = await runDecisionEngine(fundInputs);
+          const topSorted = engineResult.funds.sort((a, b) => b.compositeScore - a.compositeScore).slice(0, 20);
+
+          console.log(`[mf-decision-top] Complete. Top 20 scored.`);
+          return {
+            funds: topSorted,
+            benchmarkReturns: engineResult.benchmarkReturns,
+            marketRegime: engineResult.marketRegime,
+            skippedFunds: skippedCount,
+            skippedFundNames: skippedNames,
+            generatedAt: engineResult.generatedAt,
+          };
+        })(),
+        timeoutPromise,
+      ]);
+
+      if ((result as any).error) {
+        return res.status((result as any).status).json({ message: (result as any).message });
       }
-
-      const fundInputs: FundInput[] = [];
-      let skippedCount = 0;
-      const skippedNames: string[] = [];
-
-      for (const tf of topFunds) {
-        let schemeCode = tf.schemeCode ? String(tf.schemeCode) : null;
-
-        if (!schemeCode) {
-          try {
-            const match = await searchAndMatchScheme(tf.name);
-            if (match) schemeCode = String(match.schemeCode);
-          } catch {}
-        }
-
-        if (!schemeCode) {
-          skippedCount++;
-          skippedNames.push(tf.name);
-          console.warn(`[mf-decision-top] Skipping "${tf.name}" - no scheme code`);
-          continue;
-        }
-
-        const existing = fundInputs.find(f => f.schemeCode === schemeCode);
-        if (existing) continue;
-
-        fundInputs.push({
-          companyId: "",
-          companyName: tf.name,
-          schemeCode,
-          portfolioName: "Market",
-          entityName: tf.fundHouse || null,
-          currentValue: null,
-          investedValue: null,
-          units: null,
-          purchaseDate: null,
-        });
-      }
-
-      if (fundInputs.length === 0) {
-        return res.status(400).json({ message: "No funds could be resolved to AMFI scheme codes" });
-      }
-
-      console.log(`[mf-decision-top] Running engine for ${fundInputs.length} top market funds...`);
-      const result = await runDecisionEngine(fundInputs);
-      const topSorted = result.funds.sort((a, b) => b.compositeScore - a.compositeScore).slice(0, 20);
-
-      console.log(`[mf-decision-top] Complete. Top 20 scored.`);
-      res.json({
-        funds: topSorted,
-        benchmarkReturns: result.benchmarkReturns,
-        marketRegime: result.marketRegime,
-        skippedFunds: skippedCount,
-        skippedFundNames: skippedNames,
-        generatedAt: result.generatedAt,
-      });
+      res.json(result);
     } catch (err: any) {
-      console.error("[mf-decision-top] Error:", err);
+      console.error("[mf-decision-top] Error:", err.message);
       res.status(500).json({ message: err.message || "Top market analysis failed" });
     }
   });

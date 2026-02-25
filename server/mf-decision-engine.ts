@@ -804,39 +804,44 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     }
   }
 
-  await Promise.all(
-    fundInputs.map(async (fund) => {
-      try {
-        const [perf, navData, groww] = await Promise.all([
-          calculateMfPerformance(fund.schemeCode),
-          fetchNavHistory(fund.schemeCode),
-          fetchGrowwFundDetails(fund.companyName, fund.schemeCode),
-        ]);
+  const BATCH_SIZE = 5;
+  for (let i = 0; i < fundInputs.length; i += BATCH_SIZE) {
+    const batch = fundInputs.slice(i, i + BATCH_SIZE);
+    console.log(`[mf-decision] Processing batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(fundInputs.length / BATCH_SIZE)} (${batch.length} funds)...`);
+    await Promise.all(
+      batch.map(async (fund) => {
+        try {
+          const [perf, navData, groww] = await Promise.all([
+            calculateMfPerformance(fund.schemeCode),
+            fetchNavHistory(fund.schemeCode),
+            fetchGrowwFundDetails(fund.companyName, fund.schemeCode),
+          ]);
 
-        if (perf) perfResults.set(fund.schemeCode, perf);
-        if (groww) growwResults.set(fund.schemeCode, groww);
+          if (perf) perfResults.set(fund.schemeCode, perf);
+          if (groww) growwResults.set(fund.schemeCode, groww);
 
-        if (navData?.data) {
-          const series = new Map<string, number>();
-          for (const entry of navData.data) {
-            series.set(entry.date, parseFloat(entry.nav));
-          }
-          navSeries.set(fund.schemeCode, series);
-        }
-
-        if (groww?.searchId && fund.currentValue != null) {
-          try {
-            const holdings = await fetchMfHoldings(groww.searchId);
-            if (holdings?.topSectors) {
-              holdingsResults.set(fund.schemeCode, { sectors: holdings.topSectors });
+          if (navData?.data) {
+            const series = new Map<string, number>();
+            for (const entry of navData.data) {
+              series.set(entry.date, parseFloat(entry.nav));
             }
-          } catch {}
+            navSeries.set(fund.schemeCode, series);
+          }
+
+          if (groww?.searchId && fund.currentValue != null) {
+            try {
+              const holdings = await fetchMfHoldings(groww.searchId);
+              if (holdings?.topSectors) {
+                holdingsResults.set(fund.schemeCode, { sectors: holdings.topSectors });
+              }
+            } catch {}
+          }
+        } catch (err) {
+          console.error(`[mf-decision] Error fetching data for ${fund.companyName}:`, err);
         }
-      } catch (err) {
-        console.error(`[mf-decision] Error fetching data for ${fund.companyName}:`, err);
-      }
-    })
-  );
+      })
+    );
+  }
 
   const correlations = computeCorrelationMatrix(navSeries);
   const precomputedTotalValue = fundInputs.reduce((s, f) => s + (f.currentValue ?? 0), 0);
