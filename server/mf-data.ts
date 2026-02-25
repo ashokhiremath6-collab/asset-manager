@@ -503,30 +503,35 @@ export async function searchMutualFunds(query: string): Promise<MfSearchResult[]
   }
 }
 
-export async function fetchNavHistory(schemeCode: string): Promise<MfApiResponse | null> {
+export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<MfApiResponse | null> {
   const cached = navCache.get(schemeCode);
   if (cached && Date.now() - cached.ts < NAV_CACHE_TTL) return cached.data;
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
-    const res = await fetch(`${MF_API_BASE}/${schemeCode}`, { signal: controller.signal });
-    clearTimeout(timeout);
-    if (!res.ok) return null;
-    const data: MfApiResponse = await res.json();
-    if (data.status === "SUCCESS" && data.data?.length > 0) {
-      navCache.set(schemeCode, { data, ts: Date.now() });
-      return data;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(`${MF_API_BASE}/${schemeCode}`, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) return null;
+      const data: MfApiResponse = await res.json();
+      if (data.status === "SUCCESS" && data.data?.length > 0) {
+        navCache.set(schemeCode, { data, ts: Date.now() });
+        return data;
+      }
+      return null;
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        console.warn(`[mfapi] NAV fetch timed out for scheme ${schemeCode} (attempt ${attempt + 1}/${retries + 1})`);
+      } else {
+        console.error(`NAV fetch error for ${schemeCode} (attempt ${attempt + 1}):`, err);
+      }
+      if (attempt < retries) {
+        await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+      }
     }
-    return null;
-  } catch (err: any) {
-    if (err.name === "AbortError") {
-      console.warn(`[mfapi] NAV fetch timed out for scheme ${schemeCode}`);
-    } else {
-      console.error(`NAV fetch error for ${schemeCode}:`, err);
-    }
-    return null;
   }
+  return null;
 }
 
 function parseNavDate(dateStr: string): Date {
@@ -622,7 +627,7 @@ export async function calculateMfPerformance(schemeCode: string): Promise<MfPerf
 
   const now = new Date();
   const daysSinceLatest = Math.floor((now.getTime() - latestParsed.getTime()) / (1000 * 60 * 60 * 24));
-  const isStale = daysSinceLatest > 60;
+  const isStale = daysSinceLatest > 365;
 
   const refDate = latestParsed;
   const sixMonthsAgo = new Date(refDate); sixMonthsAgo.setMonth(refDate.getMonth() - 6);

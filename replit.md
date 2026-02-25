@@ -27,7 +27,7 @@ Equity Decision Desk is a professional equity portfolio management application d
     - **Simulations**: Virtual portfolio system for testing investment themes with live returns tracking.
     - **MF Portfolio Snapshots**: Allows saving mutual fund portfolio states at specific dates for temporal tracking and comparison.
     - **PMS Real IRR Tracker**: Calculates Stated and Real IRR for PMS portfolios, accounting for tax payments.
-    - **MF Decision Engine**: Automated mutual fund recommendation engine using a server-side scoring system based on returns, risk, correlation, and cost efficiency, with regime-aware adjustments.
+    - **MF Decision Engine**: Automated mutual fund recommendation engine using a server-side scoring system based on returns, risk, correlation, and cost efficiency, with regime-aware adjustments. Multi-source data pipeline: primary from mfapi.in (NAV history for returns, Sharpe, Sortino, drawdown, std deviation), with Groww API fallback for returns (fundReturn1y/3y/5y), fund age (launchDate), and fund details. Retry logic (2 retries with backoff) on mfapi.in. Staleness threshold: 365 days. Batch processing (5 funds/batch) to avoid API flooding.
     - **Portfolio X-Ray**: Aggregates stock/sector exposure across all portfolio types with concentration warnings.
     - **Sector Heatmap**: Visual market overview with live data from sector ETFs.
     - **Earnings Calendar**: Displays upcoming earnings dates for portfolio and watchlist stocks.

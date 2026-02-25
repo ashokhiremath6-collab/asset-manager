@@ -811,15 +811,15 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     await Promise.all(
       batch.map(async (fund) => {
         try {
-          const [perf, navData, groww] = await Promise.all([
+          const [perf, groww] = await Promise.all([
             calculateMfPerformance(fund.schemeCode),
-            fetchNavHistory(fund.schemeCode),
             fetchGrowwFundDetails(fund.companyName, fund.schemeCode),
           ]);
 
           if (perf) perfResults.set(fund.schemeCode, perf);
           if (groww) growwResults.set(fund.schemeCode, groww);
 
+          const navData = await fetchNavHistory(fund.schemeCode);
           if (navData?.data) {
             const series = new Map<string, number>();
             for (const entry of navData.data) {
@@ -877,11 +877,34 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const category = groww?.category || perf?.category || null;
     const benchmark = groww?.benchmark || null;
     const aum = groww?.aum ?? null;
-    const fundAge = perf?.fundAge ?? null;
 
-    const r1y = perf?.return1y != null ? Math.round(perf.return1y * 100) / 100 : null;
-    const r3y = perf?.return3y != null ? Math.round(perf.return3y * 100) / 100 : null;
-    const r5y = perf?.return5y != null ? Math.round(perf.return5y * 100) / 100 : null;
+    let fundAge = perf?.fundAge ?? null;
+    if (!fundAge && groww?.launchDate) {
+      try {
+        const launch = new Date(groww.launchDate);
+        if (!isNaN(launch.getTime())) {
+          const ageMs = Date.now() - launch.getTime();
+          const ageYears = Math.floor(ageMs / (365.25 * 24 * 60 * 60 * 1000));
+          const ageMonths = Math.floor((ageMs % (365.25 * 24 * 60 * 60 * 1000)) / (30.44 * 24 * 60 * 60 * 1000));
+          fundAge = `${ageYears}y ${ageMonths}m`;
+        }
+      } catch {}
+    }
+
+    const perfR1y = perf?.return1y != null ? Math.round(perf.return1y * 100) / 100 : null;
+    const perfR3y = perf?.return3y != null ? Math.round(perf.return3y * 100) / 100 : null;
+    const perfR5y = perf?.return5y != null ? Math.round(perf.return5y * 100) / 100 : null;
+    const growwR1y = groww?.fundReturn1y != null ? Math.round(groww.fundReturn1y * 100) / 100 : null;
+    const growwR3y = groww?.fundReturn3y != null ? Math.round(groww.fundReturn3y * 100) / 100 : null;
+    const growwR5y = groww?.fundReturn5y != null ? Math.round(groww.fundReturn5y * 100) / 100 : null;
+
+    const r1y = perfR1y ?? growwR1y;
+    const r3y = perfR3y ?? growwR3y;
+    const r5y = perfR5y ?? growwR5y;
+
+    if (!perf && groww) {
+      console.log(`[mf-decision] Using Groww fallback for ${fund.companyName}: r1y=${growwR1y}, r3y=${growwR3y}, r5y=${growwR5y}`);
+    }
 
     const alpha3y = (r3y !== null && bmReturn3y !== null) ? Math.round((r3y - bmReturn3y) * 100) / 100 : null;
     const alpha5y = (r5y !== null && bmReturn5y !== null) ? Math.round((r5y - bmReturn5y) * 100) / 100 : null;
