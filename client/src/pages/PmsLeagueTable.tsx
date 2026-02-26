@@ -82,18 +82,18 @@ type SortKey = "compositeScore" | "infoRatioSI" | "sharpe1y" | "alpha1y" | "alph
 
 function computeCompositeScore(s: PmsScheme): number {
   let score = 0;
-  let weight = 0;
+  const totalWeight = 1.0;
 
-  if (s.alphaSI != null) { score += Math.min(s.alphaSI, 30) * 0.20; weight += 0.20; }
-  if (s.alpha1y != null) { score += Math.min(s.alpha1y, 30) * 0.15; weight += 0.15; }
-  if (s.return3y != null) { score += Math.min(s.return3y, 40) * 0.15; weight += 0.15; }
-  if (s.sharpe1y != null) { score += s.sharpe1y * 8 * 0.12; weight += 0.12; }
-  if (s.infoRatioSI != null) { score += s.infoRatioSI * 8 * 0.12; weight += 0.12; }
-  if (s.consistencyRatio != null) { score += (s.consistencyRatio / 100) * 10 * 0.10; weight += 0.10; }
-  if (s.return1y != null) { score += Math.min(s.return1y, 50) * 0.10; weight += 0.10; }
-  if (s.sd1y != null) { score += Math.max(0, (25 - s.sd1y)) * 0.06; weight += 0.06; }
+  if (s.alphaSI != null) { score += Math.min(s.alphaSI, 30) * 0.20; }
+  if (s.alpha1y != null) { score += Math.min(s.alpha1y, 30) * 0.15; }
+  if (s.return3y != null) { score += Math.min(s.return3y, 40) * 0.15; }
+  if (s.sharpe1y != null) { score += s.sharpe1y * 8 * 0.12; }
+  if (s.infoRatioSI != null) { score += s.infoRatioSI * 8 * 0.12; }
+  if (s.consistencyRatio != null) { score += (s.consistencyRatio / 100) * 10 * 0.10; }
+  if (s.return1y != null) { score += Math.min(s.return1y, 50) * 0.10; }
+  if (s.sd1y != null) { score += Math.max(0, (25 - s.sd1y)) * 0.06; }
 
-  return weight > 0 ? score / weight : 0;
+  return score / totalWeight;
 }
 
 const fmtPct = (v: number | null | undefined) => {

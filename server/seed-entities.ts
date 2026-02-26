@@ -62,14 +62,7 @@ function isNumericEntry(companyName: string): boolean {
   return /^\d+(\.\d+)?$/.test(companyName.trim());
 }
 
-const CANONICAL_ENTITIES = [
-  { name: "Ashok Hiremath", aliases: ["Ashok", "A Hiremath", "Ashok H"], pan: "AAAPH4452K" },
-  { name: "Chitra Hiremath", aliases: ["Chitra", "C Hiremath", "Chitra H"], pan: "AATPH0942D" },
-  { name: "Cellular Family Trust", aliases: ["Cellular", "Cellular Trust"], pan: "AACTC5455D" },
-  { name: "Cosmos Family Trust", aliases: ["Cosmos", "Cosmos Trust"], pan: "AABTC9757F" },
-  { name: "Astec Crop Care Pvt Ltd", aliases: ["Astec", "Astec Crop Care", "Astec Crop"], pan: "AAICA9016F" },
-  { name: "Cabernet Trading and Advisors LLP", aliases: ["Cabernet", "Cabernet Trading"], pan: "AAMFC1200A" },
-];
+const CANONICAL_ENTITIES: { name: string; aliases: string[]; pan: string }[] = [];
 
 export async function seedEntities() {
   for (const e of CANONICAL_ENTITIES) {
