@@ -1,0 +1,544 @@
+import { useState, useCallback } from "react";
+import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useToast } from "@/hooks/use-toast";
+import { api } from "@/lib/api";
+import {
+  Upload,
+  FileText,
+  Shield,
+  CheckCircle2,
+  AlertTriangle,
+  Building2,
+  Briefcase,
+  HelpCircle,
+  ArrowRight,
+  Loader2,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
+
+interface CasHolding {
+  isin: string;
+  companyName: string;
+  quantity: number;
+  marketPrice: number | null;
+  currentValue: number;
+  faceValue: number | null;
+  ticker: string | null;
+}
+
+interface CasDpAccount {
+  depository: "NSDL" | "CDSL";
+  dpName: string;
+  dpId: string;
+  clientId: string;
+  classification: "DIRECT" | "PMS" | "AIF" | "UNKNOWN";
+  pmsName: string | null;
+  holdings: CasHolding[];
+  totalValue: number;
+}
+
+interface CasMutualFund {
+  isin: string;
+  schemeName: string;
+  folioNo: string | null;
+  units: number;
+  currentNav: number | null;
+  currentValue: number;
+}
+
+interface CasResult {
+  holderName: string;
+  panNumber: string | null;
+  statementDate: string | null;
+  portfolioValue: number;
+  dpAccounts: CasDpAccount[];
+  mutualFunds: { folios: CasMutualFund[]; totalValue: number };
+  errors: string[];
+}
+
+type DpConfig = {
+  selected: boolean;
+  classification: "DIRECT" | "PMS" | "AIF" | "UNKNOWN";
+  portfolioName: string;
+  portfolioId: string | null;
+  expanded: boolean;
+};
+
+const fmtINR = (v: number) => {
+  if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)} Cr`;
+  if (v >= 100000) return `₹${(v / 100000).toFixed(2)} L`;
+  return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+};
+
+const classificationColors: Record<string, string> = {
+  DIRECT: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+  PMS: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+  AIF: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200",
+  UNKNOWN: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
+};
+
+const classificationIcons: Record<string, typeof Building2> = {
+  DIRECT: Building2,
+  PMS: Briefcase,
+  AIF: Briefcase,
+  UNKNOWN: HelpCircle,
+};
+
+export default function CasImport() {
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [file, setFile] = useState<File | null>(null);
+  const [password, setPassword] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<CasResult | null>(null);
+  const [dpConfigs, setDpConfigs] = useState<DpConfig[]>([]);
+
+  const { data: portfolios } = useQuery({
+    queryKey: ["/api/portfolios"],
+    queryFn: api.getPortfolios,
+    staleTime: 30000,
+  });
+
+  const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setFile(f);
+      setResult(null);
+      setDpConfigs([]);
+    }
+  }, []);
+
+  const handleParse = useCallback(async () => {
+    if (!file || !password) return;
+
+    setParsing(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("password", password);
+
+      const response = await fetch("/api/cas/parse", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.message || "Failed to parse CAS");
+      }
+
+      const data: CasResult = await response.json();
+      setResult(data);
+
+      setDpConfigs(
+        data.dpAccounts.map((dp) => ({
+          selected: dp.holdings.length > 0 && dp.totalValue > 1000,
+          classification: dp.classification,
+          portfolioName: dp.classification === "PMS"
+            ? `PMS - ${dp.pmsName || dp.dpName}`
+            : dp.classification === "AIF"
+            ? `AIF - ${dp.dpName}`
+            : `Direct Equity - ${dp.dpName.split(" ").slice(0, 2).join(" ")}`,
+          portfolioId: null,
+          expanded: false,
+        }))
+      );
+
+      toast({ title: "CAS Parsed Successfully", description: `Found ${data.dpAccounts.length} demat accounts with ${data.dpAccounts.reduce((s, d) => s + d.holdings.length, 0)} holdings` });
+    } catch (err: any) {
+      toast({ title: "Parse Error", description: err.message, variant: "destructive" });
+    } finally {
+      setParsing(false);
+    }
+  }, [file, password, toast]);
+
+  const handleImport = useCallback(async () => {
+    if (!result) return;
+
+    const selectedAccounts = result.dpAccounts
+      .map((dp, i) => ({ ...dp, ...dpConfigs[i] }))
+      .filter((dp) => dp.selected && dp.holdings.length > 0);
+
+    if (selectedAccounts.length === 0) {
+      toast({ title: "No accounts selected", description: "Please select at least one account to import", variant: "destructive" });
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const response = await fetch("/api/cas/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dpAccounts: selectedAccounts.map((dp) => ({
+            depository: dp.depository,
+            dpName: dp.dpName,
+            dpId: dp.dpId,
+            clientId: dp.clientId,
+            classification: dp.classification,
+            portfolioName: dp.portfolioName,
+            portfolioId: dp.portfolioId,
+            holdings: dp.holdings,
+            totalValue: dp.totalValue,
+          })),
+          asOfDate: result.statementDate || new Date().toISOString().split("T")[0],
+        }),
+      });
+
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.message || "Failed to import");
+      }
+
+      const importResult = await response.json();
+
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
+
+      toast({
+        title: "Import Complete",
+        description: `Imported ${importResult.totalAccounts} account(s) with holdings into portfolios`,
+      });
+
+      navigate("/");
+    } catch (err: any) {
+      toast({ title: "Import Error", description: err.message, variant: "destructive" });
+    } finally {
+      setImporting(false);
+    }
+  }, [result, dpConfigs, toast, queryClient, navigate]);
+
+  const updateDpConfig = (index: number, updates: Partial<DpConfig>) => {
+    setDpConfigs((prev) => prev.map((c, i) => (i === index ? { ...c, ...updates } : c)));
+  };
+
+  const totalSelected = dpConfigs.filter((c) => c.selected).length;
+  const totalHoldings = result?.dpAccounts
+    .filter((_, i) => dpConfigs[i]?.selected)
+    .reduce((s, d) => s + d.holdings.length, 0) || 0;
+  const totalValue = result?.dpAccounts
+    .filter((_, i) => dpConfigs[i]?.selected)
+    .reduce((s, d) => s + d.totalValue, 0) || 0;
+
+  return (
+    <div className="p-6 max-w-5xl mx-auto space-y-6" data-testid="cas-import-page">
+      <div>
+        <h1 className="text-2xl font-bold" data-testid="text-page-title">NSDL / CDSL CAS Import</h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Import holdings directly from your Consolidated Account Statement (CAS) PDF
+        </p>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <Upload className="h-5 w-5" />
+            Upload CAS PDF
+          </CardTitle>
+          <CardDescription>
+            Upload your NSDL or CDSL Consolidated Account Statement. The password is typically your PAN number.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="cas-file">CAS PDF File</Label>
+              <Input
+                id="cas-file"
+                type="file"
+                accept=".pdf"
+                onChange={handleFileChange}
+                data-testid="input-cas-file"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cas-password">PDF Password (PAN Number)</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="cas-password"
+                  type="password"
+                  placeholder="Enter PAN number"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  data-testid="input-cas-password"
+                />
+                <Button
+                  onClick={handleParse}
+                  disabled={!file || !password || parsing}
+                  data-testid="button-parse-cas"
+                >
+                  {parsing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Parsing...
+                    </>
+                  ) : (
+                    <>
+                      <FileText className="h-4 w-4 mr-2" />
+                      Parse
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {file && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Shield className="h-4 w-4" />
+              Your password is used only for PDF decryption and is not stored
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {result && (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-lg">Statement Summary</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div>
+                  <div className="text-xs text-muted-foreground">Holder</div>
+                  <div className="font-medium text-sm" data-testid="text-holder-name">{result.holderName || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Statement Date</div>
+                  <div className="font-medium text-sm" data-testid="text-statement-date">{result.statementDate || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Portfolio Value</div>
+                  <div className="font-medium text-sm" data-testid="text-portfolio-value">{fmtINR(result.portfolioValue)}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Demat Accounts</div>
+                  <div className="font-medium text-sm" data-testid="text-account-count">{result.dpAccounts.length}</div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">Demat Accounts</h2>
+              <div className="text-sm text-muted-foreground">
+                {totalSelected} selected · {totalHoldings} holdings · {fmtINR(totalValue)}
+              </div>
+            </div>
+
+            {result.dpAccounts.map((dp, idx) => {
+              const config = dpConfigs[idx];
+              if (!config) return null;
+              const Icon = classificationIcons[config.classification] || HelpCircle;
+
+              return (
+                <Card key={`${dp.dpId}-${dp.clientId}`} className={config.selected ? "border-primary/30" : "opacity-60"}>
+                  <CardContent className="pt-4">
+                    <div className="flex items-start gap-3">
+                      <Checkbox
+                        checked={config.selected}
+                        onCheckedChange={(checked) => updateDpConfig(idx, { selected: !!checked })}
+                        data-testid={`checkbox-dp-${idx}`}
+                      />
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Icon className="h-4 w-4 text-muted-foreground" />
+                          <span className="font-medium text-sm">{dp.dpName || "Unknown DP"}</span>
+                          <Badge variant="outline" className="text-xs">{dp.depository}</Badge>
+                          <Badge className={`text-xs ${classificationColors[config.classification]}`}>
+                            {config.classification}
+                          </Badge>
+                        </div>
+
+                        <div className="text-xs text-muted-foreground mt-1">
+                          DP ID: {dp.dpId} · Client ID: {dp.clientId} · {dp.holdings.length} holdings · {fmtINR(dp.totalValue)}
+                        </div>
+
+                        {config.selected && (
+                          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <Label className="text-xs">Classification</Label>
+                              <Select
+                                value={config.classification}
+                                onValueChange={(v) => updateDpConfig(idx, { classification: v as any })}
+                              >
+                                <SelectTrigger className="h-8 text-xs" data-testid={`select-classification-${idx}`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="DIRECT">Direct Equity</SelectItem>
+                                  <SelectItem value="PMS">PMS</SelectItem>
+                                  <SelectItem value="AIF">AIF</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="space-y-1">
+                              <Label className="text-xs">Portfolio Name</Label>
+                              <Input
+                                className="h-8 text-xs"
+                                value={config.portfolioName}
+                                onChange={(e) => updateDpConfig(idx, { portfolioName: e.target.value })}
+                                data-testid={`input-portfolio-name-${idx}`}
+                              />
+                            </div>
+
+                            {portfolios && portfolios.length > 0 && (
+                              <div className="space-y-1 md:col-span-2">
+                                <Label className="text-xs">Link to Existing Portfolio (optional)</Label>
+                                <Select
+                                  value={config.portfolioId || "new"}
+                                  onValueChange={(v) => updateDpConfig(idx, { portfolioId: v === "new" ? null : v })}
+                                >
+                                  <SelectTrigger className="h-8 text-xs" data-testid={`select-portfolio-${idx}`}>
+                                    <SelectValue placeholder="Create new portfolio" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="new">Create new portfolio</SelectItem>
+                                    {portfolios.map((p: any) => (
+                                      <SelectItem key={p.id} value={p.id}>
+                                        {p.name} ({p.type})
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="mt-2">
+                          <button
+                            className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
+                            onClick={() => updateDpConfig(idx, { expanded: !config.expanded })}
+                            data-testid={`button-toggle-holdings-${idx}`}
+                          >
+                            {config.expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                            {config.expanded ? "Hide" : "Show"} {dp.holdings.length} holdings
+                          </button>
+
+                          {config.expanded && (
+                            <div className="mt-2 border rounded-md overflow-auto max-h-64">
+                              <table className="w-full text-xs">
+                                <thead className="bg-muted/50 sticky top-0">
+                                  <tr>
+                                    <th className="text-left p-2 font-medium">Company</th>
+                                    <th className="text-left p-2 font-medium">ISIN</th>
+                                    <th className="text-right p-2 font-medium">Qty</th>
+                                    <th className="text-right p-2 font-medium">Price</th>
+                                    <th className="text-right p-2 font-medium">Value</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {dp.holdings.map((h, hi) => (
+                                    <tr key={hi} className="border-t">
+                                      <td className="p-2 max-w-[200px] truncate" title={h.companyName}>
+                                        {h.companyName}
+                                        {h.ticker && (
+                                          <span className="ml-1 text-muted-foreground">({h.ticker})</span>
+                                        )}
+                                      </td>
+                                      <td className="p-2 text-muted-foreground font-mono">{h.isin}</td>
+                                      <td className="p-2 text-right">{h.quantity.toLocaleString("en-IN")}</td>
+                                      <td className="p-2 text-right">{h.marketPrice ? `₹${h.marketPrice.toLocaleString("en-IN")}` : "—"}</td>
+                                      <td className="p-2 text-right font-medium">{fmtINR(h.currentValue)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+
+          {result.mutualFunds.folios.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <Building2 className="h-5 w-5" />
+                  Mutual Fund Folios
+                  <Badge variant="secondary">{result.mutualFunds.folios.length} schemes</Badge>
+                </CardTitle>
+                <CardDescription>
+                  {fmtINR(result.mutualFunds.totalValue)} total · MF import coming soon — use the MF section for fund management
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="border rounded-md overflow-auto max-h-48">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 sticky top-0">
+                      <tr>
+                        <th className="text-left p-2 font-medium">Scheme</th>
+                        <th className="text-right p-2 font-medium">Units</th>
+                        <th className="text-right p-2 font-medium">NAV</th>
+                        <th className="text-right p-2 font-medium">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.mutualFunds.folios.map((mf, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="p-2 max-w-[250px] truncate" title={mf.schemeName}>{mf.schemeName}</td>
+                          <td className="p-2 text-right">{mf.units.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</td>
+                          <td className="p-2 text-right">{mf.currentNav ? `₹${mf.currentNav.toLocaleString("en-IN")}` : "—"}</td>
+                          <td className="p-2 text-right font-medium">{fmtINR(mf.currentValue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <div className="flex items-center justify-between bg-muted/30 rounded-lg p-4">
+            <div className="text-sm">
+              <span className="font-medium">{totalSelected}</span> accounts ·{" "}
+              <span className="font-medium">{totalHoldings}</span> holdings ·{" "}
+              <span className="font-medium">{fmtINR(totalValue)}</span>
+            </div>
+            <Button
+              size="lg"
+              onClick={handleImport}
+              disabled={importing || totalSelected === 0}
+              data-testid="button-import-cas"
+            >
+              {importing ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  Importing...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4 mr-2" />
+                  Import {totalSelected} Account{totalSelected !== 1 ? "s" : ""}
+                  <ArrowRight className="h-4 w-4 ml-2" />
+                </>
+              )}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

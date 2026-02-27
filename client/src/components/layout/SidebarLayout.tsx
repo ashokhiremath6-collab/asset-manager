@@ -32,6 +32,7 @@ import {
   Target,
   History,
   Banknote,
+  Upload,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -76,6 +77,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },
+  { label: "CAS Import", icon: Upload, href: "/cas-import" },
   { label: "Settings", icon: Settings, href: "/settings" },
 ];
 

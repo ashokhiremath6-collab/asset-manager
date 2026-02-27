@@ -1,0 +1,664 @@
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+
+export interface CasHolding {
+  isin: string;
+  companyName: string;
+  quantity: number;
+  marketPrice: number | null;
+  currentValue: number;
+  faceValue: number | null;
+  ticker: string | null;
+}
+
+export interface CasMutualFund {
+  isin: string;
+  schemeName: string;
+  folioNo: string | null;
+  units: number;
+  avgCost: number | null;
+  totalCost: number | null;
+  currentNav: number | null;
+  currentValue: number;
+  unrealisedGain: number | null;
+  annualisedReturn: number | null;
+}
+
+export interface CasDpAccount {
+  depository: "NSDL" | "CDSL";
+  dpName: string;
+  dpId: string;
+  clientId: string;
+  classification: "DIRECT" | "PMS" | "AIF" | "UNKNOWN";
+  pmsName: string | null;
+  holdings: CasHolding[];
+  totalValue: number;
+}
+
+export interface CasMfSection {
+  folios: CasMutualFund[];
+  totalValue: number;
+}
+
+export interface CasParseResult {
+  holderName: string;
+  panNumber: string | null;
+  statementDate: string | null;
+  portfolioValue: number;
+  dpAccounts: CasDpAccount[];
+  mutualFunds: CasMfSection;
+  errors: string[];
+}
+
+interface TextItem {
+  x: number;
+  text: string;
+}
+
+interface TextRow {
+  y: number;
+  items: TextItem[];
+  line: string;
+  pageIdx: number;
+}
+
+const KNOWN_DIRECT_BROKERS = [
+  "KOTAK SECURITIES",
+  "ZERODHA BROKING",
+  "ANGEL ONE",
+  "GROWW",
+  "UPSTOX",
+  "ICICI SECURITIES",
+  "MOTILAL OSWAL",
+  "SHAREKHAN",
+  "SMC GLOBAL",
+  "ALICE BLUE",
+  "5PAISA",
+  "PAYTM MONEY",
+  "EDELWEISS BROKING",
+  "HDFC SECURITIES",
+  "AXIS SECURITIES",
+  "SBI SECURITIES",
+  "GEOJIT",
+  "IIFL SECURITIES",
+  "JM FINANCIAL",
+  "ANAND RATHI",
+  "STOCK HOLDING CORPORATION",
+  "MASTER CAPITAL",
+];
+
+const KNOWN_PMS_CUSTODIANS = [
+  { dpName: "ORBIS FINANCIAL", pmsName: null },
+  { dpName: "360 ONE", pmsName: "360 ONE" },
+  { dpName: "IIFL WEALTH", pmsName: "IIFL" },
+  { dpName: "NUVAMA", pmsName: "Nuvama" },
+  { dpName: "CENTRUM", pmsName: "Centrum" },
+];
+
+function classifyDpAccount(dpName: string): { classification: "DIRECT" | "PMS" | "AIF" | "UNKNOWN"; pmsName: string | null } {
+  const upper = dpName.toUpperCase();
+
+  for (const broker of KNOWN_DIRECT_BROKERS) {
+    if (upper.includes(broker)) {
+      return { classification: "DIRECT", pmsName: null };
+    }
+  }
+
+  for (const pms of KNOWN_PMS_CUSTODIANS) {
+    if (upper.includes(pms.dpName)) {
+      return { classification: "PMS", pmsName: pms.pmsName || dpName };
+    }
+  }
+
+  if (upper.includes("HDFC BANK") || upper.includes("KOTAK MAHINDRA BANK") ||
+      upper.includes("AXIS BANK") || upper.includes("SBI ")) {
+    return { classification: "UNKNOWN", pmsName: null };
+  }
+
+  return { classification: "UNKNOWN", pmsName: null };
+}
+
+function parseIndianNumber(str: string): number {
+  if (!str) return 0;
+  const cleaned = str.replace(/[`,\s₹`]/g, "").replace(/See\s*Note/i, "");
+  if (!cleaned || cleaned === "-" || cleaned === "—") return 0;
+  const num = parseFloat(cleaned);
+  return isNaN(num) ? 0 : num;
+}
+
+function extractIsin(line: string): string | null {
+  const match = line.match(/\b(INE[A-Z0-9]{9}|INF[A-Z0-9]{9})\b/);
+  return match ? match[1] : null;
+}
+
+async function extractAllRows(data: Uint8Array, password: string): Promise<TextRow[]> {
+  const loadingTask = pdfjs.getDocument({ data, password });
+  const doc = await loadingTask.promise;
+  const allRows: TextRow[] = [];
+
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const content = await page.getTextContent();
+
+    const rowMap: Record<number, TextItem[]> = {};
+    for (const item of content.items as any[]) {
+      if (!item.str || !item.str.trim()) continue;
+      const y = Math.round(item.transform[5]);
+      if (!rowMap[y]) rowMap[y] = [];
+      rowMap[y].push({ x: Math.round(item.transform[4]), text: item.str.trim() });
+    }
+
+    const rows = Object.entries(rowMap)
+      .map(([yStr, items]) => {
+        const y = Number(yStr);
+        const sorted = items.sort((a, b) => a.x - b.x);
+        return { y, items: sorted, line: sorted.map(r => r.text).join(" "), pageIdx: i };
+      })
+      .sort((a, b) => b.y - a.y);
+
+    allRows.push(...rows);
+  }
+
+  await doc.destroy();
+  return allRows;
+}
+
+function isCdslFormat(rows: TextRow[]): boolean {
+  return rows.some(r => r.line.includes("Current Bal.") && r.line.includes("Safekeep Bal."));
+}
+
+function parseCdslHolding(rows: TextRow[], startIdx: number): { holding: CasHolding | null; endIdx: number } {
+  const row = rows[startIdx];
+  const isin = extractIsin(row.line);
+  if (!isin) return { holding: null, endIdx: startIdx + 1 };
+
+  let companyName = "";
+  let quantity = 0;
+  let marketPrice: number | null = null;
+  let currentValue = 0;
+
+  const isinItem = row.items.find(it => it.text === isin);
+  if (!isinItem) return { holding: null, endIdx: startIdx + 1 };
+
+  const securityItems = row.items.filter(it => it.x >= 80 && it.x < 210);
+  const balItems = row.items.filter(it => it.x >= 210 && it.x < 430);
+  const priceItems = row.items.filter(it => it.x >= 430 && it.x < 530);
+  const valueItems = row.items.filter(it => it.x >= 530);
+
+  companyName = securityItems.map(it => it.text).join(" ");
+
+  if (balItems.length > 0) {
+    quantity = parseIndianNumber(balItems[0].text);
+  }
+  if (priceItems.length > 0) {
+    marketPrice = parseIndianNumber(priceItems[0].text) || null;
+  }
+  if (valueItems.length > 0) {
+    currentValue = parseIndianNumber(valueItems[0].text);
+  }
+
+  let endIdx = startIdx + 1;
+  for (let j = startIdx + 1; j < Math.min(startIdx + 6, rows.length); j++) {
+    const nextRow = rows[j];
+    const nextIsin = extractIsin(nextRow.line);
+    if (nextIsin || nextRow.line.includes("Sub Total") || nextRow.line.includes("Total") ||
+        nextRow.line.includes("Demat Account") || nextRow.line.includes("Mutual Fund")) {
+      break;
+    }
+    const nextSecItems = nextRow.items.filter(it => it.x >= 80 && it.x < 210);
+    if (nextSecItems.length > 0) {
+      const text = nextSecItems.map(it => it.text).join(" ");
+      if (text && /^[A-Z#]/.test(text) && !text.match(/^\d/)) {
+        companyName += " " + text;
+      }
+    }
+    endIdx = j + 1;
+  }
+
+  companyName = companyName
+    .replace(/#?(NEW\s+)?EQUITY\s+SHARES?.*$/i, "")
+    .replace(/\s*#\s*/g, " ")
+    .replace(/-\s*$/, "")
+    .trim();
+
+  if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
+
+  return {
+    holding: {
+      isin,
+      companyName,
+      quantity,
+      marketPrice,
+      currentValue,
+      faceValue: null,
+      ticker: null,
+    },
+    endIdx,
+  };
+}
+
+function parseNsdlEquityHolding(rows: TextRow[], startIdx: number): { holding: CasHolding | null; endIdx: number } {
+  const row = rows[startIdx];
+  const isin = extractIsin(row.line);
+  if (!isin || !isin.startsWith("INE")) return { holding: null, endIdx: startIdx + 1 };
+
+  const parts = row.items;
+  const isinIdx = parts.findIndex(p => p.text === isin);
+  if (isinIdx < 0) return { holding: null, endIdx: startIdx + 1 };
+
+  const textParts = parts.slice(isinIdx + 1);
+  let companyName = "";
+  const numberParts: string[] = [];
+
+  for (const p of textParts) {
+    const cleaned = p.text.replace(/[`,\s]/g, "");
+    if (/^-?[\d,]+\.?\d*$/.test(cleaned) || p.text.includes("See Note")) {
+      numberParts.push(p.text);
+    } else {
+      companyName += (companyName ? " " : "") + p.text;
+    }
+  }
+
+  let ticker: string | null = null;
+  let companyContinuation = "";
+  let endIdx = startIdx + 1;
+
+  for (let j = startIdx + 1; j < Math.min(startIdx + 5, rows.length); j++) {
+    const nextRow = rows[j];
+    const nextLine = nextRow.line;
+    if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total")) break;
+
+    const tickerMatch = nextLine.match(/^([A-Z][A-Z0-9]+)\.(NSE|BSE)/);
+    if (tickerMatch) {
+      ticker = tickerMatch[1] + (tickerMatch[2] === "NSE" ? ".NS" : ".BO");
+      const restOfLine = nextLine.substring(tickerMatch[0].length).trim();
+      if (restOfLine && /^[A-Z]/.test(restOfLine)) {
+        companyContinuation += " " + restOfLine;
+      }
+      endIdx = j + 1;
+      continue;
+    }
+    if (nextLine === "NOT LISTED" || nextLine.startsWith("NOT AVAILABLE")) {
+      endIdx = j + 1;
+      continue;
+    }
+    if (nextLine.startsWith("of which")) {
+      endIdx = j + 1;
+      continue;
+    }
+    if (/^[A-Z]/.test(nextLine) && !/^[\d,]+\./.test(nextLine)) {
+      companyContinuation += " " + nextLine;
+      endIdx = j + 1;
+    } else {
+      break;
+    }
+  }
+
+  companyName = (companyName + companyContinuation).trim();
+
+  const nums = numberParts.map(n => n.replace(/See\s*Note/gi, "0"));
+  let faceValue: number | null = null;
+  let quantity = 0;
+  let marketPrice: number | null = null;
+  let currentValue = 0;
+
+  if (nums.length >= 4) {
+    faceValue = parseIndianNumber(nums[0]);
+    quantity = parseIndianNumber(nums[1]);
+    marketPrice = parseIndianNumber(nums[2]) || null;
+    currentValue = parseIndianNumber(nums[3]);
+  } else if (nums.length >= 3) {
+    quantity = parseIndianNumber(nums[0]);
+    marketPrice = parseIndianNumber(nums[1]) || null;
+    currentValue = parseIndianNumber(nums[2]);
+  } else if (nums.length >= 2) {
+    quantity = parseIndianNumber(nums[0]);
+    currentValue = parseIndianNumber(nums[1]);
+  }
+
+  if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
+
+  return {
+    holding: {
+      isin,
+      companyName,
+      quantity,
+      marketPrice,
+      currentValue,
+      faceValue,
+      ticker,
+    },
+    endIdx,
+  };
+}
+
+function parseNsdlMfHolding(rows: TextRow[], startIdx: number): { holding: CasHolding | null; endIdx: number } {
+  const row = rows[startIdx];
+  const isin = extractIsin(row.line);
+  if (!isin) return { holding: null, endIdx: startIdx + 1 };
+
+  const parts = row.items;
+  const isinIdx = parts.findIndex(p => p.text.includes(isin));
+  if (isinIdx < 0) return { holding: null, endIdx: startIdx + 1 };
+
+  const afterIsin = parts.slice(isinIdx + 1);
+  let schemeName = "";
+  const numItems: string[] = [];
+
+  for (const p of afterIsin) {
+    const cleaned = p.text.replace(/[`,\s]/g, "");
+    if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
+      numItems.push(p.text);
+    } else {
+      schemeName += (schemeName ? " " : "") + p.text;
+    }
+  }
+
+  let endIdx = startIdx + 1;
+  for (let j = startIdx + 1; j < Math.min(startIdx + 4, rows.length); j++) {
+    const nextLine = rows[j].line;
+    if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total")) break;
+    if (/^[A-Z]/.test(nextLine) && !/^[\d,]/.test(nextLine) && !nextLine.includes("NOT ")) {
+      schemeName += " " + nextLine;
+    }
+    endIdx = j + 1;
+  }
+
+  let quantity = 0;
+  let marketPrice: number | null = null;
+  let currentValue = 0;
+
+  if (numItems.length >= 3) {
+    quantity = parseIndianNumber(numItems[0]);
+    marketPrice = parseIndianNumber(numItems[1]);
+    currentValue = parseIndianNumber(numItems[2]);
+  } else if (numItems.length >= 2) {
+    quantity = parseIndianNumber(numItems[0]);
+    currentValue = parseIndianNumber(numItems[1]);
+  }
+
+  if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
+
+  return {
+    holding: {
+      isin,
+      companyName: schemeName.trim(),
+      quantity,
+      marketPrice,
+      currentValue,
+      faceValue: null,
+      ticker: null,
+    },
+    endIdx,
+  };
+}
+
+export async function parseNsdlCas(buffer: Buffer, password: string): Promise<CasParseResult> {
+  const errors: string[] = [];
+  const data = new Uint8Array(buffer);
+
+  let allRows: TextRow[];
+  try {
+    allRows = await extractAllRows(data, password);
+  } catch (err: any) {
+    if (err.message?.includes("password") || err.message?.includes("Password")) {
+      throw { code: "PASSWORD_REQUIRED", message: "Invalid password for CAS PDF" };
+    }
+    throw err;
+  }
+
+  let holderName = "";
+  let panNumber: string | null = null;
+  let statementDate: string | null = null;
+  let portfolioValue = 0;
+
+  for (const row of allRows) {
+    const panMatch = row.line.match(/\(PAN:([A-Z]{5}\d{4}[A-Z])\)/);
+    if (panMatch && !panNumber) {
+      panNumber = panMatch[1];
+    }
+
+    const dateMatch = row.line.match(/to\s+(\d{2}-[A-Za-z]{3}-\d{4})/i);
+    if (dateMatch && !statementDate) {
+      statementDate = dateMatch[1];
+    }
+
+    if (row.line.includes("PORTFOLIO VALUE")) {
+      const valRow = allRows.find(r => r.pageIdx === row.pageIdx && r.y < row.y && r.y > row.y - 30);
+      if (valRow) {
+        const nums = valRow.line.match(/([\d,]+\.\d{2})/);
+        if (nums) portfolioValue = parseIndianNumber(nums[1]);
+      }
+    }
+  }
+
+  for (const row of allRows) {
+    if (row.line.includes("NSDL ID:")) {
+      const nextRows = allRows.filter(r => r.pageIdx === row.pageIdx && r.y < row.y && r.y > row.y - 40);
+      for (const nr of nextRows) {
+        if (/^[A-Z][A-Z\s]+[A-Z]$/.test(nr.line) && !nr.line.includes("NSDL") && !nr.line.includes("PVT") && !nr.line.includes("BLDG")) {
+          holderName = nr.line;
+          break;
+        }
+      }
+    }
+  }
+
+  const dpAccounts: CasDpAccount[] = [];
+  let currentDpIdx = -1;
+  let sectionType: "equity" | "mf_demat" | "aif" | null = null;
+  let isCdsl = false;
+
+  for (let i = 0; i < allRows.length; i++) {
+    const row = allRows[i];
+    const line = row.line;
+
+    if ((line.includes("NSDL Demat Account") || line.includes("CDSL Demat Account")) &&
+        !line.includes("TOTAL") && !line.includes("Value in")) {
+      const depository = line.includes("NSDL") ? "NSDL" as const : "CDSL" as const;
+
+      let dpName = "";
+      let dpId = "";
+      let clientId = "";
+
+      for (let j = i + 1; j < Math.min(i + 8, allRows.length); j++) {
+        const nextLine = allRows[j].line;
+
+        const dpIdMatch = nextLine.match(/DP\s*ID:\s*(\S+)\s*Client\s*ID:\s*(\S+)/i);
+        if (dpIdMatch) {
+          dpId = dpIdMatch[1];
+          clientId = dpIdMatch[2];
+          break;
+        }
+      }
+
+      for (let j = i + 1; j < Math.min(i + 6, allRows.length); j++) {
+        const nextLine = allRows[j].line;
+        if (nextLine.includes("DP ID") || nextLine.includes("ACCOUNT HOLDER") || nextLine.includes("PAN:")) continue;
+        if (nextLine.includes("ISIN") || nextLine.includes("Equities") || nextLine.includes("Alternate")) continue;
+        if (nextLine.includes("Demat Account") || nextLine.includes("Summary") || nextLine.includes("Holdings")) continue;
+        if (nextLine.includes("Mutual") || nextLine.includes("National Securities")) continue;
+        if (nextLine.match(/^[A-Z][A-Z\s&\-]+[A-Z]$/) || nextLine.match(/^[A-Z][A-Z\s&\-]+LIMITED$/i)) {
+          if (!dpName && nextLine.length > 3) {
+            dpName = nextLine;
+            break;
+          }
+        }
+      }
+
+      if (dpId) {
+        const { classification, pmsName } = classifyDpAccount(dpName);
+
+        isCdsl = depository === "CDSL";
+        const nearbyRows = allRows.filter(r => r.pageIdx === row.pageIdx);
+        if (nearbyRows.some(r => r.line.includes("Current Bal.") && r.line.includes("Safekeep Bal."))) {
+          isCdsl = true;
+        }
+
+        dpAccounts.push({
+          depository,
+          dpName,
+          dpId,
+          clientId,
+          classification,
+          pmsName,
+          holdings: [],
+          totalValue: 0,
+        });
+        currentDpIdx = dpAccounts.length - 1;
+        sectionType = null;
+      }
+    }
+
+    if (line.includes("Equity Shares") || (line.includes("Equities (E)") && !line.includes("Value"))) {
+      sectionType = "equity";
+    }
+    if (line.includes("Mutual Funds (M)") && currentDpIdx >= 0) {
+      sectionType = "mf_demat";
+    }
+    if (line.includes("Alternate Investment Fund") && !line.includes("Value")) {
+      sectionType = "aif";
+    }
+
+    if (line.includes("Sub Total") || (line === "Total" || line.match(/^Total\s/))) {
+      continue;
+    }
+
+    const isin = extractIsin(line);
+    if (!isin || currentDpIdx < 0) continue;
+
+    if (sectionType === "equity") {
+      if (isCdsl) {
+        const { holding, endIdx } = parseCdslHolding(allRows, i);
+        if (holding) {
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
+      } else {
+        const { holding, endIdx } = parseNsdlEquityHolding(allRows, i);
+        if (holding) {
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
+      }
+    } else if (sectionType === "mf_demat" || sectionType === "aif") {
+      const { holding, endIdx } = parseNsdlMfHolding(allRows, i);
+      if (holding) {
+        dpAccounts[currentDpIdx].holdings.push(holding);
+      }
+      i = endIdx - 1;
+    }
+  }
+
+  for (const dp of dpAccounts) {
+    dp.totalValue = dp.holdings.reduce((sum, h) => sum + h.currentValue, 0);
+  }
+
+  const mfFolios: CasMutualFund[] = [];
+
+  const mfFolioStart = allRows.findIndex(r =>
+    r.line.includes("Mutual Fund Folios") && r.line.includes("(F)") && !r.line.includes("PORTFOLIO") && !r.line.includes("%")
+  );
+
+  if (mfFolioStart >= 0) {
+    for (let i = mfFolioStart; i < allRows.length; i++) {
+      const row = allRows[i];
+
+      if (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION")) break;
+
+      const isin = extractIsin(row.line);
+      if (!isin || !isin.startsWith("INF")) continue;
+
+      const parts = row.items;
+      const isinIdx = parts.findIndex(p => p.text.includes(isin));
+      if (isinIdx < 0) continue;
+
+      let schemeName = "";
+      let folioNo: string | null = null;
+      const numItems: string[] = [];
+
+      for (let k = isinIdx + 1; k < parts.length; k++) {
+        const cleaned = parts[k].text.replace(/[`,\s]/g, "");
+        if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
+          numItems.push(parts[k].text);
+        } else {
+          schemeName += (schemeName ? " " : "") + parts[k].text;
+        }
+      }
+
+      for (let j = i + 1; j < Math.min(i + 6, allRows.length); j++) {
+        const nextLine = allRows[j].line;
+        if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total") || nextLine.includes("Notes:")) break;
+
+        const nextParts = allRows[j].items;
+        for (const p of nextParts) {
+          const cleaned = p.text.replace(/[`,\s]/g, "");
+          if (/^MF[A-Z]/.test(p.text)) {
+            folioNo = p.text;
+          } else if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
+            numItems.push(p.text);
+          } else if (/^[A-Z]/.test(p.text) && !p.text.includes("NOT ") && !p.text.match(/^MF/)) {
+            schemeName += " " + p.text;
+          }
+        }
+      }
+
+      let units = 0;
+      let avgCost: number | null = null;
+      let totalCost: number | null = null;
+      let currentNav: number | null = null;
+      let currentValue = 0;
+      let unrealisedGain: number | null = null;
+      let annualisedReturn: number | null = null;
+
+      if (numItems.length >= 7) {
+        units = parseIndianNumber(numItems[0]);
+        avgCost = parseIndianNumber(numItems[1]);
+        totalCost = parseIndianNumber(numItems[2]);
+        currentNav = parseIndianNumber(numItems[3]);
+        currentValue = parseIndianNumber(numItems[4]);
+        unrealisedGain = parseIndianNumber(numItems[5]);
+        annualisedReturn = parseIndianNumber(numItems[6]);
+      } else if (numItems.length >= 5) {
+        units = parseIndianNumber(numItems[0]);
+        avgCost = parseIndianNumber(numItems[1]);
+        totalCost = parseIndianNumber(numItems[2]);
+        currentNav = parseIndianNumber(numItems[3]);
+        currentValue = parseIndianNumber(numItems[4]);
+      } else if (numItems.length >= 3) {
+        units = parseIndianNumber(numItems[0]);
+        currentNav = parseIndianNumber(numItems[1]);
+        currentValue = parseIndianNumber(numItems[2]);
+      }
+
+      if ((units > 0 || currentValue > 0) && currentValue > 1) {
+        mfFolios.push({
+          isin,
+          schemeName: schemeName.trim(),
+          folioNo,
+          units,
+          avgCost,
+          totalCost,
+          currentNav,
+          currentValue,
+          unrealisedGain,
+          annualisedReturn,
+        });
+      }
+    }
+  }
+
+  const mfTotalValue = mfFolios.reduce((sum, f) => sum + f.currentValue, 0);
+
+  return {
+    holderName,
+    panNumber,
+    statementDate,
+    portfolioValue,
+    dpAccounts: dpAccounts.filter(dp => dp.holdings.length > 0),
+    mutualFunds: {
+      folios: mfFolios,
+      totalValue: mfTotalValue,
+    },
+    errors,
+  };
+}

@@ -38,6 +38,7 @@ import InsiderActivity from "@/pages/InsiderActivity";
 import Reports from "@/pages/Reports";
 import AiInsights from "@/pages/AiInsights";
 import DebtFunds from "@/pages/DebtFunds";
+import CasImport from "@/pages/CasImport";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 
 function Router() {
@@ -77,6 +78,7 @@ function Router() {
         <Route path="/audit-trail" component={AuditTrail} />
         <Route path="/ai-insights" component={AiInsights} />
         <Route path="/debt-funds" component={DebtFunds} />
+        <Route path="/cas-import" component={CasImport} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

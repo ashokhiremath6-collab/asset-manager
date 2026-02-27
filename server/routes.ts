@@ -5338,5 +5338,129 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── CAS Import ────────────────────────────────────
+  app.post("/api/cas/parse", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ message: "No file uploaded" });
+        return;
+      }
+
+      const password = req.body?.password;
+      if (!password) {
+        res.status(400).json({ message: "Password is required for CAS PDF", code: "PASSWORD_REQUIRED" });
+        return;
+      }
+
+      const { parseNsdlCas } = await import("./cas-parser");
+      const result = await parseNsdlCas(file.buffer, password);
+
+      res.json(result);
+    } catch (err: any) {
+      if (err.code === "PASSWORD_REQUIRED") {
+        res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
+        return;
+      }
+      console.error("[cas-parse] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse CAS PDF" });
+    }
+  });
+
+  app.post("/api/cas/import", async (req: Request, res: Response) => {
+    try {
+      const { dpAccounts, mutualFunds, asOfDate, entityName } = req.body;
+
+      if (!dpAccounts || !Array.isArray(dpAccounts) || dpAccounts.length === 0) {
+        res.status(400).json({ message: "No accounts selected for import" });
+        return;
+      }
+
+      const validClassifications = ["DIRECT", "PMS", "AIF", "UNKNOWN"];
+      const results: any[] = [];
+
+      for (const dp of dpAccounts) {
+        if (!dp.holdings || !Array.isArray(dp.holdings) || dp.holdings.length === 0) continue;
+        if (!dp.dpId || typeof dp.dpId !== "string") continue;
+        if (dp.classification && !validClassifications.includes(dp.classification)) {
+          dp.classification = "DIRECT";
+        }
+        dp.holdings = dp.holdings.filter((h: any) =>
+          h.companyName && typeof h.companyName === "string" &&
+          typeof h.quantity === "number" && h.quantity >= 0 &&
+          typeof h.currentValue === "number"
+        );
+
+        const portfolioName = dp.portfolioName || `${dp.dpName} (${dp.dpId})`;
+        const portfolioType = dp.classification === "PMS" ? "PMS" : "DIRECT_EQUITY";
+
+        let portfolio = null;
+        if (dp.portfolioId) {
+          portfolio = await storage.getPortfolio(dp.portfolioId);
+        }
+
+        if (!portfolio) {
+          portfolio = await storage.createPortfolio({
+            name: portfolioName,
+            type: portfolioType,
+            parentId: null,
+            manager: dp.dpName || null,
+            description: `Imported from NSDL/CDSL CAS - ${dp.depository} DP: ${dp.dpId}`,
+            market: "India",
+            currency: "INR",
+            entityId: null,
+          });
+        }
+
+        const snapshot = await storage.createSnapshot({
+          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+          sourceName: `CAS Import - ${dp.dpName}`,
+          totalValue: dp.totalValue || dp.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0),
+          portfolioId: portfolio.id,
+        });
+
+        const holdingsToInsert = dp.holdings.map((h: any) => ({
+          snapshotId: snapshot.id,
+          entityId: null,
+          companyName: h.companyName,
+          ticker: h.ticker || null,
+          exchange: null,
+          market: "India",
+          currency: "INR",
+          accountId: `${dp.dpId}:${dp.clientId}`,
+          quantity: h.quantity,
+          lotSize: null,
+          avgCost: null,
+          allocationPct: null,
+          purchaseValue: null,
+          marketPrice: h.marketPrice,
+          currentValue: h.currentValue,
+          gainValue: null,
+          gainPct: null,
+          needsReview: false,
+          rawHoldingText: `ISIN: ${h.isin}`,
+          rawRowJson: { isin: h.isin, faceValue: h.faceValue },
+        }));
+
+        const createdHoldings = await storage.createHoldings(holdingsToInsert);
+
+        results.push({
+          portfolioId: portfolio.id,
+          portfolioName: portfolio.name,
+          snapshotId: snapshot.id,
+          holdingsCount: createdHoldings.length,
+          totalValue: dp.totalValue,
+        });
+      }
+
+      seedCompaniesFromHoldings().catch(() => {});
+
+      res.json({ imported: results, totalAccounts: results.length });
+    } catch (err: any) {
+      console.error("[cas-import] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to import CAS data" });
+    }
+  });
+
   return httpServer;
 }
