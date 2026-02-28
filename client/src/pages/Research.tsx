@@ -450,8 +450,43 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [autoRefreshDone, setAutoRefreshDone] = useState(false);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [lookupQuery, setLookupQuery] = useState("");
+  const [lookupResults, setLookupResults] = useState<any[]>([]);
+  const [lookupSearching, setLookupSearching] = useState(false);
+  const [addingScheme, setAddingScheme] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
+
+  const handleLookupSearch = async () => {
+    if (!lookupQuery.trim()) return;
+    setLookupSearching(true);
+    try {
+      const results = await api.searchMutualFunds(lookupQuery.trim());
+      setLookupResults(results || []);
+    } catch {
+      toast({ title: "Search failed", variant: "destructive" });
+    } finally {
+      setLookupSearching(false);
+    }
+  };
+
+  const handleAddToResearch = async (scheme: { schemeCode: number; schemeName: string }) => {
+    setAddingScheme(scheme.schemeCode);
+    try {
+      await api.addMfForResearch({ schemeName: scheme.schemeName, schemeCode: scheme.schemeCode });
+      queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+      queryClient.invalidateQueries({ queryKey: ["bulk-mf-data"] });
+      toast({ title: "Fund added for research", description: scheme.schemeName });
+      setLookupOpen(false);
+      setLookupQuery("");
+      setLookupResults([]);
+    } catch (err: any) {
+      toast({ title: "Failed to add fund", description: err.message, variant: "destructive" });
+    } finally {
+      setAddingScheme(null);
+    }
+  };
 
   const { data: bulkMfData } = useQuery({
     queryKey: ["bulk-mf-data"],
@@ -572,6 +607,16 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
         <Button
           variant="outline"
           size="sm"
+          onClick={() => setLookupOpen(true)}
+          className="h-8 text-xs"
+          data-testid="button-lookup-mf"
+        >
+          <Plus className="size-3 mr-1" />
+          Lookup Fund
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onClick={handleBulkRefresh}
           disabled={isRefreshing}
           className="h-8 text-xs"
@@ -581,6 +626,75 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
           {isRefreshing ? "Fetching fund data..." : "Refresh All"}
         </Button>
       </div>
+
+      <Dialog open={lookupOpen} onOpenChange={(open) => { setLookupOpen(open); if (!open) { setLookupQuery(""); setLookupResults([]); } }}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+          <DialogHeader>
+            <DialogTitle>Lookup Mutual Fund</DialogTitle>
+          </DialogHeader>
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                placeholder="Search by fund name (e.g. HDFC Flexi Cap, Parag Parikh)..."
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleLookupSearch()}
+                className="pl-8 h-9 text-sm"
+                data-testid="input-lookup-mf-search"
+                autoFocus
+              />
+            </div>
+            <Button size="sm" onClick={handleLookupSearch} disabled={lookupSearching || !lookupQuery.trim()} className="h-9" data-testid="button-lookup-mf-search">
+              {lookupSearching ? <RefreshCw className="size-3 animate-spin" /> : "Search"}
+            </Button>
+          </div>
+          <div className="overflow-auto flex-1 min-h-0">
+            {lookupResults.length > 0 ? (
+              <div className="space-y-1 mt-2">
+                {lookupResults.map((r: any) => {
+                  const alreadyAdded = companies.some((c: any) =>
+                    c.name.toLowerCase().replace(/\s+/g, " ") === r.schemeName.toLowerCase().replace(/\s+/g, " ")
+                  );
+                  return (
+                    <div key={r.schemeCode} className="flex items-center justify-between p-2.5 rounded-md border hover:bg-muted/40 transition-colors" data-testid={`lookup-result-${r.schemeCode}`}>
+                      <div className="flex-1 min-w-0 pr-3">
+                        <p className="text-sm font-medium truncate">{r.schemeName}</p>
+                        <p className="text-[10px] text-muted-foreground">Scheme Code: {r.schemeCode}</p>
+                      </div>
+                      {alreadyAdded ? (
+                        <Badge variant="secondary" className="text-[10px] shrink-0">Already added</Badge>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs shrink-0"
+                          disabled={addingScheme === r.schemeCode}
+                          onClick={() => handleAddToResearch(r)}
+                          data-testid={`button-add-research-${r.schemeCode}`}
+                        >
+                          {addingScheme === r.schemeCode ? <RefreshCw className="size-3 animate-spin mr-1" /> : <Plus className="size-3 mr-1" />}
+                          {addingScheme === r.schemeCode ? "Adding..." : "Save to Research"}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : lookupSearching ? (
+              <div className="py-8 text-center text-sm text-muted-foreground">Searching funds...</div>
+            ) : lookupQuery && !lookupSearching ? (
+              <div className="py-8 text-center text-sm text-muted-foreground">Press Enter or click Search to find funds</div>
+            ) : (
+              <div className="py-8 text-center text-sm text-muted-foreground">
+                Search for any mutual fund by name to add it for research tracking.
+                <br />
+                <span className="text-[10px]">Fund metrics (NAV, returns, Sharpe, category) will be auto-populated.</span>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {isLoading ? (
         <Card>

@@ -1930,6 +1930,84 @@ export async function registerRoutes(
     res.json(results);
   });
 
+  app.post("/api/mf/research-add", async (req: Request, res: Response) => {
+    try {
+      const { schemeName, schemeCode } = req.body;
+      if (!schemeName || !schemeCode) {
+        res.status(400).json({ message: "schemeName and schemeCode are required" });
+        return;
+      }
+
+      const allCompanies = await storage.getCompanies();
+      let company = allCompanies.find((c: any) =>
+        c.name.toLowerCase() === schemeName.toLowerCase() ||
+        c.name.toLowerCase().replace(/\s+/g, " ") === schemeName.toLowerCase().replace(/\s+/g, " ")
+      );
+
+      if (!company) {
+        company = await storage.createCompany({
+          name: schemeName,
+          ticker: null,
+          exchange: null,
+          market: "India",
+          currency: "INR",
+          sector: "Mutual Fund",
+        });
+      }
+
+      await storage.upsertMutualFundData({
+        companyId: company.id,
+        schemeCode: String(schemeCode),
+        fundHouse: null,
+        category: null,
+      });
+
+      try {
+        const perf = await calculateMfPerformance(String(schemeCode));
+        if (perf) {
+          const updateData: any = { companyId: company.id };
+          if (perf.navLatest) updateData.navLatest = perf.navLatest;
+          if (perf.return1y != null) updateData.return1y = perf.return1y;
+          if (perf.return3y != null) updateData.return3y = perf.return3y;
+          if (perf.return5y != null) updateData.return5y = perf.return5y;
+          if ((perf as any).returnSinceInception != null) updateData.returnSinceInception = (perf as any).returnSinceInception;
+          if ((perf as any).sharpeRatio != null) updateData.sharpeRatio = (perf as any).sharpeRatio;
+          if ((perf as any).sortinoRatio != null) updateData.sortinoRatio = (perf as any).sortinoRatio;
+          if ((perf as any).maxDrawdown != null) updateData.maxDrawdown = (perf as any).maxDrawdown;
+          if ((perf as any).stdDev1y != null) updateData.stdDev = (perf as any).stdDev1y;
+          await storage.upsertMutualFundData(updateData);
+        }
+      } catch (perfErr) {
+        console.warn("[mf-research] Performance fetch error (non-fatal):", (perfErr as any).message);
+      }
+
+      try {
+        const details = await fetchGrowwFundDetails(schemeName, String(schemeCode));
+        if (details) {
+          const updateData: any = { companyId: company.id };
+          if (details.fundManager) updateData.fundManager = details.fundManager;
+          if (details.aum != null) updateData.aum = details.aum;
+          if (details.expenseRatio != null) updateData.expenseRatio = details.expenseRatio;
+          if (details.exitLoad) updateData.exitLoad = details.exitLoad;
+          if (details.fundHouse) updateData.fundHouse = details.fundHouse;
+          if (details.category) updateData.category = details.category;
+          if (details.subCategory) updateData.subCategory = details.subCategory;
+          if (details.benchmark) updateData.benchmark = details.benchmark;
+          if (details.launchDate) updateData.launchDate = details.launchDate;
+          await storage.upsertMutualFundData(updateData);
+        }
+      } catch (detailsErr) {
+        console.warn("[mf-research] Details fetch error (non-fatal):", (detailsErr as any).message);
+      }
+
+      const finalMfData = await storage.getMutualFundData(company.id);
+      res.json({ company, mfData: finalMfData });
+    } catch (err: any) {
+      console.error("[mf-research-add] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to add fund for research" });
+    }
+  });
+
   app.get("/api/mf-data/bulk", async (req: Request, res: Response) => {
     try {
       const allMfData = await storage.getAllMutualFundData();
