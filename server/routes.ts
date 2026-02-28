@@ -1926,7 +1926,50 @@ export async function registerRoutes(
   app.get("/api/mf/search", async (req: Request, res: Response) => {
     const q = (req.query.q as string) || "";
     if (!q.trim()) { res.json([]); return; }
-    const results = await searchMutualFunds(q);
+
+    const MF_ABBREVS: Record<string, string> = {
+      "pru": "prudential", "hdfc": "hdfc", "sbi": "sbi",
+      "dsp": "dsp", "uti": "uti", "kotak": "kotak",
+      "nipp": "nippon", "nip": "nippon", "nippon": "nippon india",
+      "mot": "motilal oswal", "motilal": "motilal oswal",
+      "boi": "bank of india", "ppfas": "parag parikh",
+      "pp": "parag parikh", "adit": "aditya birla",
+      "absl": "aditya birla sun life", "birla": "aditya birla",
+      "frank": "franklin", "temp": "templeton",
+      "inv": "invesco", "can": "canara robeco",
+      "canara": "canara robeco", "mirae": "mirae asset",
+      "quant": "quant", "tata": "tata", "axis": "axis",
+      "mf": "", "fund": "", "funds": "",
+    };
+
+    const expandQuery = (input: string): string => {
+      const words = input.toLowerCase().split(/\s+/);
+      const expanded = words.map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w);
+      return expanded.filter(Boolean).join(" ");
+    };
+
+    let results = await searchMutualFunds(q);
+
+    if (results.length === 0) {
+      const expanded = expandQuery(q);
+      if (expanded !== q.toLowerCase()) {
+        results = await searchMutualFunds(expanded);
+      }
+    }
+
+    if (results.length === 0) {
+      const words = q.toLowerCase().split(/\s+/).filter(w => !["fund", "funds", "mf", "scheme", "plan", "growth", "direct"].includes(w));
+      if (words.length >= 2) {
+        const expandedWords = words.map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w).filter(Boolean);
+        for (const combo of [expandedWords.join(" "), expandedWords.slice(0, 2).join(" ")]) {
+          if (combo) {
+            results = await searchMutualFunds(combo);
+            if (results.length > 0) break;
+          }
+        }
+      }
+    }
+
     res.json(results);
   });
 
