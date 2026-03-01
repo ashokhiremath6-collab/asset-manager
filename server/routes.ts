@@ -2339,19 +2339,57 @@ export async function registerRoutes(
       const schemeCode = existing?.schemeCode || undefined;
       const schemeName = company.name;
 
+      const isEtf = /\bETF\b/i.test(schemeName);
       const details = await fetchGrowwFundDetails(schemeName, schemeCode);
       if (!details?.searchId) {
-        res.json({ error: "not_found", message: "Could not find fund on Groww" });
+        res.json({
+          error: "not_found",
+          message: isEtf
+            ? "ETF portfolio data is not available via Groww. ETFs track their underlying index — holdings mirror the index composition."
+            : "Could not find fund on Groww"
+        });
         return;
       }
 
-      const holdings = await fetchMfHoldings(details.searchId);
+      let holdings = await fetchMfHoldings(details.searchId);
       if (!holdings) {
-        res.json({ error: "no_holdings", message: "No holdings data available" });
+        res.json({ error: "no_holdings", message: "No holdings data available for this fund." });
         return;
       }
 
-      res.json(holdings);
+      let holdingsSource: "exact" | "approximate" = "exact";
+      let sourceNote: string | undefined;
+
+      if (isEtf && details.searchId && !details.searchId.toLowerCase().includes(schemeName.toLowerCase().replace(/\s+/g, "-").replace(/etf/gi, "").replace(/-+/g, "-").replace(/^-|-$/g, ""))) {
+        holdingsSource = "approximate";
+        sourceNote = "Holdings shown are from a similar index-tracking fund, as ETF portfolio data is not directly available.";
+      }
+
+      if (holdings.holdings.length <= 2 && holdings.holdings.some((h: any) => /\bETF\b/i.test(h.companyName))) {
+        const etfHolding = holdings.holdings.find((h: any) => /\bETF\b/i.test(h.companyName));
+        if (etfHolding) {
+          try {
+            const etfName = etfHolding.companyName
+              .replace(/\bETF\b/gi, "")
+              .replace(/\s*-\s*(Growth|IDCW|Dividend)\s*$/i, "")
+              .replace(/\s+/g, " ").trim();
+            const etfSchemeSearch = await fetchGrowwFundDetails(etfName + " Index Fund Direct Growth");
+            if (etfSchemeSearch?.searchId) {
+              const underlyingHoldings = await fetchMfHoldings(etfSchemeSearch.searchId);
+              if (underlyingHoldings && underlyingHoldings.holdings.length > 1) {
+                holdings = {
+                  ...underlyingHoldings,
+                  portfolioDate: holdings.portfolioDate || underlyingHoldings.portfolioDate,
+                };
+                holdingsSource = "approximate";
+                sourceNote = "Holdings shown are from the underlying index fund, as direct ETF portfolio data is not available.";
+              }
+            }
+          } catch {}
+        }
+      }
+
+      res.json({ ...holdings, holdingsSource, sourceNote });
     } catch (err) {
       console.error("MF holdings fetch error:", err);
       res.status(500).json({ message: "Failed to fetch fund holdings" });
@@ -3765,12 +3803,37 @@ RULES:
 
       const growwDetails = await fetchGrowwFundDetails(fundName, schemeCode);
       if (!growwDetails?.searchId) {
-        return res.json({ error: "not_found", message: "Could not find fund details" });
+        const isEtf = /\bETF\b/i.test(fundName);
+        return res.json({
+          error: "not_found",
+          message: isEtf
+            ? "ETF portfolio data is not available via Groww. ETFs track their underlying index — holdings mirror the index composition."
+            : "Could not find fund details"
+        });
       }
 
-      const holdings = await fetchMfHoldings(growwDetails.searchId);
+      let holdings = await fetchMfHoldings(growwDetails.searchId);
       if (!holdings) {
         return res.json({ error: "no_holdings", message: "No holdings data available" });
+      }
+
+      if (holdings.holdings.length <= 2 && holdings.holdings.some((h: any) => /\bETF\b/i.test(h.companyName))) {
+        const etfHolding = holdings.holdings.find((h: any) => /\bETF\b/i.test(h.companyName));
+        if (etfHolding) {
+          try {
+            const etfName = etfHolding.companyName
+              .replace(/\bETF\b/gi, "")
+              .replace(/\s*-\s*(Growth|IDCW|Dividend)\s*$/i, "")
+              .replace(/\s+/g, " ").trim();
+            const etfSchemeSearch = await fetchGrowwFundDetails(etfName + " Index Fund Direct Growth");
+            if (etfSchemeSearch?.searchId) {
+              const underlyingHoldings = await fetchMfHoldings(etfSchemeSearch.searchId);
+              if (underlyingHoldings && underlyingHoldings.holdings.length > 1) {
+                holdings = { ...underlyingHoldings, portfolioDate: holdings.portfolioDate || underlyingHoldings.portfolioDate };
+              }
+            }
+          } catch {}
+        }
       }
 
       res.json(holdings);

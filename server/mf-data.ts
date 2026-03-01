@@ -70,23 +70,116 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       .replace(/\s*-?\s*(Growth|IDCW|Dividend)\s*$/i, "")
       .trim();
 
-    const searchRes = await growwFetch(
-      `${GROWW_SEARCH_API}?app=false&entity_type=scheme&page=0&q=${encodeURIComponent(searchQuery)}&size=5`
-    );
+    const isEtf = /\bETF\b/i.test(schemeName);
 
-    if (searchRes?.content?.length > 0) {
-      const results = searchRes.content;
-      if (schemeCode) {
-        const exact = results.find((r: any) => r.scheme_code === schemeCode);
-        searchId = exact?.search_id || results[0]?.search_id;
-      } else {
-        searchId = results[0]?.search_id;
+    const entityTypes = isEtf ? ["etf", "scheme"] : ["scheme", "etf"];
+
+    for (const entityType of entityTypes) {
+      const searchRes = await growwFetch(
+        `${GROWW_SEARCH_API}?app=false&entity_type=${entityType}&page=0&q=${encodeURIComponent(searchQuery)}&size=5`
+      );
+
+      if (searchRes?.content?.length > 0) {
+        const results = searchRes.content;
+        if (schemeCode) {
+          const exact = results.find((r: any) => r.scheme_code === schemeCode);
+          searchId = exact?.search_id || results[0]?.search_id;
+        } else {
+          searchId = results[0]?.search_id;
+        }
+        if (searchId) break;
       }
     }
 
     if (!searchId) return null;
 
-    const detailRes = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
+    let detailRes = await growwFetch(`${GROWW_SCHEME_API}/${searchId}`);
+
+    if (!detailRes && isEtf) {
+      const baseName = schemeName
+        .replace(/\bETF\b/gi, "")
+        .replace(/\s*-\s*(Direct|Regular)\s*(Plan)?\s*/i, "")
+        .replace(/\s*-?\s*(Growth|IDCW|Dividend)\s*$/i, "")
+        .replace(/\s+/g, " ").trim();
+
+      const FUND_HOUSE_PREFIXES = [
+        "Mirae Asset", "ICICI Prudential", "HDFC", "SBI", "Axis", "Kotak",
+        "Nippon India", "UTI", "DSP", "Aditya Birla Sun Life", "Tata",
+        "Motilal Oswal", "Edelweiss", "Invesco India", "Franklin Templeton",
+        "PGIM India", "Canara Robeco", "Groww", "Bandhan", "Quant",
+      ];
+      const indexName = FUND_HOUSE_PREFIXES.reduce(
+        (name, prefix) => name.replace(new RegExp("^" + prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), ""),
+        baseName
+      ).replace(/^Nifty\s+/i, "Nifty ").trim();
+
+      const thematicName = indexName
+        .replace(/^Nifty\s+/i, "")
+        .replace(/\b(Index|Total Return)\b/gi, "")
+        .replace(/\s+/g, " ").trim();
+
+      const etfFallbackQueries = [
+        baseName + " FOF Direct Growth",
+        baseName + " Index Fund Direct Growth",
+        baseName + " Fund Direct Growth",
+        indexName + " Fund Direct Growth",
+        indexName + " Index Fund Direct Growth",
+        indexName + " Direct Growth",
+        thematicName + " Opportunities Fund Direct Growth",
+        thematicName + " Fund Direct Growth",
+      ];
+
+      const thematicLower = thematicName.toLowerCase();
+
+      for (const fallbackQuery of etfFallbackQueries) {
+        const fallbackSearch = await growwFetch(
+          `${GROWW_SEARCH_API}?app=false&entity_type=scheme&page=0&q=${encodeURIComponent(fallbackQuery)}&size=10`
+        );
+        if (fallbackSearch?.content?.length > 0) {
+          const thematicSlug = thematicLower.replace(/\s+/g, "-");
+          const relevantResults = fallbackSearch.content.filter((r: any) =>
+            r.search_id?.toLowerCase().includes(thematicSlug)
+          );
+          if (relevantResults.length === 0) continue;
+
+          for (const result of relevantResults) {
+            const fallbackId = result?.search_id;
+            if (fallbackId) {
+              const fallbackDetail = await growwFetch(`${GROWW_SCHEME_API}/${fallbackId}`);
+              if (fallbackDetail && Array.isArray(fallbackDetail.holdings) && fallbackDetail.holdings.length > 1) {
+                detailRes = fallbackDetail;
+                searchId = fallbackId;
+                break;
+              }
+            }
+          }
+          if (detailRes) break;
+        }
+      }
+
+      if (!detailRes) {
+        const thematicSlug = thematicLower.replace(/\s+/g, "-");
+        for (const fallbackQuery of etfFallbackQueries.slice(0, 3)) {
+          const fallbackSearch = await growwFetch(
+            `${GROWW_SEARCH_API}?app=false&entity_type=scheme&page=0&q=${encodeURIComponent(fallbackQuery)}&size=5`
+          );
+          if (fallbackSearch?.content?.length > 0) {
+            const match = fallbackSearch.content.find((r: any) =>
+              r.search_id?.toLowerCase().includes(thematicSlug)
+            );
+            if (match?.search_id) {
+              const fallbackDetail = await growwFetch(`${GROWW_SCHEME_API}/${match.search_id}`);
+              if (fallbackDetail) {
+                detailRes = fallbackDetail;
+                searchId = match.search_id;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
     if (!detailRes) return null;
 
     let categoryRank1y: number | null = null;

@@ -1997,6 +1997,12 @@ function HoldingsTab({ companyId }: { companyId: string }) {
 
   return (
     <div className="space-y-4" data-testid="holdings-tab">
+      {data.sourceNote && (
+        <div className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-xs text-amber-700">
+          <span className="shrink-0 mt-0.5">⚠</span>
+          <span>{data.sourceNote}</span>
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="bg-muted/30 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Holdings</p>
