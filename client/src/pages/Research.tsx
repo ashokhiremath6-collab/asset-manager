@@ -153,7 +153,7 @@ export default function Research() {
 
   const topTabs: { id: string; label: string; Icon: any; count: number; type: string }[] = [];
   directEquityGroups.forEach(g => {
-    topTabs.push({ id: g.portfolioId, label: "Direct Equity", Icon: TrendingUp, count: g.companyIds.length, type: "DIRECT_EQUITY" });
+    topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: TrendingUp, count: g.companyIds.length, type: "DIRECT_EQUITY" });
   });
   if (pmsGroups.length > 0) {
     topTabs.push({ id: "pms", label: "PMS", Icon: Briefcase, count: pmsAllCompanyIds.length, type: "PMS" });
