@@ -990,6 +990,7 @@ export async function registerRoutes(
       allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
 
       const groups: any[] = [];
+      const allPortfolioCompanyIds = new Set<string>();
       for (const portfolio of allPortfolios) {
         const latestSnapshot = latestSnapshotByPortfolio[portfolio.id];
         if (!latestSnapshot) continue;
@@ -1002,6 +1003,7 @@ export async function registerRoutes(
           if (company && !seen.has(company.id)) {
             seen.add(company.id);
             companyIds.push(company.id);
+            allPortfolioCompanyIds.add(company.id);
           }
         }
 
@@ -1023,6 +1025,29 @@ export async function registerRoutes(
           ...(companyDetails ? { companyDetails } : {}),
         });
       }
+
+      const allMfData = await storage.getAllMutualFundData();
+      const mfCompanyIds = allMfData.map((m: any) => m.companyId);
+      const researchedMfIds = mfCompanyIds.filter((id: string) => !allPortfolioCompanyIds.has(id));
+      if (researchedMfIds.length > 0) {
+        const companyDetails = researchedMfIds.map((id: string) => {
+          const c = allCompanies.find((co: any) => co.id === id);
+          return c ? { id: c.id, name: c.name } : { id, name: "Unknown Fund" };
+        }).filter((c: any) => c.name !== "Unknown Fund");
+        if (companyDetails.length > 0) {
+          groups.push({
+            portfolioId: "__researched_mf__",
+            portfolioName: "Researched Funds",
+            portfolioType: "MUTUAL_FUND",
+            market: "India",
+            currency: "INR",
+            entityName: null,
+            companyIds: companyDetails.map((c: any) => c.id),
+            companyDetails,
+          });
+        }
+      }
+
       res.json(groups);
     } catch (err: any) {
       console.error("[by-portfolio] Error:", err.message);
