@@ -393,6 +393,7 @@ export default function Research() {
             isLoading={isLoading}
             isError={isError}
             onSelectCompany={setSelectedCompany}
+            portfolioGroups={allGroups}
           />
         ) : (
           <ValuationTable
@@ -403,6 +404,8 @@ export default function Research() {
             onSelectCompany={setSelectedCompany}
             initialFilter={deepLinkFilter}
             isResearchedTab={activeTab === "__researched_equity__"}
+            portfolioGroups={allGroups}
+            allCompanies={allCompanies}
           />
         )
       ) : viewMode === "marketcap" ? (
@@ -440,11 +443,12 @@ export default function Research() {
   );
 }
 
-function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompany }: {
+function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompany, portfolioGroups }: {
   companies: any[];
   isLoading: boolean;
   isError: boolean;
   onSelectCompany: (c: any) => void;
+  portfolioGroups?: any[];
 }) {
   const [searchFilter, setSearchFilter] = useState("");
   const [sortKey, setSortKey] = useState<string>("name");
@@ -478,6 +482,8 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
       await api.addMfForResearch({ schemeName: scheme.schemeName, schemeCode: scheme.schemeCode });
       queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
       queryClient.invalidateQueries({ queryKey: ["bulk-mf-data"] });
+      queryClient.invalidateQueries({ queryKey: ["companies-by-portfolio"] });
+      queryClient.invalidateQueries({ queryKey: ["bulk-metrics"] });
       toast({ title: "Fund added for research", description: scheme.schemeName });
       setLookupOpen(false);
       setLookupQuery("");
@@ -657,11 +663,28 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                   const alreadyAdded = companies.some((c: any) =>
                     c.name.toLowerCase().replace(/\s+/g, " ") === r.schemeName.toLowerCase().replace(/\s+/g, " ")
                   );
+                  const normMfName = (n: string) => n.toLowerCase().replace(/\s+/g, " ")
+                    .replace(/-(direct|regular)\s*(plan)?-?(growth|idcw|dividend)?.*/i, "")
+                    .replace(/\s*-\s*(growth|idcw|dividend).*/i, "").trim();
+                  const searchBase = normMfName(r.schemeName);
+                  const existingPortfolios = (portfolioGroups || [])
+                    .filter(g => g.portfolioId !== "__researched_mf__" && g.portfolioId !== "__researched_equity__")
+                    .filter(g => {
+                      const details = (g.companyDetails || []) as { id: string; name: string }[];
+                      return details.some((c: any) => {
+                        const cBase = normMfName(c.name);
+                        return cBase.includes(searchBase) || searchBase.includes(cBase);
+                      });
+                    })
+                    .map(g => g.portfolioName);
                   return (
                     <div key={r.schemeCode} className="flex items-center justify-between p-2.5 rounded-md border hover:bg-muted/40 transition-colors" data-testid={`lookup-result-${r.schemeCode}`}>
                       <div className="flex-1 min-w-0 pr-3">
                         <p className="text-sm font-medium truncate">{r.schemeName}</p>
                         <p className="text-[10px] text-muted-foreground">Scheme Code: {r.schemeCode}</p>
+                        {existingPortfolios.length > 0 && (
+                          <p className="text-[10px] text-amber-600 mt-0.5">Already in: {existingPortfolios.join(", ")}</p>
+                        )}
                       </div>
                       {alreadyAdded ? (
                         <Badge variant="secondary" className="text-[10px] shrink-0">Already added</Badge>
@@ -818,13 +841,15 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
   );
 }
 
-function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter, isResearchedTab }: {
+function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter, isResearchedTab, portfolioGroups, allCompanies: allCompaniesFromProps }: {
   companies: any[];
   isLoading: boolean;
   isError: boolean;
   onSelectCompany: (c: any) => void;
   initialFilter?: string;
   isResearchedTab?: boolean;
+  portfolioGroups?: any[];
+  allCompanies?: any[];
 }) {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -971,11 +996,21 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                     const alreadyAdded = companies.some((c: any) =>
                       c.ticker === r.ticker || c.name.toLowerCase() === r.name.toLowerCase()
                     );
+                    const matchingCompany = (allCompaniesFromProps || []).find((c: any) =>
+                      c.ticker === r.ticker || c.name.toLowerCase() === r.name.toLowerCase()
+                    );
+                    const existingPortfolios = matchingCompany ? (portfolioGroups || [])
+                      .filter(g => g.portfolioId !== "__researched_equity__" && g.portfolioId !== "__researched_mf__")
+                      .filter(g => g.companyIds.includes(matchingCompany.id))
+                      .map((g: any) => g.portfolioName) : [];
                     return (
                       <div key={r.ticker} className="flex items-center justify-between p-2.5 rounded-md border hover:bg-muted/40 transition-colors" data-testid={`lookup-result-${r.ticker}`}>
                         <div className="flex-1 min-w-0 pr-3">
                           <p className="text-sm font-medium truncate">{r.name}</p>
                           <p className="text-[10px] text-muted-foreground">{r.ticker} · {r.exchange}{r.market ? ` · ${r.market}` : ""}</p>
+                          {existingPortfolios.length > 0 && (
+                            <p className="text-[10px] text-amber-600 mt-0.5">Already in: {existingPortfolios.join(", ")}</p>
+                          )}
                         </div>
                         {alreadyAdded ? (
                           <Badge variant="secondary" className="text-[10px] shrink-0">Already added</Badge>
@@ -997,6 +1032,7 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                                 });
                                 queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
                                 queryClient.invalidateQueries({ queryKey: ["companies-by-portfolio"] });
+                                queryClient.invalidateQueries({ queryKey: ["bulk-metrics"] });
                                 toast({ title: "Equity added for research", description: r.name });
                                 setLookupOpen(false);
                                 setLookupQuery("");
