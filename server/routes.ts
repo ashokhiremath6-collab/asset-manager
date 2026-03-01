@@ -1052,7 +1052,7 @@ export async function registerRoutes(
       const filteredResearchedEqIds = researchedEqIds.filter((id: string) => !allPortfolioCompanyIds.has(id));
       groups.push({
         portfolioId: "__researched_equity__",
-        portfolioName: "Researched Equities",
+        portfolioName: "Researched Direct Equity",
         portfolioType: "DIRECT_EQUITY",
         market: "India",
         currency: "INR",
