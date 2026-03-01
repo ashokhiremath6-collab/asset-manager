@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
   ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
-  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart
+  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart, Newspaper
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -238,6 +238,12 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     queryKey: ["mf-performance", company.id],
     queryFn: () => api.getMfPerformance(company.id),
     staleTime: 10 * 60 * 1000,
+  });
+
+  const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; research: any[] }>({
+    queryKey: ["mf-news", company.id],
+    queryFn: () => api.getCompanyNews(company.id),
+    staleTime: 5 * 60 * 1000,
   });
 
   const { data: notesData } = useQuery({
@@ -678,12 +684,13 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
       </div>
 
       <Tabs defaultValue="performance" className="w-full">
-        <TabsList className="grid w-full grid-cols-7">
+        <TabsList className="grid w-full grid-cols-8">
           <TabsTrigger value="performance"><TrendingUp className="size-3.5 mr-1.5" />Performance</TabsTrigger>
           <TabsTrigger value="profile"><BarChart3 className="size-3.5 mr-1.5" />Profile</TabsTrigger>
           <TabsTrigger value="holdings"><Briefcase className="size-3.5 mr-1.5" />Holdings</TabsTrigger>
           <TabsTrigger value="compare"><GitCompare className="size-3.5 mr-1.5" />Compare</TabsTrigger>
           <TabsTrigger value="risk"><Shield className="size-3.5 mr-1.5" />Risk</TabsTrigger>
+          <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
           <TabsTrigger value="notes"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
         </TabsList>
@@ -1762,6 +1769,104 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     </div>
                   ) : (
                     <p className="text-sm text-muted-foreground text-center py-4">Need at least 3 years of data for consistency analysis.</p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="news" className="mt-4">
+          {newsLoading ? (
+            <div className="space-y-3">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-16" />)}</div>
+          ) : !newsData ? (
+            <p className="text-sm text-muted-foreground text-center py-8">Loading news...</p>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <Building2 className="size-4 text-blue-500" />
+                    Fund News
+                  </CardTitle>
+                  <CardDescription className="text-[11px]">
+                    News and updates about {company.name.replace(/\b(Ltd\.?|Limited)\b/gi, "").replace(/-\s*(Direct|Regular)\s*Plan.*$/i, "").trim()}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {(newsData?.company || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No fund-specific news found.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(newsData?.company || []).map((n: any, i: number) => (
+                        <a
+                          key={i}
+                          href={n.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                          data-testid={`link-mf-fund-news-${i}`}
+                        >
+                          <Newspaper className="size-3.5 text-blue-500 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium leading-snug line-clamp-2">{n.title}</p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[10px] text-muted-foreground font-medium">{n.source}</span>
+                              {n.publishedAt && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ExternalLink className="size-3 text-muted-foreground shrink-0 mt-1" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <FileText className="size-4 text-violet-500" />
+                    Research & Analysis
+                  </CardTitle>
+                  <CardDescription className="text-[11px]">
+                    Expert analysis, fund reviews and market insights
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {(newsData?.research || []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-4">No research articles found.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(newsData?.research || []).map((n: any, i: number) => (
+                        <a
+                          key={i}
+                          href={n.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-start gap-2.5 p-2.5 rounded-lg border border-border hover:bg-muted/50 transition-colors"
+                          data-testid={`link-mf-research-news-${i}`}
+                        >
+                          <FileText className="size-3.5 text-violet-500 mt-0.5 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium leading-snug line-clamp-2">{n.title}</p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[10px] text-muted-foreground font-medium">{n.source}</span>
+                              {n.publishedAt && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {new Date(n.publishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ExternalLink className="size-3 text-muted-foreground shrink-0 mt-1" />
+                        </a>
+                      ))}
+                    </div>
                   )}
                 </CardContent>
               </Card>
