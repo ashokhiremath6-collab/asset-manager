@@ -34,6 +34,7 @@ import {
   pmsChurn, type PmsChurn, type InsertPmsChurn,
   aiInsights, type AiInsight, type InsertAiInsight,
   debtFunds, type DebtFund, type InsertDebtFund,
+  researchedEquities,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -112,6 +113,9 @@ export interface IStorage {
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
   getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
+  getResearchedEquityIds(): Promise<string[]>;
+  addResearchedEquity(companyId: string): Promise<void>;
+  removeResearchedEquity(companyId: string): Promise<void>;
   // Private Investments
   getPrivateInvestments(): Promise<PrivateInvestment[]>;
   getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined>;
@@ -479,6 +483,19 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(mutualFundData).values(data).returning();
     return created;
+  }
+  async getResearchedEquityIds(): Promise<string[]> {
+    const rows = await db.select({ companyId: researchedEquities.companyId }).from(researchedEquities);
+    return rows.map(r => r.companyId);
+  }
+  async addResearchedEquity(companyId: string): Promise<void> {
+    const existing = await db.select().from(researchedEquities).where(eq(researchedEquities.companyId, companyId));
+    if (existing.length === 0) {
+      await db.insert(researchedEquities).values({ companyId });
+    }
+  }
+  async removeResearchedEquity(companyId: string): Promise<void> {
+    await db.delete(researchedEquities).where(eq(researchedEquities.companyId, companyId));
   }
   // ─── Private Investments ────────────────────────────
   async getPrivateInvestments(): Promise<PrivateInvestment[]> {

@@ -710,3 +710,11 @@ export const debtFunds = pgTable("debt_funds", {
 export const insertDebtFundSchema = createInsertSchema(debtFunds).omit({ id: true, createdAt: true, updatedAt: true });
 export type DebtFund = typeof debtFunds.$inferSelect;
 export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
+
+export const researchedEquities = pgTable("researched_equities", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export type ResearchedEquity = typeof researchedEquities.$inferSelect;

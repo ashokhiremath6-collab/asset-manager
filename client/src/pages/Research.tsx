@@ -402,6 +402,7 @@ export default function Research() {
             isError={isError}
             onSelectCompany={setSelectedCompany}
             initialFilter={deepLinkFilter}
+            isResearchedTab={activeTab === "__researched_equity__"}
           />
         )
       ) : viewMode === "marketcap" ? (
@@ -817,17 +818,25 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
   );
 }
 
-function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter }: {
+function ValuationTable({ companies, isLoading, isError, onSelectCompany, initialFilter, isResearchedTab }: {
   companies: any[];
   isLoading: boolean;
   isError: boolean;
   onSelectCompany: (c: any) => void;
   initialFilter?: string;
+  isResearchedTab?: boolean;
 }) {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [filterSector, setFilterSector] = useState<string>("all");
   const [searchFilter, setSearchFilter] = useState(initialFilter || "");
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [lookupQuery, setLookupQuery] = useState("");
+  const [lookupResults, setLookupResults] = useState<any[]>([]);
+  const [lookupSearching, setLookupSearching] = useState(false);
+  const [addingTicker, setAddingTicker] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const sectors = Array.from(new Set(companies.map((c: any) => c.sector).filter(Boolean))).sort() as string[];
 
@@ -892,7 +901,137 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
           </SelectContent>
         </Select>
         <Badge variant="secondary" className="text-xs">{filtered.length} companies</Badge>
+        {isResearchedTab && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLookupOpen(true)}
+            className="h-8 text-xs"
+            data-testid="button-lookup-equity"
+          >
+            <Plus className="size-3 mr-1" />
+            Lookup Equity
+          </Button>
+        )}
       </div>
+
+      {isResearchedTab && (
+        <Dialog open={lookupOpen} onOpenChange={(open) => { setLookupOpen(open); if (!open) { setLookupQuery(""); setLookupResults([]); } }}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogHeader>
+              <DialogTitle>Lookup Equity</DialogTitle>
+            </DialogHeader>
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  placeholder="Search by company name or ticker (e.g. RELIANCE, TCS, Infosys)..."
+                  value={lookupQuery}
+                  onChange={(e) => setLookupQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (lookupQuery.trim()) {
+                        setLookupSearching(true);
+                        api.searchSecurities(lookupQuery.trim()).then((results: any) => {
+                          setLookupResults(results || []);
+                        }).catch(() => {
+                          toast({ title: "Search failed", variant: "destructive" });
+                        }).finally(() => setLookupSearching(false));
+                      }
+                    }
+                  }}
+                  className="pl-8 h-9 text-sm"
+                  data-testid="input-lookup-equity-search"
+                  autoFocus
+                />
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (!lookupQuery.trim()) return;
+                  setLookupSearching(true);
+                  api.searchSecurities(lookupQuery.trim()).then((results: any) => {
+                    setLookupResults(results || []);
+                  }).catch(() => {
+                    toast({ title: "Search failed", variant: "destructive" });
+                  }).finally(() => setLookupSearching(false));
+                }}
+                disabled={lookupSearching || !lookupQuery.trim()}
+                className="h-9"
+                data-testid="button-lookup-equity-search"
+              >
+                {lookupSearching ? <RefreshCw className="size-3 animate-spin" /> : "Search"}
+              </Button>
+            </div>
+            <div className="overflow-auto flex-1 min-h-0">
+              {lookupResults.length > 0 ? (
+                <div className="space-y-1 mt-2">
+                  {lookupResults.map((r: any) => {
+                    const alreadyAdded = companies.some((c: any) =>
+                      c.ticker === r.ticker || c.name.toLowerCase() === r.name.toLowerCase()
+                    );
+                    return (
+                      <div key={r.ticker} className="flex items-center justify-between p-2.5 rounded-md border hover:bg-muted/40 transition-colors" data-testid={`lookup-result-${r.ticker}`}>
+                        <div className="flex-1 min-w-0 pr-3">
+                          <p className="text-sm font-medium truncate">{r.name}</p>
+                          <p className="text-[10px] text-muted-foreground">{r.ticker} · {r.exchange}{r.market ? ` · ${r.market}` : ""}</p>
+                        </div>
+                        {alreadyAdded ? (
+                          <Badge variant="secondary" className="text-[10px] shrink-0">Already added</Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs shrink-0"
+                            disabled={addingTicker === r.ticker}
+                            onClick={async () => {
+                              setAddingTicker(r.ticker);
+                              try {
+                                await api.addEquityForResearch({
+                                  name: r.name,
+                                  ticker: r.ticker,
+                                  exchange: r.exchange,
+                                  market: r.market || "India",
+                                  currency: r.currency || "INR",
+                                });
+                                queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+                                queryClient.invalidateQueries({ queryKey: ["companies-by-portfolio"] });
+                                toast({ title: "Equity added for research", description: r.name });
+                                setLookupOpen(false);
+                                setLookupQuery("");
+                                setLookupResults([]);
+                              } catch (err: any) {
+                                toast({ title: "Failed to add equity", description: err.message, variant: "destructive" });
+                              } finally {
+                                setAddingTicker(null);
+                              }
+                            }}
+                            data-testid={`button-add-research-${r.ticker}`}
+                          >
+                            {addingTicker === r.ticker ? <RefreshCw className="size-3 animate-spin mr-1" /> : <Plus className="size-3 mr-1" />}
+                            {addingTicker === r.ticker ? "Adding..." : "Save to Research"}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : lookupSearching ? (
+                <div className="py-8 text-center text-sm text-muted-foreground">Searching equities...</div>
+              ) : lookupQuery && !lookupSearching ? (
+                <div className="py-8 text-center text-sm text-muted-foreground">Press Enter or click Search to find equities</div>
+              ) : (
+                <div className="py-8 text-center text-sm text-muted-foreground">
+                  Search for any stock by name or ticker to add it for research tracking.
+                  <br />
+                  <span className="text-[10px]">Live financial metrics will be auto-populated from Yahoo Finance.</span>
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {isLoading ? (
         <Card>

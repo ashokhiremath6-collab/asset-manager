@@ -1048,6 +1048,18 @@ export async function registerRoutes(
         }
       }
 
+      const researchedEqIds = await storage.getResearchedEquityIds();
+      const filteredResearchedEqIds = researchedEqIds.filter((id: string) => !allPortfolioCompanyIds.has(id));
+      groups.push({
+        portfolioId: "__researched_equity__",
+        portfolioName: "Researched Equities",
+        portfolioType: "DIRECT_EQUITY",
+        market: "India",
+        currency: "INR",
+        entityName: null,
+        companyIds: filteredResearchedEqIds,
+      });
+
       res.json(groups);
     } catch (err: any) {
       console.error("[by-portfolio] Error:", err.message);
@@ -2073,6 +2085,53 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[mf-research-add] Error:", err);
       res.status(500).json({ message: err.message || "Failed to add fund for research" });
+    }
+  });
+
+  app.post("/api/equity/research-add", async (req: Request, res: Response) => {
+    try {
+      const { name, ticker, exchange, market, currency } = req.body;
+      if (!name || !ticker) {
+        res.status(400).json({ message: "name and ticker are required" });
+        return;
+      }
+
+      const allCompanies = await storage.getCompanies();
+      let company = allCompanies.find((c: any) =>
+        c.ticker === ticker ||
+        c.name.toLowerCase().replace(/\s+/g, " ") === name.toLowerCase().replace(/\s+/g, " ")
+      );
+
+      if (!company) {
+        company = await storage.createCompany({
+          name,
+          ticker,
+          exchange: exchange || null,
+          market: market || "India",
+          currency: currency || "INR",
+          sector: null,
+        });
+      } else if (!company.ticker && ticker) {
+        await storage.updateCompany(company.id, { ticker });
+        company = { ...company, ticker };
+      }
+
+      await storage.addResearchedEquity(company.id);
+
+      res.json({ company });
+    } catch (err: any) {
+      console.error("[equity-research-add] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to add equity for research" });
+    }
+  });
+
+  app.delete("/api/equity/research-remove/:companyId", async (req: Request, res: Response) => {
+    try {
+      const companyId = param(req, "companyId");
+      await storage.removeResearchedEquity(companyId);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
     }
   });
 

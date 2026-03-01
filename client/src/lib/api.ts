@@ -181,6 +181,9 @@ export const api = {
   searchMutualFunds: (q: string) => fetchAPI(`/mf/search?q=${encodeURIComponent(q)}`),
   addMfForResearch: (data: { schemeName: string; schemeCode: number }) =>
     fetchAPI("/mf/research-add", { method: "POST", body: JSON.stringify(data) }),
+  searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
+  addEquityForResearch: (data: { name: string; ticker: string; exchange: string; market: string; currency: string }) =>
+    fetchAPI("/equity/research-add", { method: "POST", body: JSON.stringify(data) }),
   getMfData: (companyId: string) => fetchAPI(`/companies/${companyId}/mf-data`),
   saveMfData: (companyId: string, data: any) =>
     fetchAPI(`/companies/${companyId}/mf-data`, { method: "POST", body: JSON.stringify(data) }),
