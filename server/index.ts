@@ -86,10 +86,6 @@ app.use((req, res, next) => {
     },
     () => {
       log(`listening on port ${port}, initializing...`);
-      if ((global as any).__tempServer) {
-        (global as any).__tempServer.close();
-        log(`boot server closed, main app taking over`);
-      }
     },
   );
 
@@ -149,4 +145,7 @@ app.use((req, res, next) => {
 
   appReady = true;
   log(`fully initialized and ready`);
+  if (process.send) {
+    process.send('ready');
+  }
 })();
