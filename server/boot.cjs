@@ -9,5 +9,7 @@ const tempServer = http.createServer((req, res) => {
 tempServer.listen({ port, host: '0.0.0.0', reusePort: true }, () => {
   console.log('Boot: healthcheck server ready on port ' + port);
   global.__tempServer = tempServer;
-  require('./index.cjs');
+  setTimeout(() => {
+    require('./index.cjs');
+  }, 500);
 });
