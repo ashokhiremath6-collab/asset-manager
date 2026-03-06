@@ -1,6 +1,6 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "fs/promises";
+import { rm, readFile, copyFile } from "fs/promises";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -59,6 +59,9 @@ async function buildAll() {
     external: externals,
     logLevel: "info",
   });
+
+  await copyFile("server/boot.cjs", "dist/boot.cjs");
+  console.log("copied boot.cjs to dist/");
 }
 
 buildAll().catch((err) => {

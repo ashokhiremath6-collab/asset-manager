@@ -15,7 +15,7 @@ PORT = "5000"
 [deployment]
 deploymentTarget = "vm"
 build = ["npm", "run", "build"]
-run = ["node", "./dist/index.cjs"]
+run = ["node", "./dist/boot.cjs"]
 
 [workflows]
 runButton = "Project"
