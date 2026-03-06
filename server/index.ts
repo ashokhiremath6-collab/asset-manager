@@ -17,6 +17,16 @@ declare module "http" {
   }
 }
 
+let appReady = false;
+
+app.get("/", (req, res, next) => {
+  if (!appReady) {
+    res.status(200).send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Equity Decision Desk</title><meta http-equiv="refresh" content="2"></head><body style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui;background:#0f172a;color:#e2e8f0"><div style="text-align:center"><h2>Starting up...</h2><p>Please wait a moment</p></div></body></html>`);
+    return;
+  }
+  next();
+});
+
 app.use(
   express.json({
     verify: (req, _res, buf) => {
@@ -39,18 +49,6 @@ export function log(message: string, source = "express") {
 
   console.log(`${formattedTime} [${source}] ${message}`);
 }
-
-let appReady = false;
-
-app.use((req, res, next) => {
-  if (!appReady && !req.path.startsWith("/api")) {
-    if (process.env.NODE_ENV === "production") {
-      res.status(200).send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Equity Decision Desk</title><meta http-equiv="refresh" content="3"></head><body style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui;background:#0f172a;color:#e2e8f0"><div style="text-align:center"><h2>Starting up...</h2><p>Please wait a moment</p></div></body></html>`);
-      return;
-    }
-  }
-  next();
-});
 
 app.use((req, res, next) => {
   const start = Date.now();
