@@ -115,7 +115,16 @@ app.use((req, res, next) => {
   });
 
   if (process.env.NODE_ENV === "production") {
-    serveStatic(app);
+    try {
+      serveStatic(app);
+      console.log("Static files configured successfully");
+    } catch (e) {
+      console.error("Failed to configure static files:", e);
+      console.log("__dirname:", __dirname);
+      app.use("/{*path}", (_req: Request, res: Response) => {
+        res.status(200).send("App is running but static files failed to load");
+      });
+    }
   } else {
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);
@@ -131,4 +140,7 @@ app.use((req, res, next) => {
       log(`serving on port ${port}`);
     },
   );
-})();
+})().catch((err) => {
+  console.error("FATAL: Server startup failed:", err);
+  process.exit(1);
+});
