@@ -1,7 +1,9 @@
-import type { Express, Request, Response } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { type Server } from "http";
 import multer from "multer";
+import passport from "passport";
 import { storage } from "./storage";
+import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
@@ -19,8 +21,8 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-async function buildMfFundInputs(): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[] }> {
-  const allPortfolios = await storage.getPortfolios();
+async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[] }> {
+  const allPortfolios = await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
 
   if (mfPortfolios.length === 0) {
@@ -28,7 +30,7 @@ async function buildMfFundInputs(): Promise<{ fundInputs: FundInput[]; skippedCo
   }
 
   const allSnapshots = await storage.getSnapshots();
-  const allEntities = await storage.getEntities();
+  const allEntities = await storage.getEntities(userId);
   const entityMap: Record<string, string> = {};
   allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
 
@@ -194,10 +196,10 @@ function param(req: Request, name: string): string {
   return Array.isArray(val) ? val[0] : val;
 }
 
-async function resolveEntityId(entityName: string): Promise<{ entityId: string | null; needsReview: boolean }> {
+async function resolveEntityId(entityName: string, userId?: string): Promise<{ entityId: string | null; needsReview: boolean }> {
   if (!entityName) return { entityId: null, needsReview: true };
 
-  const allEntities = await storage.getEntities();
+  const allEntities = await storage.getEntities(userId);
   const direct = allEntities.find(
     (e) => e.name.toLowerCase() === entityName.toLowerCase()
   );
@@ -231,7 +233,7 @@ async function resolveEntityId(entityName: string): Promise<{ entityId: string |
   if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
 
   // No match found — auto-create the entity so data isn't lost
-  const newEntity = await storage.createEntity({ name: entityName });
+  const newEntity = await storage.createEntity({ name: entityName, userId });
   return { entityId: newEntity.id, needsReview: false };
 }
 
@@ -254,10 +256,68 @@ export async function registerRoutes(
     console.error("[scheme-fix] Startup validation error:", err.message);
   });
 
+  function requireAuth(req: Request, res: Response, next: NextFunction) {
+    if (req.isAuthenticated()) return next();
+    res.status(401).json({ message: "Not authenticated" });
+  }
+
+  function getUserId(req: Request): string {
+    return (req.user as any)?.id || "";
+  }
+
+  app.post("/api/register", async (req: Request, res: Response) => {
+    try {
+      const { username, password } = req.body;
+      if (!username || !password) { res.status(400).json({ message: "Username and password required" }); return; }
+      if (password.length < 6) { res.status(400).json({ message: "Password must be at least 6 characters" }); return; }
+      const existing = await storage.getUserByUsername(username);
+      if (existing) { res.status(400).json({ message: "Username already taken" }); return; }
+      const hashed = await hashPassword(password);
+      const user = await storage.createUser({ username, password: hashed });
+      await storage.migrateNullUserIds(user.id);
+      req.login(user, (err) => {
+        if (err) { res.status(500).json({ message: "Login failed after registration" }); return; }
+        res.json({ id: user.id, username: user.username });
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Registration failed" });
+    }
+  });
+
+  app.post("/api/login", (req: Request, res: Response, next: NextFunction) => {
+    passport.authenticate("local", (err: any, user: any, info: any) => {
+      if (err) return next(err);
+      if (!user) { res.status(401).json({ message: info?.message || "Invalid credentials" }); return; }
+      req.login(user, (loginErr) => {
+        if (loginErr) return next(loginErr);
+        res.json({ id: user.id, username: user.username });
+      });
+    })(req, res, next);
+  });
+
+  app.post("/api/logout", (req: Request, res: Response) => {
+    req.logout((err) => {
+      if (err) { res.status(500).json({ message: "Logout failed" }); return; }
+      res.json({ message: "Logged out" });
+    });
+  });
+
+  app.get("/api/user", (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    const user = req.user as any;
+    res.json({ id: user.id, username: user.username });
+  });
+
+  app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+    if (["/register", "/login", "/logout", "/user"].includes(req.path)) return next();
+    requireAuth(req, res, next);
+  });
+
   // ─── Portfolios ────────────────────────────────────
-  app.get("/api/portfolios", async (_req: Request, res: Response) => {
-    const data = await storage.getPortfolios();
-    const allEntities = await storage.getEntities();
+  app.get("/api/portfolios", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const data = await storage.getPortfolios(userId);
+    const allEntities = await storage.getEntities(userId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
     const enriched = data.map(p => ({ ...p, entityName: p.entityId ? entityMap[p.entityId] || null : null }));
     res.json(enriched);
@@ -268,7 +328,7 @@ export async function registerRoutes(
     if (!p) { res.status(404).json({ message: "Portfolio not found" }); return; }
     let entityName = null;
     if (p.entityId) {
-      const allEntities = await storage.getEntities();
+      const allEntities = await storage.getEntities(getUserId(req));
       const entity = allEntities.find(e => e.id === p.entityId);
       entityName = entity?.name || null;
     }
@@ -276,7 +336,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/portfolios", async (req: Request, res: Response) => {
-    const created = await storage.createPortfolio(req.body);
+    const created = await storage.createPortfolio({ ...req.body, userId: getUserId(req) });
     res.json(created);
   });
 
@@ -307,7 +367,7 @@ export async function registerRoutes(
       if (latestSnapshot) {
         holdings = await storage.getHoldingsBySnapshot(latestSnapshot.id);
         totalValue = latestSnapshot.totalValue || 0;
-        const allEntities = await storage.getEntities();
+        const allEntities = await storage.getEntities(getUserId(req));
         for (const h of holdings) {
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unassigned";
@@ -329,8 +389,8 @@ export async function registerRoutes(
   });
 
   // ─── Entities ───────────────────────────────────────
-  app.get("/api/entities", async (_req: Request, res: Response) => {
-    const data = await storage.getEntities();
+  app.get("/api/entities", async (req: Request, res: Response) => {
+    const data = await storage.getEntities(getUserId(req));
     const safe = data.map(({ panNumber, ...rest }) => rest);
     res.json(safe);
   });
@@ -408,7 +468,7 @@ export async function registerRoutes(
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities();
+                const allEntities = await storage.getEntities(getUserId(req));
                 const panNumbers = allEntities
                   .map(e => e.panNumber)
                   .filter((p): p is string => !!p);
@@ -500,7 +560,7 @@ export async function registerRoutes(
 
       const holdingsToInsert = [];
       for (const h of dedupedHoldings) {
-        const { entityId, needsReview } = await resolveEntityId(h.entityName || "");
+        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", getUserId(req));
         holdingsToInsert.push({
           snapshotId: snapshot.id,
           entityId,
@@ -559,7 +619,7 @@ export async function registerRoutes(
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities();
+                const allEntities = await storage.getEntities(getUserId(req));
                 const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
                 let unlocked = false;
                 for (const pan of panNumbers) {
@@ -684,14 +744,15 @@ export async function registerRoutes(
         return;
       }
 
-      const allEntities = await storage.getEntities();
-      const allPortfolios = await storage.getPortfolios();
+      const userId = getUserId(req);
+      const allEntities = await storage.getEntities(userId);
+      const allPortfolios = await storage.getPortfolios(userId);
       const results: Array<{ entityName: string; portfolioId: string; portfolioName: string; holdingsCount: number }> = [];
 
       for (const [entityName, holdings] of Object.entries(entityGroups) as [string, any[]][]) {
         if (!holdings || holdings.length === 0) continue;
 
-        const { entityId } = await resolveEntityId(entityName);
+        const { entityId } = await resolveEntityId(entityName, userId);
 
         let portfolio = allPortfolios.find(
           (p: any) => p.type === "MUTUAL_FUND" && p.entityId === entityId && entityId
@@ -712,6 +773,7 @@ export async function registerRoutes(
             market: detectedMarket,
             currency: detectedCurrency,
             entityId: entityId || null,
+            userId,
           });
           allPortfolios.push(portfolio);
         }
@@ -823,7 +885,7 @@ export async function registerRoutes(
       const snapshot = await storage.getSnapshot(snapshotId);
       let portfolioMarket = "India";
       if (snapshot?.portfolioId) {
-        const portfolio = (await storage.getPortfolios()).find(p => p.id === snapshot.portfolioId);
+        const portfolio = (await storage.getPortfolios(getUserId(req))).find(p => p.id === snapshot.portfolioId);
         if (portfolio?.market) portfolioMarket = portfolio.market;
       }
 
@@ -941,10 +1003,10 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/companies/by-portfolio", async (_req: Request, res: Response) => {
+  app.get("/api/companies/by-portfolio", async (req: Request, res: Response) => {
     try {
       const [allPortfolios, allSnapshots, allCompanies] = await Promise.all([
-        storage.getPortfolios(),
+        storage.getPortfolios(getUserId(req)),
         storage.getSnapshots(),
         storage.getCompanies(),
       ]);
@@ -985,7 +1047,7 @@ export async function registerRoutes(
       const holdingsBySnapshot: Record<string, any[]> = {};
       snapshotIds.forEach((id, i) => { holdingsBySnapshot[id] = allHoldings[i]; });
 
-      const allEntities = await storage.getEntities();
+      const allEntities = await storage.getEntities(getUserId(req));
       const entityMap: Record<string, string> = {};
       allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
 
@@ -1048,7 +1110,7 @@ export async function registerRoutes(
         }
       }
 
-      const researchedEqIds = await storage.getResearchedEquityIds();
+      const researchedEqIds = await storage.getResearchedEquityIds(getUserId(req));
       const filteredResearchedEqIds = researchedEqIds.filter((id: string) => !allPortfolioCompanyIds.has(id));
       groups.push({
         portfolioId: "__researched_equity__",
@@ -1075,7 +1137,7 @@ export async function registerRoutes(
 
       const foreignCompanyIds = new Set<string>();
       try {
-        const allPortfolios = await storage.getPortfolios();
+        const allPortfolios = await storage.getPortfolios(getUserId(req));
         const foreignPortfolioIds = allPortfolios
           .filter((p: any) => p.type === "FOREIGN_STOCKS")
           .map((p: any) => p.id);
@@ -1246,7 +1308,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/notes", async (req: Request, res: Response) => {
-    const note = await storage.upsertNote({ ...req.body, companyId: param(req, "id") });
+    const note = await storage.upsertNote({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
     res.json(note);
   });
 
@@ -1257,7 +1319,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
-    const created = await storage.createCatalyst({ ...req.body, companyId: param(req, "id") });
+    const created = await storage.createCatalyst({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
     res.json(created);
   });
 
@@ -1278,7 +1340,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/triggers", async (req: Request, res: Response) => {
-    const created = await storage.createTrigger({ ...req.body, companyId: param(req, "id") });
+    const created = await storage.createTrigger({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
     res.json(created);
   });
 
@@ -1293,8 +1355,8 @@ export async function registerRoutes(
   });
 
   // ─── Decisions ──────────────────────────────────────
-  app.get("/api/decisions", async (_req: Request, res: Response) => {
-    const data = await storage.getDecisions();
+  app.get("/api/decisions", async (req: Request, res: Response) => {
+    const data = await storage.getDecisions(getUserId(req));
     res.json(data);
   });
 
@@ -1304,7 +1366,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/decisions", async (req: Request, res: Response) => {
-    const created = await storage.createDecision(req.body);
+    const created = await storage.createDecision({ ...req.body, userId: getUserId(req) });
     res.json(created);
   });
 
@@ -1314,13 +1376,13 @@ export async function registerRoutes(
   });
 
   // ─── Watchlist ──────────────────────────────────────
-  app.get("/api/watchlist", async (_req: Request, res: Response) => {
-    const data = await storage.getWatchlist();
+  app.get("/api/watchlist", async (req: Request, res: Response) => {
+    const data = await storage.getWatchlist(getUserId(req));
     res.json(data);
   });
 
   app.post("/api/watchlist", async (req: Request, res: Response) => {
-    const created = await storage.addToWatchlist(req.body);
+    const created = await storage.addToWatchlist({ ...req.body, userId: getUserId(req) });
     res.json(created);
   });
 
@@ -1335,8 +1397,8 @@ export async function registerRoutes(
   });
 
   // ─── Themes ─────────────────────────────────────────
-  app.get("/api/themes", async (_req: Request, res: Response) => {
-    const data = await storage.getThemes();
+  app.get("/api/themes", async (req: Request, res: Response) => {
+    const data = await storage.getThemes(getUserId(req));
     res.json(data);
   });
 
@@ -1349,7 +1411,7 @@ export async function registerRoutes(
   });
 
   app.post("/api/themes", async (req: Request, res: Response) => {
-    const theme = await storage.createTheme(req.body);
+    const theme = await storage.createTheme({ ...req.body, userId: getUserId(req) });
     res.json(theme);
   });
 
@@ -1694,9 +1756,9 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Classification (aggregated) ─────────
-  app.get("/api/dashboard/classification", async (_req: Request, res: Response) => {
+  app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios();
+      const allPortfolios = await storage.getPortfolios(getUserId(req));
       const allCompanies = await storage.getCompanies();
       const companyTickerMap = getCompanyTickerMap();
       const companyDbMap: Record<string, string> = {};
@@ -1803,9 +1865,10 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Summary ─────────────────────────────
-  app.get("/api/dashboard", async (_req: Request, res: Response) => {
-    const allPortfolios = await storage.getPortfolios();
-    const allEntities = await storage.getEntities();
+  app.get("/api/dashboard", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const allPortfolios = await storage.getPortfolios(userId);
+    const allEntities = await storage.getEntities(userId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
     let grandTotal = 0;
@@ -1866,7 +1929,7 @@ export async function registerRoutes(
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const piInvestments = await storage.getPrivateInvestments();
+    const piInvestments = await storage.getPrivateInvestments(userId);
     const activePi = piInvestments.filter(i => i.status === "Active");
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
@@ -1897,7 +1960,7 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const peFunds = await storage.getPrivateEquityFunds();
+    const peFunds = await storage.getPrivateEquityFunds(userId);
     const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
@@ -1927,9 +1990,9 @@ export async function registerRoutes(
       });
     }
 
-    const pendingDecisions = (await storage.getDecisions()).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
-    const watchlistItems = await storage.getWatchlist();
-    const themes = await storage.getThemes();
+    const pendingDecisions = (await storage.getDecisions(userId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
+    const watchlistItems = await storage.getWatchlist(userId);
+    const themes = await storage.getThemes(userId);
 
     const topPositions = [...allHoldings]
       .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
@@ -2116,7 +2179,7 @@ export async function registerRoutes(
         company = { ...company, ticker };
       }
 
-      await storage.addResearchedEquity(company.id);
+      await storage.addResearchedEquity(company.id, getUserId(req));
 
       res.json({ company });
     } catch (err: any) {
@@ -2128,7 +2191,7 @@ export async function registerRoutes(
   app.delete("/api/equity/research-remove/:companyId", async (req: Request, res: Response) => {
     try {
       const companyId = param(req, "companyId");
-      await storage.removeResearchedEquity(companyId);
+      await storage.removeResearchedEquity(companyId, getUserId(req));
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -2163,9 +2226,9 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/mf-data/bulk-refresh", async (_req: Request, res: Response) => {
+  app.post("/api/mf-data/bulk-refresh", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios();
+      const allPortfolios = await storage.getPortfolios(getUserId(req));
       const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
       if (mfPortfolios.length === 0) {
         res.json({ refreshed: 0, total: 0, results: [] });
@@ -2827,7 +2890,7 @@ export async function registerRoutes(
           moic = currentValue / purchaseValue;
         }
 
-        const { entityId } = await resolveEntityId(entityName);
+        const { entityId } = await resolveEntityId(entityName, getUserId(req));
 
         parsed.push({
           companyName,
@@ -2851,7 +2914,7 @@ export async function registerRoutes(
         const result = parseExcelBuffer(buffer);
         if (result.holdings.length > 0) {
           for (const h of result.holdings) {
-            const { entityId } = await resolveEntityId(h.entityName);
+            const { entityId } = await resolveEntityId(h.entityName, getUserId(req));
             let moic: number | null = null;
             if (h.purchaseValue && h.currentValue && h.purchaseValue > 0) {
               moic = h.currentValue / h.purchaseValue;
@@ -2893,7 +2956,7 @@ export async function registerRoutes(
       const created: any[] = [];
       for (const inv of investments) {
         if (!inv.companyName) continue;
-        const existing = (await storage.getPrivateInvestments()).find(
+        const existing = (await storage.getPrivateInvestments(getUserId(req))).find(
           (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
         );
         if (existing) {
@@ -2934,7 +2997,7 @@ export async function registerRoutes(
             irr: computePrivateInvestmentIRR(inv),
             status: inv.status || "Active",
           };
-          const c = await storage.createPrivateInvestment(data);
+          const c = await storage.createPrivateInvestment({ ...data, userId: getUserId(req) });
           created.push({ ...c, action: "created" });
         }
       }
@@ -2945,19 +3008,20 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/private-investments", async (_req: Request, res: Response) => {
+  app.get("/api/private-investments", async (req: Request, res: Response) => {
     try {
-      const investments = await storage.getPrivateInvestments();
+      const investments = await storage.getPrivateInvestments(getUserId(req));
       res.json(investments);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });
 
-  app.get("/api/private-investments/summary", async (_req: Request, res: Response) => {
+  app.get("/api/private-investments/summary", async (req: Request, res: Response) => {
     try {
-      const investments = await storage.getPrivateInvestments();
-      const allEntities = await storage.getEntities();
+      const userId = getUserId(req);
+      const investments = await storage.getPrivateInvestments(userId);
+      const allEntities = await storage.getEntities(userId);
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
       const fxCache: Record<string, number> = { INR: 1 };
@@ -3074,7 +3138,7 @@ export async function registerRoutes(
         data.moic = data.currentValuation / data.amountInvested;
       }
       data.irr = computePrivateInvestmentIRR(data);
-      const created = await storage.createPrivateInvestment(data);
+      const created = await storage.createPrivateInvestment({ ...data, userId: getUserId(req) });
       res.json(created);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -3274,7 +3338,7 @@ RULES:
 
       const results: any[] = [];
       for (const fund of parsed) {
-        const { entityId } = await resolveEntityId(fund.entityName || "");
+        const { entityId } = await resolveEntityId(fund.entityName || "", getUserId(req));
         const committed = fund.committedCapital ? parseFloat(String(fund.committedCapital)) : null;
         const called = fund.calledCapital ? parseFloat(String(fund.calledCapital)) : null;
         const distributed = fund.distributions ? parseFloat(String(fund.distributions)) : null;
@@ -3314,7 +3378,7 @@ RULES:
       const created: any[] = [];
       for (const fund of funds) {
         if (!fund.fundName) continue;
-        const existing = (await storage.getPrivateEquityFunds()).find(
+        const existing = (await storage.getPrivateEquityFunds(getUserId(req))).find(
           (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
         );
         if (existing) {
@@ -3351,7 +3415,7 @@ RULES:
             investmentDate: fund.investmentDate || null,
           };
           const metrics = computePEMetrics(data);
-          const c = await storage.createPrivateEquityFund({ ...data, ...metrics });
+          const c = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req) });
           created.push({ ...c, action: "created" });
         }
       }
@@ -3362,18 +3426,18 @@ RULES:
     }
   });
 
-  app.get("/api/private-equity", async (_req: Request, res: Response) => {
+  app.get("/api/private-equity", async (req: Request, res: Response) => {
     try {
-      const funds = await storage.getPrivateEquityFunds();
+      const funds = await storage.getPrivateEquityFunds(getUserId(req));
       res.json(funds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });
 
-  app.get("/api/private-equity/summary", async (_req: Request, res: Response) => {
+  app.get("/api/private-equity/summary", async (req: Request, res: Response) => {
     try {
-      const funds = await storage.getPrivateEquityFunds();
+      const funds = await storage.getPrivateEquityFunds(getUserId(req));
       const active = funds.filter(f => f.status === "Active");
       const totalCommitted = funds.reduce((s, f) => s + (f.committedCapital || 0), 0);
       const totalCalled = funds.reduce((s, f) => s + (f.calledCapital || 0), 0);
@@ -3412,7 +3476,7 @@ RULES:
     try {
       const data = req.body;
       const metrics = computePEMetrics(data);
-      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics });
+      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req) });
       res.json(fund);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -3504,9 +3568,9 @@ RULES:
   });
 
   // ─── Simulation Portfolios ──────────────────────────────
-  app.get("/api/simulations", async (_req: Request, res: Response) => {
+  app.get("/api/simulations", async (req: Request, res: Response) => {
     try {
-      const portfolios = await storage.getSimulationPortfolios();
+      const portfolios = await storage.getSimulationPortfolios(getUserId(req));
       const summaries = await Promise.all(portfolios.map(async (p) => {
         const holdings = await storage.getSimulationHoldings(p.id);
         const totalInvested = holdings.reduce((sum, h) => sum + h.buyPrice * h.quantity, 0);
@@ -3582,7 +3646,7 @@ RULES:
     try {
       const { name, theme, description, currency } = req.body;
       if (!name) { res.status(400).json({ message: "Name is required" }); return; }
-      const portfolio = await storage.createSimulationPortfolio({ name, theme, description, currency: currency || "INR" });
+      const portfolio = await storage.createSimulationPortfolio({ name, theme, description, currency: currency || "INR", userId: getUserId(req) });
       res.json(portfolio);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -3744,7 +3808,7 @@ RULES:
     try {
       const result = await Promise.race([
         (async () => {
-          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs();
+          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs(getUserId(req));
 
           if (fundInputs.length === 0) {
             return { error: true, status: 400, message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." };
@@ -3903,8 +3967,8 @@ RULES:
   });
 
   // ─── MF Portfolio Snapshots ────────────────────────────────
-  app.get("/api/mf-snapshots", async (_req: Request, res: Response) => {
-    const snapshots = await storage.getMfPortfolioSnapshots();
+  app.get("/api/mf-snapshots", async (req: Request, res: Response) => {
+    const snapshots = await storage.getMfPortfolioSnapshots(getUserId(req));
     res.json(snapshots);
   });
 
@@ -3935,6 +3999,7 @@ RULES:
         totalInvested,
         avgScore: Math.round(avgScore * 100) / 100,
         fundCount: funds.length,
+        userId: getUserId(req),
       });
 
       const fundRecords = funds.map((f: any) => ({
@@ -4238,9 +4303,9 @@ RULES:
     }
   });
 
-  app.get("/api/market/insider-activity", async (_req: Request, res: Response) => {
+  app.get("/api/market/insider-activity", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios();
+      const allPortfolios = await storage.getPortfolios(getUserId(req));
       const allSnapshots = await storage.getSnapshots();
       const tickers: { ticker: string; name: string }[] = [];
 
@@ -4339,7 +4404,7 @@ RULES:
       }
 
       const watchlistStocks: typeof portfolioStocks = [];
-      const watchlist = await storage.getWatchlist();
+      const watchlist = await storage.getWatchlist(getUserId(req));
       for (const w of watchlist) {
         if (w.ticker) {
           const nseSymbol = w.ticker.replace(/\.(NS|BO)$/, "");
@@ -4548,14 +4613,15 @@ RULES:
     }
   });
 
-  app.get("/api/goals", async (_req: Request, res: Response) => {
-    const data = await storage.getGoals();
+  app.get("/api/goals", async (req: Request, res: Response) => {
+    const data = await storage.getGoals(getUserId(req));
     res.json(data);
   });
 
   app.post("/api/goals", async (req: Request, res: Response) => {
-    const created = await storage.createGoal(req.body);
-    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}` });
+    const userId = getUserId(req);
+    const created = await storage.createGoal({ ...req.body, userId });
+    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}`, userId });
     res.json(created);
   });
 
@@ -4573,13 +4639,13 @@ RULES:
   });
 
   // ─── Rebalance Targets ──────────────────────────────
-  app.get("/api/rebalance-targets", async (_req: Request, res: Response) => {
-    const data = await storage.getRebalanceTargets();
+  app.get("/api/rebalance-targets", async (req: Request, res: Response) => {
+    const data = await storage.getRebalanceTargets(getUserId(req));
     res.json(data);
   });
 
   app.post("/api/rebalance-targets", async (req: Request, res: Response) => {
-    const created = await storage.createRebalanceTarget(req.body);
+    const created = await storage.createRebalanceTarget({ ...req.body, userId: getUserId(req) });
     res.json(created);
   });
 
@@ -4597,12 +4663,12 @@ RULES:
   // ─── Audit Events ──────────────────────────────────
   app.get("/api/audit-events", async (req: Request, res: Response) => {
     const limit = parseInt(req.query.limit as string) || 100;
-    const data = await storage.getAuditEvents(limit);
+    const data = await storage.getAuditEvents(limit, getUserId(req));
     res.json(data);
   });
 
   app.post("/api/audit-events", async (req: Request, res: Response) => {
-    const created = await storage.createAuditEvent(req.body);
+    const created = await storage.createAuditEvent({ ...req.body, userId: getUserId(req) });
     res.json(created);
   });
 
@@ -4629,9 +4695,9 @@ RULES:
     }
   });
 
-  app.get("/api/analytics/correlation", async (_req, res) => {
+  app.get("/api/analytics/correlation", async (req, res) => {
     try {
-      const allPortfolios = await storage.getPortfolios();
+      const allPortfolios = await storage.getPortfolios(getUserId(req));
       const equityPortfolios = allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type));
       const allSnapshots = await storage.getSnapshots();
 
@@ -4728,7 +4794,8 @@ RULES:
   app.get("/api/ai-insights", async (req: Request, res: Response) => {
     try {
       const type = req.query.type as string | undefined;
-      const insights = type ? await storage.getAiInsightsByType(type) : await storage.getAiInsights();
+      const userId = getUserId(req);
+      const insights = type ? await storage.getAiInsightsByType(type, userId) : await storage.getAiInsights(userId);
       res.json(insights);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -4769,6 +4836,7 @@ RULES:
         title,
         content: fullContent,
         context: { question: question || null },
+        userId: getUserId(req),
       });
 
       res.write(`data: ${JSON.stringify({ done: true, insightId: saved.id })}\n\n`);
@@ -4859,7 +4927,7 @@ RULES:
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities();
+                const allEntities = await storage.getEntities(getUserId(req));
                 const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
                 let unlocked = false;
                 for (const pan of panNumbers) {
@@ -5088,8 +5156,8 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Debt Funds ─────────────────────────────────────────
-  app.get("/api/debt-funds", async (_req: Request, res: Response) => {
-    const funds = await storage.getDebtFunds();
+  app.get("/api/debt-funds", async (req: Request, res: Response) => {
+    const funds = await storage.getDebtFunds(getUserId(req));
     res.json(funds);
   });
 
@@ -5103,7 +5171,7 @@ Respond with ONLY valid JSON:
     try {
       const { insertDebtFundSchema } = await import("@shared/schema");
       const parsed = insertDebtFundSchema.parse(req.body);
-      const created = await storage.createDebtFund(parsed);
+      const created = await storage.createDebtFund({ ...parsed, userId: getUserId(req) });
       res.json(created);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
@@ -5261,8 +5329,8 @@ Respond with ONLY valid JSON:
   });
 
   // ─── MF Performance Trackers ──────────────────────────────
-  app.get("/api/mf-performance-trackers", async (_req: Request, res: Response) => {
-    const trackers = await storage.getMfPerformanceTrackers();
+  app.get("/api/mf-performance-trackers", async (req: Request, res: Response) => {
+    const trackers = await storage.getMfPerformanceTrackers(getUserId(req));
     const enriched = await Promise.all(trackers.map(async (t) => {
       const checkpoints = await storage.getMfPerformanceCheckpoints(t.id);
       const snapshot = await storage.getMfPortfolioSnapshot(t.baselineSnapshotId);
@@ -5292,6 +5360,7 @@ Respond with ONLY valid JSON:
         baselineDate: snapshot.snapshotDate,
         notes: notes || null,
         status: "active",
+        userId: getUserId(req),
       });
       res.json(tracker);
     } catch (err: any) {
@@ -5398,7 +5467,7 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const { fundInputs } = await buildMfFundInputs();
+      const { fundInputs } = await buildMfFundInputs(getUserId(req));
       console.log(`[perf-tracker] Built ${fundInputs.length} fund inputs from current MF portfolios`);
 
       let currentResult: any = null;
@@ -5677,6 +5746,7 @@ Respond with ONLY valid JSON:
             market: "India",
             currency: "INR",
             entityId: null,
+            userId: getUserId(req),
           });
         }
 

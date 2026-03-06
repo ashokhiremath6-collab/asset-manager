@@ -33,9 +33,10 @@ import {
   History,
   Banknote,
   Upload,
+  LogOut,
 } from "lucide-react";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -86,6 +87,23 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [portfolioExpanded, setPortfolioExpanded] = useState(true);
   const [pmsExpanded, setPmsExpanded] = useState(false);
+  const queryClient = useQueryClient();
+
+  const { data: userData } = useQuery({
+    queryKey: ["/api/user"],
+    queryFn: async () => {
+      const res = await fetch("/api/user", { credentials: "include" });
+      if (!res.ok) return null;
+      return res.json();
+    },
+    staleTime: Infinity,
+  });
+
+  const handleLogout = async () => {
+    await fetch("/api/logout", { method: "POST", credentials: "include" });
+    queryClient.clear();
+    queryClient.setQueryData(["/api/user"], null);
+  };
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -364,12 +382,19 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
       <div className="p-4 border-t border-sidebar-border">
         <div className="flex items-center gap-3 p-2 rounded-md bg-sidebar-accent/30">
           <div className="size-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center text-white text-xs font-bold">
-            AH
+            {userData?.username?.slice(0, 2).toUpperCase() || "U"}
           </div>
-          <div className="overflow-hidden">
-            <p className="text-sm font-medium text-sidebar-foreground truncate">Ashok Hiremath</p>
-            <p className="text-xs text-sidebar-foreground/50 truncate">Pro Account</p>
+          <div className="overflow-hidden flex-1">
+            <p className="text-sm font-medium text-sidebar-foreground truncate">{userData?.username || "User"}</p>
           </div>
+          <button
+            data-testid="button-logout"
+            onClick={handleLogout}
+            className="p-1.5 rounded text-sidebar-foreground/50 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title="Logout"
+          >
+            <LogOut className="size-4" />
+          </button>
         </div>
       </div>
     </div>

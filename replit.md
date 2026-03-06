@@ -63,6 +63,16 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **Industry reference data preserved**: PMS league table (100 schemes) and PE league table (41 funds) auto-seed on every startup from code, available to all forks.
 - **OpenAI integration**: Forked instances need to set up their own Replit AI Integration for AI Insights to work.
 
+## Authentication & Multi-User
+- **Auth method**: Username/password with passport-local, crypto.scrypt hashing (Node.js built-in)
+- **Sessions**: express-session + connect-pg-simple (PostgreSQL-backed, table: "session", auto-created)
+- **Data isolation**: `userId` column on 19 user-scoped tables; all queries filter by `userId` from session
+- **Shared data**: Companies, mutual_fund_data, pms_industry_schemes, pe_industry_funds, peers remain shared (reference data)
+- **Migration**: First registered user inherits all existing null-userId data via `migrateNullUserIds()`
+- **Auth files**: `server/auth.ts` (passport strategy), `client/src/pages/AuthPage.tsx` (login/register)
+- **Key endpoints**: POST /api/register, POST /api/login, POST /api/logout, GET /api/user
+- **requireAuth middleware**: Applied to all /api routes except auth endpoints; returns 401 if not authenticated
+
 ## Recent Changes
 - **PMS League Table Composite Score** (Feb 2026): Default ranking changed from single-metric (Info Ratio SI) to a multi-factor composite score. Weights: Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%). Alpha/return values capped to prevent outlier dominance. Missing metrics treated as zero (penalty for incomplete data). Fund manager person names added to each PMS scheme (displayed below firm name).
 - **Portfolio Performance Tracker** (Feb 2026): New "Performance Tracker" tab in MF Decision Engine. Creates trackers from baseline snapshots to compare original vs reconfigured portfolio over time. Run checkpoints that fetch live NAV data to revalue original portfolio at current prices. Side-by-side comparison showing: total value, return %, avg composite score, Sortino ratio, Sharpe ratio, fund counts. Fund-level comparison table shows retained/added/removed funds with original live values vs current portfolio values. Checkpoint history table tracks performance divergence over time with "winner" indicator. Schema: `mfPerformanceTrackers` (baseline snapshot linkage) and `mfPerformanceCheckpoints` (periodic metric snapshots with per-fund JSON data).

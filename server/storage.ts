@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { eq, desc, and, ilike, sql } from "drizzle-orm";
+import { eq, desc, and, ilike, sql, isNull } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
   entities, entityAliases, type Entity, type EntityAlias, type InsertEntity, type InsertEntityAlias,
@@ -38,71 +38,58 @@ import {
 } from "@shared/schema";
 
 export interface IStorage {
-  // Users
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
-  // Entities
-  getEntities(): Promise<Entity[]>;
+  getEntities(userId?: string): Promise<Entity[]>;
   createEntity(entity: InsertEntity): Promise<Entity>;
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
-  // Portfolios
-  getPortfolios(): Promise<Portfolio[]>;
+  getPortfolios(userId?: string): Promise<Portfolio[]>;
   getPortfolio(id: string): Promise<Portfolio | undefined>;
-  getPortfoliosByType(type: string): Promise<Portfolio[]>;
+  getPortfoliosByType(type: string, userId?: string): Promise<Portfolio[]>;
   createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
   updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
   deletePortfolio(id: string): Promise<void>;
-  // Snapshots
   getSnapshots(): Promise<Snapshot[]>;
   getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
   deleteSnapshot(id: string): Promise<void>;
-  // Holdings
   getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
   getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
   createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
   createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
   updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined>;
-  // Companies
   getCompanies(): Promise<Company[]>;
   getCompany(id: string): Promise<Company | undefined>;
   searchCompanies(query: string): Promise<Company[]>;
   createCompany(company: InsertCompany): Promise<Company>;
   updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined>;
-  // Notes
   getNotesByCompany(companyId: string): Promise<Note | undefined>;
   upsertNote(note: InsertNote): Promise<Note>;
-  // Peers
   getPeersByCompany(companyId: string): Promise<Peer[]>;
   createPeer(peer: InsertPeer): Promise<Peer>;
   updatePeer(id: string, data: Partial<InsertPeer>): Promise<Peer | undefined>;
   deletePeer(id: string): Promise<void>;
-  // Catalysts
   getCatalystsByCompany(companyId: string): Promise<Catalyst[]>;
   createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst>;
   updateCatalyst(id: string, data: Partial<InsertCatalyst>): Promise<Catalyst | undefined>;
   deleteCatalyst(id: string): Promise<void>;
-  // Triggers
   getTriggersByCompany(companyId: string): Promise<Trigger[]>;
   createTrigger(trigger: InsertTrigger): Promise<Trigger>;
   updateTrigger(id: string, data: Partial<InsertTrigger>): Promise<Trigger | undefined>;
   deleteTrigger(id: string): Promise<void>;
-  // Decisions
-  getDecisions(): Promise<Decision[]>;
+  getDecisions(userId?: string): Promise<Decision[]>;
   getDecisionsByCompany(companyId: string): Promise<Decision[]>;
   createDecision(decision: InsertDecision): Promise<Decision>;
   updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined>;
-  // Watchlist
-  getWatchlist(): Promise<WatchlistItem[]>;
+  getWatchlist(userId?: string): Promise<WatchlistItem[]>;
   addToWatchlist(item: InsertWatchlistItem): Promise<WatchlistItem>;
   updateWatchlistItem(id: string, data: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined>;
   removeFromWatchlist(id: string): Promise<void>;
-  // Themes
-  getThemes(): Promise<Theme[]>;
+  getThemes(userId?: string): Promise<Theme[]>;
   getTheme(id: string): Promise<Theme | undefined>;
   createTheme(theme: InsertTheme): Promise<Theme>;
   updateTheme(id: string, data: Partial<InsertTheme>): Promise<Theme | undefined>;
@@ -113,50 +100,42 @@ export interface IStorage {
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
   getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
-  getResearchedEquityIds(): Promise<string[]>;
-  addResearchedEquity(companyId: string): Promise<void>;
-  removeResearchedEquity(companyId: string): Promise<void>;
-  // Private Investments
-  getPrivateInvestments(): Promise<PrivateInvestment[]>;
+  getResearchedEquityIds(userId?: string): Promise<string[]>;
+  addResearchedEquity(companyId: string, userId?: string): Promise<void>;
+  removeResearchedEquity(companyId: string, userId?: string): Promise<void>;
+  getPrivateInvestments(userId?: string): Promise<PrivateInvestment[]>;
   getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined>;
   getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]>;
   createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment>;
   updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
   deletePrivateInvestment(id: string): Promise<void>;
-  // Private Equity Funds
-  getPrivateEquityFunds(): Promise<PrivateEquityFund[]>;
+  getPrivateEquityFunds(userId?: string): Promise<PrivateEquityFund[]>;
   getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined>;
   getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]>;
   createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
   updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
   deletePrivateEquityFund(id: string): Promise<void>;
-  // Simulation Portfolios
-  getSimulationPortfolios(): Promise<SimulationPortfolio[]>;
+  getSimulationPortfolios(userId?: string): Promise<SimulationPortfolio[]>;
   getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined>;
   createSimulationPortfolio(data: InsertSimulationPortfolio): Promise<SimulationPortfolio>;
   updateSimulationPortfolio(id: string, data: Partial<InsertSimulationPortfolio>): Promise<SimulationPortfolio | undefined>;
   deleteSimulationPortfolio(id: string): Promise<void>;
-  // Simulation Holdings
   getSimulationHoldings(portfolioId: string): Promise<SimulationHolding[]>;
   getSimulationHolding(id: string): Promise<SimulationHolding | undefined>;
   createSimulationHolding(data: InsertSimulationHolding): Promise<SimulationHolding>;
   updateSimulationHolding(id: string, data: Partial<InsertSimulationHolding>): Promise<SimulationHolding | undefined>;
   deleteSimulationHolding(id: string): Promise<void>;
-  // MF Portfolio Snapshots
-  getMfPortfolioSnapshots(): Promise<MfPortfolioSnapshot[]>;
+  getMfPortfolioSnapshots(userId?: string): Promise<MfPortfolioSnapshot[]>;
   getMfPortfolioSnapshot(id: string): Promise<MfPortfolioSnapshot | undefined>;
   createMfPortfolioSnapshot(data: InsertMfPortfolioSnapshot): Promise<MfPortfolioSnapshot>;
   updateMfPortfolioSnapshot(id: string, data: Partial<InsertMfPortfolioSnapshot>): Promise<MfPortfolioSnapshot | undefined>;
   deleteMfPortfolioSnapshot(id: string): Promise<void>;
-  // MF Snapshot Funds
   getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
   createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
-  // PMS Cash Flows
   getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]>;
   createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
   updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
   deletePmsCashFlow(id: string): Promise<void>;
-  // PMS Industry Schemes
   getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]>;
   createPmsIndustryScheme(data: InsertPmsIndustryScheme): Promise<PmsIndustryScheme>;
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
@@ -164,36 +143,39 @@ export interface IStorage {
   bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]>;
   getPeIndustryFunds(): Promise<PeIndustryFund[]>;
   bulkUpsertPeIndustryFunds(funds: InsertPeIndustryFund[]): Promise<PeIndustryFund[]>;
-  // Goals
-  getGoals(): Promise<Goal[]>;
+  getGoals(userId?: string): Promise<Goal[]>;
   getGoal(id: string): Promise<Goal | undefined>;
   createGoal(data: InsertGoal): Promise<Goal>;
   updateGoal(id: string, data: Partial<InsertGoal>): Promise<Goal | undefined>;
   deleteGoal(id: string): Promise<void>;
-  // Rebalance Targets
-  getRebalanceTargets(): Promise<RebalanceTarget[]>;
+  getRebalanceTargets(userId?: string): Promise<RebalanceTarget[]>;
   createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget>;
   updateRebalanceTarget(id: string, data: Partial<InsertRebalanceTarget>): Promise<RebalanceTarget | undefined>;
   deleteRebalanceTarget(id: string): Promise<void>;
-  // Audit Events
-  getAuditEvents(limit?: number): Promise<AuditEvent[]>;
+  getAuditEvents(limit?: number, userId?: string): Promise<AuditEvent[]>;
   createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent>;
-  // Debt Funds
-  getDebtFunds(): Promise<DebtFund[]>;
+  getDebtFunds(userId?: string): Promise<DebtFund[]>;
   getDebtFund(id: string): Promise<DebtFund | undefined>;
   createDebtFund(data: InsertDebtFund): Promise<DebtFund>;
   updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined>;
   deleteDebtFund(id: string): Promise<void>;
-  // MF Performance Trackers
-  getMfPerformanceTrackers(): Promise<MfPerformanceTracker[]>;
+  getMfPerformanceTrackers(userId?: string): Promise<MfPerformanceTracker[]>;
   getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined>;
   createMfPerformanceTracker(data: InsertMfPerformanceTracker): Promise<MfPerformanceTracker>;
   updateMfPerformanceTracker(id: string, data: Partial<InsertMfPerformanceTracker>): Promise<MfPerformanceTracker | undefined>;
   deleteMfPerformanceTracker(id: string): Promise<void>;
-  // MF Performance Checkpoints
   getMfPerformanceCheckpoints(trackerId: string): Promise<MfPerformanceCheckpoint[]>;
   createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint>;
   deleteMfPerformanceCheckpoint(id: string): Promise<void>;
+  getPmsChurnByFy(fiscalYear: string): Promise<PmsChurn[]>;
+  createPmsChurn(data: InsertPmsChurn): Promise<PmsChurn>;
+  updatePmsChurn(id: string, data: Partial<InsertPmsChurn>): Promise<PmsChurn | undefined>;
+  deletePmsChurn(id: string): Promise<void>;
+  getAiInsights(limit?: number, userId?: string): Promise<AiInsight[]>;
+  getAiInsightsByType(type: string, userId?: string): Promise<AiInsight[]>;
+  createAiInsight(data: InsertAiInsight): Promise<AiInsight>;
+  deleteAiInsight(id: string): Promise<void>;
+  migrateNullUserIds(userId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -212,7 +194,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Entities ───────────────────────────────────────
-  async getEntities(): Promise<Entity[]> {
+  async getEntities(userId?: string): Promise<Entity[]> {
+    if (userId) return db.select().from(entities).where(eq(entities.userId, userId));
     return db.select().from(entities);
   }
   async createEntity(entity: InsertEntity): Promise<Entity> {
@@ -231,14 +214,16 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Portfolios ────────────────────────────────────
-  async getPortfolios(): Promise<Portfolio[]> {
+  async getPortfolios(userId?: string): Promise<Portfolio[]> {
+    if (userId) return db.select().from(portfolios).where(eq(portfolios.userId, userId)).orderBy(portfolios.createdAt);
     return db.select().from(portfolios).orderBy(portfolios.createdAt);
   }
   async getPortfolio(id: string): Promise<Portfolio | undefined> {
     const [p] = await db.select().from(portfolios).where(eq(portfolios.id, id));
     return p;
   }
-  async getPortfoliosByType(type: string): Promise<Portfolio[]> {
+  async getPortfoliosByType(type: string, userId?: string): Promise<Portfolio[]> {
+    if (userId) return db.select().from(portfolios).where(and(eq(portfolios.type, type), eq(portfolios.userId, userId))).orderBy(portfolios.name);
     return db.select().from(portfolios).where(eq(portfolios.type, type)).orderBy(portfolios.name);
   }
   async createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio> {
@@ -407,7 +392,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Decisions ──────────────────────────────────────
-  async getDecisions(): Promise<Decision[]> {
+  async getDecisions(userId?: string): Promise<Decision[]> {
+    if (userId) return db.select().from(decisions).where(eq(decisions.userId, userId)).orderBy(desc(decisions.createdAt));
     return db.select().from(decisions).orderBy(desc(decisions.createdAt));
   }
   async getDecisionsByCompany(companyId: string): Promise<Decision[]> {
@@ -423,7 +409,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Watchlist ──────────────────────────────────────
-  async getWatchlist(): Promise<WatchlistItem[]> {
+  async getWatchlist(userId?: string): Promise<WatchlistItem[]> {
+    if (userId) return db.select().from(watchlist).where(eq(watchlist.userId, userId)).orderBy(desc(watchlist.createdAt));
     return db.select().from(watchlist).orderBy(desc(watchlist.createdAt));
   }
   async addToWatchlist(item: InsertWatchlistItem): Promise<WatchlistItem> {
@@ -439,7 +426,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Themes ─────────────────────────────────────────
-  async getThemes(): Promise<Theme[]> {
+  async getThemes(userId?: string): Promise<Theme[]> {
+    if (userId) return db.select().from(themes).where(eq(themes.userId, userId)).orderBy(desc(themes.createdAt));
     return db.select().from(themes).orderBy(desc(themes.createdAt));
   }
   async getTheme(id: string): Promise<Theme | undefined> {
@@ -484,21 +472,32 @@ export class DatabaseStorage implements IStorage {
     const [created] = await db.insert(mutualFundData).values(data).returning();
     return created;
   }
-  async getResearchedEquityIds(): Promise<string[]> {
+  async getResearchedEquityIds(userId?: string): Promise<string[]> {
+    if (userId) {
+      const rows = await db.select({ companyId: researchedEquities.companyId }).from(researchedEquities).where(eq(researchedEquities.userId, userId));
+      return rows.map(r => r.companyId);
+    }
     const rows = await db.select({ companyId: researchedEquities.companyId }).from(researchedEquities);
     return rows.map(r => r.companyId);
   }
-  async addResearchedEquity(companyId: string): Promise<void> {
-    const existing = await db.select().from(researchedEquities).where(eq(researchedEquities.companyId, companyId));
+  async addResearchedEquity(companyId: string, userId?: string): Promise<void> {
+    const conditions = userId
+      ? and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.userId, userId))
+      : eq(researchedEquities.companyId, companyId);
+    const existing = await db.select().from(researchedEquities).where(conditions);
     if (existing.length === 0) {
-      await db.insert(researchedEquities).values({ companyId });
+      await db.insert(researchedEquities).values({ companyId, userId: userId || null });
     }
   }
-  async removeResearchedEquity(companyId: string): Promise<void> {
-    await db.delete(researchedEquities).where(eq(researchedEquities.companyId, companyId));
+  async removeResearchedEquity(companyId: string, userId?: string): Promise<void> {
+    const conditions = userId
+      ? and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.userId, userId))
+      : eq(researchedEquities.companyId, companyId);
+    await db.delete(researchedEquities).where(conditions);
   }
   // ─── Private Investments ────────────────────────────
-  async getPrivateInvestments(): Promise<PrivateInvestment[]> {
+  async getPrivateInvestments(userId?: string): Promise<PrivateInvestment[]> {
+    if (userId) return db.select().from(privateInvestments).where(eq(privateInvestments.userId, userId)).orderBy(desc(privateInvestments.createdAt));
     return db.select().from(privateInvestments).orderBy(desc(privateInvestments.createdAt));
   }
   async getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined> {
@@ -520,7 +519,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(privateInvestments).where(eq(privateInvestments.id, id));
   }
   // ─── Private Equity Funds ─────────────────────────────
-  async getPrivateEquityFunds(): Promise<PrivateEquityFund[]> {
+  async getPrivateEquityFunds(userId?: string): Promise<PrivateEquityFund[]> {
+    if (userId) return db.select().from(privateEquityFunds).where(eq(privateEquityFunds.userId, userId)).orderBy(desc(privateEquityFunds.createdAt));
     return db.select().from(privateEquityFunds).orderBy(desc(privateEquityFunds.createdAt));
   }
   async getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined> {
@@ -542,7 +542,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
   }
   // ─── Simulation Portfolios ─────────────────────────────
-  async getSimulationPortfolios(): Promise<SimulationPortfolio[]> {
+  async getSimulationPortfolios(userId?: string): Promise<SimulationPortfolio[]> {
+    if (userId) return db.select().from(simulationPortfolios).where(eq(simulationPortfolios.userId, userId)).orderBy(desc(simulationPortfolios.createdAt));
     return db.select().from(simulationPortfolios).orderBy(desc(simulationPortfolios.createdAt));
   }
   async getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined> {
@@ -580,7 +581,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(simulationHoldings).where(eq(simulationHoldings.id, id));
   }
   // ─── MF Portfolio Snapshots ──────────────────────────
-  async getMfPortfolioSnapshots(): Promise<MfPortfolioSnapshot[]> {
+  async getMfPortfolioSnapshots(userId?: string): Promise<MfPortfolioSnapshot[]> {
+    if (userId) return db.select().from(mfPortfolioSnapshots).where(eq(mfPortfolioSnapshots.userId, userId)).orderBy(desc(mfPortfolioSnapshots.createdAt));
     return db.select().from(mfPortfolioSnapshots).orderBy(desc(mfPortfolioSnapshots.createdAt));
   }
   async getMfPortfolioSnapshot(id: string): Promise<MfPortfolioSnapshot | undefined> {
@@ -685,7 +687,8 @@ export class DatabaseStorage implements IStorage {
     return results;
   }
   // ─── Goals ──────────────────────────────────────────
-  async getGoals(): Promise<Goal[]> {
+  async getGoals(userId?: string): Promise<Goal[]> {
+    if (userId) return db.select().from(goals).where(eq(goals.userId, userId)).orderBy(desc(goals.createdAt));
     return db.select().from(goals).orderBy(desc(goals.createdAt));
   }
   async getGoal(id: string): Promise<Goal | undefined> {
@@ -704,7 +707,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(goals).where(eq(goals.id, id));
   }
   // ─── Rebalance Targets ──────────────────────────────
-  async getRebalanceTargets(): Promise<RebalanceTarget[]> {
+  async getRebalanceTargets(userId?: string): Promise<RebalanceTarget[]> {
+    if (userId) return db.select().from(rebalanceTargets).where(eq(rebalanceTargets.userId, userId)).orderBy(desc(rebalanceTargets.createdAt));
     return db.select().from(rebalanceTargets).orderBy(desc(rebalanceTargets.createdAt));
   }
   async createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget> {
@@ -719,7 +723,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(rebalanceTargets).where(eq(rebalanceTargets.id, id));
   }
   // ─── Audit Events ──────────────────────────────────
-  async getAuditEvents(limit = 100): Promise<AuditEvent[]> {
+  async getAuditEvents(limit = 100, userId?: string): Promise<AuditEvent[]> {
+    if (userId) return db.select().from(auditEvents).where(eq(auditEvents.userId, userId)).orderBy(desc(auditEvents.createdAt)).limit(limit);
     return db.select().from(auditEvents).orderBy(desc(auditEvents.createdAt)).limit(limit);
   }
   async createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent> {
@@ -742,10 +747,12 @@ export class DatabaseStorage implements IStorage {
     await db.delete(pmsChurn).where(eq(pmsChurn.id, id));
   }
   // ─── AI Insights ──────────────────────────────────────
-  async getAiInsights(limit = 50): Promise<AiInsight[]> {
+  async getAiInsights(limit = 50, userId?: string): Promise<AiInsight[]> {
+    if (userId) return db.select().from(aiInsights).where(eq(aiInsights.userId, userId)).orderBy(desc(aiInsights.createdAt)).limit(limit);
     return db.select().from(aiInsights).orderBy(desc(aiInsights.createdAt)).limit(limit);
   }
-  async getAiInsightsByType(type: string): Promise<AiInsight[]> {
+  async getAiInsightsByType(type: string, userId?: string): Promise<AiInsight[]> {
+    if (userId) return db.select().from(aiInsights).where(and(eq(aiInsights.type, type), eq(aiInsights.userId, userId))).orderBy(desc(aiInsights.createdAt)).limit(20);
     return db.select().from(aiInsights).where(eq(aiInsights.type, type)).orderBy(desc(aiInsights.createdAt)).limit(20);
   }
   async createAiInsight(data: InsertAiInsight): Promise<AiInsight> {
@@ -756,7 +763,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(aiInsights).where(eq(aiInsights.id, id));
   }
   // ─── Debt Funds ────────────────────────────────────────
-  async getDebtFunds(): Promise<DebtFund[]> {
+  async getDebtFunds(userId?: string): Promise<DebtFund[]> {
+    if (userId) return db.select().from(debtFunds).where(eq(debtFunds.userId, userId)).orderBy(desc(debtFunds.currentValue));
     return db.select().from(debtFunds).orderBy(desc(debtFunds.currentValue));
   }
   async getDebtFund(id: string): Promise<DebtFund | undefined> {
@@ -775,7 +783,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(debtFunds).where(eq(debtFunds.id, id));
   }
   // ─── MF Performance Trackers ────────────────────────────
-  async getMfPerformanceTrackers(): Promise<MfPerformanceTracker[]> {
+  async getMfPerformanceTrackers(userId?: string): Promise<MfPerformanceTracker[]> {
+    if (userId) return db.select().from(mfPerformanceTrackers).where(eq(mfPerformanceTrackers.userId, userId)).orderBy(desc(mfPerformanceTrackers.createdAt));
     return db.select().from(mfPerformanceTrackers).orderBy(desc(mfPerformanceTrackers.createdAt));
   }
   async getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined> {
@@ -803,6 +812,34 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteMfPerformanceCheckpoint(id: string): Promise<void> {
     await db.delete(mfPerformanceCheckpoints).where(eq(mfPerformanceCheckpoints.id, id));
+  }
+
+  async migrateNullUserIds(userId: string): Promise<void> {
+    const tables = [
+      { table: entities, col: entities.userId },
+      { table: portfolios, col: portfolios.userId },
+      { table: notes, col: notes.userId },
+      { table: catalysts, col: catalysts.userId },
+      { table: triggers, col: triggers.userId },
+      { table: decisions, col: decisions.userId },
+      { table: watchlist, col: watchlist.userId },
+      { table: themes, col: themes.userId },
+      { table: privateInvestments, col: privateInvestments.userId },
+      { table: privateEquityFunds, col: privateEquityFunds.userId },
+      { table: simulationPortfolios, col: simulationPortfolios.userId },
+      { table: mfPortfolioSnapshots, col: mfPortfolioSnapshots.userId },
+      { table: mfPerformanceTrackers, col: mfPerformanceTrackers.userId },
+      { table: goals, col: goals.userId },
+      { table: rebalanceTargets, col: rebalanceTargets.userId },
+      { table: auditEvents, col: auditEvents.userId },
+      { table: aiInsights, col: aiInsights.userId },
+      { table: debtFunds, col: debtFunds.userId },
+      { table: researchedEquities, col: researchedEquities.userId },
+    ];
+
+    for (const { table, col } of tables) {
+      await db.update(table).set({ userId }).where(isNull(col));
+    }
   }
 }
 

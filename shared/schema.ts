@@ -29,8 +29,9 @@ export type User = typeof users.$inferSelect;
 // ─── Entities (Canonical owners) ────────────────────────
 export const entities = pgTable("entities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  name: text("name").notNull().unique(),
+  name: text("name").notNull(),
   panNumber: text("pan_number"),
+  userId: varchar("user_id"),
 });
 
 export const entityAliases = pgTable("entity_aliases", {
@@ -57,6 +58,7 @@ export const portfolios = pgTable("portfolios", {
   market: text("market"),
   currency: text("currency"),
   entityId: varchar("entity_id").references(() => entities.id),
+  userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -127,6 +129,7 @@ export type InsertCompany = z.infer<typeof insertCompanySchema>;
 export const notes = pgTable("notes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => companies.id),
+  userId: varchar("user_id"),
   thesis: text("thesis"),
   bullCase: text("bull_case"),
   baseCase: text("base_case"),
@@ -155,6 +158,7 @@ export type InsertPeer = z.infer<typeof insertPeerSchema>;
 export const catalysts = pgTable("catalysts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => companies.id),
+  userId: varchar("user_id"),
   date: text("date"),
   description: text("description").notNull(),
   expectedImpact: text("expected_impact"),
@@ -170,6 +174,7 @@ export type InsertCatalyst = z.infer<typeof insertCatalystSchema>;
 export const triggers = pgTable("triggers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => companies.id),
+  userId: varchar("user_id"),
   conditionText: text("condition_text").notNull(),
   rationale: text("rationale"),
   triggerType: text("trigger_type").notNull().default("Review"),
@@ -184,6 +189,7 @@ export type InsertTrigger = z.infer<typeof insertTriggerSchema>;
 export const decisions = pgTable("decisions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").references(() => companies.id),
+  userId: varchar("user_id"),
   companyName: text("company_name"),
   decisionType: text("decision_type").notNull(),
   rationale: text("rationale").notNull(),
@@ -203,6 +209,7 @@ export type InsertDecision = z.infer<typeof insertDecisionSchema>;
 export const watchlist = pgTable("watchlist", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").references(() => companies.id),
+  userId: varchar("user_id"),
   companyName: text("company_name").notNull(),
   ticker: text("ticker"),
   exchange: text("exchange"),
@@ -221,6 +228,7 @@ export type InsertWatchlistItem = z.infer<typeof insertWatchlistSchema>;
 // ─── Themes / Opportunities ────────────────────────────
 export const themes = pgTable("themes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   geography: text("geography").notNull().default("India"),
   keywordsJson: jsonb("keywords_json").$type<string[]>(),
@@ -310,6 +318,7 @@ export type InsertMutualFundData = z.infer<typeof insertMutualFundDataSchema>;
 // ─── Private Investments ─────────────────────────────
 export const privateInvestments = pgTable("private_investments", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   entityId: varchar("entity_id").references(() => entities.id),
   companyName: text("company_name").notNull(),
   sector: text("sector"),
@@ -338,6 +347,7 @@ export type InsertPrivateInvestment = z.infer<typeof insertPrivateInvestmentSche
 // ─── Private Equity Funds ──────────────────────────────
 export const privateEquityFunds = pgTable("private_equity_funds", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   entityId: varchar("entity_id").references(() => entities.id),
   fundName: text("fund_name").notNull(),
   fundManager: text("fund_manager"),
@@ -367,6 +377,7 @@ export type InsertPrivateEquityFund = z.infer<typeof insertPrivateEquityFundSche
 // ─── Simulation Portfolios ──────────────────────────────
 export const simulationPortfolios = pgTable("simulation_portfolios", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   theme: text("theme"),
   description: text("description"),
@@ -402,6 +413,7 @@ export type InsertSimulationHolding = z.infer<typeof insertSimulationHoldingSche
 // ─── MF Portfolio Snapshots ──────────────────────────────
 export const mfPortfolioSnapshots = pgTable("mf_portfolio_snapshots", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   snapshotDate: text("snapshot_date").notNull(),
   notes: text("notes"),
@@ -447,6 +459,7 @@ export type InsertMfSnapshotFund = z.infer<typeof insertMfSnapshotFundSchema>;
 // ─── MF Performance Trackers ─────────────────────────────
 export const mfPerformanceTrackers = pgTable("mf_performance_trackers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   baselineSnapshotId: varchar("baseline_snapshot_id").notNull().references(() => mfPortfolioSnapshots.id, { onDelete: "cascade" }),
   baselineDate: text("baseline_date").notNull(),
@@ -587,6 +600,7 @@ export type InsertPeIndustryFund = z.infer<typeof insertPeIndustryFundSchema>;
 // ─── Financial Goals ─────────────────────────────────────
 export const goals = pgTable("goals", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   targetAmount: real("target_amount").notNull(),
   targetDate: text("target_date"),
@@ -607,6 +621,7 @@ export type InsertGoal = z.infer<typeof insertGoalSchema>;
 // ─── Rebalancing Targets ─────────────────────────────────
 export const rebalanceTargets = pgTable("rebalance_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   name: text("name").notNull(),
   dimension: text("dimension").notNull(),
   targetPct: real("target_pct").notNull(),
@@ -621,6 +636,7 @@ export type InsertRebalanceTarget = z.infer<typeof insertRebalanceTargetSchema>;
 // ─── Audit Events ────────────────────────────────────────
 export const auditEvents = pgTable("audit_events", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   entityType: text("entity_type").notNull(),
   entityId: text("entity_id"),
   action: text("action").notNull(),
@@ -654,6 +670,7 @@ export type InsertPmsChurn = z.infer<typeof insertPmsChurnSchema>;
 // ─── AI Insights ────────────────────────────────────────
 export const aiInsights = pgTable("ai_insights", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   type: text("type").notNull(),
   title: text("title").notNull(),
   content: text("content").notNull(),
@@ -668,6 +685,7 @@ export type InsertAiInsight = z.infer<typeof insertAiInsightSchema>;
 // ─── Debt Funds ──────────────────────────────────────────
 export const debtFunds = pgTable("debt_funds", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   fundName: text("fund_name").notNull(),
   schemeCode: text("scheme_code"),
   category: text("category"),
@@ -713,6 +731,7 @@ export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
 
 export const researchedEquities = pgTable("researched_equities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
   companyId: varchar("company_id").notNull().references(() => companies.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
