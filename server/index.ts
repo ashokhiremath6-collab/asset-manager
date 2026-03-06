@@ -3,7 +3,6 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import passport from "passport";
 import { registerRoutes } from "./routes";
-import { serveStatic } from "./static";
 import { createServer } from "http";
 import { pool } from "./db";
 import { setupAuth } from "./auth";
@@ -16,6 +15,18 @@ declare module "http" {
     rawBody: unknown;
   }
 }
+
+let appReady = false;
+
+const LOADING_HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Equity Decision Desk</title><meta http-equiv="refresh" content="2"></head><body style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:system-ui;background:#0f172a;color:#e2e8f0"><div style="text-align:center"><h2>Starting up...</h2><p>Please wait a moment</p></div></body></html>';
+
+app.use((req, res, next) => {
+  if (!appReady) {
+    res.status(200).type("html").send(LOADING_HTML);
+    return;
+  }
+  next();
+});
 
 app.use(
   express.json({
@@ -66,10 +77,13 @@ app.use((req, res, next) => {
   next();
 });
 
+const port = parseInt(process.env.PORT || "5000", 10);
+httpServer.listen({ port, host: "0.0.0.0" }, () => {
+  log(`listening on port ${port}, initializing...`);
+});
+
 (async () => {
   try {
-    console.log("Starting server initialization...");
-
     await pool.query(`
       CREATE TABLE IF NOT EXISTS "session" (
         "sid" varchar NOT NULL COLLATE "default",
@@ -79,7 +93,6 @@ app.use((req, res, next) => {
       ) WITH (OIDS=FALSE);
       CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire");
     `);
-    console.log("Session table ready");
 
     app.use(
       session({
@@ -102,10 +115,8 @@ app.use((req, res, next) => {
     app.use(passport.initialize());
     app.use(passport.session());
     setupAuth();
-    console.log("Auth configured");
 
     await registerRoutes(httpServer, app);
-    console.log("Routes registered");
 
     app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
       const status = err.status || err.statusCode || 500;
@@ -124,7 +135,6 @@ app.use((req, res, next) => {
       const path = await import("path");
       const fs = await import("fs");
       const distPath = path.resolve(process.cwd(), "dist", "public");
-      console.log("Looking for static files at:", distPath);
       if (fs.existsSync(distPath)) {
         app.use(express.static(distPath));
         app.use("/{*path}", (_req: Request, res: Response) => {
@@ -139,16 +149,8 @@ app.use((req, res, next) => {
       await setupVite(httpServer, app);
     }
 
-    const port = parseInt(process.env.PORT || "5000", 10);
-    httpServer.listen(
-      {
-        port,
-        host: "0.0.0.0",
-      },
-      () => {
-        log(`serving on port ${port}`);
-      },
-    );
+    appReady = true;
+    log(`fully initialized and ready`);
   } catch (err) {
     console.error("FATAL: Server startup failed:", err);
     process.exit(1);
