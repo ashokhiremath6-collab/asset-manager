@@ -68,7 +68,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **Sessions**: express-session + connect-pg-simple (PostgreSQL-backed, table: "session", auto-created)
 - **Data isolation**: `userId` column on 19 user-scoped tables; all queries filter by `userId` from session
 - **Shared data**: Companies, mutual_fund_data, pms_industry_schemes, pe_industry_funds, peers remain shared (reference data)
-- **Migration**: First registered user inherits all existing null-userId data via `migrateNullUserIds()`
+- **Migration**: Disabled — all users start fresh. Legacy null-userId data remains in DB but is invisible (filtered out by userId queries)
 - **Auth files**: `server/auth.ts` (passport strategy), `client/src/pages/AuthPage.tsx` (login/register)
 - **Key endpoints**: POST /api/register, POST /api/login, POST /api/logout, GET /api/user
 - **requireAuth middleware**: Applied to all /api routes except auth endpoints; returns 401 if not authenticated

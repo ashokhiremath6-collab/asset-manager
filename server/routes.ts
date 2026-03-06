@@ -274,7 +274,6 @@ export async function registerRoutes(
       if (existing) { res.status(400).json({ message: "Username already taken" }); return; }
       const hashed = await hashPassword(password);
       const user = await storage.createUser({ username, password: hashed });
-      await storage.migrateNullUserIds(user.id);
       req.login(user, (err) => {
         if (err) { res.status(500).json({ message: "Login failed after registration" }); return; }
         res.json({ id: user.id, username: user.username });
