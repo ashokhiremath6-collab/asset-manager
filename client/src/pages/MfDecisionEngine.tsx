@@ -444,6 +444,18 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
   portfolioReturns?: { return1y: number | null; return3y: number | null; return5y: number | null } | null;
 }) {
   const [expandedCompareFund, setExpandedCompareFund] = useState<string | null>(null);
+  const computedPortfolioReturns = useMemo(() => {
+    if (portfolioReturns?.return1y != null) return portfolioReturns;
+    const calc = (key: 'return1y' | 'return3y' | 'return5y') => {
+      let wSum = 0, wTotal = 0;
+      for (const f of portfolioFunds) {
+        const r = f[key], v = f.currentValue ?? 0;
+        if (r != null && v > 0) { wSum += r * v; wTotal += v; }
+      }
+      return wTotal > 0 ? Math.round((wSum / wTotal) * 100) / 100 : null;
+    };
+    return { return1y: calc('return1y'), return3y: calc('return3y'), return5y: calc('return5y') };
+  }, [portfolioFunds, portfolioReturns]);
   const merged = useMemo(() => {
     const portfolioSchemes = new Set(portfolioFunds.map(f => f.schemeCode));
     const tagged: MergedFund[] = [
@@ -503,43 +515,37 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
         </Card>
       </div>
 
-      {(benchmarkReturns || portfolioReturns) && (
+      {benchmarkReturns && (
         <Card>
           <CardContent className="py-3 px-4">
             <div className="flex flex-col gap-2 text-xs">
-              {portfolioReturns && (
-                <div className="flex items-center gap-4">
-                  <span className="text-muted-foreground font-medium w-[140px]">Your Portfolio</span>
-                  <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(portfolioReturns.return1y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(portfolioReturns.return1y)}</span></span>
-                  <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono font-semibold ${(portfolioReturns.return3y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(portfolioReturns.return3y)}</span></span>
-                  <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono font-semibold ${(portfolioReturns.return5y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(portfolioReturns.return5y)}</span></span>
-                </div>
-              )}
-              {benchmarkReturns && (
-                <div className="flex items-center gap-4">
-                  <span className="text-muted-foreground font-medium w-[140px]">Benchmark: {benchmarkReturns.label}</span>
-                  <span className="text-muted-foreground">1Y: <span className={`font-mono ${(benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return1y)}</span></span>
-                  <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return3y)}</span></span>
-                  <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return5y)}</span></span>
-                </div>
-              )}
-              {portfolioReturns && benchmarkReturns && (
-                <div className="flex items-center gap-4 border-t border-muted/50 pt-2">
-                  <span className="text-muted-foreground font-medium w-[140px]">Alpha (Portfolio − BM)</span>
-                  {(() => {
-                    const a1 = portfolioReturns.return1y != null && benchmarkReturns.return1y != null ? Math.round((portfolioReturns.return1y - benchmarkReturns.return1y) * 100) / 100 : null;
-                    const a3 = portfolioReturns.return3y != null && benchmarkReturns.return3y != null ? Math.round((portfolioReturns.return3y - benchmarkReturns.return3y) * 100) / 100 : null;
-                    const a5 = portfolioReturns.return5y != null && benchmarkReturns.return5y != null ? Math.round((portfolioReturns.return5y - benchmarkReturns.return5y) * 100) / 100 : null;
-                    return (
-                      <>
-                        <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(a1 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a1 != null ? (a1 >= 0 ? "+" : "") + a1.toFixed(1) + "%" : "—"}</span></span>
-                        <span className="text-muted-foreground">3Y: <span className={`font-mono font-semibold ${(a3 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a3 != null ? (a3 >= 0 ? "+" : "") + a3.toFixed(1) + "%" : "—"}</span></span>
-                        <span className="text-muted-foreground">5Y: <span className={`font-mono font-semibold ${(a5 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a5 != null ? (a5 >= 0 ? "+" : "") + a5.toFixed(1) + "%" : "—"}</span></span>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
+              <div className="flex items-center gap-4">
+                <span className="text-muted-foreground font-medium w-[140px]">Your Portfolio</span>
+                <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(computedPortfolioReturns.return1y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(computedPortfolioReturns.return1y)}</span></span>
+                <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono font-semibold ${(computedPortfolioReturns.return3y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(computedPortfolioReturns.return3y)}</span></span>
+                <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono font-semibold ${(computedPortfolioReturns.return5y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(computedPortfolioReturns.return5y)}</span></span>
+              </div>
+              <div className="flex items-center gap-4">
+                <span className="text-muted-foreground font-medium w-[140px]">Benchmark: {benchmarkReturns.label}</span>
+                <span className="text-muted-foreground">1Y: <span className={`font-mono ${(benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return1y)}</span></span>
+                <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return3y)}</span></span>
+                <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(benchmarkReturns.return5y)}</span></span>
+              </div>
+              <div className="flex items-center gap-4 border-t border-muted/50 pt-2">
+                <span className="text-muted-foreground font-medium w-[140px]">Alpha (Portfolio − BM)</span>
+                {(() => {
+                  const a1 = computedPortfolioReturns.return1y != null && benchmarkReturns.return1y != null ? Math.round((computedPortfolioReturns.return1y - benchmarkReturns.return1y) * 100) / 100 : null;
+                  const a3 = computedPortfolioReturns.return3y != null && benchmarkReturns.return3y != null ? Math.round((computedPortfolioReturns.return3y - benchmarkReturns.return3y) * 100) / 100 : null;
+                  const a5 = computedPortfolioReturns.return5y != null && benchmarkReturns.return5y != null ? Math.round((computedPortfolioReturns.return5y - benchmarkReturns.return5y) * 100) / 100 : null;
+                  return (
+                    <>
+                      <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(a1 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a1 != null ? (a1 >= 0 ? "+" : "") + a1.toFixed(1) + "%" : "—"}</span></span>
+                      <span className="text-muted-foreground">3Y: <span className={`font-mono font-semibold ${(a3 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a3 != null ? (a3 >= 0 ? "+" : "") + a3.toFixed(1) + "%" : "—"}</span></span>
+                      <span className="text-muted-foreground">5Y: <span className={`font-mono font-semibold ${(a5 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a5 != null ? (a5 >= 0 ? "+" : "") + a5.toFixed(1) + "%" : "—"}</span></span>
+                    </>
+                  );
+                })()}
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -1177,10 +1183,21 @@ export default function MfDecisionEngine() {
               {result.benchmarkReturns && result.portfolioSummary && (() => {
                 const pr = result.portfolioSummary;
                 const bm = result.benchmarkReturns;
+                const calcWeighted = (key: 'return1y' | 'return3y' | 'return5y') => {
+                  let wSum = 0, wTotal = 0;
+                  for (const f of result.funds) {
+                    const r = f[key], v = f.currentValue ?? 0;
+                    if (r != null && v > 0) { wSum += r * v; wTotal += v; }
+                  }
+                  return wTotal > 0 ? Math.round((wSum / wTotal) * 100) / 100 : null;
+                };
+                const w1y = pr.weightedReturn1y ?? calcWeighted('return1y');
+                const w3y = pr.weightedReturn3y ?? calcWeighted('return3y');
+                const w5y = pr.weightedReturn5y ?? calcWeighted('return5y');
                 const periods = [
-                  { label: "1Y Return", pVal: pr.weightedReturn1y, bVal: bm.return1y },
-                  { label: "3Y CAGR", pVal: pr.weightedReturn3y, bVal: bm.return3y },
-                  { label: "5Y CAGR", pVal: pr.weightedReturn5y, bVal: bm.return5y },
+                  { label: "1Y Return", pVal: w1y, bVal: bm.return1y },
+                  { label: "3Y CAGR", pVal: w3y, bVal: bm.return3y },
+                  { label: "5Y CAGR", pVal: w5y, bVal: bm.return5y },
                 ];
                 return (
                   <Card data-testid="portfolio-vs-benchmark">
