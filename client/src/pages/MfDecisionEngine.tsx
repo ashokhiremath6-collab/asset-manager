@@ -1174,61 +1174,77 @@ export default function MfDecisionEngine() {
                 </Card>
               </div>
 
-              {result.benchmarkReturns && (
+              {result.benchmarkReturns && result.portfolioSummary && (() => {
+                const pr = result.portfolioSummary;
+                const bm = result.benchmarkReturns;
+                const periods = [
+                  { label: "1Y Return", pVal: pr.weightedReturn1y, bVal: bm.return1y },
+                  { label: "3Y CAGR", pVal: pr.weightedReturn3y, bVal: bm.return3y },
+                  { label: "5Y CAGR", pVal: pr.weightedReturn5y, bVal: bm.return5y },
+                ];
+                return (
+                  <Card data-testid="portfolio-vs-benchmark">
+                    <CardContent className="py-4 px-5">
+                      <div className="flex items-center justify-between mb-4">
+                        <h3 className="text-sm font-semibold flex items-center gap-2">
+                          <TrendingUp className="size-4" />
+                          Portfolio vs Benchmark
+                        </h3>
+                        <span className="text-xs text-muted-foreground">{bm.label}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-4">
+                        {periods.map(({ label, pVal, bVal }) => {
+                          const alpha = pVal != null && bVal != null ? Math.round((pVal - bVal) * 100) / 100 : null;
+                          const beating = alpha != null && alpha >= 0;
+                          return (
+                            <div key={label} className="text-center">
+                              <p className="text-xs text-muted-foreground mb-3 font-medium">{label}</p>
+                              <div className="flex items-end justify-center gap-3 mb-2">
+                                <div className="flex flex-col items-center">
+                                  <span className={`text-lg font-bold font-mono ${(pVal ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                                    {fmtPct(pVal)}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground mt-1">Portfolio</span>
+                                </div>
+                                <div className="text-muted-foreground/40 text-xs mb-1">vs</div>
+                                <div className="flex flex-col items-center">
+                                  <span className={`text-lg font-bold font-mono ${(bVal ?? 0) >= 0 ? "text-blue-400" : "text-red-400"}`}>
+                                    {fmtPct(bVal)}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground mt-1">{bm.label}</span>
+                                </div>
+                              </div>
+                              {alpha != null && (
+                                <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold ${beating ? "bg-emerald-500/10 text-emerald-700" : "bg-red-500/10 text-red-500"}`}>
+                                  {beating ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
+                                  {alpha >= 0 ? "+" : ""}{alpha.toFixed(1)}% alpha
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+              {((result.skippedFundNames?.length ?? 0) > 0 || (result.deduplicatedFundNames?.length ?? 0) > 0) && (
                 <Card>
                   <CardContent className="py-3 px-4">
-                    <div className="flex flex-col gap-2 text-xs">
-                      {result.portfolioSummary && (
-                        <div className="flex items-center gap-4">
-                          <span className="text-muted-foreground font-medium w-[140px]">Your Portfolio</span>
-                          <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(result.portfolioSummary.weightedReturn1y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(result.portfolioSummary.weightedReturn1y)}</span></span>
-                          <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono font-semibold ${(result.portfolioSummary.weightedReturn3y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(result.portfolioSummary.weightedReturn3y)}</span></span>
-                          <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono font-semibold ${(result.portfolioSummary.weightedReturn5y ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{fmtPct(result.portfolioSummary.weightedReturn5y)}</span></span>
-                        </div>
+                    <div className="flex items-start gap-4 text-[11px]">
+                      {(result.deduplicatedFundNames?.length ?? 0) > 0 && (
+                        <span className="text-muted-foreground">
+                          <span className="font-medium">Merged (same scheme across entities):</span>{" "}
+                          {result.deduplicatedFundNames.join(", ")}
+                        </span>
                       )}
-                      <div className="flex items-center gap-4">
-                        <span className="text-muted-foreground font-medium w-[140px]">Benchmark: {result.benchmarkReturns.label}</span>
-                        <span className="text-muted-foreground">1Y: <span className={`font-mono ${(result.benchmarkReturns.return1y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return1y)}</span></span>
-                        <span className="text-muted-foreground">3Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return3y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return3y)}</span></span>
-                        <span className="text-muted-foreground">5Y CAGR: <span className={`font-mono ${(result.benchmarkReturns.return5y ?? 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>{fmtPct(result.benchmarkReturns.return5y)}</span></span>
-                      </div>
-                      {result.portfolioSummary && (
-                        <div className="flex items-center gap-4 border-t border-muted/50 pt-2">
-                          <span className="text-muted-foreground font-medium w-[140px]">Alpha (Portfolio − BM)</span>
-                          {(() => {
-                            const pr = result.portfolioSummary;
-                            const bm = result.benchmarkReturns;
-                            const a1 = pr.weightedReturn1y != null && bm.return1y != null ? Math.round((pr.weightedReturn1y - bm.return1y) * 100) / 100 : null;
-                            const a3 = pr.weightedReturn3y != null && bm.return3y != null ? Math.round((pr.weightedReturn3y - bm.return3y) * 100) / 100 : null;
-                            const a5 = pr.weightedReturn5y != null && bm.return5y != null ? Math.round((pr.weightedReturn5y - bm.return5y) * 100) / 100 : null;
-                            return (
-                              <>
-                                <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(a1 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a1 != null ? (a1 >= 0 ? "+" : "") + a1.toFixed(1) + "%" : "—"}</span></span>
-                                <span className="text-muted-foreground">3Y: <span className={`font-mono font-semibold ${(a3 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a3 != null ? (a3 >= 0 ? "+" : "") + a3.toFixed(1) + "%" : "—"}</span></span>
-                                <span className="text-muted-foreground">5Y: <span className={`font-mono font-semibold ${(a5 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a5 != null ? (a5 >= 0 ? "+" : "") + a5.toFixed(1) + "%" : "—"}</span></span>
-                              </>
-                            );
-                          })()}
-                          <span className="text-muted-foreground ml-auto italic">Alpha = Fund CAGR - Benchmark CAGR</span>
-                        </div>
+                      {(result.skippedFundNames?.length ?? 0) > 0 && (
+                        <span className="text-amber-400/80">
+                          <span className="font-medium">Not analysed (no AMFI scheme):</span>{" "}
+                          {result.skippedFundNames.join(", ")}
+                        </span>
                       )}
                     </div>
-                    {((result.skippedFundNames?.length ?? 0) > 0 || (result.deduplicatedFundNames?.length ?? 0) > 0) && (
-                      <div className="flex items-start gap-4 text-[11px] mt-2 pt-2 border-t border-muted/50">
-                        {(result.deduplicatedFundNames?.length ?? 0) > 0 && (
-                          <span className="text-muted-foreground">
-                            <span className="font-medium">Merged (same scheme across entities):</span>{" "}
-                            {result.deduplicatedFundNames.join(", ")}
-                          </span>
-                        )}
-                        {(result.skippedFundNames?.length ?? 0) > 0 && (
-                          <span className="text-amber-400/80">
-                            <span className="font-medium">Not analysed (no AMFI scheme):</span>{" "}
-                            {result.skippedFundNames.join(", ")}
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </CardContent>
                 </Card>
               )}
