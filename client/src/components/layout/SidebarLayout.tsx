@@ -34,6 +34,7 @@ import {
   Banknote,
   Upload,
   LogOut,
+  Users,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -79,6 +80,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },
   { label: "CAS Import", icon: Upload, href: "/cas-import" },
+  { label: "Groups", icon: Users, href: "/groups" },
   { label: "Settings", icon: Settings, href: "/settings" },
 ];
 

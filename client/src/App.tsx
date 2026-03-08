@@ -39,6 +39,7 @@ import Reports from "@/pages/Reports";
 import AiInsights from "@/pages/AiInsights";
 import DebtFunds from "@/pages/DebtFunds";
 import CasImport from "@/pages/CasImport";
+import GroupsPage from "@/pages/GroupsPage";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { Loader2 } from "lucide-react";
@@ -81,6 +82,7 @@ function Router() {
         <Route path="/ai-insights" component={AiInsights} />
         <Route path="/debt-funds" component={DebtFunds} />
         <Route path="/cas-import" component={CasImport} />
+        <Route path="/groups" component={GroupsPage} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

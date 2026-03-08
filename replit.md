@@ -67,10 +67,12 @@ Equity Decision Desk is a professional equity portfolio management application d
 - **Auth method**: Username/password with passport-local, crypto.scrypt hashing (Node.js built-in)
 - **Sessions**: express-session + connect-pg-simple (PostgreSQL-backed, table: "session", auto-created)
 - **Data isolation**: `userId` column on 19 user-scoped tables; all queries filter by `userId` from session
+- **Group sharing**: Users can create groups and add other users by username. Group members see each other's data (portfolios, holdings, watchlists, decisions, etc.) alongside their own. Write operations still belong to the creator. Schema: `groups` (id, name, createdBy) and `group_members` (groupId, userId, role). Storage uses `getVisibleUserIds(userId)` to expand single userId to all group member IDs for read queries. Admin role can add/remove members and delete groups; members can view and leave.
 - **Shared data**: Companies, mutual_fund_data, pms_industry_schemes, pe_industry_funds, peers remain shared (reference data)
 - **Migration**: Disabled — all users start fresh. Legacy null-userId data remains in DB but is invisible (filtered out by userId queries)
 - **Auth files**: `server/auth.ts` (passport strategy), `client/src/pages/AuthPage.tsx` (login/register)
 - **Key endpoints**: POST /api/register, POST /api/login, POST /api/logout, GET /api/user
+- **Group endpoints**: GET/POST /api/groups, GET/POST /api/groups/:id/members, DELETE /api/groups/:id/members/:userId, DELETE /api/groups/:id
 - **requireAuth middleware**: Applied to all /api routes except auth endpoints; returns 401 if not authenticated
 
 ## Recent Changes
