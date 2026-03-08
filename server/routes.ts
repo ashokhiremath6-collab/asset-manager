@@ -4091,10 +4091,52 @@ RULES:
       if (!name || !snapshotDate || !funds || !Array.isArray(funds)) {
         return res.status(400).json({ message: "name, snapshotDate, and funds are required" });
       }
-      const totalValue = funds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
-      const totalInvested = funds.reduce((s: number, f: any) => s + (f.investedValue || 0), 0);
-      const avgScore = funds.length > 0
-        ? funds.reduce((s: number, f: any) => s + (f.compositeScore || 0), 0) / funds.length
+
+      const allCompanies = await storage.getCompanies();
+      const resolvedFunds = [];
+      for (const f of funds) {
+        let schemeCode = f.schemeCode || null;
+        let matchedCompany: any = null;
+        if (!schemeCode && f.fundName) {
+          const nameLower = f.fundName.toLowerCase().trim();
+          matchedCompany = allCompanies.find((c: any) => c.name.toLowerCase().trim() === nameLower);
+          if (!matchedCompany) {
+            matchedCompany = allCompanies.find((c: any) => {
+              const cName = c.name.toLowerCase().trim();
+              return (nameLower.includes(cName) || cName.includes(nameLower)) && Math.min(nameLower.length, cName.length) > 10;
+            });
+          }
+          if (matchedCompany) {
+            const mfData = await storage.getMutualFundData(matchedCompany.id);
+            schemeCode = mfData?.schemeCode || null;
+          }
+          if (!schemeCode) {
+            try {
+              const match = await searchAndMatchScheme(f.fundName);
+              if (match) {
+                schemeCode = String(match.schemeCode);
+                if (matchedCompany) {
+                  await storage.upsertMutualFundData({
+                    companyId: matchedCompany.id,
+                    schemeCode,
+                    fundHouse: null,
+                    category: null,
+                  });
+                }
+                console.log(`[mf-snapshot] Auto-resolved scheme for "${f.fundName}": ${schemeCode}`);
+              }
+            } catch (e) {
+              console.warn(`[mf-snapshot] Failed to resolve scheme for "${f.fundName}"`);
+            }
+          }
+        }
+        resolvedFunds.push({ ...f, schemeCode });
+      }
+
+      const totalValue = resolvedFunds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
+      const totalInvested = resolvedFunds.reduce((s: number, f: any) => s + (f.investedValue || 0), 0);
+      const avgScore = resolvedFunds.length > 0
+        ? resolvedFunds.reduce((s: number, f: any) => s + (f.compositeScore || 0), 0) / resolvedFunds.length
         : 0;
 
       const snapshot = await storage.createMfPortfolioSnapshot({
@@ -4104,11 +4146,11 @@ RULES:
         totalValue,
         totalInvested,
         avgScore: Math.round(avgScore * 100) / 100,
-        fundCount: funds.length,
+        fundCount: resolvedFunds.length,
         userId: getUserId(req),
       });
 
-      const fundRecords = funds.map((f: any) => ({
+      const fundRecords = resolvedFunds.map((f: any) => ({
         snapshotId: snapshot.id,
         fundName: f.fundName,
         schemeCode: f.schemeCode || null,
@@ -4129,6 +4171,9 @@ RULES:
         decisionLabel: f.decisionLabel || null,
         decisionReason: f.decisionReason || null,
       }));
+
+      const resolvedCount = resolvedFunds.filter((f: any) => f.schemeCode).length;
+      console.log(`[mf-snapshot] Saved ${resolvedFunds.length} funds, ${resolvedCount} with scheme codes`);
 
       await storage.createMfSnapshotFunds(fundRecords);
       const savedFunds = await storage.getMfSnapshotFunds(snapshot.id);

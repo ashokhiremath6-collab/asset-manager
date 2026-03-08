@@ -2239,13 +2239,19 @@ function PerformanceTracker() {
               if (!baseFunds.length && !currFunds.length) return null;
 
               const fundMap = new Map<string, { name: string; baseline: any | null; current: any | null }>();
+              const nameIndex = new Map<string, string>();
               for (const f of baseFunds) {
                 const key = f.schemeCode || f.fundName;
                 fundMap.set(key, { name: f.fundName, baseline: f, current: null });
+                if (f.fundName) nameIndex.set(f.fundName.toLowerCase().trim(), key);
               }
               for (const f of currFunds) {
                 const key = f.schemeCode || f.fundName;
-                const existing = fundMap.get(key);
+                let existing = fundMap.get(key);
+                if (!existing && f.fundName) {
+                  const nameKey = nameIndex.get(f.fundName.toLowerCase().trim());
+                  if (nameKey) existing = fundMap.get(nameKey);
+                }
                 if (existing) { existing.current = f; } else { fundMap.set(key, { name: f.fundName, baseline: null, current: f }); }
               }
               const fundRows = Array.from(fundMap.values()).sort((a, b) => {
@@ -2568,13 +2574,19 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
 
   const allFunds = useMemo(() => {
     const map = new Map<string, { name: string; baseline: any | null; current: any | null }>();
+    const nameIndex = new Map<string, string>();
     for (const f of baselineFunds) {
       const key = f.schemeCode || f.fundName;
       map.set(key, { name: f.fundName, baseline: f, current: null });
+      if (f.fundName) nameIndex.set(f.fundName.toLowerCase().trim(), key);
     }
     for (const f of currentFunds) {
       const key = f.schemeCode || f.fundName;
-      const existing = map.get(key);
+      let existing = map.get(key);
+      if (!existing && f.fundName) {
+        const nameKey = nameIndex.get(f.fundName.toLowerCase().trim());
+        if (nameKey) existing = map.get(nameKey);
+      }
       if (existing) {
         existing.current = f;
       } else {
@@ -2655,13 +2667,19 @@ function ComparisonTable({ funds1, funds2, label1, label2 }: {
 }) {
   const allSchemes = useMemo(() => {
     const map = new Map<string, { name: string; f1: any | null; f2: any | null }>();
+    const nameIndex = new Map<string, string>();
     for (const f of funds1) {
       const key = f.schemeCode || f.fundName;
       map.set(key, { name: f.fundName, f1: f, f2: null });
+      if (f.fundName) nameIndex.set(f.fundName.toLowerCase().trim(), key);
     }
     for (const f of funds2) {
       const key = f.schemeCode || f.fundName;
-      const existing = map.get(key);
+      let existing = map.get(key);
+      if (!existing && f.fundName) {
+        const nameKey = nameIndex.get(f.fundName.toLowerCase().trim());
+        if (nameKey) existing = map.get(nameKey);
+      }
       if (existing) {
         existing.f2 = f;
       } else {
