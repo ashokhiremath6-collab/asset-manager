@@ -11,6 +11,7 @@ import PMSDetail from "@/pages/PMSDetail";
 import ForeignStocks from "@/pages/ForeignStocks";
 import ForeignStocksDetail from "@/pages/ForeignStocksDetail";
 import MutualFunds from "@/pages/MutualFunds";
+import MFConsolidated from "@/pages/MFConsolidated";
 import MutualFundsDetail from "@/pages/MutualFundsDetail";
 import PrivateInvestments from "@/pages/PrivateInvestments";
 import PrivateEquity from "@/pages/PrivateEquity";
@@ -55,6 +56,7 @@ function Router() {
         <Route path="/foreign-stocks" component={ForeignStocks} />
         <Route path="/foreign-stocks/:id" component={ForeignStocksDetail} />
         <Route path="/mutual-funds" component={MutualFunds} />
+        <Route path="/mutual-funds/consolidated" component={MFConsolidated} />
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/private-investments" component={PrivateInvestments} />
         <Route path="/private-equity" component={PrivateEquity} />

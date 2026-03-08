@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Layers } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function MutualFunds() {
@@ -360,11 +360,16 @@ export default function MutualFunds() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {mfPortfolios.map((mf: any) => (
-            <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
-          ))}
-        </div>
+        <>
+          {mfPortfolios.length > 1 && (
+            <ConsolidatedMFCard />
+          )}
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {mfPortfolios.map((mf: any) => (
+              <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
+            ))}
+          </div>
+        </>
       )}
 
       <ConfirmDialog
@@ -698,6 +703,57 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
             View Portfolio <ArrowRight className="size-3.5 ml-2" />
           </Button>
         </Link>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ConsolidatedMFCard() {
+  const { data: consolidated } = useQuery({
+    queryKey: ["mf-consolidated"],
+    queryFn: () => api.getMfConsolidated(),
+    staleTime: 60000,
+  });
+
+  const formatCurrency = (val: number) => {
+    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
+    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
+    return val.toLocaleString("en-IN");
+  };
+
+  if (!consolidated || consolidated.totalSchemes === 0) return null;
+
+  return (
+    <Card className="mb-4 border-primary/20 bg-gradient-to-r from-primary/5 to-transparent" data-testid="card-mf-consolidated">
+      <CardContent className="p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
+              <Layers className="size-5 text-primary" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-base">All Mutual Funds — Consolidated</h3>
+              <p className="text-xs text-muted-foreground">
+                {consolidated.portfolioCount} portfolios · {consolidated.totalSchemes} schemes · as of {consolidated.asOfDate}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-6">
+            <div className="text-right">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Value</p>
+              <p className="text-lg font-bold">₹{formatCurrency(consolidated.totalValue)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Entities</p>
+              <p className="text-lg font-bold">{Object.keys(consolidated.entityBreakdown || {}).length}</p>
+            </div>
+            <Link href="/mutual-funds/consolidated">
+              <Button size="sm" data-testid="button-view-consolidated-mf">
+                View All <ArrowRight className="size-3.5 ml-2" />
+              </Button>
+            </Link>
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
