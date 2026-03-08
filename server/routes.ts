@@ -21,12 +21,12 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[] }> {
+async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
   const allPortfolios = await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
 
   if (mfPortfolios.length === 0) {
-    return { fundInputs: [], skippedCount: 0, skippedNames: [], deduplicatedNames: [] };
+    return { fundInputs: [], skippedCount: 0, skippedNames: [], deduplicatedNames: [], skippedFunds: [] };
   }
 
   const allSnapshots = await storage.getSnapshots();
@@ -51,6 +51,7 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
   let skippedCount = 0;
   const skippedNames: string[] = [];
   const deduplicatedNames: string[] = [];
+  const skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] = [];
 
   for (const portfolio of mfPortfolios) {
     const snapshot = latestSnapshotByPortfolio[portfolio.id];
@@ -99,6 +100,12 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
         if (!skippedNames.includes(h.companyName)) {
           skippedNames.push(h.companyName);
         }
+        skippedFunds.push({
+          companyName: h.companyName,
+          currentValue: h.currentValue ?? 0,
+          investedValue: h.purchaseValue ?? 0,
+          entityName,
+        });
         console.warn(`[mf-decision] Skipping "${h.companyName}" - no scheme code found`);
         continue;
       }
@@ -130,7 +137,7 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
     }
   }
 
-  return { fundInputs, skippedCount, skippedNames, deduplicatedNames };
+  return { fundInputs, skippedCount, skippedNames, deduplicatedNames, skippedFunds };
 }
 
 async function validateAndFixSchemeCodeMappings() {
@@ -5618,8 +5625,10 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const { fundInputs } = await buildMfFundInputs(getUserId(req));
-      console.log(`[perf-tracker] Built ${fundInputs.length} fund inputs from current MF portfolios`);
+      const { fundInputs, skippedFunds } = await buildMfFundInputs(getUserId(req));
+      const skippedCurrentValue = skippedFunds.reduce((s, f) => s + (f.currentValue || 0), 0);
+      const skippedInvestedValue = skippedFunds.reduce((s, f) => s + (f.investedValue || 0), 0);
+      console.log(`[perf-tracker] Built ${fundInputs.length} fund inputs, ${skippedFunds.length} skipped (₹${(skippedCurrentValue/1e5).toFixed(1)}L)`);
 
       let currentResult: any = null;
       if (fundInputs.length > 0) {
@@ -5638,8 +5647,8 @@ Respond with ONLY valid JSON:
       const baselineOriginalTotal = baselineFundsLive.reduce((s: number, f: any) => s + (f.originalValue || 0), 0);
       const baselineReturnPct = baselineOriginalTotal > 0 ? Math.round(((baselineTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 10000) / 100 : 0;
 
-      const currentTotalValue = currentResult?.portfolioSummary?.totalCurrentValue || 0;
-      const currentTotalInvested = currentResult?.portfolioSummary?.totalInvestedValue || 0;
+      const currentTotalValue = (currentResult?.portfolioSummary?.totalCurrentValue || 0) + skippedCurrentValue;
+      const currentTotalInvested = (currentResult?.portfolioSummary?.totalInvestedValue || 0) + skippedInvestedValue;
 
       let currentValueAtBaseline = 0;
       const snapshotDate = baselineSnapshot.snapshotDate;
@@ -5692,6 +5701,8 @@ Respond with ONLY valid JSON:
           }
         }
       }
+
+      currentValueAtBaseline += skippedCurrentValue;
 
       const currentReturnPct = currentValueAtBaseline > 0
         ? Math.round(((currentTotalValue - currentValueAtBaseline) / currentValueAtBaseline) * 10000) / 100
@@ -5798,23 +5809,42 @@ Respond with ONLY valid JSON:
         baselineIrr: baselineIrr,
         currentIrr: currentIrr,
         baselineFundCount: baselineFunds.length,
-        currentFundCount: currentResult?.funds?.length || 0,
+        currentFundCount: (currentResult?.funds?.length || 0) + skippedFunds.length,
         baselineFundsJson: JSON.stringify(baselineFundsLiveEnriched),
-        currentFundsJson: currentResult ? JSON.stringify(currentResult.funds.map((f: any) => ({
-          fundName: f.fundName,
-          schemeCode: f.schemeCode,
-          category: f.category,
-          currentValue: f.currentValue,
-          investedValue: f.investedValue,
-          compositeScore: f.compositeScore,
-          decision: f.decision,
-          return1y: f.return1y,
-          return3y: f.return3y,
-          return5y: f.return5y,
-          sortinoRatio: f.sortinoRatio,
-          sharpeRatio: f.sharpeRatio,
-          maxDrawdown: f.maxDrawdown,
-        }))) : null,
+        currentFundsJson: (() => {
+          const engineFundsMapped = currentResult ? currentResult.funds.map((f: any) => ({
+            fundName: f.fundName,
+            schemeCode: f.schemeCode,
+            category: f.category,
+            currentValue: f.currentValue,
+            investedValue: f.investedValue,
+            compositeScore: f.compositeScore,
+            decision: f.decision,
+            return1y: f.return1y,
+            return3y: f.return3y,
+            return5y: f.return5y,
+            sortinoRatio: f.sortinoRatio,
+            sharpeRatio: f.sharpeRatio,
+            maxDrawdown: f.maxDrawdown,
+          })) : [];
+          const skippedMapped = skippedFunds.map(f => ({
+            fundName: f.companyName,
+            schemeCode: null,
+            category: null,
+            currentValue: f.currentValue,
+            investedValue: f.investedValue,
+            compositeScore: null,
+            decision: null,
+            return1y: null,
+            return3y: null,
+            return5y: null,
+            sortinoRatio: null,
+            sharpeRatio: null,
+            maxDrawdown: null,
+            noSchemeCode: true,
+          }));
+          return JSON.stringify([...engineFundsMapped, ...skippedMapped]);
+        })(),
       });
 
       await storage.updateMfPerformanceTracker(tracker.id, { lastCheckpointAt: new Date() } as any);
