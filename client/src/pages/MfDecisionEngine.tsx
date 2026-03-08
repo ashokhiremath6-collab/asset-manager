@@ -2239,19 +2239,13 @@ function PerformanceTracker() {
               if (!baseFunds.length && !currFunds.length) return null;
 
               const fundMap = new Map<string, { name: string; baseline: any | null; current: any | null }>();
-              const nameIndex = new Map<string, string>();
               for (const f of baseFunds) {
-                const key = f.schemeCode || f.fundName;
+                const key = (f.entityName ? f.entityName + "|" : "") + (f.fundName || f.schemeCode || "");
                 fundMap.set(key, { name: f.fundName, baseline: f, current: null });
-                if (f.fundName) nameIndex.set(f.fundName.toLowerCase().trim(), key);
               }
               for (const f of currFunds) {
-                const key = f.schemeCode || f.fundName;
-                let existing = fundMap.get(key);
-                if (!existing && f.fundName) {
-                  const nameKey = nameIndex.get(f.fundName.toLowerCase().trim());
-                  if (nameKey) existing = fundMap.get(nameKey);
-                }
+                const key = (f.entityName ? f.entityName + "|" : "") + (f.fundName || f.schemeCode || "");
+                const existing = fundMap.get(key);
                 if (existing) { existing.current = f; } else { fundMap.set(key, { name: f.fundName, baseline: null, current: f }); }
               }
               const fundRows = Array.from(fundMap.values()).sort((a, b) => {
@@ -2574,19 +2568,13 @@ function PerformanceComparisonDetail({ baselineFundsJson, currentFundsJson }: { 
 
   const allFunds = useMemo(() => {
     const map = new Map<string, { name: string; baseline: any | null; current: any | null }>();
-    const nameIndex = new Map<string, string>();
     for (const f of baselineFunds) {
-      const key = f.schemeCode || f.fundName;
+      const key = (f.entityName ? f.entityName + "|" : "") + (f.fundName || f.schemeCode || "");
       map.set(key, { name: f.fundName, baseline: f, current: null });
-      if (f.fundName) nameIndex.set(f.fundName.toLowerCase().trim(), key);
     }
     for (const f of currentFunds) {
-      const key = f.schemeCode || f.fundName;
-      let existing = map.get(key);
-      if (!existing && f.fundName) {
-        const nameKey = nameIndex.get(f.fundName.toLowerCase().trim());
-        if (nameKey) existing = map.get(nameKey);
-      }
+      const key = (f.entityName ? f.entityName + "|" : "") + (f.fundName || f.schemeCode || "");
+      const existing = map.get(key);
       if (existing) {
         existing.current = f;
       } else {

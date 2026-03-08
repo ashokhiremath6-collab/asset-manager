@@ -5555,12 +5555,12 @@ Respond with ONLY valid JSON:
       const baselineFundsLive: any[] = [];
       for (const fund of baselineFunds) {
         if (!fund.schemeCode) {
-          baselineFundsLive.push({ ...fund, liveValue: fund.currentValue, liveNav: null });
+          baselineFundsLive.push({ ...fund, entityName: fund.entityName || null, liveValue: fund.currentValue, liveNav: null });
           continue;
         }
         const navData = await fetchNavHistory(fund.schemeCode);
         if (!navData || !navData.data || navData.data.length === 0) {
-          baselineFundsLive.push({ ...fund, liveValue: fund.currentValue, liveNav: null });
+          baselineFundsLive.push({ ...fund, entityName: fund.entityName || null, liveValue: fund.currentValue, liveNav: null });
           continue;
         }
         const latestNav = parseFloat(navData.data[0].nav);
@@ -5601,6 +5601,7 @@ Respond with ONLY valid JSON:
             fundName: fund.fundName,
             schemeCode: fund.schemeCode,
             category: fund.category,
+            entityName: fund.entityName || null,
             originalValue: fund.currentValue,
             investedValue: fund.investedValue,
             liveValue: Math.round(liveValue * 100) / 100,
@@ -5614,6 +5615,7 @@ Respond with ONLY valid JSON:
             fundName: fund.fundName,
             schemeCode: fund.schemeCode,
             category: fund.category,
+            entityName: fund.entityName || null,
             originalValue: fund.currentValue,
             investedValue: fund.investedValue,
             liveValue: fund.currentValue,
@@ -5625,21 +5627,54 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const { fundInputs, skippedFunds } = await buildMfFundInputs(getUserId(req));
-      const skippedCurrentValue = skippedFunds.reduce((s, f) => s + (f.currentValue || 0), 0);
-      const skippedInvestedValue = skippedFunds.reduce((s, f) => s + (f.investedValue || 0), 0);
-      console.log(`[perf-tracker] Built ${fundInputs.length} fund inputs, ${skippedFunds.length} skipped (₹${(skippedCurrentValue/1e5).toFixed(1)}L)`);
+      const userIds = await getVisibleUserIds(req);
+      const allPortfolios = await storage.getPortfolios(userIds);
+      const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
+      const allEntities = await storage.getEntities(userIds);
+      const entityMap: Record<string, string> = {};
+      allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
+      const allCompanies = await storage.getCompanies();
 
-      let currentResult: any = null;
+      const currentHoldings: any[] = [];
+      for (const portfolio of mfPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
+        for (const h of holdings) {
+          let schemeCode: string | null = null;
+          const nameLower = h.companyName.toLowerCase().trim();
+          const company = allCompanies.find((c: any) => c.name.toLowerCase().trim() === nameLower);
+          if (company) {
+            const mfData = await storage.getMutualFundData(company.id);
+            schemeCode = mfData?.schemeCode || null;
+          }
+          currentHoldings.push({
+            fundName: h.companyName,
+            schemeCode,
+            entityName,
+            currentValue: h.currentValue ?? 0,
+            investedValue: h.purchaseValue ?? 0,
+          });
+        }
+      }
+      console.log(`[perf-tracker] Built ${currentHoldings.length} current holdings (no dedup, per-entity)`);
+
+      const { fundInputs } = await buildMfFundInputs(getUserId(req));
+      let engineResult: any = null;
       if (fundInputs.length > 0) {
         try {
-          currentResult = await runDecisionEngine(fundInputs);
-          console.log(`[perf-tracker] Decision engine returned ${currentResult?.funds?.length || 0} funds, totalValue=${currentResult?.portfolioSummary?.totalCurrentValue}`);
+          engineResult = await runDecisionEngine(fundInputs);
         } catch (err) {
           console.error("[perf-tracker] Decision engine failed:", err);
         }
-      } else {
-        console.warn("[perf-tracker] No fund inputs found from current MF portfolios");
+      }
+      const engineLookup = new Map<string, any>();
+      if (engineResult?.funds) {
+        for (const f of engineResult.funds) {
+          if (f.schemeCode) engineLookup.set(String(f.schemeCode), f);
+        }
       }
 
       const baselineTotalValue = baselineFundsLive.reduce((s: number, f: any) => s + (f.liveValue || 0), 0);
@@ -5647,69 +5682,16 @@ Respond with ONLY valid JSON:
       const baselineOriginalTotal = baselineFundsLive.reduce((s: number, f: any) => s + (f.originalValue || 0), 0);
       const baselineReturnPct = baselineOriginalTotal > 0 ? Math.round(((baselineTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 10000) / 100 : 0;
 
-      const currentTotalValue = (currentResult?.portfolioSummary?.totalCurrentValue || 0) + skippedCurrentValue;
-      const currentTotalInvested = (currentResult?.portfolioSummary?.totalInvestedValue || 0) + skippedInvestedValue;
+      const currentTotalValue = currentHoldings.reduce((s, f) => s + (f.currentValue || 0), 0);
+      const currentTotalInvested = currentHoldings.reduce((s, f) => s + (f.investedValue || 0), 0);
 
-      let currentValueAtBaseline = 0;
       const snapshotDate = baselineSnapshot.snapshotDate;
-      if (currentResult?.funds?.length > 0) {
-        for (const fund of currentResult.funds) {
-          if (!fund.schemeCode || !fund.currentValue) {
-            currentValueAtBaseline += (fund.currentValue || 0);
-            continue;
-          }
-          try {
-            const navData = await fetchNavHistory(fund.schemeCode);
-            if (!navData?.data?.length) {
-              currentValueAtBaseline += (fund.currentValue || 0);
-              continue;
-            }
-            const latestNav = parseFloat(navData.data[0].nav);
-            if (!latestNav || latestNav <= 0) {
-              currentValueAtBaseline += (fund.currentValue || 0);
-              continue;
-            }
-            const units = fund.currentValue / latestNav;
-
-            let baseNav: number | null = null;
-            const sd = new Date(snapshotDate);
-            let closest: any = null;
-            let closestDiff = Infinity;
-            for (const entry of navData.data) {
-              const parts = entry.date.split("-");
-              let d: Date;
-              if (parts.length === 3 && parts[1].length <= 2) {
-                d = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
-              } else {
-                d = new Date(entry.date);
-              }
-              const diff = Math.abs(d.getTime() - sd.getTime());
-              if (diff < closestDiff) {
-                closestDiff = diff;
-                closest = entry;
-              }
-            }
-            if (closest) baseNav = parseFloat(closest.nav);
-
-            if (baseNav && baseNav > 0) {
-              currentValueAtBaseline += units * baseNav;
-            } else {
-              currentValueAtBaseline += (fund.currentValue || 0);
-            }
-          } catch {
-            currentValueAtBaseline += (fund.currentValue || 0);
-          }
-        }
-      }
-
-      currentValueAtBaseline += skippedCurrentValue;
-
-      const currentReturnPct = currentValueAtBaseline > 0
-        ? Math.round(((currentTotalValue - currentValueAtBaseline) / currentValueAtBaseline) * 10000) / 100
+      const currentReturnPct = currentTotalValue > 0 && baselineOriginalTotal > 0
+        ? Math.round(((currentTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 10000) / 100
         : 0;
 
       console.log(`[perf-tracker] Baseline: original=${baselineOriginalTotal}, live=${baselineTotalValue}, return=${baselineReturnPct}%`);
-      console.log(`[perf-tracker] Current: valueAtBaseline=${currentValueAtBaseline}, liveNow=${currentTotalValue}, return=${currentReturnPct}%`);
+      console.log(`[perf-tracker] Current: total=${currentTotalValue}, return=${currentReturnPct}%`);
 
       const baselineDateMs = new Date(snapshotDate).getTime();
       const nowMs = Date.now();
@@ -5718,28 +5700,17 @@ Respond with ONLY valid JSON:
       let baselineIrr: number | null = null;
       if (baselineOriginalTotal > 0 && baselineTotalValue > 0) {
         const simpleReturn = ((baselineTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 100;
-        if (yearsElapsed >= 1) {
-          baselineIrr = Math.round((Math.pow(baselineTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100;
-        } else {
-          baselineIrr = Math.round(simpleReturn * 100) / 100;
-        }
+        baselineIrr = yearsElapsed >= 1
+          ? Math.round((Math.pow(baselineTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100
+          : Math.round(simpleReturn * 100) / 100;
       }
 
       let currentIrr: number | null = null;
-      if (currentValueAtBaseline > 0 && currentTotalValue > 0) {
-        const simpleReturn = ((currentTotalValue - currentValueAtBaseline) / currentValueAtBaseline) * 100;
-        if (yearsElapsed >= 1) {
-          currentIrr = Math.round((Math.pow(currentTotalValue / currentValueAtBaseline, 1 / yearsElapsed) - 1) * 10000) / 100;
-        } else {
-          currentIrr = Math.round(simpleReturn * 100) / 100;
-        }
-      }
-
-      const engineLookup = new Map<string, any>();
-      if (currentResult?.funds) {
-        for (const f of currentResult.funds) {
-          if (f.schemeCode) engineLookup.set(String(f.schemeCode), f);
-        }
+      if (baselineOriginalTotal > 0 && currentTotalValue > 0) {
+        const simpleReturn = ((currentTotalValue - baselineOriginalTotal) / baselineOriginalTotal) * 100;
+        currentIrr = yearsElapsed >= 1
+          ? Math.round((Math.pow(currentTotalValue / baselineOriginalTotal, 1 / yearsElapsed) - 1) * 10000) / 100
+          : Math.round(simpleReturn * 100) / 100;
       }
 
       const baselineFreshMetrics = baselineFunds.map((f: any) => {
@@ -5753,40 +5724,47 @@ Respond with ONLY valid JSON:
       });
 
       const freshSortinos = baselineFreshMetrics.filter(m => m.sortinoRatio != null);
-      const avgBaseSortino = freshSortinos.length > 0
-        ? freshSortinos.reduce((s, m) => s + m.sortinoRatio, 0) / freshSortinos.length
-        : null;
+      const avgBaseSortino = freshSortinos.length > 0 ? freshSortinos.reduce((s, m) => s + m.sortinoRatio, 0) / freshSortinos.length : null;
       const freshSharpes = baselineFreshMetrics.filter(m => m.sharpeRatio != null);
-      const avgBaseSharpe = freshSharpes.length > 0
-        ? freshSharpes.reduce((s, m) => s + m.sharpeRatio, 0) / freshSharpes.length
-        : null;
+      const avgBaseSharpe = freshSharpes.length > 0 ? freshSharpes.reduce((s, m) => s + m.sharpeRatio, 0) / freshSharpes.length : null;
       const freshDDs = baselineFreshMetrics.filter(m => m.maxDrawdown != null);
-      const avgBaseDD = freshDDs.length > 0
-        ? freshDDs.reduce((s, m) => s + m.maxDrawdown, 0) / freshDDs.length
-        : null;
+      const avgBaseDD = freshDDs.length > 0 ? freshDDs.reduce((s, m) => s + m.maxDrawdown, 0) / freshDDs.length : null;
       const freshScores = baselineFreshMetrics.filter(m => m.compositeScore != null);
-      const avgBaseScore = freshScores.length > 0
-        ? freshScores.reduce((s, m) => s + m.compositeScore, 0) / freshScores.length
-        : null;
+      const avgBaseScore = freshScores.length > 0 ? freshScores.reduce((s, m) => s + m.compositeScore, 0) / freshScores.length : null;
 
-      const baselineMatchCount = baselineFunds.filter((f: any) => f.schemeCode && engineLookup.has(String(f.schemeCode))).length;
-      const fullCoverage = baselineMatchCount === baselineFunds.length && baselineFunds.length > 0;
-      console.log(`[perf-tracker] Engine coverage: ${baselineMatchCount}/${baselineFunds.length} baseline funds matched (fullCoverage=${fullCoverage})`);
+      const currentFundsScored = currentHoldings.map((h: any) => {
+        const engineFund = h.schemeCode ? engineLookup.get(String(h.schemeCode)) : null;
+        return {
+          ...h,
+          compositeScore: engineFund?.compositeScore ?? null,
+          decision: engineFund?.decision ?? null,
+          return1y: engineFund?.return1y ?? null,
+          return3y: engineFund?.return3y ?? null,
+          return5y: engineFund?.return5y ?? null,
+          sortinoRatio: engineFund?.sortinoRatio ?? null,
+          sharpeRatio: engineFund?.sharpeRatio ?? null,
+          maxDrawdown: engineFund?.maxDrawdown ?? null,
+        };
+      });
+
+      const currentScoredFunds = currentFundsScored.filter(f => f.compositeScore != null);
+      const avgCurrentScore = currentScoredFunds.length > 0 ? currentScoredFunds.reduce((s, f) => s + f.compositeScore, 0) / currentScoredFunds.length : null;
+      const currentSortinos = currentFundsScored.filter(f => f.sortinoRatio != null);
+      const avgCurrentSortino = currentSortinos.length > 0 ? currentSortinos.reduce((s, f) => s + f.sortinoRatio, 0) / currentSortinos.length : null;
+      const currentSharpes = currentFundsScored.filter(f => f.sharpeRatio != null);
+      const avgCurrentSharpe = currentSharpes.length > 0 ? currentSharpes.reduce((s, f) => s + f.sharpeRatio, 0) / currentSharpes.length : null;
 
       const baselineFundsLiveEnriched = baselineFundsLive.map((f: any) => {
         const engineFund = f.schemeCode ? engineLookup.get(String(f.schemeCode)) : null;
-        if (engineFund) {
-          return {
-            ...f,
-            compositeScore: engineFund.compositeScore ?? f.compositeScore ?? null,
-            sortinoRatio: engineFund.sortinoRatio ?? f.sortinoRatio ?? null,
-            sharpeRatio: engineFund.sharpeRatio ?? f.sharpeRatio ?? null,
-            maxDrawdown: engineFund.maxDrawdown ?? f.maxDrawdown ?? null,
-            decision: engineFund.decision ?? f.decision ?? null,
-            decisionLabel: engineFund.decisionLabel ?? f.decisionLabel ?? null,
-          };
-        }
-        return { ...f };
+        return engineFund ? {
+          ...f,
+          compositeScore: engineFund.compositeScore ?? f.compositeScore ?? null,
+          sortinoRatio: engineFund.sortinoRatio ?? f.sortinoRatio ?? null,
+          sharpeRatio: engineFund.sharpeRatio ?? f.sharpeRatio ?? null,
+          maxDrawdown: engineFund.maxDrawdown ?? f.maxDrawdown ?? null,
+          decision: engineFund.decision ?? f.decision ?? null,
+          decisionLabel: engineFund.decisionLabel ?? f.decisionLabel ?? null,
+        } : { ...f };
       });
 
       const checkpoint = await storage.createMfPerformanceCheckpoint({
@@ -5795,56 +5773,23 @@ Respond with ONLY valid JSON:
         baselineTotalValue: Math.round(baselineTotalValue * 100) / 100,
         currentTotalValue: Math.round(currentTotalValue * 100) / 100,
         baselineTotalInvested: Math.round(baselineTotalInvested * 100) / 100,
-        currentTotalInvested: Math.round(currentValueAtBaseline * 100) / 100,
+        currentTotalInvested: Math.round(currentTotalInvested * 100) / 100,
         baselineReturnPct,
         currentReturnPct,
         baselineAvgScore: avgBaseScore ? Math.round(avgBaseScore * 100) / 100 : baselineSnapshot.avgScore,
-        currentAvgScore: currentResult?.portfolioSummary?.avgCompositeScore ? Math.round(currentResult.portfolioSummary.avgCompositeScore * 100) / 100 : null,
+        currentAvgScore: avgCurrentScore ? Math.round(avgCurrentScore * 100) / 100 : null,
         baselineAvgSortino: avgBaseSortino != null ? Math.round(avgBaseSortino * 100) / 100 : null,
-        currentAvgSortino: currentResult?.portfolioSummary?.avgSortino ? Math.round(currentResult.portfolioSummary.avgSortino * 100) / 100 : null,
+        currentAvgSortino: avgCurrentSortino != null ? Math.round(avgCurrentSortino * 100) / 100 : null,
         baselineAvgSharpe: avgBaseSharpe != null ? Math.round(avgBaseSharpe * 100) / 100 : null,
-        currentAvgSharpe: currentResult?.portfolioSummary?.avgSharpe ? Math.round(currentResult.portfolioSummary.avgSharpe * 100) / 100 : null,
+        currentAvgSharpe: avgCurrentSharpe != null ? Math.round(avgCurrentSharpe * 100) / 100 : null,
         baselineMaxDrawdown: avgBaseDD != null ? Math.round(avgBaseDD * 100) / 100 : null,
         currentMaxDrawdown: null,
         baselineIrr: baselineIrr,
         currentIrr: currentIrr,
         baselineFundCount: baselineFunds.length,
-        currentFundCount: (currentResult?.funds?.length || 0) + skippedFunds.length,
+        currentFundCount: currentHoldings.length,
         baselineFundsJson: JSON.stringify(baselineFundsLiveEnriched),
-        currentFundsJson: (() => {
-          const engineFundsMapped = currentResult ? currentResult.funds.map((f: any) => ({
-            fundName: f.fundName,
-            schemeCode: f.schemeCode,
-            category: f.category,
-            currentValue: f.currentValue,
-            investedValue: f.investedValue,
-            compositeScore: f.compositeScore,
-            decision: f.decision,
-            return1y: f.return1y,
-            return3y: f.return3y,
-            return5y: f.return5y,
-            sortinoRatio: f.sortinoRatio,
-            sharpeRatio: f.sharpeRatio,
-            maxDrawdown: f.maxDrawdown,
-          })) : [];
-          const skippedMapped = skippedFunds.map(f => ({
-            fundName: f.companyName,
-            schemeCode: null,
-            category: null,
-            currentValue: f.currentValue,
-            investedValue: f.investedValue,
-            compositeScore: null,
-            decision: null,
-            return1y: null,
-            return3y: null,
-            return5y: null,
-            sortinoRatio: null,
-            sharpeRatio: null,
-            maxDrawdown: null,
-            noSchemeCode: true,
-          }));
-          return JSON.stringify([...engineFundsMapped, ...skippedMapped]);
-        })(),
+        currentFundsJson: JSON.stringify(currentFundsScored),
       });
 
       await storage.updateMfPerformanceTracker(tracker.id, { lastCheckpointAt: new Date() } as any);
