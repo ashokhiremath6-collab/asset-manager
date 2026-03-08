@@ -664,11 +664,28 @@ export async function registerRoutes(
         if (h.currentValue) totalValue += h.currentValue;
       }
 
+      let resolvedPortfolioId = portfolioId || null;
+      if (!resolvedPortfolioId) {
+        const userId = getUserId(req);
+        const userPortfolios = await storage.getPortfolios([userId]);
+        const directEquity = userPortfolios.find((p: any) => p.type === "DIRECT_EQUITY");
+        if (directEquity) {
+          resolvedPortfolioId = directEquity.id;
+        } else {
+          const newPortfolio = await storage.createPortfolio({
+            name: "Direct Equity",
+            type: "DIRECT_EQUITY",
+            userId,
+          });
+          resolvedPortfolioId = newPortfolio.id;
+        }
+      }
+
       const snapshot = await storage.createSnapshot({
         asOfDate: asOfDate || new Date().toISOString().split("T")[0],
         sourceName: sourceName || "Excel Upload",
         totalValue: totalValue || null,
-        portfolioId: portfolioId || null,
+        portfolioId: resolvedPortfolioId,
       });
 
       const holdingsToInsert = [];

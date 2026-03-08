@@ -84,9 +84,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"] });
+      queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      if (portfolioId) queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "Snapshot deleted" });
       setSelectedSnapshotId(null);
     },
@@ -158,15 +158,19 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     if (!preview) return;
     setUploading(true);
     try {
-      await api.confirmSnapshot({
+      const result = await api.confirmSnapshot({
         holdings: preview.preview,
         asOfDate: preview.asOfDate,
         sourceName: portfolioName ? `${portfolioName} - ${uploadedFileType} Upload` : `${uploadedFileType} Upload`,
         portfolioId: portfolioId || null,
       });
-      queryClient.invalidateQueries({ queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots"] });
+      const savedPortfolioId = result?.snapshot?.portfolioId || portfolioId;
+      if (savedPortfolioId) {
+        queryClient.invalidateQueries({ queryKey: ["portfolio-snapshots", savedPortfolioId] });
+      }
+      queryClient.invalidateQueries({ queryKey: ["snapshots-none"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      if (portfolioId) queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "Snapshot imported successfully", description: `${preview.totalHoldings} holdings saved` });
       setShowUpload(false);
       setPreview(null);
