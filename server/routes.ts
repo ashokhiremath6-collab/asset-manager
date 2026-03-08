@@ -211,26 +211,23 @@ async function resolveEntityId(entityName: string, userId?: string): Promise<{ e
   );
   if (aliasMatch) return { entityId: aliasMatch.entityId, needsReview: false };
 
-  // Fuzzy: check if entity name is contained in canonical name (substring)
-  const fuzzy = allEntities.find(
-    (e) =>
-      e.name.toLowerCase().includes(entityName.toLowerCase()) ||
-      entityName.toLowerCase().includes(e.name.toLowerCase())
-  );
-  if (fuzzy) return { entityId: fuzzy.id, needsReview: false };
+  const stopWords = new Set(["family", "trust", "group", "holdings", "investments", "portfolio", "fund", "funds", "huf", "account", "pvt", "ltd", "private", "limited"]);
+  const meaningfulWords = (name: string) => name.toLowerCase().split(/\s+/).filter(w => !stopWords.has(w) && w.length > 1);
 
-  // Word-overlap fuzzy: check if majority of words overlap
-  const inputWords = entityName.toLowerCase().split(/\s+/);
-  let bestMatch: { entity: typeof allEntities[0]; score: number } | null = null;
-  for (const e of allEntities) {
-    const entityWords = e.name.toLowerCase().split(/\s+/);
-    const overlap = inputWords.filter((w) => entityWords.includes(w)).length;
-    const score = overlap / Math.max(inputWords.length, entityWords.length);
-    if (score >= 0.5 && (!bestMatch || score > bestMatch.score)) {
-      bestMatch = { entity: e, score };
+  const inputMeaningful = meaningfulWords(entityName);
+  if (inputMeaningful.length > 0) {
+    let bestMatch: { entity: typeof allEntities[0]; score: number } | null = null;
+    for (const e of allEntities) {
+      const entityMeaningful = meaningfulWords(e.name);
+      if (entityMeaningful.length === 0) continue;
+      const overlap = inputMeaningful.filter(w => entityMeaningful.includes(w)).length;
+      const score = overlap / Math.max(inputMeaningful.length, entityMeaningful.length);
+      if (score >= 0.8 && (!bestMatch || score > bestMatch.score)) {
+        bestMatch = { entity: e, score };
+      }
     }
+    if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
   }
-  if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
 
   // No match found — auto-create the entity so data isn't lost
   const newEntity = await storage.createEntity({ name: entityName, userId });
