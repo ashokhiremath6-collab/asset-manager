@@ -442,7 +442,7 @@ export async function registerRoutes(
         latestSnapshot,
         totalValue,
         holdingsCount: holdings.length,
-        uniqueCompanies: uniqueCompanies.size,
+        uniqueCompanies: holdings.length,
         entityBreakdown,
       });
     } catch (err: any) {
