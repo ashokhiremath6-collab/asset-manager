@@ -95,6 +95,9 @@ export interface DecisionEngineResult {
     avgSharpe: number | null;
     avgSortino: number | null;
     fundCount: number;
+    weightedReturn1y: number | null;
+    weightedReturn3y: number | null;
+    weightedReturn5y: number | null;
   };
   portfolioAnalytics?: PortfolioAnalytics;
   benchmarkReturns: { return1y: number | null; return3y: number | null; return5y: number | null; label: string };
@@ -999,6 +1002,20 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
   const sharpes = funds.filter(f => f.sharpeRatio != null).map(f => f.sharpeRatio!);
   const sortinos = funds.filter(f => f.sortinoRatio != null).map(f => f.sortinoRatio!);
 
+  function calcWeightedReturn(returnKey: 'return1y' | 'return3y' | 'return5y'): number | null {
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const f of funds) {
+      const ret = f[returnKey];
+      const val = f.currentValue ?? 0;
+      if (ret != null && val > 0) {
+        weightedSum += ret * val;
+        totalWeight += val;
+      }
+    }
+    return totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 100) / 100 : null;
+  }
+
   const portfolioAnalytics = computePortfolioAnalytics(funds, holdingsResults, totalCurrent);
 
   return {
@@ -1023,6 +1040,9 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
         ? Math.round(sortinos.reduce((s, v) => s + v, 0) / sortinos.length * 100) / 100
         : null,
       fundCount: funds.length,
+      weightedReturn1y: calcWeightedReturn('return1y'),
+      weightedReturn3y: calcWeightedReturn('return3y'),
+      weightedReturn5y: calcWeightedReturn('return5y'),
     },
     portfolioAnalytics,
     benchmarkReturns: {
