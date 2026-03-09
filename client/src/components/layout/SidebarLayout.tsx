@@ -122,9 +122,13 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const NavContent = () => (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
       <div className="p-6 border-b border-sidebar-border">
-        <div className="flex items-center gap-2">
-          <div className="size-8 rounded-md bg-primary flex items-center justify-center">
-            <span className="text-primary-foreground font-bold text-lg">E</span>
+        <div className="flex items-center gap-3">
+          <div className="size-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-md shadow-emerald-900/30 relative overflow-hidden">
+            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M4 16L8 10L12 13L18 5" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M15 5H18V8" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <line x1="4" y1="18" x2="18" y2="18" stroke="white" strokeWidth="1.5" strokeLinecap="round" opacity="0.5" />
+            </svg>
           </div>
           <div>
             <h1 className="text-sm font-bold tracking-tight text-sidebar-foreground">Equity Decision Desk</h1>
