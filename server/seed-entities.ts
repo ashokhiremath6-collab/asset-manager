@@ -193,6 +193,18 @@ export function getScreenerTickerMap(): Record<string, string> {
   return map;
 }
 
+function findTickerMapping(name: string): { ticker: string; sector?: string } | undefined {
+  if (TICKER_MAP[name]) return TICKER_MAP[name];
+  const normalized = name.replace(/\.+$/, "").trim();
+  if (TICKER_MAP[normalized]) return TICKER_MAP[normalized];
+  const withoutSuffix = normalized.replace(/\s+(Ltd|Limited|Inc|Corp|Corporation|NV|SA|SE|PLC|AG)\.?$/i, "").trim();
+  for (const [key, val] of Object.entries(TICKER_MAP)) {
+    const keyClean = key.replace(/\.+$/, "").replace(/\s+(Ltd|Limited|Inc|Corp|Corporation|NV|SA|SE|PLC|AG)\.?$/i, "").trim();
+    if (keyClean.toLowerCase() === withoutSuffix.toLowerCase()) return val;
+  }
+  return undefined;
+}
+
 export async function seedCompaniesFromHoldings() {
   const holdingNames = await db
     .selectDistinct({ companyName: equityHoldings.companyName })
@@ -208,11 +220,11 @@ export async function seedCompaniesFromHoldings() {
       continue;
     }
 
-    const mapping = TICKER_MAP[name];
+    const mapping = findTickerMapping(name);
     const existing = await db.select().from(companies).where(eq(companies.name, name));
 
     if (existing.length > 0) {
-      if (mapping && existing[0].ticker !== mapping.ticker) {
+      if (mapping && (!existing[0].ticker || existing[0].ticker !== mapping.ticker)) {
         const isUS = !mapping.ticker.includes(".NS") && !mapping.ticker.includes(".BO") && !mapping.ticker.includes(".");
         const tickerExchange = isUS ? "US" : mapping.ticker.endsWith(".BO") ? "BSE" : "NSE";
         const tickerMarket = isUS ? "US" : "India";
