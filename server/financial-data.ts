@@ -25,6 +25,39 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]);
 }
 
+interface ChartFallbackData {
+  currentPrice: number | null;
+  fiftyTwoWeekHigh: number | null;
+  fiftyTwoWeekLow: number | null;
+  currency: string | null;
+}
+
+async function fetchYahooChartFallback(ticker: string, market?: string | null): Promise<ChartFallbackData | null> {
+  const yahooTicker = toYahooTicker(ticker, market);
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooTicker)}?range=1d&interval=1d`;
+    const resp = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!resp.ok) return null;
+    const data = await resp.json() as any;
+    const meta = data?.chart?.result?.[0]?.meta;
+    if (!meta) return null;
+    return {
+      currentPrice: meta.regularMarketPrice || null,
+      fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh || null,
+      fiftyTwoWeekLow: meta.fiftyTwoWeekLow || null,
+      currency: meta.currency || null,
+    };
+  } catch (err: any) {
+    return null;
+  }
+}
+
 export interface StockMetrics {
   marketCap: number | null;
   trailingPE: number | null;
@@ -245,10 +278,16 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
   if (cached) return cached;
 
   const isIndian = detectMarket(ticker, market) === "India";
+  const effectiveScreenerTicker = screenerTicker || (isIndian ? ticker.replace(/\.NS$|\.BO$/i, "") : null);
   const [yahooData, screenerData] = await Promise.all([
     fetchYahooQuoteSummary(ticker, ["summaryDetail", "defaultKeyStatistics", "financialData", "price"], companyName, market),
-    (isIndian && screenerTicker) ? getScreenerData(screenerTicker) : Promise.resolve(null),
+    (isIndian && effectiveScreenerTicker) ? getScreenerData(effectiveScreenerTicker) : Promise.resolve(null),
   ]);
+
+  let chartFallback: ChartFallbackData | null = null;
+  if (!yahooData) {
+    chartFallback = await fetchYahooChartFallback(ticker, market);
+  }
 
   const sd = (yahooData as any)?.summaryDetail || {};
   const ks = (yahooData as any)?.defaultKeyStatistics || {};
@@ -315,6 +354,13 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     if (!metrics.fiftyTwoWeekHigh && screenerData.high) metrics.fiftyTwoWeekHigh = screenerData.high;
     if (!metrics.fiftyTwoWeekLow && screenerData.low) metrics.fiftyTwoWeekLow = screenerData.low;
     if (!metrics.marketCap && screenerData.marketCap) metrics.marketCap = screenerData.marketCap * 1e7;
+  }
+
+  if (chartFallback) {
+    if (!metrics.currentPrice && chartFallback.currentPrice) metrics.currentPrice = chartFallback.currentPrice;
+    if (!metrics.fiftyTwoWeekHigh && chartFallback.fiftyTwoWeekHigh) metrics.fiftyTwoWeekHigh = chartFallback.fiftyTwoWeekHigh;
+    if (!metrics.fiftyTwoWeekLow && chartFallback.fiftyTwoWeekLow) metrics.fiftyTwoWeekLow = chartFallback.fiftyTwoWeekLow;
+    if (!metrics.currency && chartFallback.currency) metrics.currency = chartFallback.currency;
   }
 
   if (metrics.currentPrice != null) {

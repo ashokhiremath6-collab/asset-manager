@@ -1860,6 +1860,8 @@ export async function registerRoutes(
 
   app.get("/api/themes/:id/financials", async (req: Request, res: Response) => {
     try {
+      const theme = await storage.getTheme(param(req, "id"));
+      const themeGeo = theme?.geography || "India";
       const themeCompanies = await storage.getThemeCompanies(param(req, "id"));
       const companiesWithTickers = themeCompanies.filter(c => c.ticker);
       const tickers = companiesWithTickers.map(c => c.ticker!);
@@ -1870,8 +1872,9 @@ export async function registerRoutes(
       const themeDbCompanies = await storage.getCompanies();
       const themeDbMarket: Record<string, string> = {};
       themeDbCompanies.forEach((c: any) => { if (c.ticker && c.market) themeDbMarket[c.ticker] = c.market; });
-      companiesWithTickers.forEach(c => { if (c.ticker) tickerMarketMap[c.ticker] = themeDbMarket[c.ticker] || detectMarket(c.ticker); });
-      const metricsMap = await getMultipleStockMetrics(tickers, undefined, companyNameMap, null, tickerMarketMap);
+      companiesWithTickers.forEach(c => { if (c.ticker) tickerMarketMap[c.ticker] = themeDbMarket[c.ticker] || themeGeo; });
+      const screenerMap = getScreenerTickerMap();
+      const metricsMap = await getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, tickerMarketMap);
       const results = companiesWithTickers
         .filter(c => c.ticker && metricsMap[c.ticker!])
         .map(c => ({
@@ -4510,25 +4513,36 @@ RULES:
 
       const results = [];
 
-      for (const stock of tickers.slice(0, 20)) {
-        try {
-          const summary = await yahooFinanceRoutes.quoteSummary(stock.ticker, {
-            modules: ["majorHoldersBreakdown", "price"]
-          });
-          const holders = summary?.majorHoldersBreakdown;
-          results.push({
-            ticker: stock.ticker,
-            name: stock.name,
-            promoterPct: holders?.insidersPercentHeld ? (holders.insidersPercentHeld * 100) : null,
-            institutionalPct: holders?.institutionsPercentHeld ? (holders.institutionsPercentHeld * 100) : null,
-            floatPct: holders?.institutionsFloatPercentHeld ? (holders.institutionsFloatPercentHeld * 100) : null,
-            insiderCount: holders?.insidersCount || null,
-            institutionCount: holders?.institutionsCount || null,
-            currentPrice: summary?.price?.regularMarketPrice || null,
-            dayChange: summary?.price?.regularMarketChangePercent ? (summary.price.regularMarketChangePercent * 100) : null,
-          });
-        } catch (e) {
-          results.push({ ticker: stock.ticker, name: stock.name, promoterPct: null, institutionalPct: null, floatPct: null, insiderCount: null, institutionCount: null, currentPrice: null, dayChange: null });
+      const dbCompanyMarkets: Record<string, string> = {};
+      for (const c of allCompanies) {
+        if (c.ticker && c.market) dbCompanyMarkets[c.ticker] = c.market;
+      }
+
+      const INSIDER_BATCH = 5;
+      for (let i = 0; i < Math.min(tickers.length, 20); i += INSIDER_BATCH) {
+        const batch = tickers.slice(i, i + INSIDER_BATCH);
+        const batchPromises = batch.map(async (stock) => {
+          try {
+            const market = dbCompanyMarkets[stock.ticker] || (isIndianTicker(stock.ticker) ? "India" : "US");
+            const metrics = await getStockMetrics(stock.ticker, undefined, stock.name, market);
+            results.push({
+              ticker: stock.ticker,
+              name: stock.name,
+              promoterPct: null,
+              institutionalPct: null,
+              floatPct: null,
+              insiderCount: null,
+              institutionCount: null,
+              currentPrice: metrics.currentPrice,
+              dayChange: null,
+            });
+          } catch (e) {
+            results.push({ ticker: stock.ticker, name: stock.name, promoterPct: null, institutionalPct: null, floatPct: null, insiderCount: null, institutionCount: null, currentPrice: null, dayChange: null });
+          }
+        });
+        await Promise.all(batchPromises);
+        if (i + INSIDER_BATCH < Math.min(tickers.length, 20)) {
+          await new Promise(r => setTimeout(r, 300));
         }
       }
 
