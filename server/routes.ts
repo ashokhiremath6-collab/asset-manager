@@ -4525,7 +4525,7 @@ RULES:
     }
   });
 
-  app.get("/api/market/earnings", async (_req: Request, res: Response) => {
+  app.get("/api/market/earnings", async (req: Request, res: Response) => {
     try {
       const allCompanies = await storage.getCompanies();
       const companyTickerMap = new Map<string, { ticker: string; market: string }>();
@@ -4542,10 +4542,15 @@ RULES:
       const portfolioStocks: Array<{ companyName: string; ticker: string; nseSymbol: string; portfolioName: string; market: string }> = [];
       const seenTickers = new Set<string>();
 
-      const snapshots = await storage.getSnapshots();
-      for (const snap of snapshots) {
+      const userIds = await getVisibleUserIds(req);
+      const userPortfolios = await storage.getPortfolios(userIds);
+      const allSnapshots: Array<{snap: any; portfolio: any}> = [];
+      for (const p of userPortfolios) {
+        const pSnaps = await storage.getSnapshotsByPortfolio(p.id);
+        if (pSnaps.length > 0) allSnapshots.push({ snap: pSnaps[0], portfolio: p });
+      }
+      for (const { snap, portfolio } of allSnapshots) {
         const holdings = await storage.getHoldingsBySnapshot(snap.id);
-        const portfolio = await storage.getPortfolio(snap.portfolioId);
         for (const h of holdings) {
           const companyName = ((h as any).companyName || "").trim();
           if (!companyName) continue;
