@@ -4481,16 +4481,29 @@ RULES:
   app.get("/api/market/insider-activity", async (req: Request, res: Response) => {
     try {
       const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
-      const allSnapshots = await storage.getSnapshots();
+      const allCompanies = await storage.getCompanies();
+      const companyTickerMap = new Map<string, string>();
+      for (const c of allCompanies) {
+        if (c.ticker) {
+          companyTickerMap.set(c.name.trim().toUpperCase(), c.ticker);
+          const short = c.name.trim().toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "");
+          if (short !== c.name.trim().toUpperCase()) companyTickerMap.set(short, c.ticker);
+        }
+      }
       const tickers: { ticker: string; name: string }[] = [];
 
       for (const portfolio of allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type))) {
-        const pSnaps = allSnapshots.filter(s => s.portfolioId === portfolio.id).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        const pSnaps = await storage.getSnapshotsByPortfolio(portfolio.id);
         if (pSnaps.length === 0) continue;
         const holdings = await storage.getHoldingsBySnapshot(pSnaps[0].id);
         for (const h of holdings) {
-          if (h.ticker && !tickers.find(t => t.ticker === h.ticker)) {
-            tickers.push({ ticker: h.ticker, name: h.companyName });
+          let ticker = h.ticker || null;
+          if (!ticker) {
+            const name = (h.companyName || "").trim().toUpperCase();
+            ticker = companyTickerMap.get(name) || companyTickerMap.get(name.replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")) || null;
+          }
+          if (ticker && !tickers.find(t => t.ticker === ticker)) {
+            tickers.push({ ticker, name: h.companyName });
           }
         }
       }
