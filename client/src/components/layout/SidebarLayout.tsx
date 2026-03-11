@@ -36,7 +36,7 @@ import {
   LogOut,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -118,8 +118,23 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const mfPortfolios = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
   const [foreignExpanded, setForeignExpanded] = useState(false);
   const [mfExpanded, setMfExpanded] = useState(false);
+  const navScrollRef = useRef<HTMLElement>(null);
+  const savedScrollRef = useRef(0);
 
-  const NavContent = () => (
+  useEffect(() => {
+    const nav = navScrollRef.current;
+    if (nav && savedScrollRef.current > 0) {
+      nav.scrollTop = savedScrollRef.current;
+    }
+  }, [location]);
+
+  const handleNavScroll = useCallback(() => {
+    if (navScrollRef.current) {
+      savedScrollRef.current = navScrollRef.current.scrollTop;
+    }
+  }, []);
+
+  const navContent = (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
       <div className="p-6 border-b border-sidebar-border">
         <div className="flex items-center gap-3">
@@ -137,7 +152,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
         </div>
       </div>
 
-      <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+      <nav ref={navScrollRef} onScroll={handleNavScroll} className="flex-1 p-4 space-y-1 overflow-y-auto">
         <Link href="/">
           <div
             data-testid="nav-dashboard"
@@ -409,7 +424,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   return (
     <div className="flex h-screen w-full bg-background overflow-hidden">
       <aside className="hidden md:block w-64 h-full shrink-0">
-        <NavContent />
+        {navContent}
       </aside>
 
       <div className="md:hidden fixed top-4 left-4 z-50">
@@ -420,7 +435,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
             </Button>
           </SheetTrigger>
           <SheetContent side="left" className="p-0 w-64 border-r-sidebar-border bg-sidebar text-sidebar-foreground">
-            <NavContent />
+            {navContent}
           </SheetContent>
         </Sheet>
       </div>
