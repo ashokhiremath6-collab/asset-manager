@@ -193,8 +193,8 @@ export interface IStorage {
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
   if (!userId) return undefined;
-  if (Array.isArray(userId)) return inArray(col, userId);
-  return eq(col, userId);
+  if (Array.isArray(userId)) return or(inArray(col, userId), isNull(col));
+  return or(eq(col, userId), isNull(col));
 }
 
 export class DatabaseStorage implements IStorage {
@@ -265,7 +265,7 @@ export class DatabaseStorage implements IStorage {
   // ─── Entities ───────────────────────────────────────
   async getEntities(userId?: UserIdFilter): Promise<Entity[]> {
     const w = userIdWhere(entities.userId, userId);
-    if (w) return db.select().from(entities).where(or(w, isNull(entities.userId)));
+    if (w) return db.select().from(entities).where(w);
     return db.select().from(entities);
   }
   async createEntity(entity: InsertEntity): Promise<Entity> {
