@@ -508,6 +508,18 @@ export async function registerRoutes(
     res.json(safe);
   });
 
+  app.post("/api/entities", async (req: Request, res: Response) => {
+    const { name, panNumber } = req.body;
+    if (!name || !name.trim()) {
+      res.status(400).json({ message: "Entity name is required" });
+      return;
+    }
+    const userId = getUserId(req);
+    const created = await storage.createEntity({ name: name.trim(), panNumber: panNumber || null, userId });
+    const { panNumber: _pan, ...safe } = created;
+    res.json(safe);
+  });
+
   app.get("/api/entity-aliases", async (_req: Request, res: Response) => {
     const data = await storage.getEntityAliases();
     res.json(data);

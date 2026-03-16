@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { eq, desc, and, ilike, sql, isNull, inArray } from "drizzle-orm";
+import { eq, desc, and, or, ilike, sql, isNull, inArray } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
   groups, groupMembers, type Group, type GroupMember, type InsertGroup, type InsertGroupMember,
@@ -265,7 +265,7 @@ export class DatabaseStorage implements IStorage {
   // ─── Entities ───────────────────────────────────────
   async getEntities(userId?: UserIdFilter): Promise<Entity[]> {
     const w = userIdWhere(entities.userId, userId);
-    if (w) return db.select().from(entities).where(w);
+    if (w) return db.select().from(entities).where(or(w, isNull(entities.userId)));
     return db.select().from(entities);
   }
   async createEntity(entity: InsertEntity): Promise<Entity> {
