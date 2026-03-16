@@ -1903,7 +1903,11 @@ export async function registerRoutes(
   // ─── Dashboard Classification (aggregated) ─────────
   app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
+      const allPortfoliosRaw = await storage.getPortfolios(await getVisibleUserIds(req));
+      const allPortfolios = allPortfoliosRaw.filter(p => {
+        const n = (p.name || "").trim().toUpperCase();
+        return !(n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL");
+      });
       const allCompanies = await storage.getCompanies();
       const companyTickerMap = getCompanyTickerMap();
       const companyDbMap: Record<string, string> = {};
@@ -2016,12 +2020,18 @@ export async function registerRoutes(
     const allEntities = await storage.getEntities(userId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
+    const isConsolidatedPortfolio = (p: any) => {
+      const n = (p.name || "").trim().toUpperCase();
+      return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+    };
+    const dashboardPortfolios = allPortfolios.filter(p => !isConsolidatedPortfolio(p));
+
     let grandTotal = 0;
     let allHoldings: any[] = [];
     const portfolioBreakdown: { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }[] = [];
     const typeBreakdown: Record<string, number> = {};
 
-    const uniqueCurrencies = Array.from(new Set(allPortfolios.map(p => (p.currency || "INR").toUpperCase())));
+    const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
     const fxRates: Record<string, number> = { INR: 1 };
     for (const cur of uniqueCurrencies) {
       if (cur !== "INR" && !fxRates[cur]) {
@@ -2029,7 +2039,7 @@ export async function registerRoutes(
       }
     }
 
-    for (const portfolio of allPortfolios) {
+    for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
       const latest = snaps[0];
       if (!latest) continue;
@@ -2161,7 +2171,7 @@ export async function registerRoutes(
       watchlistCount: watchlistItems.length,
       themesCount: themes.length,
       needsReviewCount: allHoldings.filter(h => h.needsReview).length,
-      portfolioCount: allPortfolios.length,
+      portfolioCount: dashboardPortfolios.length,
       privateInvestmentsCount: piInvestments.length,
       fxRates,
     });
