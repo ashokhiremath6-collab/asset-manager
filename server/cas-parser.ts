@@ -8,6 +8,7 @@ export interface CasHolding {
   currentValue: number;
   faceValue: number | null;
   ticker: string | null;
+  isMutualFund?: boolean;
 }
 
 export interface CasMutualFund {
@@ -110,8 +111,13 @@ function classifyDpAccount(dpName: string): { classification: "DIRECT" | "PMS" |
   }
 
   if (upper.includes("HDFC BANK") || upper.includes("KOTAK MAHINDRA BANK") ||
-      upper.includes("AXIS BANK") || upper.includes("SBI ")) {
-    return { classification: "UNKNOWN", pmsName: null };
+      upper.includes("AXIS BANK") || upper.includes("SBI ") ||
+      upper.includes("ICICI BANK") || upper.includes("YES BANK") ||
+      upper.includes("INDUSIND BANK") || upper.includes("IDBI BANK") ||
+      upper.includes("PUNJAB NATIONAL") || upper.includes("CANARA BANK") ||
+      upper.includes("BANK OF BARODA") || upper.includes("UNION BANK") ||
+      upper.includes("FEDERAL BANK") || upper.includes("BANDHAN BANK")) {
+    return { classification: "DIRECT", pmsName: null };
   }
 
   return { classification: "UNKNOWN", pmsName: null };
@@ -239,10 +245,12 @@ function parseCdslHolding(rows: TextRow[], startIdx: number): { holding: CasHold
 function parseNsdlEquityHolding(rows: TextRow[], startIdx: number): { holding: CasHolding | null; endIdx: number } {
   const row = rows[startIdx];
   const isin = extractIsin(row.line);
-  if (!isin || !isin.startsWith("INE")) return { holding: null, endIdx: startIdx + 1 };
+  if (!isin) return { holding: null, endIdx: startIdx + 1 };
+
+  const isMf = isin.startsWith("INF");
 
   const parts = row.items;
-  const isinIdx = parts.findIndex(p => p.text === isin);
+  const isinIdx = parts.findIndex(p => p.text === isin || p.text.includes(isin));
   if (isinIdx < 0) return { holding: null, endIdx: startIdx + 1 };
 
   const textParts = parts.slice(isinIdx + 1);
@@ -326,6 +334,7 @@ function parseNsdlEquityHolding(rows: TextRow[], startIdx: number): { holding: C
       currentValue,
       faceValue,
       ticker,
+      isMutualFund: isMf,
     },
     endIdx,
   };
@@ -387,9 +396,27 @@ function parseNsdlMfHolding(rows: TextRow[], startIdx: number): { holding: CasHo
       currentValue,
       faceValue: null,
       ticker: null,
+      isMutualFund: true,
     },
     endIdx,
   };
+}
+
+const NSDL_NOISE_PHRASES = [
+  "National Securities", "Depository Limited", "Consolidated Account",
+  "Account Statement", "Summary", "Holdings", "Transactions",
+  "Your Account", "About NSDL", "Central Depository",
+  "NSDL CAS", "Statement Period", "Nominee Details",
+];
+
+function cleanCompanyName(name: string): string {
+  let cleaned = name;
+  for (const noise of NSDL_NOISE_PHRASES) {
+    cleaned = cleaned.replace(new RegExp(noise, "gi"), "");
+  }
+  cleaned = cleaned.replace(/\b\d{1,2}\s+\d{1,2}\b/g, "");
+  cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
+  return cleaned;
 }
 
 export async function parseNsdlCas(buffer: Buffer, password: string): Promise<CasParseResult> {
@@ -526,31 +553,82 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
     const isin = extractIsin(line);
     if (!isin || currentDpIdx < 0) continue;
 
-    if (sectionType === "equity") {
+    const isInfIsin = isin.startsWith("INF");
+
+    if (sectionType === "mf_demat" || sectionType === "aif" || (sectionType === "equity" && isInfIsin)) {
       if (isCdsl) {
         const { holding, endIdx } = parseCdslHolding(allRows, i);
         if (holding) {
+          holding.isMutualFund = true;
+          holding.companyName = cleanCompanyName(holding.companyName);
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
+      } else {
+        const { holding, endIdx } = parseNsdlMfHolding(allRows, i);
+        if (holding) {
+          holding.companyName = cleanCompanyName(holding.companyName);
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
+      }
+    } else if (sectionType === "equity") {
+      if (isCdsl) {
+        const { holding, endIdx } = parseCdslHolding(allRows, i);
+        if (holding) {
+          holding.companyName = cleanCompanyName(holding.companyName);
           dpAccounts[currentDpIdx].holdings.push(holding);
         }
         i = endIdx - 1;
       } else {
         const { holding, endIdx } = parseNsdlEquityHolding(allRows, i);
         if (holding) {
+          holding.companyName = cleanCompanyName(holding.companyName);
           dpAccounts[currentDpIdx].holdings.push(holding);
         }
         i = endIdx - 1;
       }
-    } else if (sectionType === "mf_demat" || sectionType === "aif") {
-      const { holding, endIdx } = parseNsdlMfHolding(allRows, i);
-      if (holding) {
-        dpAccounts[currentDpIdx].holdings.push(holding);
+    } else if (!sectionType && currentDpIdx >= 0) {
+      if (isInfIsin) {
+        const { holding, endIdx } = parseNsdlMfHolding(allRows, i);
+        if (holding) {
+          holding.companyName = cleanCompanyName(holding.companyName);
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
+      } else {
+        const { holding, endIdx } = parseNsdlEquityHolding(allRows, i);
+        if (holding) {
+          holding.companyName = cleanCompanyName(holding.companyName);
+          dpAccounts[currentDpIdx].holdings.push(holding);
+        }
+        i = endIdx - 1;
       }
-      i = endIdx - 1;
     }
   }
 
   for (const dp of dpAccounts) {
     dp.totalValue = dp.holdings.reduce((sum, h) => sum + h.currentValue, 0);
+  }
+
+  const dematMfFolios: CasMutualFund[] = [];
+  for (const dp of dpAccounts) {
+    for (const h of dp.holdings) {
+      if (h.isMutualFund) {
+        dematMfFolios.push({
+          isin: h.isin,
+          schemeName: h.companyName,
+          folioNo: null,
+          units: h.quantity,
+          avgCost: null,
+          totalCost: null,
+          currentNav: h.marketPrice,
+          currentValue: h.currentValue,
+          unrealisedGain: null,
+          annualisedReturn: null,
+        });
+      }
+    }
   }
 
   const mfFolios: CasMutualFund[] = [];
@@ -665,16 +743,31 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
     }
   }
 
-  const mfTotalValue = mfFolios.reduce((sum, f) => sum + f.currentValue, 0);
+  const allMfFolios = [...mfFolios];
+  for (const dmf of dematMfFolios) {
+    if (!allMfFolios.some(f => f.isin === dmf.isin)) {
+      allMfFolios.push(dmf);
+    }
+  }
+  const mfTotalValue = allMfFolios.reduce((sum, f) => sum + f.currentValue, 0);
+
+  const equityOnlyDpAccounts = dpAccounts
+    .filter(dp => dp.holdings.length > 0)
+    .map(dp => ({
+      ...dp,
+      holdings: dp.holdings.filter(h => !h.isMutualFund),
+      totalValue: dp.holdings.filter(h => !h.isMutualFund).reduce((sum, h) => sum + h.currentValue, 0),
+    }))
+    .filter(dp => dp.holdings.length > 0);
 
   return {
     holderName,
     panNumber,
     statementDate,
     portfolioValue,
-    dpAccounts: dpAccounts.filter(dp => dp.holdings.length > 0),
+    dpAccounts: equityOnlyDpAccounts,
     mutualFunds: {
-      folios: mfFolios,
+      folios: allMfFolios,
       totalValue: mfTotalValue,
     },
     errors,

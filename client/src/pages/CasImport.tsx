@@ -104,6 +104,7 @@ export default function CasImport() {
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<CasResult | null>(null);
   const [dpConfigs, setDpConfigs] = useState<DpConfig[]>([]);
+  const [importMfs, setImportMfs] = useState(true);
 
   const { data: portfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -171,13 +172,18 @@ export default function CasImport() {
       .map((dp, i) => ({ ...dp, ...dpConfigs[i] }))
       .filter((dp) => dp.selected && dp.holdings.length > 0);
 
-    if (selectedAccounts.length === 0) {
-      toast({ title: "No accounts selected", description: "Please select at least one account to import", variant: "destructive" });
+    const hasMfToImport = importMfs && result.mutualFunds.folios.length > 0;
+    if (selectedAccounts.length === 0 && !hasMfToImport) {
+      toast({ title: "Nothing selected", description: "Please select at least one account or enable mutual fund import", variant: "destructive" });
       return;
     }
 
     setImporting(true);
     try {
+      const mfToImport = importMfs && result.mutualFunds.folios.length > 0
+        ? result.mutualFunds.folios
+        : [];
+
       const response = await fetch("/api/cas/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -193,6 +199,7 @@ export default function CasImport() {
             holdings: dp.holdings,
             totalValue: dp.totalValue,
           })),
+          importMutualFunds: mfToImport,
           asOfDate: result.statementDate || new Date().toISOString().split("T")[0],
         }),
       });
@@ -473,23 +480,35 @@ export default function CasImport() {
           </div>
 
           {result.mutualFunds.folios.length > 0 && (
-            <Card>
+            <Card className={importMfs ? "ring-2 ring-primary/30" : ""}>
               <CardHeader>
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <Building2 className="h-5 w-5" />
-                  Mutual Fund Folios
-                  <Badge variant="secondary">{result.mutualFunds.folios.length} schemes</Badge>
-                </CardTitle>
-                <CardDescription>
-                  {fmtINR(result.mutualFunds.totalValue)} total · MF import coming soon — use the MF section for fund management
-                </CardDescription>
+                <div className="flex items-start gap-3">
+                  <Checkbox
+                    checked={importMfs}
+                    onCheckedChange={(checked) => setImportMfs(!!checked)}
+                    data-testid="checkbox-import-mf"
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <Building2 className="h-5 w-5" />
+                      Mutual Fund Holdings
+                      <Badge variant="secondary">{result.mutualFunds.folios.length} schemes</Badge>
+                      <Badge className="bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">{fmtINR(result.mutualFunds.totalValue)}</Badge>
+                    </CardTitle>
+                    <CardDescription className="mt-1">
+                      {importMfs ? "Will be imported as an Equity MF portfolio" : "Uncheck to skip mutual fund import"}
+                    </CardDescription>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
-                <div className="border rounded-md overflow-auto max-h-48">
+                <div className="border rounded-md overflow-auto max-h-64">
                   <table className="w-full text-xs">
                     <thead className="bg-muted/50 sticky top-0">
                       <tr>
                         <th className="text-left p-2 font-medium">Scheme</th>
+                        <th className="text-left p-2 font-medium">ISIN</th>
                         <th className="text-right p-2 font-medium">Units</th>
                         <th className="text-right p-2 font-medium">NAV</th>
                         <th className="text-right p-2 font-medium">Value</th>
@@ -499,6 +518,7 @@ export default function CasImport() {
                       {result.mutualFunds.folios.map((mf, i) => (
                         <tr key={i} className="border-t">
                           <td className="p-2 max-w-[250px] truncate" title={mf.schemeName}>{mf.schemeName}</td>
+                          <td className="p-2 text-xs text-muted-foreground font-mono">{mf.isin}</td>
                           <td className="p-2 text-right">{mf.units.toLocaleString("en-IN", { maximumFractionDigits: 3 })}</td>
                           <td className="p-2 text-right">{mf.currentNav ? `₹${mf.currentNav.toLocaleString("en-IN")}` : "—"}</td>
                           <td className="p-2 text-right font-medium">{fmtINR(mf.currentValue)}</td>
@@ -513,14 +533,17 @@ export default function CasImport() {
 
           <div className="flex items-center justify-between bg-muted/30 rounded-lg p-4">
             <div className="text-sm">
-              <span className="font-medium">{totalSelected}</span> accounts ·{" "}
+              <span className="font-medium">{totalSelected}</span> account{totalSelected !== 1 ? "s" : ""} ·{" "}
               <span className="font-medium">{totalHoldings}</span> holdings ·{" "}
-              <span className="font-medium">{fmtINR(totalValue)}</span>
+              {importMfs && result?.mutualFunds.folios.length ? (
+                <><span className="font-medium">{result.mutualFunds.folios.length}</span> MF schemes · </>
+              ) : null}
+              <span className="font-medium">{fmtINR(totalValue + (importMfs ? (result?.mutualFunds.totalValue || 0) : 0))}</span>
             </div>
             <Button
               size="lg"
               onClick={handleImport}
-              disabled={importing || totalSelected === 0}
+              disabled={importing || (totalSelected === 0 && !(importMfs && result?.mutualFunds.folios.length))}
               data-testid="button-import-cas"
             >
               {importing ? (
@@ -531,7 +554,7 @@ export default function CasImport() {
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4 mr-2" />
-                  Import {totalSelected} Account{totalSelected !== 1 ? "s" : ""}
+                  Import All Selected
                   <ArrowRight className="h-4 w-4 ml-2" />
                 </>
               )}
