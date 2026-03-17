@@ -5384,6 +5384,38 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Insurance Policies ───────────────────────────────────
+  app.get("/api/insurance-policies", async (req: Request, res: Response) => {
+    const policies = await storage.getInsurancePolicies(await getVisibleUserIds(req));
+    res.json(policies);
+  });
+
+  app.get("/api/insurance-policies/:id", async (req: Request, res: Response) => {
+    const policy = await storage.getInsurancePolicy(param(req, "id"));
+    if (!policy) return res.status(404).json({ message: "Not found" });
+    res.json(policy);
+  });
+
+  app.post("/api/insurance-policies", async (req: Request, res: Response) => {
+    try {
+      const policy = await storage.createInsurancePolicy({ ...req.body, userId: getUserId(req) });
+      res.json(policy);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.put("/api/insurance-policies/:id", async (req: Request, res: Response) => {
+    const policy = await storage.updateInsurancePolicy(param(req, "id"), req.body);
+    if (!policy) return res.status(404).json({ message: "Not found" });
+    res.json(policy);
+  });
+
+  app.delete("/api/insurance-policies/:id", async (req: Request, res: Response) => {
+    await storage.deleteInsurancePolicy(param(req, "id"));
+    res.json({ success: true });
+  });
+
   // ─── Debt Funds ─────────────────────────────────────────
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const funds = await storage.getDebtFunds(await getVisibleUserIds(req));
@@ -5935,15 +5967,16 @@ Respond with ONLY valid JSON:
 
   app.post("/api/cas/import", async (req: Request, res: Response) => {
     try {
-      const { dpAccounts, mutualFunds, asOfDate, entityName, importMutualFunds } = req.body;
-      console.log(`[cas-import] Starting import: ${(dpAccounts || []).length} DP accounts, ${(importMutualFunds || []).length} MFs, asOfDate=${asOfDate}`);
+      const { dpAccounts, mutualFunds, asOfDate, entityName, importMutualFunds, importInsurance } = req.body;
+      console.log(`[cas-import] Starting import: ${(dpAccounts || []).length} DP accounts, ${(importMutualFunds || []).length} MFs, ${(importInsurance || []).length} insurance, asOfDate=${asOfDate}`);
 
       const hasDpAccounts = dpAccounts && Array.isArray(dpAccounts) && dpAccounts.length > 0;
       const hasMfImport = importMutualFunds && Array.isArray(importMutualFunds) && importMutualFunds.length > 0;
+      const hasInsuranceImport = importInsurance && Array.isArray(importInsurance) && importInsurance.length > 0;
 
-      if (!hasDpAccounts && !hasMfImport) {
-        console.log(`[cas-import] No accounts or mutual funds selected`);
-        res.status(400).json({ message: "No accounts or mutual funds selected for import" });
+      if (!hasDpAccounts && !hasMfImport && !hasInsuranceImport) {
+        console.log(`[cas-import] No accounts, mutual funds, or insurance selected`);
+        res.status(400).json({ message: "No accounts, mutual funds, or insurance selected for import" });
         return;
       }
 
@@ -6026,71 +6059,153 @@ Respond with ONLY valid JSON:
       }
 
       if (hasMfImport) {
-        const mfPortfolioName = "CAS Import - Mutual Funds";
-        let mfPortfolio = null;
+        const DEBT_KW = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|sovereign|treasury|arbitrage/i;
 
-        const allPortfolios = await storage.getPortfolios(getUserId(req));
-        mfPortfolio = allPortfolios.find(p => p.name === mfPortfolioName && (p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF"));
+        const equityMfs = importMutualFunds.filter((mf: any) => !mf.isDebtFund && !DEBT_KW.test(mf.schemeName || ""));
+        const debtMfs = importMutualFunds.filter((mf: any) => mf.isDebtFund || DEBT_KW.test(mf.schemeName || ""));
 
-        if (!mfPortfolio) {
-          mfPortfolio = await storage.createPortfolio({
-            name: mfPortfolioName,
-            type: "MUTUAL_FUND",
-            parentId: null,
-            manager: null,
-            description: "Mutual funds imported from CAS statement",
+        console.log(`[cas-import] MF split: ${equityMfs.length} equity, ${debtMfs.length} debt`);
+
+        if (equityMfs.length > 0) {
+          const mfPortfolioName = "CAS Import - Mutual Funds";
+          const allPortfolios = await storage.getPortfolios(getUserId(req));
+          let mfPortfolio = allPortfolios.find(p => p.name === mfPortfolioName && (p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF"));
+
+          if (!mfPortfolio) {
+            mfPortfolio = await storage.createPortfolio({
+              name: mfPortfolioName,
+              type: "MUTUAL_FUND",
+              parentId: null,
+              manager: null,
+              description: "Equity mutual funds imported from CAS statement",
+              market: "India",
+              currency: "INR",
+              entityId: null,
+              userId: getUserId(req),
+            });
+          }
+
+          const mfSnapshot = await storage.createSnapshot({
+            asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+            sourceName: "CAS Import - Equity MF",
+            totalValue: equityMfs.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
+            portfolioId: mfPortfolio.id,
+          });
+
+          const mfHoldings = equityMfs.map((mf: any) => ({
+            snapshotId: mfSnapshot.id,
+            entityId: null,
+            companyName: mf.schemeName || mf.companyName,
+            ticker: null,
+            exchange: null,
             market: "India",
             currency: "INR",
-            entityId: null,
-            userId: getUserId(req),
+            accountId: mf.folioNo || null,
+            quantity: mf.units || 0,
+            lotSize: null,
+            avgCost: mf.avgCost || null,
+            allocationPct: null,
+            purchaseValue: mf.totalCost || null,
+            marketPrice: mf.currentNav || null,
+            currentValue: mf.currentValue || 0,
+            gainValue: mf.unrealisedGain || null,
+            gainPct: null,
+            needsReview: false,
+            rawHoldingText: `ISIN: ${mf.isin}${mf.folioNo ? `, Folio: ${mf.folioNo}` : ""}`,
+            rawRowJson: { isin: mf.isin, folioNo: mf.folioNo },
+          }));
+
+          const created = await storage.createHoldings(mfHoldings);
+          results.push({
+            portfolioId: mfPortfolio.id,
+            portfolioName: mfPortfolio.name,
+            snapshotId: mfSnapshot.id,
+            holdingsCount: created.length,
+            totalValue: equityMfs.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
+            isMutualFund: true,
           });
         }
 
-        const mfSnapshot = await storage.createSnapshot({
-          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
-          sourceName: "CAS Import - MF",
-          totalValue: importMutualFunds.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
-          portfolioId: mfPortfolio.id,
-        });
+        if (debtMfs.length > 0) {
+          let debtCreated = 0;
+          for (const mf of debtMfs) {
+            try {
+              await storage.createDebtFund({
+                fundName: mf.schemeName || mf.companyName || "Unknown Fund",
+                investedAmount: mf.totalCost || mf.currentValue || 0,
+                currentValue: mf.currentValue || 0,
+                units: mf.units || null,
+                nav: mf.currentNav || null,
+                schemeCode: mf.isin || null,
+                category: "Debt",
+                subCategory: null,
+                fundHouse: null,
+                fundManager: null,
+                benchmark: null,
+                purchaseDate: null,
+                ytm: null, modifiedDuration: null, averageMaturity: null, macaulayDuration: null,
+                aum: null, expenseRatio: null, exitLoad: null, growwRating: null,
+                creditQualityAAA: null, creditQualityAA: null, creditQualityA: null,
+                creditQualityBBB: null, creditQualityBelowBBB: null, creditQualitySovereign: null, creditQualityCash: null,
+                riskLevel: null, notes: `Imported from CAS. Folio: ${mf.folioNo || "N/A"}`,
+                return1m: null, return3m: null, return6m: null, return1y: null, return3y: null, return5y: null,
+                userId: getUserId(req),
+              });
+              debtCreated++;
+            } catch (e: any) {
+              console.error(`[cas-import] Error creating debt fund ${mf.schemeName}:`, e.message);
+            }
+          }
+          results.push({
+            portfolioName: "Debt Funds",
+            holdingsCount: debtCreated,
+            totalValue: debtMfs.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
+            isDebtFund: true,
+          });
+        }
+      }
 
-        const mfHoldings = importMutualFunds.map((mf: any) => ({
-          snapshotId: mfSnapshot.id,
-          entityId: null,
-          companyName: mf.schemeName || mf.companyName,
-          ticker: null,
-          exchange: null,
-          market: "India",
-          currency: "INR",
-          accountId: mf.folioNo || null,
-          quantity: mf.units || 0,
-          lotSize: null,
-          avgCost: mf.avgCost || null,
-          allocationPct: null,
-          purchaseValue: mf.totalCost || null,
-          marketPrice: mf.currentNav || null,
-          currentValue: mf.currentValue || 0,
-          gainValue: mf.unrealisedGain || null,
-          gainPct: null,
-          needsReview: false,
-          rawHoldingText: `ISIN: ${mf.isin}${mf.folioNo ? `, Folio: ${mf.folioNo}` : ""}`,
-          rawRowJson: { isin: mf.isin, folioNo: mf.folioNo },
-        }));
-
-        const created = await storage.createHoldings(mfHoldings);
-
+      if (hasInsuranceImport) {
+        let insCreated = 0;
+        for (const ins of importInsurance) {
+          try {
+            await storage.createInsurancePolicy({
+              policyNumber: ins.policyNumber || "Unknown",
+              policyName: ins.policyName || ins.insurer || "Insurance Policy",
+              insurer: ins.insurer || null,
+              policyType: ins.policyType || "ULIP",
+              planName: ins.planName || null,
+              premiumAmount: ins.premiumAmount || null,
+              sumAssured: ins.sumAssured || null,
+              currentValue: ins.currentValue || 0,
+              maturityDate: ins.maturityDate || null,
+              startDate: null,
+              premiumFrequency: null,
+              status: "Active",
+              nominee: null,
+              units: ins.units || null,
+              nav: ins.nav || null,
+              fundValue: ins.currentValue || null,
+              notes: "Imported from CAS statement",
+              source: "CAS Import",
+              userId: getUserId(req),
+            });
+            insCreated++;
+          } catch (e: any) {
+            console.error(`[cas-import] Error creating insurance policy ${ins.policyNumber}:`, e.message);
+          }
+        }
         results.push({
-          portfolioId: mfPortfolio.id,
-          portfolioName: mfPortfolio.name,
-          snapshotId: mfSnapshot.id,
-          holdingsCount: created.length,
-          totalValue: importMutualFunds.reduce((s: number, mf: any) => s + (mf.currentValue || 0), 0),
-          isMutualFund: true,
+          portfolioName: "Insurance Policies",
+          holdingsCount: insCreated,
+          totalValue: importInsurance.reduce((s: number, ins: any) => s + (ins.currentValue || 0), 0),
+          isInsurance: true,
         });
       }
 
       seedCompaniesFromHoldings().catch(() => {});
 
-      console.log(`[cas-import] Success: ${results.length} portfolios imported`, results.map(r => `${r.portfolioName}: ${r.holdingsCount} holdings`).join(", "));
+      console.log(`[cas-import] Success: ${results.length} categories imported`, results.map(r => `${r.portfolioName}: ${r.holdingsCount} holdings`).join(", "));
       res.json({ imported: results, totalAccounts: results.length });
     } catch (err: any) {
       console.error("[cas-import] Error:", err);

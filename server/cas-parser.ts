@@ -22,6 +22,20 @@ export interface CasMutualFund {
   currentValue: number;
   unrealisedGain: number | null;
   annualisedReturn: number | null;
+  isDebtFund?: boolean;
+}
+
+export interface CasInsurancePolicy {
+  policyNumber: string;
+  policyName: string;
+  insurer: string;
+  planName: string | null;
+  premiumAmount: number | null;
+  sumAssured: number | null;
+  currentValue: number;
+  maturityDate: string | null;
+  units: number | null;
+  nav: number | null;
 }
 
 export interface CasDpAccount {
@@ -47,6 +61,7 @@ export interface CasParseResult {
   portfolioValue: number;
   dpAccounts: CasDpAccount[];
   mutualFunds: CasMfSection;
+  insurancePolicies: CasInsurancePolicy[];
   errors: string[];
 }
 
@@ -784,13 +799,139 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
     }
   }
 
+  const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|sovereign|treasury|arbitrage/i;
+
   const allMfFolios = [...mfFolios];
   for (const dmf of dematMfFolios) {
     if (!allMfFolios.some(f => f.isin === dmf.isin)) {
       allMfFolios.push(dmf);
     }
   }
+
+  for (const mf of allMfFolios) {
+    mf.isDebtFund = DEBT_KEYWORDS.test(mf.schemeName);
+  }
+
   const mfTotalValue = allMfFolios.reduce((sum, f) => sum + f.currentValue, 0);
+
+  const insurancePolicies: CasInsurancePolicy[] = [];
+  const insuranceStartIdx = allRows.findIndex(r => {
+    const l = r.line;
+    if (/Insurance\s*[-–—]?\s*Policies/i.test(l)) return true;
+    if (/Insurance\s+Policy/i.test(l) && !l.includes("PORTFOLIO")) return true;
+    if (/ULIP.*Polic/i.test(l)) return true;
+    if (/Life\s+Insurance.*Polic/i.test(l)) return true;
+    if (/Insurance\s*\(I\)/i.test(l)) return true;
+    return false;
+  });
+
+  if (insuranceStartIdx >= 0) {
+    let currentInsurer = "";
+    let currentPolicy: Partial<CasInsurancePolicy> = {};
+
+    for (let i = insuranceStartIdx + 1; i < allRows.length; i++) {
+      const row = allRows[i];
+      const line = row.line;
+
+      if (line.includes("Summary of value") || line.includes("PORTFOLIO COMPOSITION") ||
+          line.includes("GRAND TOTAL") || line.includes("Demat Account") ||
+          /Mutual\s+Fund/i.test(line)) break;
+
+      const insurerMatch = line.match(/^(.*(?:Life|Insurance|LIC|HDFC|ICICI|SBI|MAX|BAJAJ|TATA|BIRLA|KOTAK|AVIVA|PNB|CANARA|STAR|RELIANCE|ADITYA).*(?:Insurance|Life|Assurance).*?)(?:\s*$)/i);
+      if (insurerMatch && !line.includes("Policy") && line.length < 100) {
+        currentInsurer = insurerMatch[1].trim();
+        continue;
+      }
+
+      const policyMatch = line.match(/(?:Policy\s*(?:No)?\.?\s*:?\s*)([A-Z0-9][\w\-\/]+)/i);
+      if (policyMatch) {
+        if (currentPolicy.policyNumber && currentPolicy.currentValue && currentPolicy.currentValue > 0) {
+          insurancePolicies.push({
+            policyNumber: currentPolicy.policyNumber,
+            policyName: currentPolicy.policyName || currentInsurer || "Insurance Policy",
+            insurer: currentPolicy.insurer || currentInsurer || "Unknown",
+            planName: currentPolicy.planName || null,
+            premiumAmount: currentPolicy.premiumAmount || null,
+            sumAssured: currentPolicy.sumAssured || null,
+            currentValue: currentPolicy.currentValue,
+            maturityDate: currentPolicy.maturityDate || null,
+            units: currentPolicy.units || null,
+            nav: currentPolicy.nav || null,
+          });
+        }
+        currentPolicy = {
+          policyNumber: policyMatch[1].trim(),
+          insurer: currentInsurer,
+        };
+        continue;
+      }
+
+      if (currentPolicy.policyNumber) {
+        const planMatch = line.match(/Plan\s*(?:Name)?\s*:?\s*(.+)/i);
+        if (planMatch) {
+          currentPolicy.planName = planMatch[1].trim();
+          continue;
+        }
+
+        const sumMatch = line.match(/Sum\s*Assured\s*:?\s*₹?\s*([\d,]+\.?\d*)/i);
+        if (sumMatch) {
+          currentPolicy.sumAssured = parseIndianNumber(sumMatch[1]);
+          continue;
+        }
+
+        const premiumMatch = line.match(/Premium\s*(?:Amount)?\s*:?\s*₹?\s*([\d,]+\.?\d*)/i);
+        if (premiumMatch) {
+          currentPolicy.premiumAmount = parseIndianNumber(premiumMatch[1]);
+          continue;
+        }
+
+        const maturityMatch = line.match(/Maturity\s*(?:Date)?\s*:?\s*(\d{1,2}[-/]\w{3,}[-/]\d{2,4})/i);
+        if (maturityMatch) {
+          currentPolicy.maturityDate = maturityMatch[1];
+          continue;
+        }
+
+        const nameMatch = line.match(/(?:Scheme|Fund|Product)\s*(?:Name)?\s*:?\s*(.+)/i);
+        if (nameMatch && !currentPolicy.policyName) {
+          currentPolicy.policyName = nameMatch[1].trim();
+          continue;
+        }
+
+        const nums = row.items.filter(p => {
+          const cl = p.text.replace(/[`,\s]/g, "");
+          return /^-?[\d,]+\.?\d*$/.test(cl) && cl.length > 0;
+        }).map(p => parseIndianNumber(p.text));
+
+        if (nums.length >= 3 && !currentPolicy.currentValue) {
+          currentPolicy.units = nums[0];
+          currentPolicy.nav = nums[1];
+          currentPolicy.currentValue = nums[2];
+        } else if (nums.length >= 1 && !currentPolicy.currentValue) {
+          const valueMatch = line.match(/(?:Fund\s*Value|Current\s*Value|NAV\s*Value|Total\s*Value)\s*:?\s*₹?\s*([\d,]+\.?\d*)/i);
+          if (valueMatch) {
+            currentPolicy.currentValue = parseIndianNumber(valueMatch[1]);
+          } else if (nums[0] > 100) {
+            currentPolicy.currentValue = nums[0];
+          }
+        }
+      }
+    }
+
+    if (currentPolicy.policyNumber && currentPolicy.currentValue && currentPolicy.currentValue > 0) {
+      insurancePolicies.push({
+        policyNumber: currentPolicy.policyNumber,
+        policyName: currentPolicy.policyName || currentInsurer || "Insurance Policy",
+        insurer: currentPolicy.insurer || currentInsurer || "Unknown",
+        planName: currentPolicy.planName || null,
+        premiumAmount: currentPolicy.premiumAmount || null,
+        sumAssured: currentPolicy.sumAssured || null,
+        currentValue: currentPolicy.currentValue,
+        maturityDate: currentPolicy.maturityDate || null,
+        units: currentPolicy.units || null,
+        nav: currentPolicy.nav || null,
+      });
+    }
+  }
 
   const equityOnlyDpAccounts = dpAccounts
     .filter(dp => dp.holdings.length > 0)
@@ -811,6 +952,7 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       folios: allMfFolios,
       totalValue: mfTotalValue,
     },
+    insurancePolicies,
     errors,
   };
 }

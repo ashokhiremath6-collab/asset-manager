@@ -35,6 +35,7 @@ import {
   Upload,
   LogOut,
   Users,
+  Shield,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +77,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Stress Testing", icon: AlertTriangle, href: "/stress-test" },
   { label: "Exit Calendar", icon: CalendarClock, href: "/exit-calendar" },
   { label: "Audit Trail", icon: History, href: "/audit-trail" },
+  { label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
   { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },

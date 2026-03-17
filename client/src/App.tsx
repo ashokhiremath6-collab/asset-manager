@@ -39,6 +39,7 @@ import InsiderActivity from "@/pages/InsiderActivity";
 import Reports from "@/pages/Reports";
 import AiInsights from "@/pages/AiInsights";
 import DebtFunds from "@/pages/DebtFunds";
+import InsurancePolicies from "@/pages/InsurancePolicies";
 import CasImport from "@/pages/CasImport";
 import GroupsPage from "@/pages/GroupsPage";
 import AuthPage from "@/pages/AuthPage";
@@ -83,6 +84,7 @@ function Router() {
         <Route path="/audit-trail" component={AuditTrail} />
         <Route path="/ai-insights" component={AiInsights} />
         <Route path="/debt-funds" component={DebtFunds} />
+        <Route path="/insurance-policies" component={InsurancePolicies} />
         <Route path="/cas-import" component={CasImport} />
         <Route path="/groups" component={GroupsPage} />
         <Route path="/settings" component={Settings} />
