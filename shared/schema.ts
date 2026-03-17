@@ -788,6 +788,30 @@ export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies)
 export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
 export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
 
+export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  instrumentName: text("instrument_name").notNull(),
+  isin: text("isin"),
+  instrumentType: text("instrument_type").notNull(),
+  quantity: real("quantity").notNull(),
+  faceValuePerUnit: real("face_value_per_unit"),
+  purchasePrice: real("purchase_price"),
+  currentValue: real("current_value").notNull(),
+  couponRate: text("coupon_rate"),
+  maturityDate: text("maturity_date"),
+  issuer: text("issuer"),
+  creditRating: text("credit_rating"),
+  interestFrequency: text("interest_frequency"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertFixedIncomeHoldingSchema = createInsertSchema(fixedIncomeHoldings).omit({ id: true, createdAt: true, updatedAt: true });
+export type FixedIncomeHolding = typeof fixedIncomeHoldings.$inferSelect;
+export type InsertFixedIncomeHolding = z.infer<typeof insertFixedIncomeHoldingSchema>;
+
 export const researchedEquities = pgTable("researched_equities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),

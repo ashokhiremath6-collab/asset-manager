@@ -36,6 +36,7 @@ import {
   aiInsights, type AiInsight, type InsertAiInsight,
   debtFunds, type DebtFund, type InsertDebtFund,
   insurancePolicies, type InsurancePolicy, type InsertInsurancePolicy,
+  fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
 } from "@shared/schema";
 
@@ -185,6 +186,11 @@ export interface IStorage {
   createPmsChurn(data: InsertPmsChurn): Promise<PmsChurn>;
   updatePmsChurn(id: string, data: Partial<InsertPmsChurn>): Promise<PmsChurn | undefined>;
   deletePmsChurn(id: string): Promise<void>;
+  getFixedIncomeHoldings(userId?: UserIdFilter): Promise<FixedIncomeHolding[]>;
+  getFixedIncomeHolding(id: string): Promise<FixedIncomeHolding | undefined>;
+  createFixedIncomeHolding(data: InsertFixedIncomeHolding): Promise<FixedIncomeHolding>;
+  updateFixedIncomeHolding(id: string, data: Partial<InsertFixedIncomeHolding>): Promise<FixedIncomeHolding | undefined>;
+  deleteFixedIncomeHolding(id: string): Promise<void>;
   getInsurancePolicies(userId?: UserIdFilter): Promise<InsurancePolicy[]>;
   getInsurancePolicy(id: string): Promise<InsurancePolicy | undefined>;
   createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy>;
@@ -873,6 +879,27 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteDebtFund(id: string): Promise<void> {
     await db.delete(debtFunds).where(eq(debtFunds.id, id));
+  }
+  // ─── Fixed Income Holdings ─────────────────────────────
+  async getFixedIncomeHoldings(userId?: UserIdFilter): Promise<FixedIncomeHolding[]> {
+    const w = userIdWhere(fixedIncomeHoldings.userId, userId);
+    if (w) return db.select().from(fixedIncomeHoldings).where(w).orderBy(desc(fixedIncomeHoldings.currentValue));
+    return db.select().from(fixedIncomeHoldings).orderBy(desc(fixedIncomeHoldings.currentValue));
+  }
+  async getFixedIncomeHolding(id: string): Promise<FixedIncomeHolding | undefined> {
+    const [row] = await db.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.id, id));
+    return row;
+  }
+  async createFixedIncomeHolding(data: InsertFixedIncomeHolding): Promise<FixedIncomeHolding> {
+    const [row] = await db.insert(fixedIncomeHoldings).values(data).returning();
+    return row;
+  }
+  async updateFixedIncomeHolding(id: string, data: Partial<InsertFixedIncomeHolding>): Promise<FixedIncomeHolding | undefined> {
+    const [row] = await db.update(fixedIncomeHoldings).set({ ...data, updatedAt: new Date() }).where(eq(fixedIncomeHoldings.id, id)).returning();
+    return row;
+  }
+  async deleteFixedIncomeHolding(id: string): Promise<void> {
+    await db.delete(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.id, id));
   }
   // ─── Insurance Policies ──────────────────────────────────
   async getInsurancePolicies(userId?: UserIdFilter): Promise<InsurancePolicy[]> {

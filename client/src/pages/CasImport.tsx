@@ -290,7 +290,9 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
       queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
 
       toast({
         title: "Import Complete",
@@ -306,7 +308,7 @@ export default function CasImport() {
   }, [result, dpConfigs, importMfs, importInsurancePolicies, importFixedIncome, toast, queryClient, navigate]);
 
   const handleClearAll = useCallback(async () => {
-    if (!confirm("This will delete all portfolios, debt funds, and insurance policies that were created from CAS imports. Continue?")) return;
+    if (!confirm("This will delete all portfolios, debt funds, fixed income, and insurance policies that were created from CAS imports. Continue?")) return;
     setClearing(true);
     try {
       const response = await fetch("/api/cas/imports", { method: "DELETE" });
@@ -318,12 +320,14 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
       queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       setResult(null);
       setDpConfigs([]);
       const parts = [`${data.deleted} portfolio${data.deleted !== 1 ? "s" : ""}`];
       if (data.debtFundsDeleted) parts.push(`${data.debtFundsDeleted} debt fund${data.debtFundsDeleted !== 1 ? "s" : ""}`);
+      if (data.fixedIncomeDeleted) parts.push(`${data.fixedIncomeDeleted} fixed income`);
       if (data.insuranceDeleted) parts.push(`${data.insuranceDeleted} insurance polic${data.insuranceDeleted !== 1 ? "ies" : "y"}`);
       toast({ title: "CAS Imports Cleared", description: `Deleted ${parts.join(", ")}` });
     } catch (err: any) {

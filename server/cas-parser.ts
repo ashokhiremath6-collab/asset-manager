@@ -785,30 +785,43 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
     const fixedIncomeSections = ["corporate_bond", "govt_security", "sgb", "zero_coupon", "money_market", "securitised"] as const;
     if (fixedIncomeSections.includes(sectionType as any)) {
-      const typeMap: Record<string, FixedIncomeType> = {
-        corporate_bond: "CORPORATE_BOND",
-        govt_security: "GOVT_SECURITY",
-        sgb: "SGB",
-        zero_coupon: "ZERO_COUPON",
-        money_market: "MONEY_MARKET",
-        securitised: "SECURITISED",
-      };
-      const instrType = typeMap[sectionType!] || "OTHER";
-      const { holding, endIdx } = parseNsdlFixedIncomeHolding(allRows, i, instrType);
-      if (holding) {
-        fixedIncomeHoldings.push(holding);
+      if (isin.startsWith("INF")) {
+        console.log(`[cas-parse] ISIN ${isin} starts with INF (mutual fund) in ${sectionType} section — resetting sectionType`);
+        sectionType = null;
+      } else {
+        const typeMap: Record<string, FixedIncomeType> = {
+          corporate_bond: "CORPORATE_BOND",
+          govt_security: "GOVT_SECURITY",
+          sgb: "SGB",
+          zero_coupon: "ZERO_COUPON",
+          money_market: "MONEY_MARKET",
+          securitised: "SECURITISED",
+        };
+        const instrType = typeMap[sectionType!] || "OTHER";
+        console.log(`[cas-parse] Parsing fixed income: ${isin} as ${instrType}, line: ${line.substring(0, 80)}`);
+        const { holding, endIdx } = parseNsdlFixedIncomeHolding(allRows, i, instrType);
+        if (holding) {
+          console.log(`[cas-parse] Fixed income parsed: ${holding.companyName} (${instrType}) ${isin}: qty=${holding.quantity}, faceValue=${holding.faceValuePerUnit}, value=${holding.currentValue}`);
+          fixedIncomeHoldings.push(holding);
+        } else {
+          console.log(`[cas-parse] Fixed income parse FAILED for ${isin}`);
+        }
+        i = endIdx - 1;
+        continue;
       }
-      i = endIdx - 1;
-      continue;
     }
 
     if (sectionType === "preference_share") {
-      const { holding, endIdx } = parseNsdlFixedIncomeHolding(allRows, i, "PREFERENCE_SHARE");
-      if (holding) {
-        fixedIncomeHoldings.push(holding);
+      if (isin.startsWith("INF")) {
+        sectionType = null;
+      } else {
+        const { holding, endIdx } = parseNsdlFixedIncomeHolding(allRows, i, "PREFERENCE_SHARE");
+        if (holding) {
+          fixedIncomeHoldings.push(holding);
+        }
+        i = endIdx - 1;
+        continue;
       }
-      i = endIdx - 1;
-      continue;
     }
 
     if (sectionType === "postal_saving" || sectionType === "nps") {

@@ -58,3 +58,6 @@ Equity Decision Desk is a professional equity portfolio management application d
     - `PostgreSQL`
 - **ORM**:
     - `Drizzle ORM`
+
+## Recent Changes
+- **Fixed Income Page** (Mar 2026): New `fixedIncomeHoldings` DB table and `/fixed-income` page for tracking corporate bonds, government securities, SGBs, NCDs, and other instruments. Full CRUD via `/api/fixed-income`. Frontend shows summary cards, grouped holdings by type with coupon/maturity/rating, and allocation breakdown. Sidebar entry under Portfolios. CAS import saves fixed income to this table (not as a portfolio). Dashboard aggregation includes fixed income. CAS clear-all deletes CAS-imported fixed income entries. Parser fix: INF-prefixed ISINs in fixed income sections reset sectionType to prevent MF misclassification.

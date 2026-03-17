@@ -1,0 +1,444 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { api } from "@/lib/api";
+import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent } from "lucide-react";
+
+interface FixedIncomeHolding {
+  id: string;
+  instrumentName: string;
+  isin: string | null;
+  instrumentType: string;
+  quantity: number;
+  faceValuePerUnit: number | null;
+  purchasePrice: number | null;
+  currentValue: number;
+  couponRate: string | null;
+  maturityDate: string | null;
+  issuer: string | null;
+  creditRating: string | null;
+  interestFrequency: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+const INSTRUMENT_TYPES = [
+  { value: "CORPORATE_BOND", label: "Corporate Bond" },
+  { value: "GOVT_SECURITY", label: "Government Security" },
+  { value: "SGB", label: "Sovereign Gold Bond" },
+  { value: "NCD", label: "Non-Convertible Debenture" },
+  { value: "ZERO_COUPON", label: "Zero Coupon Bond" },
+  { value: "MONEY_MARKET", label: "Money Market" },
+  { value: "SECURITISED", label: "Securitised Instrument" },
+  { value: "PREFERENCE_SHARE", label: "Preference Share" },
+  { value: "TAX_FREE_BOND", label: "Tax-Free Bond" },
+  { value: "OTHER", label: "Other" },
+];
+
+function fmtINR(v: number | null | undefined): string {
+  if (v == null) return "—";
+  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
+  return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+}
+
+function getTypeColor(type: string): string {
+  switch (type) {
+    case "CORPORATE_BOND": return "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300";
+    case "GOVT_SECURITY": return "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300";
+    case "SGB": return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300";
+    case "NCD": return "bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300";
+    case "TAX_FREE_BOND": return "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300";
+    default: return "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-300";
+  }
+}
+
+const emptyForm = {
+  instrumentName: "",
+  isin: "",
+  instrumentType: "CORPORATE_BOND",
+  quantity: "",
+  faceValuePerUnit: "",
+  purchasePrice: "",
+  currentValue: "",
+  couponRate: "",
+  maturityDate: "",
+  issuer: "",
+  creditRating: "",
+  interestFrequency: "",
+  notes: "",
+};
+
+export default function FixedIncome() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [showForm, setShowForm] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState(emptyForm);
+
+  const { data: holdings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
+    queryKey: ["/api/fixed-income"],
+    queryFn: () => api("/api/fixed-income"),
+  });
+
+  const createMut = useMutation({
+    mutationFn: (data: any) => api("/api/fixed-income", { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      setShowForm(false);
+      setForm(emptyForm);
+      toast({ title: "Added", description: "Fixed income holding added" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const updateMut = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: any }) => api(`/api/fixed-income/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      setShowForm(false);
+      setEditId(null);
+      setForm(emptyForm);
+      toast({ title: "Updated", description: "Holding updated" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => api(`/api/fixed-income/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      toast({ title: "Deleted" });
+    },
+  });
+
+  const totalValue = holdings.reduce((s, h) => s + h.currentValue, 0);
+  const totalFaceValue = holdings.reduce((s, h) => s + (h.faceValuePerUnit || 0) * h.quantity, 0);
+  const typeGroups: Record<string, FixedIncomeHolding[]> = {};
+  for (const h of holdings) {
+    (typeGroups[h.instrumentType] ||= []).push(h);
+  }
+
+  function handleSubmit() {
+    const payload = {
+      instrumentName: form.instrumentName,
+      isin: form.isin || null,
+      instrumentType: form.instrumentType,
+      quantity: parseFloat(form.quantity) || 0,
+      faceValuePerUnit: form.faceValuePerUnit ? parseFloat(form.faceValuePerUnit) : null,
+      purchasePrice: form.purchasePrice ? parseFloat(form.purchasePrice) : null,
+      currentValue: parseFloat(form.currentValue) || 0,
+      couponRate: form.couponRate || null,
+      maturityDate: form.maturityDate || null,
+      issuer: form.issuer || null,
+      creditRating: form.creditRating || null,
+      interestFrequency: form.interestFrequency || null,
+      notes: form.notes || null,
+    };
+    if (editId) {
+      updateMut.mutate({ id: editId, data: payload });
+    } else {
+      createMut.mutate(payload);
+    }
+  }
+
+  function startEdit(h: FixedIncomeHolding) {
+    setEditId(h.id);
+    setForm({
+      instrumentName: h.instrumentName,
+      isin: h.isin || "",
+      instrumentType: h.instrumentType,
+      quantity: String(h.quantity),
+      faceValuePerUnit: h.faceValuePerUnit ? String(h.faceValuePerUnit) : "",
+      purchasePrice: h.purchasePrice ? String(h.purchasePrice) : "",
+      currentValue: String(h.currentValue),
+      couponRate: h.couponRate || "",
+      maturityDate: h.maturityDate || "",
+      issuer: h.issuer || "",
+      creditRating: h.creditRating || "",
+      interestFrequency: h.interestFrequency || "",
+      notes: h.notes || "",
+    });
+    setShowForm(true);
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-fixed-income-title">
+            <Scale className="h-6 w-6" />
+            Fixed Income
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Corporate bonds, government securities, SGBs, and other fixed income instruments
+          </p>
+        </div>
+        <Dialog open={showForm} onOpenChange={(open) => { setShowForm(open); if (!open) { setEditId(null); setForm(emptyForm); } }}>
+          <DialogTrigger asChild>
+            <Button data-testid="button-add-fixed-income">
+              <Plus className="h-4 w-4 mr-2" />
+              Add Holding
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{editId ? "Edit" : "Add"} Fixed Income Holding</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-3">
+              <div>
+                <Label>Instrument Name *</Label>
+                <Input value={form.instrumentName} onChange={e => setForm({ ...form, instrumentName: e.target.value })} placeholder="e.g., TATA CAPITAL FINANCIAL SERVICES NCD" data-testid="input-fi-name" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Type</Label>
+                  <Select value={form.instrumentType} onValueChange={v => setForm({ ...form, instrumentType: v })}>
+                    <SelectTrigger data-testid="select-fi-type"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {INSTRUMENT_TYPES.map(t => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>ISIN</Label>
+                  <Input value={form.isin} onChange={e => setForm({ ...form, isin: e.target.value })} placeholder="INE..." data-testid="input-fi-isin" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Quantity *</Label>
+                  <Input type="number" value={form.quantity} onChange={e => setForm({ ...form, quantity: e.target.value })} data-testid="input-fi-quantity" />
+                </div>
+                <div>
+                  <Label>Face Value per Unit</Label>
+                  <Input type="number" value={form.faceValuePerUnit} onChange={e => setForm({ ...form, faceValuePerUnit: e.target.value })} data-testid="input-fi-facevalue" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Current Value (₹) *</Label>
+                  <Input type="number" value={form.currentValue} onChange={e => setForm({ ...form, currentValue: e.target.value })} data-testid="input-fi-value" />
+                </div>
+                <div>
+                  <Label>Purchase Price</Label>
+                  <Input type="number" value={form.purchasePrice} onChange={e => setForm({ ...form, purchasePrice: e.target.value })} data-testid="input-fi-purchase" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Coupon Rate</Label>
+                  <Input value={form.couponRate} onChange={e => setForm({ ...form, couponRate: e.target.value })} placeholder="e.g., 8.5%" data-testid="input-fi-coupon" />
+                </div>
+                <div>
+                  <Label>Maturity Date</Label>
+                  <Input value={form.maturityDate} onChange={e => setForm({ ...form, maturityDate: e.target.value })} placeholder="e.g., 15-Mar-2028" data-testid="input-fi-maturity" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>Issuer</Label>
+                  <Input value={form.issuer} onChange={e => setForm({ ...form, issuer: e.target.value })} placeholder="e.g., Tata Capital" data-testid="input-fi-issuer" />
+                </div>
+                <div>
+                  <Label>Credit Rating</Label>
+                  <Input value={form.creditRating} onChange={e => setForm({ ...form, creditRating: e.target.value })} placeholder="e.g., AAA" data-testid="input-fi-rating" />
+                </div>
+              </div>
+              <div>
+                <Label>Interest Frequency</Label>
+                <Select value={form.interestFrequency || "none"} onValueChange={v => setForm({ ...form, interestFrequency: v === "none" ? "" : v })}>
+                  <SelectTrigger data-testid="select-fi-frequency"><SelectValue placeholder="Select..." /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Not specified</SelectItem>
+                    <SelectItem value="Monthly">Monthly</SelectItem>
+                    <SelectItem value="Quarterly">Quarterly</SelectItem>
+                    <SelectItem value="Semi-Annual">Semi-Annual</SelectItem>
+                    <SelectItem value="Annual">Annual</SelectItem>
+                    <SelectItem value="Cumulative">Cumulative</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Notes</Label>
+                <Input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} data-testid="input-fi-notes" />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setShowForm(false); setEditId(null); setForm(emptyForm); }}>Cancel</Button>
+              <Button onClick={handleSubmit} disabled={!form.instrumentName || !form.quantity || !form.currentValue} data-testid="button-fi-save">
+                {editId ? "Update" : "Add"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card>
+          <CardContent className="pt-4 pb-3">
+            <p className="text-xs text-muted-foreground">Total Holdings</p>
+            <p className="text-xl font-bold" data-testid="text-fi-count">{holdings.length}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4 pb-3">
+            <p className="text-xs text-muted-foreground">Current Value</p>
+            <p className="text-xl font-bold text-green-600" data-testid="text-fi-value">{fmtINR(totalValue)}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4 pb-3">
+            <p className="text-xs text-muted-foreground">Face Value</p>
+            <p className="text-xl font-bold" data-testid="text-fi-facevalue">{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-4 pb-3">
+            <p className="text-xs text-muted-foreground">Instrument Types</p>
+            <p className="text-xl font-bold" data-testid="text-fi-types">{Object.keys(typeGroups).length}</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {isLoading ? (
+        <div className="text-center py-12 text-muted-foreground">Loading...</div>
+      ) : holdings.length === 0 ? (
+        <Card>
+          <CardContent className="py-16 text-center">
+            <Scale className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
+            <h3 className="text-lg font-semibold mb-2">No Fixed Income Holdings Yet</h3>
+            <p className="text-sm text-muted-foreground mb-4">
+              Add corporate bonds, government securities, or other fixed income instruments to track
+            </p>
+            <Button onClick={() => setShowForm(true)} data-testid="button-add-first-fi">
+              <Plus className="h-4 w-4 mr-2" />
+              Add Your First Holding
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {Object.entries(typeGroups).map(([type, items]) => {
+            const typeLabel = INSTRUMENT_TYPES.find(t => t.value === type)?.label || type.replace(/_/g, " ");
+            const groupTotal = items.reduce((s, h) => s + h.currentValue, 0);
+            return (
+              <Card key={type}>
+                <CardHeader className="pb-2">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Badge className={getTypeColor(type)}>{typeLabel}</Badge>
+                      <span className="text-muted-foreground font-normal text-sm">{items.length} holding{items.length > 1 ? "s" : ""}</span>
+                    </CardTitle>
+                    <span className="font-semibold text-sm">{fmtINR(groupTotal)}</span>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="border rounded-md overflow-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-muted/50">
+                        <tr>
+                          <th className="text-left p-2 font-medium">Instrument</th>
+                          <th className="text-left p-2 font-medium">ISIN</th>
+                          <th className="text-right p-2 font-medium">Qty</th>
+                          <th className="text-right p-2 font-medium">Face Value</th>
+                          <th className="text-left p-2 font-medium">Coupon</th>
+                          <th className="text-left p-2 font-medium">Maturity</th>
+                          <th className="text-left p-2 font-medium">Rating</th>
+                          <th className="text-right p-2 font-medium">Value</th>
+                          <th className="p-2 w-20"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.map(h => (
+                          <tr key={h.id} className="border-t hover:bg-muted/30" data-testid={`row-fi-${h.id}`}>
+                            <td className="p-2 max-w-[220px]">
+                              <div className="font-medium truncate" title={h.instrumentName}>{h.instrumentName}</div>
+                              {h.issuer && <div className="text-xs text-muted-foreground">{h.issuer}</div>}
+                            </td>
+                            <td className="p-2 font-mono text-xs text-muted-foreground">{h.isin || "—"}</td>
+                            <td className="p-2 text-right">{h.quantity.toLocaleString()}</td>
+                            <td className="p-2 text-right">{h.faceValuePerUnit ? `₹${h.faceValuePerUnit.toLocaleString()}` : "—"}</td>
+                            <td className="p-2">
+                              {h.couponRate ? (
+                                <span className="flex items-center gap-1">
+                                  <Percent className="h-3 w-3 text-muted-foreground" />
+                                  {h.couponRate}
+                                </span>
+                              ) : "—"}
+                            </td>
+                            <td className="p-2">
+                              {h.maturityDate ? (
+                                <span className="flex items-center gap-1">
+                                  <Calendar className="h-3 w-3 text-muted-foreground" />
+                                  {h.maturityDate}
+                                </span>
+                              ) : "—"}
+                            </td>
+                            <td className="p-2">
+                              {h.creditRating ? (
+                                <Badge variant="outline" className="text-xs">{h.creditRating}</Badge>
+                              ) : "—"}
+                            </td>
+                            <td className="p-2 text-right font-semibold">{fmtINR(h.currentValue)}</td>
+                            <td className="p-2">
+                              <div className="flex items-center gap-1">
+                                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEdit(h)} data-testid={`button-edit-fi-${h.id}`}>
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={() => { if (confirm("Delete this holding?")) deleteMut.mutate(h.id); }} data-testid={`button-delete-fi-${h.id}`}>
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+
+          {Object.keys(typeGroups).length > 1 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Allocation by Type</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-2">
+                  {Object.entries(typeGroups).sort((a, b) => b[1].reduce((s, h) => s + h.currentValue, 0) - a[1].reduce((s, h) => s + h.currentValue, 0)).map(([type, items]) => {
+                    const groupTotal = items.reduce((s, h) => s + h.currentValue, 0);
+                    const pct = totalValue > 0 ? (groupTotal / totalValue) * 100 : 0;
+                    const label = INSTRUMENT_TYPES.find(t => t.value === type)?.label || type.replace(/_/g, " ");
+                    return (
+                      <div key={type} className="flex items-center gap-3">
+                        <div className="w-40 text-sm font-medium truncate">{label}</div>
+                        <div className="flex-1 h-5 bg-muted rounded-full overflow-hidden">
+                          <div className="h-full bg-primary/60 rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                        <div className="w-20 text-right text-sm font-medium">{pct.toFixed(1)}%</div>
+                        <div className="w-24 text-right text-sm text-muted-foreground">{fmtINR(groupTotal)}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -2254,6 +2254,26 @@ export async function registerRoutes(
       });
     }
 
+    const fixedIncomeItems = await storage.getFixedIncomeHoldings(visibleUserIds);
+    let fixedIncomeTotal = 0;
+    for (const fi of fixedIncomeItems) {
+      fixedIncomeTotal += fi.currentValue || 0;
+    }
+    if (fixedIncomeTotal > 0) {
+      grandTotal += fixedIncomeTotal;
+      typeBreakdown["Fixed Income"] = (typeBreakdown["Fixed Income"] || 0) + fixedIncomeTotal;
+      portfolioBreakdown.push({
+        name: "Fixed Income",
+        type: "FIXED_INCOME",
+        value: fixedIncomeTotal,
+        valueInr: fixedIncomeTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
     const pendingDecisions = (await storage.getDecisions(visibleUserIds)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist(visibleUserIds);
     const themes = await storage.getThemes(visibleUserIds);
@@ -2268,7 +2288,7 @@ export async function registerRoutes(
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0,
+      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0,
       totalValue: grandTotal,
       holdingsCount: allHoldings.length,
       portfolioBreakdown,
@@ -5525,6 +5545,44 @@ Respond with ONLY valid JSON:
     res.json({ success: true });
   });
 
+  // ─── Fixed Income Holdings ─────────────────────────────
+  app.get("/api/fixed-income", async (req: Request, res: Response) => {
+    const holdings = await storage.getFixedIncomeHoldings(await getVisibleUserIds(req));
+    res.json(holdings);
+  });
+
+  app.get("/api/fixed-income/:id", async (req: Request, res: Response) => {
+    const holding = await storage.getFixedIncomeHolding(param(req, "id"));
+    if (!holding) return res.status(404).json({ message: "Not found" });
+    res.json(holding);
+  });
+
+  app.post("/api/fixed-income", async (req: Request, res: Response) => {
+    try {
+      const { insertFixedIncomeHoldingSchema } = await import("@shared/schema");
+      const parsed = insertFixedIncomeHoldingSchema.parse({ ...req.body, userId: getUserId(req) });
+      const holding = await storage.createFixedIncomeHolding(parsed);
+      res.json(holding);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Invalid data" });
+    }
+  });
+
+  app.put("/api/fixed-income/:id", async (req: Request, res: Response) => {
+    try {
+      const updated = await storage.updateFixedIncomeHolding(param(req, "id"), req.body);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Invalid data" });
+    }
+  });
+
+  app.delete("/api/fixed-income/:id", async (req: Request, res: Response) => {
+    await storage.deleteFixedIncomeHolding(param(req, "id"));
+    res.json({ ok: true });
+  });
+
   // ─── Debt Funds ─────────────────────────────────────────
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const funds = await storage.getDebtFunds(await getVisibleUserIds(req));
@@ -6052,7 +6110,16 @@ Respond with ONLY valid JSON:
       }
       console.log(`[cas-clear] Deleted ${insDeleted} CAS insurance policies`);
 
-      res.json({ deleted: deletedCount, debtFundsDeleted: debtDeleted, insuranceDeleted: insDeleted, portfolioIds: casPortfolios.map(p => p.id) });
+      const allFixedIncome = await storage.getFixedIncomeHoldings(userId);
+      const casFixedIncome = allFixedIncome.filter(fi => fi.notes && fi.notes.includes("Imported from CAS"));
+      let fiDeleted = 0;
+      for (const fi of casFixedIncome) {
+        await storage.deleteFixedIncomeHolding(fi.id);
+        fiDeleted++;
+      }
+      console.log(`[cas-clear] Deleted ${fiDeleted} CAS fixed income holdings`);
+
+      res.json({ deleted: deletedCount, debtFundsDeleted: debtDeleted, insuranceDeleted: insDeleted, fixedIncomeDeleted: fiDeleted, portfolioIds: casPortfolios.map(p => p.id) });
     } catch (err: any) {
       console.error("[cas-clear] Error:", err);
       res.status(500).json({ message: err.message || "Failed to clear CAS imports" });
@@ -6315,65 +6382,44 @@ Respond with ONLY valid JSON:
       }
 
       if (hasFixedIncomeImport) {
-        const fiPortfolioName = "CAS Import - Fixed Income";
-        const allPortfolios = await storage.getPortfolios(getUserId(req));
-        let fiPortfolio = allPortfolios.find(p => p.name === fiPortfolioName);
-
-        if (!fiPortfolio) {
-          fiPortfolio = await storage.createPortfolio({
-            name: fiPortfolioName,
-            type: "DIRECT_EQUITY",
-            parentId: null,
-            manager: null,
-            description: "Corporate bonds, government securities, and other fixed income from CAS",
-            market: "India",
-            currency: "INR",
-            entityId: null,
-            userId: getUserId(req),
-          });
+        let fiCreated = 0;
+        const existingFi = await storage.getFixedIncomeHoldings(getUserId(req));
+        for (const fi of importFixedIncome) {
+          try {
+            const existingByIsin = existingFi.find(e => e.isin && fi.isin && e.isin === fi.isin);
+            if (existingByIsin) {
+              console.log(`[cas-import] Skipping duplicate fixed income: ${fi.companyName} (${fi.isin})`);
+              continue;
+            }
+            await storage.createFixedIncomeHolding({
+              instrumentName: fi.companyName || "Unknown Instrument",
+              isin: fi.isin || null,
+              instrumentType: fi.instrumentType || "CORPORATE_BOND",
+              quantity: fi.quantity || 0,
+              faceValuePerUnit: fi.faceValuePerUnit || null,
+              purchasePrice: null,
+              currentValue: fi.currentValue || 0,
+              couponRate: fi.couponRate || null,
+              maturityDate: fi.maturityDate || null,
+              issuer: null,
+              creditRating: null,
+              interestFrequency: null,
+              notes: `Imported from CAS`,
+              userId: getUserId(req),
+            });
+            fiCreated++;
+          } catch (e: any) {
+            console.error(`[cas-import] Error creating fixed income ${fi.companyName}:`, e.message);
+          }
         }
-
         const fiTotalValue = importFixedIncome.reduce((s: number, fi: any) => s + (fi.currentValue || 0), 0);
-        const fiSnapshot = await storage.createSnapshot({
-          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
-          sourceName: "CAS Import - Fixed Income",
-          totalValue: fiTotalValue,
-          portfolioId: fiPortfolio.id,
-        });
-
-        const fiHoldings = importFixedIncome.map((fi: any) => ({
-          snapshotId: fiSnapshot.id,
-          entityId: null,
-          companyName: `${fi.companyName}${fi.instrumentType ? ` [${fi.instrumentType.replace(/_/g, " ")}]` : ""}`,
-          ticker: null,
-          exchange: null,
-          market: "India",
-          currency: "INR",
-          accountId: null,
-          quantity: fi.quantity || 0,
-          lotSize: null,
-          avgCost: fi.faceValuePerUnit || null,
-          allocationPct: null,
-          purchaseValue: fi.faceValuePerUnit && fi.quantity ? fi.faceValuePerUnit * fi.quantity : null,
-          marketPrice: fi.marketPrice || fi.faceValuePerUnit || null,
-          currentValue: fi.currentValue || 0,
-          gainValue: null,
-          gainPct: null,
-          needsReview: false,
-          rawHoldingText: `ISIN: ${fi.isin}, Type: ${fi.instrumentType}${fi.maturityDate ? `, Maturity: ${fi.maturityDate}` : ""}${fi.couponRate ? `, Coupon: ${fi.couponRate}` : ""}`,
-          rawRowJson: { isin: fi.isin, instrumentType: fi.instrumentType, maturityDate: fi.maturityDate, couponRate: fi.couponRate, faceValuePerUnit: fi.faceValuePerUnit },
-        }));
-
-        const created = await storage.createHoldings(fiHoldings);
         results.push({
-          portfolioId: fiPortfolio.id,
-          portfolioName: fiPortfolio.name,
-          snapshotId: fiSnapshot.id,
-          holdingsCount: created.length,
+          portfolioName: "Fixed Income",
+          holdingsCount: fiCreated,
           totalValue: fiTotalValue,
           isFixedIncome: true,
         });
-        console.log(`[cas-import] Fixed income: ${created.length} holdings, total ₹${fiTotalValue.toLocaleString()}`);
+        console.log(`[cas-import] Fixed income: ${fiCreated} holdings, total ₹${fiTotalValue.toLocaleString()}`);
       }
 
       if (hasInsuranceImport) {
