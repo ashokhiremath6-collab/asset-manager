@@ -398,6 +398,40 @@ export async function registerRoutes(
     res.json(enriched);
   });
 
+  app.get("/api/portfolios/foreign-summary", async (req: Request, res: Response) => {
+    try {
+      const userIds = await getVisibleUserIds(req);
+      const allPortfolios = await storage.getPortfolios(userIds);
+      const isConsolidated = (name: string) => {
+        const n = (name || "").trim().toUpperCase();
+        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+      };
+      const foreignPortfolios = allPortfolios.filter((p: any) => p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
+      let totalValue = 0;
+      let totalValueInr = 0;
+      let totalStocks = 0;
+      let portfolioCount = 0;
+      const currencies = new Set<string>();
+      for (const fp of foreignPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(fp.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        const val = latest.totalValue || 0;
+        totalValue += val;
+        const cur = (fp.currency || "USD").toUpperCase();
+        currencies.add(cur);
+        const fxRate = cur === "INR" ? 1 : await getExchangeRate(cur, "INR");
+        totalValueInr += val * fxRate;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        totalStocks += holdings.length;
+        portfolioCount++;
+      }
+      res.json({ totalValue, totalValueInr, totalStocks, portfolioCount, currencies: Array.from(currencies) });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
     try {
       const userIds = await getVisibleUserIds(req);

@@ -104,9 +104,12 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   });
 
   const handleLogout = async () => {
-    await fetch("/api/logout", { method: "POST", credentials: "include" });
+    try {
+      await fetch("/api/logout", { method: "POST", credentials: "include" });
+    } catch (e) {}
     queryClient.clear();
     queryClient.setQueryData(["/api/user"], null);
+    window.location.href = "/";
   };
 
   const { data: allPortfolios } = useQuery({

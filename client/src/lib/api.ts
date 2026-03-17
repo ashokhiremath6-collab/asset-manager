@@ -30,6 +30,7 @@ export const api = {
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
   getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
+  getForeignSummary: () => fetchAPI("/portfolios/foreign-summary"),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
 
   // Entities

@@ -10,8 +10,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, Trash2 } from "lucide-react";
+import { Plus, Globe, ArrowRight, Trash2, TrendingUp } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -38,6 +39,19 @@ export default function ForeignStocks() {
   });
 
   const foreignPortfolios = (allPortfolios || []).filter((p: any) => p.type === "FOREIGN_STOCKS");
+
+  const { data: foreignSummary } = useQuery({
+    queryKey: ["foreign-summary"],
+    queryFn: api.getForeignSummary,
+    staleTime: 60000,
+    enabled: foreignPortfolios.length > 0,
+  });
+
+  const fmtCr = (val: number) => {
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${val.toLocaleString("en-IN")}`;
+  };
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
@@ -159,6 +173,32 @@ export default function ForeignStocks() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {foreignSummary && foreignSummary.totalValueInr > 0 && (
+        <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Value (INR)</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value">{fmtCr(foreignSummary.totalValueInr)}</p>
+              <p className="text-xs text-muted-foreground mt-1">Across {foreignSummary.portfolioCount} portfolios</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-stocks">{foreignSummary.totalStocks}</p>
+              <p className="text-xs text-muted-foreground mt-1">Holdings across all portfolios</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Currencies</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-currencies">{foreignSummary.currencies?.join(", ") || "—"}</p>
+              <p className="text-xs text-muted-foreground mt-1">Active currencies</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
