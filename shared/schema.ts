@@ -759,6 +759,35 @@ export const insertDebtFundSchema = createInsertSchema(debtFunds).omit({ id: tru
 export type DebtFund = typeof debtFunds.$inferSelect;
 export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
 
+export const insurancePolicies = pgTable("insurance_policies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  policyNumber: text("policy_number").notNull(),
+  policyName: text("policy_name").notNull(),
+  insurer: text("insurer"),
+  policyType: text("policy_type"),
+  planName: text("plan_name"),
+  premiumAmount: real("premium_amount"),
+  sumAssured: real("sum_assured"),
+  currentValue: real("current_value"),
+  maturityDate: text("maturity_date"),
+  startDate: text("start_date"),
+  premiumFrequency: text("premium_frequency"),
+  status: text("status").default("Active"),
+  nominee: text("nominee"),
+  units: real("units"),
+  nav: real("nav"),
+  fundValue: real("fund_value"),
+  notes: text("notes"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
+export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
+
 export const researchedEquities = pgTable("researched_equities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
