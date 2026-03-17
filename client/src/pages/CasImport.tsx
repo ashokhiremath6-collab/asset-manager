@@ -23,6 +23,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronRight,
+  Trash2,
 } from "lucide-react";
 
 interface CasHolding {
@@ -105,6 +106,7 @@ export default function CasImport() {
   const [result, setResult] = useState<CasResult | null>(null);
   const [dpConfigs, setDpConfigs] = useState<DpConfig[]>([]);
   const [importMfs, setImportMfs] = useState(true);
+  const [clearing, setClearing] = useState(false);
 
   const { data: portfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -227,6 +229,33 @@ export default function CasImport() {
     }
   }, [result, dpConfigs, toast, queryClient, navigate]);
 
+  const handleClearAll = useCallback(async () => {
+    if (!confirm("This will delete all portfolios and snapshots that were created from CAS imports. Continue?")) return;
+    setClearing(true);
+    try {
+      const response = await fetch("/api/cas/imports", { method: "DELETE" });
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.message || "Failed to clear");
+      }
+      const data = await response.json();
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
+      setResult(null);
+      setDpConfigs([]);
+      toast({ title: "CAS Imports Cleared", description: `Deleted ${data.deleted} portfolio${data.deleted !== 1 ? "s" : ""} and all associated snapshots` });
+    } catch (err: any) {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } finally {
+      setClearing(false);
+    }
+  }, [toast, queryClient]);
+
+  const casPortfolioCount = portfolios?.filter((p: any) =>
+    (p.description && (p.description.includes("Imported from NSDL/CDSL CAS") || p.description.includes("Mutual funds imported from CAS"))) ||
+    (p.name && p.name.startsWith("CAS Import"))
+  ).length || 0;
+
   const updateDpConfig = (index: number, updates: Partial<DpConfig>) => {
     setDpConfigs((prev) => prev.map((c, i) => (i === index ? { ...c, ...updates } : c)));
   };
@@ -241,11 +270,30 @@ export default function CasImport() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-6" data-testid="cas-import-page">
-      <div>
-        <h1 className="text-2xl font-bold" data-testid="text-page-title">NSDL / CDSL CAS Import</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Import holdings directly from your Consolidated Account Statement (CAS) PDF
-        </p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold" data-testid="text-page-title">NSDL / CDSL CAS Import</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Import holdings directly from your Consolidated Account Statement (CAS) PDF
+          </p>
+        </div>
+        {casPortfolioCount > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleClearAll}
+            disabled={clearing}
+            className="text-destructive border-destructive/30 hover:bg-destructive/10"
+            data-testid="button-clear-cas"
+          >
+            {clearing ? (
+              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+            ) : (
+              <Trash2 className="h-4 w-4 mr-2" />
+            )}
+            Clear All CAS Imports ({casPortfolioCount})
+          </Button>
+        )}
       </div>
 
       <Card>

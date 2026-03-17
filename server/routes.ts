@@ -5873,6 +5873,29 @@ Respond with ONLY valid JSON:
   });
 
   // ─── CAS Import ────────────────────────────────────
+  app.delete("/api/cas/imports", async (req: Request, res: Response) => {
+    try {
+      const userId = getUserId(req);
+      const allPortfolios = await storage.getPortfolios(userId);
+      const casPortfolios = allPortfolios.filter(p =>
+        (p.description && p.description.includes("Imported from NSDL/CDSL CAS")) ||
+        (p.description && p.description.includes("Mutual funds imported from CAS")) ||
+        (p.name && p.name.startsWith("CAS Import"))
+      );
+
+      let deletedCount = 0;
+      for (const p of casPortfolios) {
+        await storage.deletePortfolio(p.id);
+        deletedCount++;
+      }
+
+      res.json({ deleted: deletedCount, portfolioIds: casPortfolios.map(p => p.id) });
+    } catch (err: any) {
+      console.error("[cas-clear] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to clear CAS imports" });
+    }
+  });
+
   app.post("/api/cas/parse", upload.single("file"), async (req: Request, res: Response) => {
     try {
       const file = req.file;
