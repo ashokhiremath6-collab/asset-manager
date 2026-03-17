@@ -5966,7 +5966,25 @@ Respond with ONLY valid JSON:
         deletedCount++;
       }
 
-      res.json({ deleted: deletedCount, portfolioIds: casPortfolios.map(p => p.id) });
+      const allDebtFunds = await storage.getDebtFunds(userId);
+      const casDebtFunds = allDebtFunds.filter(df => df.notes && df.notes.includes("Imported from CAS"));
+      let debtDeleted = 0;
+      for (const df of casDebtFunds) {
+        await storage.deleteDebtFund(df.id);
+        debtDeleted++;
+      }
+      console.log(`[cas-clear] Deleted ${debtDeleted} CAS debt funds`);
+
+      const allInsurance = await storage.getInsurancePolicies(userId);
+      const casInsurance = allInsurance.filter(ip => ip.notes && ip.notes.includes("Imported from CAS"));
+      let insDeleted = 0;
+      for (const ip of casInsurance) {
+        await storage.deleteInsurancePolicy(ip.id);
+        insDeleted++;
+      }
+      console.log(`[cas-clear] Deleted ${insDeleted} CAS insurance policies`);
+
+      res.json({ deleted: deletedCount, debtFundsDeleted: debtDeleted, insuranceDeleted: insDeleted, portfolioIds: casPortfolios.map(p => p.id) });
     } catch (err: any) {
       console.error("[cas-clear] Error:", err);
       res.status(500).json({ message: err.message || "Failed to clear CAS imports" });
@@ -6101,9 +6119,20 @@ Respond with ONLY valid JSON:
 
       if (hasMfImport) {
         const DEBT_KW = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|sovereign|treasury|arbitrage/i;
+        const EQUITY_KW = /equity|mid\s*cap|large\s*cap|small\s*cap|flexi|multi\s*cap|index|nifty|sensex|bluechip|focused|contra|value\s+fund|dividend|growth\s+plan|elss|tax\s+sav/i;
 
-        const equityMfs = importMutualFunds.filter((mf: any) => !mf.isDebtFund && !DEBT_KW.test(mf.schemeName || ""));
-        const debtMfs = importMutualFunds.filter((mf: any) => mf.isDebtFund || DEBT_KW.test(mf.schemeName || ""));
+        function isDebtFund(mf: any): boolean {
+          if (mf.isDebtFund === true) return true;
+          if (mf.isDebtFund === false) return false;
+          const name = mf.schemeName || "";
+          const matchesDebt = DEBT_KW.test(name);
+          const matchesEquity = EQUITY_KW.test(name);
+          if (matchesDebt && matchesEquity) return false;
+          return matchesDebt;
+        }
+
+        const equityMfs = importMutualFunds.filter((mf: any) => !isDebtFund(mf));
+        const debtMfs = importMutualFunds.filter((mf: any) => isDebtFund(mf));
 
         console.log(`[cas-import] MF split: ${equityMfs.length} equity, ${debtMfs.length} debt`);
 
@@ -6169,8 +6198,14 @@ Respond with ONLY valid JSON:
 
         if (debtMfs.length > 0) {
           let debtCreated = 0;
+          const existingDebtFunds = await storage.getDebtFunds(getUserId(req));
           for (const mf of debtMfs) {
             try {
+              const existingByIsin = existingDebtFunds.find(df => df.schemeCode && mf.isin && df.schemeCode === mf.isin);
+              if (existingByIsin) {
+                console.log(`[cas-import] Skipping duplicate debt fund: ${mf.schemeName} (${mf.isin})`);
+                continue;
+              }
               await storage.createDebtFund({
                 fundName: mf.schemeName || mf.companyName || "Unknown Fund",
                 investedAmount: mf.totalCost || mf.currentValue || 0,

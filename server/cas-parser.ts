@@ -409,6 +409,10 @@ function parseNsdlMfHolding(rows: TextRow[], startIdx: number): { holding: CasHo
     currentValue = parseIndianNumber(filteredNums[1]);
   }
 
+  if (marketPrice && marketPrice > 10000 && currentValue > 0 && quantity > 0) {
+    marketPrice = currentValue / quantity;
+  }
+
   if (quantity > 10000000 && currentValue > 0 && marketPrice && marketPrice > 0) {
     quantity = Math.round((currentValue / marketPrice) * 1000) / 1000;
   }
@@ -818,6 +822,22 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
         currentValue = parseIndianNumber(validNums[1]);
       }
 
+      if (currentNav && currentNav > 10000 && validNums.length >= 5 && currentValue > 0) {
+        console.log(`[cas-parse] NAV sanity: ${schemeName.trim()} has NAV=${currentNav}, units=${units}, value=${currentValue} — reassigning from ${validNums.length} nums`);
+        const allNums = validNums.map(v => parseIndianNumber(v));
+        const smallNums = allNums.filter(n => n > 0 && n < 10000);
+        const bigNums = allNums.filter(n => n >= 10000);
+        if (smallNums.length >= 1 && bigNums.length >= 1) {
+          const possibleNav = smallNums[smallNums.length - 1];
+          const possibleValue = bigNums[bigNums.length - 1];
+          if (possibleNav > 0 && possibleNav < 10000) {
+            currentNav = possibleNav;
+            currentValue = possibleValue;
+            units = Math.round((currentValue / currentNav) * 1000) / 1000;
+          }
+        }
+      }
+
       if (units > 0 && currentNav && currentNav > 0) {
         const expectedValue = units * currentNav;
         if (currentValue > 0 && (currentValue > expectedValue * 10 || currentValue < expectedValue * 0.1)) {
@@ -877,6 +897,7 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
   }
 
   const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|sovereign|treasury|arbitrage/i;
+  const EQUITY_KEYWORDS = /equity|mid\s*cap|large\s*cap|small\s*cap|flexi|multi\s*cap|index|nifty|sensex|bluechip|focused|contra|value\s+fund|dividend|growth\s+plan|elss|tax\s+sav/i;
 
   const allMfFolios = [...mfFolios];
   for (const dmf of dematMfFolios) {
@@ -886,7 +907,9 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
   }
 
   for (const mf of allMfFolios) {
-    mf.isDebtFund = DEBT_KEYWORDS.test(mf.schemeName);
+    const matchesDebt = DEBT_KEYWORDS.test(mf.schemeName);
+    const matchesEquity = EQUITY_KEYWORDS.test(mf.schemeName);
+    mf.isDebtFund = matchesDebt && !matchesEquity;
   }
 
   const mfTotalValue = allMfFolios.reduce((sum, f) => sum + f.currentValue, 0);

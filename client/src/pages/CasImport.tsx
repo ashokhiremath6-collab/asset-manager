@@ -130,6 +130,12 @@ export default function CasImport() {
     staleTime: 30000,
   });
 
+  const { data: debtFunds } = useQuery<any[]>({
+    queryKey: ["/api/debt-funds"],
+    queryFn: async () => { const res = await fetch("/api/debt-funds"); return res.json(); },
+    staleTime: 30000,
+  });
+
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -281,7 +287,7 @@ export default function CasImport() {
   }, [result, dpConfigs, importMfs, importInsurancePolicies, toast, queryClient, navigate]);
 
   const handleClearAll = useCallback(async () => {
-    if (!confirm("This will delete all portfolios and snapshots that were created from CAS imports. Continue?")) return;
+    if (!confirm("This will delete all portfolios, debt funds, and insurance policies that were created from CAS imports. Continue?")) return;
     setClearing(true);
     try {
       const response = await fetch("/api/cas/imports", { method: "DELETE" });
@@ -292,9 +298,15 @@ export default function CasImport() {
       const data = await response.json();
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       setResult(null);
       setDpConfigs([]);
-      toast({ title: "CAS Imports Cleared", description: `Deleted ${data.deleted} portfolio${data.deleted !== 1 ? "s" : ""} and all associated snapshots` });
+      const parts = [`${data.deleted} portfolio${data.deleted !== 1 ? "s" : ""}`];
+      if (data.debtFundsDeleted) parts.push(`${data.debtFundsDeleted} debt fund${data.debtFundsDeleted !== 1 ? "s" : ""}`);
+      if (data.insuranceDeleted) parts.push(`${data.insuranceDeleted} insurance polic${data.insuranceDeleted !== 1 ? "ies" : "y"}`);
+      toast({ title: "CAS Imports Cleared", description: `Deleted ${parts.join(", ")}` });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
@@ -308,6 +320,9 @@ export default function CasImport() {
     if (p.name && /^Direct Equity\s*-\s*(HDFC|ICICI|KOTAK|AXIS|SBI|YES|INDUSIND|IDBI|CANARA|UNION|FEDERAL|BANDHAN|PUNJAB)/i.test(p.name)) return true;
     return false;
   }).length || 0;
+
+  const casDebtFundCount = debtFunds?.filter((df: any) => df.notes && df.notes.includes("Imported from CAS")).length || 0;
+  const totalCasItemCount = casPortfolioCount + casDebtFundCount;
 
   const updateDpConfig = (index: number, updates: Partial<DpConfig>) => {
     setDpConfigs((prev) => prev.map((c, i) => (i === index ? { ...c, ...updates } : c)));
@@ -330,7 +345,7 @@ export default function CasImport() {
             Import holdings directly from your Consolidated Account Statement (CAS) PDF
           </p>
         </div>
-        {casPortfolioCount > 0 && (
+        {totalCasItemCount > 0 && (
           <Button
             variant="outline"
             size="sm"
@@ -344,7 +359,7 @@ export default function CasImport() {
             ) : (
               <Trash2 className="h-4 w-4 mr-2" />
             )}
-            Clear All CAS Imports ({casPortfolioCount})
+            Clear All CAS Imports ({totalCasItemCount})
           </Button>
         )}
       </div>
