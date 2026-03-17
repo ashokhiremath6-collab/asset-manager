@@ -2022,8 +2022,9 @@ export async function registerRoutes(
   // ─── Dashboard Summary ─────────────────────────────
   app.get("/api/dashboard", async (req: Request, res: Response) => {
     const userId = getUserId(req);
-    const allPortfolios = await storage.getPortfolios(userId);
-    const allEntities = await storage.getEntities(userId);
+    const visibleUserIds = await getVisibleUserIds(req);
+    const allPortfolios = await storage.getPortfolios(visibleUserIds);
+    const allEntities = await storage.getEntities(visibleUserIds);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
     const isConsolidatedPortfolio = (p: any) => {
@@ -2090,7 +2091,7 @@ export async function registerRoutes(
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const piInvestments = await storage.getPrivateInvestments(userId);
+    const piInvestments = await storage.getPrivateInvestments(visibleUserIds);
     const activePi = piInvestments.filter(i => i.status === "Active");
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
@@ -2121,7 +2122,7 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const peFunds = await storage.getPrivateEquityFunds(userId);
+    const peFunds = await storage.getPrivateEquityFunds(visibleUserIds);
     const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
@@ -2151,7 +2152,7 @@ export async function registerRoutes(
       });
     }
 
-    const debtFunds = await storage.getDebtFunds(userId);
+    const debtFunds = await storage.getDebtFunds(visibleUserIds);
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       const dfVal = df.currentValue || 0;
@@ -2172,7 +2173,7 @@ export async function registerRoutes(
       });
     }
 
-    const insurancePolicies = await storage.getInsurancePolicies(userId);
+    const insurancePolicies = await storage.getInsurancePolicies(visibleUserIds);
     let insuranceTotal = 0;
     for (const ip of insurancePolicies) {
       insuranceTotal += ip.currentValue || 0;
@@ -2192,9 +2193,9 @@ export async function registerRoutes(
       });
     }
 
-    const pendingDecisions = (await storage.getDecisions(userId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
-    const watchlistItems = await storage.getWatchlist(userId);
-    const themes = await storage.getThemes(userId);
+    const pendingDecisions = (await storage.getDecisions(visibleUserIds)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
+    const watchlistItems = await storage.getWatchlist(visibleUserIds);
+    const themes = await storage.getThemes(visibleUserIds);
 
     const topPositions = [...allHoldings]
       .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
