@@ -24,6 +24,7 @@ import {
   ChevronDown,
   ChevronRight,
   Trash2,
+  Landmark,
 } from "lucide-react";
 
 interface CasHolding {
@@ -70,6 +71,18 @@ interface CasInsurancePolicy {
   nav: number | null;
 }
 
+interface CasFixedIncomeHolding {
+  isin: string;
+  companyName: string;
+  instrumentType: string;
+  couponRate: string | null;
+  maturityDate: string | null;
+  quantity: number;
+  faceValuePerUnit: number | null;
+  marketPrice: number | null;
+  currentValue: number;
+}
+
 interface CasResult {
   holderName: string;
   panNumber: string | null;
@@ -77,6 +90,7 @@ interface CasResult {
   portfolioValue: number;
   dpAccounts: CasDpAccount[];
   mutualFunds: { folios: CasMutualFund[]; totalValue: number };
+  fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
 }
@@ -122,6 +136,7 @@ export default function CasImport() {
   const [dpConfigs, setDpConfigs] = useState<DpConfig[]>([]);
   const [importMfs, setImportMfs] = useState(true);
   const [importInsurancePolicies, setImportInsurancePolicies] = useState(true);
+  const [importFixedIncome, setImportFixedIncome] = useState(true);
   const [clearing, setClearing] = useState(false);
 
   const { data: portfolios } = useQuery({
@@ -198,8 +213,9 @@ export default function CasImport() {
 
     const hasMfToImport = importMfs && result.mutualFunds.folios.length > 0;
     const hasInsToImport = importInsurancePolicies && result.insurancePolicies && result.insurancePolicies.length > 0;
-    if (selectedAccounts.length === 0 && !hasMfToImport && !hasInsToImport) {
-      toast({ title: "Nothing selected", description: "Please select at least one account, mutual fund, or insurance import", variant: "destructive" });
+    const hasFiToImport = importFixedIncome && result.fixedIncomeHoldings && result.fixedIncomeHoldings.length > 0;
+    if (selectedAccounts.length === 0 && !hasMfToImport && !hasInsToImport && !hasFiToImport) {
+      toast({ title: "Nothing selected", description: "Please select at least one category for import", variant: "destructive" });
       return;
     }
 
@@ -217,6 +233,7 @@ export default function CasImport() {
           }))
         : [];
       const insToImport = hasInsToImport ? result.insurancePolicies : [];
+      const fiToImport = hasFiToImport ? result.fixedIncomeHoldings : [];
 
       const importBody = {
         dpAccounts: selectedAccounts.map((dp) => ({
@@ -239,6 +256,7 @@ export default function CasImport() {
           totalValue: dp.totalValue,
         })),
         importMutualFunds: mfToImport,
+        importFixedIncome: fiToImport,
         importInsurance: insToImport,
         asOfDate: result.statementDate || new Date().toISOString().split("T")[0],
       };
@@ -246,6 +264,7 @@ export default function CasImport() {
       console.log("[cas-import] Sending import request:", {
         dpAccounts: importBody.dpAccounts.length,
         mfs: mfToImport.length,
+        fixedIncome: fiToImport.length,
         insurance: insToImport.length,
         bodySize: JSON.stringify(importBody).length,
       });
@@ -284,7 +303,7 @@ export default function CasImport() {
     } finally {
       setImporting(false);
     }
-  }, [result, dpConfigs, importMfs, importInsurancePolicies, toast, queryClient, navigate]);
+  }, [result, dpConfigs, importMfs, importInsurancePolicies, importFixedIncome, toast, queryClient, navigate]);
 
   const handleClearAll = useCallback(async () => {
     if (!confirm("This will delete all portfolios, debt funds, and insurance policies that were created from CAS imports. Continue?")) return;
@@ -660,6 +679,66 @@ export default function CasImport() {
             );
           })()}
 
+          {result.fixedIncomeHoldings && result.fixedIncomeHoldings.length > 0 && (
+            <Card className={importFixedIncome ? "ring-2 ring-amber-500/30" : ""}>
+              <CardHeader>
+                <div className="flex items-start gap-3">
+                  <Checkbox
+                    checked={importFixedIncome}
+                    onCheckedChange={(checked) => setImportFixedIncome(!!checked)}
+                    data-testid="checkbox-import-fixed-income"
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <Landmark className="h-5 w-5" />
+                      Fixed Income
+                      <Badge variant="secondary">{result.fixedIncomeHoldings.length} holdings</Badge>
+                      <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200">
+                        {fmtINR(result.fixedIncomeHoldings.reduce((s, h) => s + (h.currentValue || 0), 0))}
+                      </Badge>
+                    </CardTitle>
+                    <CardDescription className="mt-1">
+                      {importFixedIncome ? "Corporate bonds, govt securities, SGBs — saved as Fixed Income portfolio" : "Uncheck to skip fixed income import"}
+                    </CardDescription>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="border rounded-md overflow-auto max-h-48">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 sticky top-0">
+                      <tr>
+                        <th className="text-left p-2 font-medium">Instrument</th>
+                        <th className="text-left p-2 font-medium">Type</th>
+                        <th className="text-right p-2 font-medium">Qty</th>
+                        <th className="text-right p-2 font-medium">Face Value</th>
+                        <th className="text-left p-2 font-medium">Maturity</th>
+                        <th className="text-right p-2 font-medium">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.fixedIncomeHoldings.map((fi, i) => (
+                        <tr key={i} className="border-t">
+                          <td className="p-2 max-w-[200px] truncate" title={fi.companyName}>{fi.companyName}</td>
+                          <td className="p-2">
+                            <Badge variant="outline" className="text-[10px]">
+                              {fi.instrumentType.replace(/_/g, " ")}
+                            </Badge>
+                          </td>
+                          <td className="p-2 text-right">{fi.quantity.toLocaleString()}</td>
+                          <td className="p-2 text-right">{fi.faceValuePerUnit ? fmtINR(fi.faceValuePerUnit) : "—"}</td>
+                          <td className="p-2 text-muted-foreground">{fi.maturityDate || "—"}</td>
+                          <td className="p-2 text-right font-medium">{fmtINR(fi.currentValue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {result.insurancePolicies && result.insurancePolicies.length > 0 && (
             <Card className={importInsurancePolicies ? "ring-2 ring-purple-500/30" : ""}>
               <CardHeader>
@@ -719,15 +798,23 @@ export default function CasImport() {
               {importMfs && result?.mutualFunds.folios.length ? (
                 <><span className="font-medium">{result.mutualFunds.folios.length}</span> MF schemes · </>
               ) : null}
+              {importFixedIncome && result?.fixedIncomeHoldings?.length ? (
+                <><span className="font-medium">{result.fixedIncomeHoldings.length}</span> fixed income · </>
+              ) : null}
               {importInsurancePolicies && result?.insurancePolicies?.length ? (
                 <><span className="font-medium">{result.insurancePolicies.length}</span> insurance · </>
               ) : null}
-              <span className="font-medium">{fmtINR(totalValue + (importMfs ? (result?.mutualFunds.totalValue || 0) : 0) + (importInsurancePolicies ? (result?.insurancePolicies?.reduce((s, p) => s + (p.currentValue || 0), 0) || 0) : 0))}</span>
+              <span className="font-medium">{fmtINR(
+                totalValue
+                + (importMfs ? (result?.mutualFunds.totalValue || 0) : 0)
+                + (importFixedIncome ? (result?.fixedIncomeHoldings?.reduce((s, h) => s + (h.currentValue || 0), 0) || 0) : 0)
+                + (importInsurancePolicies ? (result?.insurancePolicies?.reduce((s, p) => s + (p.currentValue || 0), 0) || 0) : 0)
+              )}</span>
             </div>
             <Button
               size="lg"
               onClick={handleImport}
-              disabled={importing || (totalSelected === 0 && !(importMfs && result?.mutualFunds.folios.length) && !(importInsurancePolicies && result?.insurancePolicies?.length))}
+              disabled={importing || (totalSelected === 0 && !(importMfs && result?.mutualFunds.folios.length) && !(importFixedIncome && result?.fixedIncomeHoldings?.length) && !(importInsurancePolicies && result?.insurancePolicies?.length))}
               data-testid="button-import-cas"
             >
               {importing ? (
