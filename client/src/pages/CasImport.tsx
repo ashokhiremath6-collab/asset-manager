@@ -345,23 +345,21 @@ export default function CasImport() {
             Import holdings directly from your Consolidated Account Statement (CAS) PDF
           </p>
         </div>
-        {totalCasItemCount > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleClearAll}
-            disabled={clearing}
-            className="text-destructive border-destructive/30 hover:bg-destructive/10"
-            data-testid="button-clear-cas"
-          >
-            {clearing ? (
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-            ) : (
-              <Trash2 className="h-4 w-4 mr-2" />
-            )}
-            Clear All CAS Imports ({totalCasItemCount})
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleClearAll}
+          disabled={clearing}
+          className="text-destructive border-destructive/30 hover:bg-destructive/10"
+          data-testid="button-clear-cas"
+        >
+          {clearing ? (
+            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+          ) : (
+            <Trash2 className="h-4 w-4 mr-2" />
+          )}
+          Clear All CAS Imports
+        </Button>
       </div>
 
       <Card>
