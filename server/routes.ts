@@ -2145,6 +2145,47 @@ export async function registerRoutes(
       });
     }
 
+    const debtFunds = await storage.getDebtFunds(userId);
+    let debtFundsTotal = 0;
+    for (const df of debtFunds) {
+      const dfVal = df.currentValue || 0;
+      debtFundsTotal += dfVal;
+    }
+    if (debtFundsTotal > 0) {
+      grandTotal += debtFundsTotal;
+      typeBreakdown["Debt Funds"] = (typeBreakdown["Debt Funds"] || 0) + debtFundsTotal;
+      portfolioBreakdown.push({
+        name: "Debt Funds",
+        type: "DEBT_FUND",
+        value: debtFundsTotal,
+        valueInr: debtFundsTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
+    const insurancePolicies = await storage.getInsurancePolicies(userId);
+    let insuranceTotal = 0;
+    for (const ip of insurancePolicies) {
+      insuranceTotal += ip.currentValue || 0;
+    }
+    if (insuranceTotal > 0) {
+      grandTotal += insuranceTotal;
+      typeBreakdown["Insurance"] = (typeBreakdown["Insurance"] || 0) + insuranceTotal;
+      portfolioBreakdown.push({
+        name: "Insurance Policies",
+        type: "INSURANCE",
+        value: insuranceTotal,
+        valueInr: insuranceTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
     const pendingDecisions = (await storage.getDecisions(userId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist(userId);
     const themes = await storage.getThemes(userId);
@@ -2159,7 +2200,7 @@ export async function registerRoutes(
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0,
+      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0,
       totalValue: grandTotal,
       holdingsCount: allHoldings.length,
       portfolioBreakdown,

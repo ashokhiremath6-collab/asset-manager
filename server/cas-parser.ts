@@ -502,58 +502,83 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
     if ((line.includes("NSDL Demat Account") || line.includes("CDSL Demat Account")) &&
         !line.includes("TOTAL") && !line.includes("Value in")) {
+
+      const isSummaryRow = /\d{1,3}(?:,\d{2,3})*\.\d{2}\s*$/.test(line) ||
+                           (/\b\d{1,3}\b/.test(line) && /[\d,]+\.\d{2}/.test(line) && line.split(/\s+/).length > 8);
+      if (isSummaryRow) continue;
+
       const depository = line.includes("NSDL") ? "NSDL" as const : "CDSL" as const;
 
       let dpName = "";
       let dpId = "";
       let clientId = "";
 
-      for (let j = i + 1; j < Math.min(i + 8, allRows.length); j++) {
-        const nextLine = allRows[j].line;
-
-        const dpIdMatch = nextLine.match(/DP\s*ID:\s*(\S+)\s*Client\s*ID:\s*(\S+)/i);
-        if (dpIdMatch) {
-          dpId = dpIdMatch[1];
-          clientId = dpIdMatch[2];
-          break;
-        }
+      const currentLineDpMatch = line.match(/DP\s*ID:\s*(\S+)\s*Client\s*ID:\s*(\S+)/i);
+      if (currentLineDpMatch) {
+        dpId = currentLineDpMatch[1];
+        clientId = currentLineDpMatch[2];
       }
 
-      for (let j = i + 1; j < Math.min(i + 6, allRows.length); j++) {
-        const nextLine = allRows[j].line;
-        if (nextLine.includes("DP ID") || nextLine.includes("ACCOUNT HOLDER") || nextLine.includes("PAN:")) continue;
-        if (nextLine.includes("ISIN") || nextLine.includes("Equities") || nextLine.includes("Alternate")) continue;
-        if (nextLine.includes("Demat Account") || nextLine.includes("Summary") || nextLine.includes("Holdings")) continue;
-        if (nextLine.includes("Mutual") || nextLine.includes("National Securities")) continue;
-        if (nextLine.match(/^[A-Z][A-Z\s&\-]+[A-Z]$/) || nextLine.match(/^[A-Z][A-Z\s&\-]+LIMITED$/i)) {
-          if (!dpName && nextLine.length > 3) {
-            dpName = nextLine;
+      if (!dpId) {
+        for (let j = i + 1; j < Math.min(i + 8, allRows.length); j++) {
+          const nextLine = allRows[j].line;
+          if (nextLine.includes("NSDL Demat Account") || nextLine.includes("CDSL Demat Account")) break;
+          const dpIdMatch = nextLine.match(/DP\s*ID:\s*(\S+)\s*Client\s*ID:\s*(\S+)/i);
+          if (dpIdMatch) {
+            dpId = dpIdMatch[1];
+            clientId = dpIdMatch[2];
             break;
           }
         }
       }
 
-      if (dpId) {
-        const { classification, pmsName } = classifyDpAccount(dpName);
-
-        isCdsl = depository === "CDSL";
-        const nearbyRows = allRows.filter(r => r.pageIdx === row.pageIdx);
-        if (nearbyRows.some(r => r.line.includes("Current Bal.") && r.line.includes("Safekeep Bal."))) {
-          isCdsl = true;
+      if (currentLineDpMatch) {
+        const nameMatch = line.match(/(?:NSDL|CDSL)\s+Demat\s+Account\s+(.*?)(?:\s+DP\s*ID)/i);
+        if (nameMatch) dpName = nameMatch[1].trim();
+      } else {
+        for (let j = i + 1; j < Math.min(i + 6, allRows.length); j++) {
+          const nextLine = allRows[j].line;
+          if (nextLine.includes("DP ID") || nextLine.includes("ACCOUNT HOLDER") || nextLine.includes("PAN:")) continue;
+          if (nextLine.includes("ISIN") || nextLine.includes("Equities") || nextLine.includes("Alternate")) continue;
+          if (nextLine.includes("Demat Account") || nextLine.includes("Summary") || nextLine.includes("Holdings")) continue;
+          if (nextLine.includes("Mutual") || nextLine.includes("National Securities")) continue;
+          if (nextLine.match(/^[A-Z][A-Z\s&\-]+[A-Z]$/) || nextLine.match(/^[A-Z][A-Z\s&\-]+LIMITED$/i)) {
+            if (!dpName && nextLine.length > 3) {
+              dpName = nextLine;
+              break;
+            }
+          }
         }
+      }
 
-        dpAccounts.push({
-          depository,
-          dpName,
-          dpId,
-          clientId,
-          classification,
-          pmsName,
-          holdings: [],
-          totalValue: 0,
-        });
-        currentDpIdx = dpAccounts.length - 1;
-        sectionType = null;
+      if (dpId) {
+        const existingDpIdx = dpAccounts.findIndex(d => d.dpId === dpId);
+        if (existingDpIdx >= 0) {
+          currentDpIdx = existingDpIdx;
+          sectionType = null;
+        } else {
+          const { classification, pmsName } = classifyDpAccount(dpName);
+
+          isCdsl = depository === "CDSL";
+          const nearbyRows = allRows.filter(r => r.pageIdx === row.pageIdx);
+          if (nearbyRows.some(r => r.line.includes("Current Bal.") && r.line.includes("Safekeep Bal."))) {
+            isCdsl = true;
+          }
+
+          dpAccounts.push({
+            depository,
+            dpName,
+            dpId,
+            clientId,
+            classification,
+            pmsName,
+            holdings: [],
+            totalValue: 0,
+          });
+          currentDpIdx = dpAccounts.length - 1;
+          sectionType = null;
+          console.log(`[cas-parse] Found DP account: ${dpName} (${dpId}/${clientId}) classified as ${classification}`);
+        }
       }
     }
 
@@ -654,8 +679,7 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
   const mfFolios: CasMutualFund[] = [];
 
-  const mfFolioStart = allRows.findIndex(r => {
-    const l = r.line;
+  function isMfFolioSectionHeader(l: string): boolean {
     if (l.includes("PORTFOLIO") || l.includes("%") || l.includes("Value in")) return false;
     if (l.includes("Mutual Fund Folios") && l.includes("(F)")) return true;
     if (l.includes("Mutual Fund") && l.includes("Folio") && !l.includes("(M)")) return true;
@@ -663,14 +687,23 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
     if (l.includes("MF Folios")) return true;
     if (/Mutual\s+Funds?\s*[-–—]\s*Folio/i.test(l)) return true;
     return false;
-  });
+  }
 
-  if (mfFolioStart >= 0) {
+  const mfFolioStarts: number[] = [];
+  for (let idx = 0; idx < allRows.length; idx++) {
+    if (isMfFolioSectionHeader(allRows[idx].line)) {
+      mfFolioStarts.push(idx);
+    }
+  }
+  console.log(`[cas-parse] Found ${mfFolioStarts.length} MF folio section(s) at indices: ${mfFolioStarts.join(", ")}`);
+
+  for (const mfFolioStart of mfFolioStarts) {
     for (let i = mfFolioStart; i < allRows.length; i++) {
       const row = allRows[i];
 
-      if (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION") ||
-          row.line.includes("Demat Account") || row.line.includes("GRAND TOTAL")) break;
+      if (i > mfFolioStart && (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION") ||
+          row.line.includes("Demat Account") || row.line.includes("GRAND TOTAL") ||
+          isMfFolioSectionHeader(row.line))) break;
 
       const isin = extractIsin(row.line);
       if (!isin || !isin.startsWith("INF")) continue;
@@ -783,18 +816,21 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
           .replace(/\s{2,}/g, " ")
           .replace(/^[\s,.-]+|[\s,.-]+$/g, "")
           .trim();
-        mfFolios.push({
-          isin,
-          schemeName: cleanedScheme,
-          folioNo,
-          units,
-          avgCost,
-          totalCost,
-          currentNav,
-          currentValue,
-          unrealisedGain,
-          annualisedReturn,
-        });
+        const alreadyExists = mfFolios.some(f => f.isin === isin && f.folioNo === folioNo);
+        if (!alreadyExists) {
+          mfFolios.push({
+            isin,
+            schemeName: cleanedScheme,
+            folioNo,
+            units,
+            avgCost,
+            totalCost,
+            currentNav,
+            currentValue,
+            unrealisedGain,
+            annualisedReturn,
+          });
+        }
       }
     }
   }
@@ -815,17 +851,24 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
   const mfTotalValue = allMfFolios.reduce((sum, f) => sum + f.currentValue, 0);
 
   const insurancePolicies: CasInsurancePolicy[] = [];
-  const insuranceStartIdx = allRows.findIndex(r => {
-    const l = r.line;
+
+  function isInsuranceSectionHeader(l: string): boolean {
     if (/Insurance\s*[-–—]?\s*Policies/i.test(l)) return true;
     if (/Insurance\s+Policy/i.test(l) && !l.includes("PORTFOLIO")) return true;
     if (/ULIP.*Polic/i.test(l)) return true;
     if (/Life\s+Insurance.*Polic/i.test(l)) return true;
     if (/Insurance\s*\(I\)/i.test(l)) return true;
     return false;
-  });
+  }
 
-  if (insuranceStartIdx >= 0) {
+  const insuranceStarts: number[] = [];
+  for (let idx = 0; idx < allRows.length; idx++) {
+    if (isInsuranceSectionHeader(allRows[idx].line)) {
+      insuranceStarts.push(idx);
+    }
+  }
+
+  for (const insuranceStartIdx of insuranceStarts) {
     let currentInsurer = "";
     let currentPolicy: Partial<CasInsurancePolicy> = {};
 
@@ -835,7 +878,7 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
       if (line.includes("Summary of value") || line.includes("PORTFOLIO COMPOSITION") ||
           line.includes("GRAND TOTAL") || line.includes("Demat Account") ||
-          /Mutual\s+Fund/i.test(line)) break;
+          /Mutual\s+Fund/i.test(line) || isInsuranceSectionHeader(line)) break;
 
       const insurerMatch = line.match(/^(.*(?:Life|Insurance|LIC|HDFC|ICICI|SBI|MAX|BAJAJ|TATA|BIRLA|KOTAK|AVIVA|PNB|CANARA|STAR|RELIANCE|ADITYA).*(?:Insurance|Life|Assurance).*?)(?:\s*$)/i);
       if (insurerMatch && !line.includes("Policy") && line.length < 100) {
@@ -941,6 +984,16 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       totalValue: dp.holdings.filter(h => !h.isMutualFund).reduce((sum, h) => sum + h.currentValue, 0),
     }))
     .filter(dp => dp.holdings.length > 0);
+
+  console.log(`[cas-parse] Summary: ${dpAccounts.length} DP accounts (${equityOnlyDpAccounts.length} with equities), ` +
+    `${dematMfFolios.length} demat MF folios, ${mfFolios.length} folio-section MFs, ` +
+    `${allMfFolios.length} total MFs, ${insurancePolicies.length} insurance policies`);
+  for (const dp of dpAccounts) {
+    const eqCount = dp.holdings.filter(h => !h.isMutualFund).length;
+    const mfCount = dp.holdings.filter(h => h.isMutualFund).length;
+    console.log(`[cas-parse]   DP ${dp.dpName} (${dp.dpId}): ${dp.holdings.length} total holdings (${eqCount} eq, ${mfCount} mf), value=${dp.totalValue.toFixed(2)}`);
+  }
+  console.log(`[cas-parse] MF folio total: ${mfTotalValue.toFixed(2)}, equity DP total: ${equityOnlyDpAccounts.reduce((s, d) => s + d.totalValue, 0).toFixed(2)}`);
 
   return {
     holderName,
