@@ -118,6 +118,33 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
 
     await registerRoutes(httpServer, app);
 
+    (async () => {
+      try {
+        const { storage } = await import("./storage");
+        const { db } = await import("./db");
+        const { users, entities, portfolios } = await import("../shared/schema");
+        const { isNull, eq, sql: dsql } = await import("drizzle-orm");
+        const [orphanCheck] = await db.select().from(entities).where(isNull(entities.userId)).limit(1);
+        if (orphanCheck) {
+          const allUsers = await db.select().from(users);
+          if (allUsers.length > 0) {
+            let owner = allUsers[0];
+            if (allUsers.length > 1) {
+              let maxCount = 0;
+              for (const u of allUsers) {
+                const [{ count }] = await db.select({ count: dsql<number>`count(*)` }).from(portfolios).where(eq(portfolios.userId, u.id));
+                if (Number(count) > maxCount) { maxCount = Number(count); owner = u; }
+              }
+            }
+            await storage.migrateNullUserIds(owner.id);
+            console.log(`[startup] Migrated legacy null-userId data to user: ${owner.username}`);
+          }
+        }
+      } catch (err: any) {
+        console.error("[startup] Legacy data migration error:", err.message);
+      }
+    })();
+
     app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
       const status = err.status || err.statusCode || 500;
       const message = err.message || "Internal Server Error";

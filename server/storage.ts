@@ -193,8 +193,8 @@ export interface IStorage {
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
   if (!userId) return undefined;
-  if (Array.isArray(userId)) return or(inArray(col, userId), isNull(col));
-  return or(eq(col, userId), isNull(col));
+  if (Array.isArray(userId)) return inArray(col, userId);
+  return eq(col, userId);
 }
 
 export class DatabaseStorage implements IStorage {
