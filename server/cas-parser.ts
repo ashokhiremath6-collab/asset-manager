@@ -370,6 +370,9 @@ function parseNsdlMfHolding(rows: TextRow[], startIdx: number): { holding: CasHo
 
   for (const p of afterIsin) {
     const cleaned = p.text.replace(/[`,\s]/g, "");
+    if (/^\d{7,}$/.test(cleaned) && !cleaned.includes(".")) {
+      continue;
+    }
     if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
       numItems.push(p.text);
     } else {
@@ -387,17 +390,27 @@ function parseNsdlMfHolding(rows: TextRow[], startIdx: number): { holding: CasHo
     endIdx = j + 1;
   }
 
+  const filteredNums = numItems.filter(n => {
+    const cleanNum = n.replace(/[,\s]/g, "");
+    if (/^\d{7,}$/.test(cleanNum) && !cleanNum.includes(".")) return false;
+    return true;
+  });
+
   let quantity = 0;
   let marketPrice: number | null = null;
   let currentValue = 0;
 
-  if (numItems.length >= 3) {
-    quantity = parseIndianNumber(numItems[0]);
-    marketPrice = parseIndianNumber(numItems[1]);
-    currentValue = parseIndianNumber(numItems[2]);
-  } else if (numItems.length >= 2) {
-    quantity = parseIndianNumber(numItems[0]);
-    currentValue = parseIndianNumber(numItems[1]);
+  if (filteredNums.length >= 3) {
+    quantity = parseIndianNumber(filteredNums[0]);
+    marketPrice = parseIndianNumber(filteredNums[1]);
+    currentValue = parseIndianNumber(filteredNums[2]);
+  } else if (filteredNums.length >= 2) {
+    quantity = parseIndianNumber(filteredNums[0]);
+    currentValue = parseIndianNumber(filteredNums[1]);
+  }
+
+  if (quantity > 10000000 && currentValue > 0 && marketPrice && marketPrice > 0) {
+    quantity = Math.round((currentValue / marketPrice) * 1000) / 1000;
   }
 
   if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
@@ -681,6 +694,7 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
   function isMfFolioSectionHeader(l: string): boolean {
     if (l.includes("PORTFOLIO") || l.includes("%") || l.includes("Value in")) return false;
+    if (/\d{1,3}(?:,\d{2,3})*\.\d{2}\s*$/.test(l)) return false;
     if (l.includes("Mutual Fund Folios") && l.includes("(F)")) return true;
     if (l.includes("Mutual Fund") && l.includes("Folio") && !l.includes("(M)")) return true;
     if (/Mutual\s+Fund.*\(F\)/i.test(l)) return true;
@@ -716,23 +730,27 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       let folioNo: string | null = null;
       const numItems: string[] = [];
 
+      function isFolioNumber(text: string): boolean {
+        if (/^\d{5,}\/\d+/.test(text) || /^[A-Z0-9]{5,}\/\d+/.test(text)) return true;
+        if (/^MF[A-Z]/.test(text)) return true;
+        const cleanNum = text.replace(/[,\s]/g, "");
+        if (/^\d{7,}$/.test(cleanNum) && !cleanNum.includes(".")) return true;
+        return false;
+      }
+
       for (let k = 0; k < parts.length; k++) {
         if (k === isinIdx) continue;
         const cleaned = parts[k].text.replace(/[`,\s]/g, "");
         if (k < isinIdx) {
-          if (/^\d{5,}\/\d+/.test(parts[k].text) || /^[A-Z0-9]{5,}\/\d+/.test(parts[k].text)) {
-            folioNo = parts[k].text;
-          } else if (/^MF[A-Z]/.test(parts[k].text)) {
+          if (isFolioNumber(parts[k].text)) {
             folioNo = parts[k].text;
           }
           continue;
         }
-        if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
+        if (isFolioNumber(parts[k].text)) {
+          folioNo = parts[k].text;
+        } else if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
           numItems.push(parts[k].text);
-        } else if (/^\d{5,}\/\d+/.test(parts[k].text) || /^[A-Z0-9]{5,}\/\d+/.test(parts[k].text)) {
-          folioNo = parts[k].text;
-        } else if (/^MF[A-Z]/.test(parts[k].text)) {
-          folioNo = parts[k].text;
         } else if (!parts[k].text.match(/^IN[EF]/)) {
           schemeName += (schemeName ? " " : "") + parts[k].text;
         }
@@ -742,13 +760,13 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
         const nextLine = allRows[j].line;
         if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total") ||
             nextLine.includes("Notes:") || nextLine.includes("Summary of") || nextLine.includes("PORTFOLIO") ||
-            nextLine.includes("Grand Total")) break;
+            nextLine.includes("Grand Total") || nextLine.includes("Folio No")) break;
 
         const nextParts = allRows[j].items;
         let hasOnlyNumbers = true;
         for (const p of nextParts) {
           const cleaned = p.text.replace(/[`,\s]/g, "");
-          if (/^MF[A-Z]/.test(p.text) || /^\d{5,}\/\d+/.test(p.text) || /^[A-Z0-9]{5,}\/\d+/.test(p.text)) {
+          if (isFolioNumber(p.text)) {
             folioNo = p.text;
           } else if (/Folio\s*(?:No)?\.?\s*:?\s*(\S+)/i.test(p.text)) {
             const fm = p.text.match(/Folio\s*(?:No)?\.?\s*:?\s*(\S+)/i);
@@ -809,6 +827,23 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
         }
       }
 
+      if (units > 0 && currentNav && currentNav > 0 && currentValue > 0) {
+        const expectedValue = units * currentNav;
+        if (expectedValue > currentValue * 100 || expectedValue < currentValue * 0.01) {
+          if (currentValue > 100) {
+            units = Math.round((currentValue / currentNav) * 1000) / 1000;
+          }
+        }
+      }
+
+      if (units > 10000000) {
+        if (currentNav && currentNav > 0 && currentValue > 0) {
+          units = Math.round((currentValue / currentNav) * 1000) / 1000;
+        } else {
+          continue;
+        }
+      }
+
       if ((units > 0 || currentValue > 0) && currentValue > 1) {
         let cleanedScheme = schemeName.trim()
           .replace(/\bStatement\b/gi, "")
@@ -816,6 +851,12 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
           .replace(/\s{2,}/g, " ")
           .replace(/^[\s,.-]+|[\s,.-]+$/g, "")
           .trim();
+
+        if (/Folio\s*No/i.test(cleanedScheme) || /National\s+Securities/i.test(cleanedScheme) ||
+            /Depository\s+Limited/i.test(cleanedScheme) || cleanedScheme.length < 3) {
+          continue;
+        }
+
         const alreadyExists = mfFolios.some(f => f.isin === isin && f.folioNo === folioNo);
         if (!alreadyExists) {
           mfFolios.push({
