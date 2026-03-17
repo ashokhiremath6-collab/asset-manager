@@ -5877,11 +5877,15 @@ Respond with ONLY valid JSON:
     try {
       const userId = getUserId(req);
       const allPortfolios = await storage.getPortfolios(userId);
-      const casPortfolios = allPortfolios.filter(p =>
-        (p.description && p.description.includes("Imported from NSDL/CDSL CAS")) ||
-        (p.description && p.description.includes("Mutual funds imported from CAS")) ||
-        (p.name && p.name.startsWith("CAS Import"))
-      );
+      const casPortfolios = allPortfolios.filter(p => {
+        if (p.description && p.description.includes("Imported from NSDL/CDSL CAS")) return true;
+        if (p.description && p.description.includes("Mutual funds imported from CAS")) return true;
+        if (p.name && p.name.startsWith("CAS Import")) return true;
+        const snapCheck = p.name && /^Direct Equity\s*-\s*(HDFC|ICICI|KOTAK|AXIS|SBI|YES|INDUSIND|IDBI|CANARA|UNION|FEDERAL|BANDHAN|PUNJAB)/i.test(p.name);
+        return !!snapCheck;
+      });
+
+      console.log(`[cas-clear] Found ${casPortfolios.length} CAS portfolios to delete: ${casPortfolios.map(p => p.name).join(", ")}`);
 
       let deletedCount = 0;
       for (const p of casPortfolios) {

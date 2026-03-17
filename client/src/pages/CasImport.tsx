@@ -251,10 +251,12 @@ export default function CasImport() {
     }
   }, [toast, queryClient]);
 
-  const casPortfolioCount = portfolios?.filter((p: any) =>
-    (p.description && (p.description.includes("Imported from NSDL/CDSL CAS") || p.description.includes("Mutual funds imported from CAS"))) ||
-    (p.name && p.name.startsWith("CAS Import"))
-  ).length || 0;
+  const casPortfolioCount = portfolios?.filter((p: any) => {
+    if (p.description && (p.description.includes("Imported from NSDL/CDSL CAS") || p.description.includes("Mutual funds imported from CAS"))) return true;
+    if (p.name && p.name.startsWith("CAS Import")) return true;
+    if (p.name && /^Direct Equity\s*-\s*(HDFC|ICICI|KOTAK|AXIS|SBI|YES|INDUSIND|IDBI|CANARA|UNION|FEDERAL|BANDHAN|PUNJAB)/i.test(p.name)) return true;
+    return false;
+  }).length || 0;
 
   const updateDpConfig = (index: number, updates: Partial<DpConfig>) => {
     setDpConfigs((prev) => prev.map((c, i) => (i === index ? { ...c, ...updates } : c)));
