@@ -555,15 +555,23 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
   const mfFolios: CasMutualFund[] = [];
 
-  const mfFolioStart = allRows.findIndex(r =>
-    r.line.includes("Mutual Fund Folios") && r.line.includes("(F)") && !r.line.includes("PORTFOLIO") && !r.line.includes("%")
-  );
+  const mfFolioStart = allRows.findIndex(r => {
+    const l = r.line;
+    if (l.includes("PORTFOLIO") || l.includes("%") || l.includes("Value in")) return false;
+    if (l.includes("Mutual Fund Folios") && l.includes("(F)")) return true;
+    if (l.includes("Mutual Fund") && l.includes("Folio") && !l.includes("(M)")) return true;
+    if (/Mutual\s+Fund.*\(F\)/i.test(l)) return true;
+    if (l.includes("MF Folios")) return true;
+    if (/Mutual\s+Funds?\s*[-–—]\s*Folio/i.test(l)) return true;
+    return false;
+  });
 
   if (mfFolioStart >= 0) {
     for (let i = mfFolioStart; i < allRows.length; i++) {
       const row = allRows[i];
 
-      if (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION")) break;
+      if (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION") ||
+          row.line.includes("Demat Account") || row.line.includes("GRAND TOTAL")) break;
 
       const isin = extractIsin(row.line);
       if (!isin || !isin.startsWith("INF")) continue;
@@ -576,27 +584,34 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       let folioNo: string | null = null;
       const numItems: string[] = [];
 
-      for (let k = isinIdx + 1; k < parts.length; k++) {
+      for (let k = 0; k < parts.length; k++) {
+        if (k === isinIdx) continue;
         const cleaned = parts[k].text.replace(/[`,\s]/g, "");
-        if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
+        if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
           numItems.push(parts[k].text);
-        } else {
+        } else if (/^\d{5,}\/\d+/.test(parts[k].text) || /^[A-Z0-9]{5,}\/\d+/.test(parts[k].text)) {
+          folioNo = parts[k].text;
+        } else if (!parts[k].text.match(/^IN[EF]/)) {
           schemeName += (schemeName ? " " : "") + parts[k].text;
         }
       }
 
-      for (let j = i + 1; j < Math.min(i + 6, allRows.length); j++) {
+      for (let j = i + 1; j < Math.min(i + 8, allRows.length); j++) {
         const nextLine = allRows[j].line;
-        if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total") || nextLine.includes("Notes:")) break;
+        if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total") ||
+            nextLine.includes("Notes:") || nextLine.includes("Summary of") || nextLine.includes("PORTFOLIO")) break;
 
         const nextParts = allRows[j].items;
         for (const p of nextParts) {
           const cleaned = p.text.replace(/[`,\s]/g, "");
-          if (/^MF[A-Z]/.test(p.text)) {
+          if (/^MF[A-Z]/.test(p.text) || /^\d{5,}\/\d+/.test(p.text) || /^[A-Z0-9]{5,}\/\d+/.test(p.text)) {
             folioNo = p.text;
-          } else if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
+          } else if (/Folio\s*(?:No)?\.?\s*:?\s*(\S+)/i.test(p.text)) {
+            const fm = p.text.match(/Folio\s*(?:No)?\.?\s*:?\s*(\S+)/i);
+            if (fm) folioNo = fm[1];
+          } else if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
             numItems.push(p.text);
-          } else if (/^[A-Z]/.test(p.text) && !p.text.includes("NOT ") && !p.text.match(/^MF/)) {
+          } else if (/^[A-Z]/.test(p.text) && !p.text.includes("NOT ") && !p.text.match(/^MF/) && !p.text.match(/^IN[EF]/)) {
             schemeName += " " + p.text;
           }
         }
@@ -628,6 +643,9 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
         units = parseIndianNumber(numItems[0]);
         currentNav = parseIndianNumber(numItems[1]);
         currentValue = parseIndianNumber(numItems[2]);
+      } else if (numItems.length === 2) {
+        units = parseIndianNumber(numItems[0]);
+        currentValue = parseIndianNumber(numItems[1]);
       }
 
       if ((units > 0 || currentValue > 0) && currentValue > 1) {

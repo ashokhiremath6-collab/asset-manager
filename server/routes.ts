@@ -5890,6 +5890,11 @@ Respond with ONLY valid JSON:
       const { parseNsdlCas } = await import("./cas-parser");
       const result = await parseNsdlCas(file.buffer, password);
 
+      console.log(`[cas-parse] Parsed: ${result.dpAccounts.length} DP accounts, ${result.mutualFunds.folios.length} MF folios, errors: ${result.errors.length}`);
+      if (result.mutualFunds.folios.length > 0) {
+        console.log(`[cas-parse] MF total: ₹${result.mutualFunds.totalValue.toLocaleString()}`);
+      }
+
       res.json(result);
     } catch (err: any) {
       if (err.code === "PASSWORD_REQUIRED") {
