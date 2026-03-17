@@ -407,6 +407,8 @@ const NSDL_NOISE_PHRASES = [
   "Account Statement", "Summary", "Holdings", "Transactions",
   "Your Account", "About NSDL", "Central Depository",
   "NSDL CAS", "Statement Period", "Nominee Details",
+  "\\bStatement\\b", "\\bServices\\b(?=\\s+\\(India\\))", "Depository Participant",
+  "\\bPage\\s*\\d+", "\\bSr\\.?\\s*No\\.?\\b",
 ];
 
 function cleanCompanyName(name: string): string {
@@ -415,7 +417,11 @@ function cleanCompanyName(name: string): string {
     cleaned = cleaned.replace(new RegExp(noise, "gi"), "");
   }
   cleaned = cleaned.replace(/\b\d{1,2}\s+\d{1,2}\b/g, "");
+  cleaned = cleaned.replace(/\bStatement\b/gi, "");
+  cleaned = cleaned.replace(/\bas\s+of\b.*$/i, "");
+  cleaned = cleaned.replace(/\bDate\b\s*:?\s*\d{1,2}[-/]\w{3}[-/]\d{2,4}/gi, "");
   cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
+  cleaned = cleaned.replace(/^[\s,.-]+|[\s,.-]+$/g, "").trim();
   return cleaned;
 }
 
@@ -665,21 +671,33 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       for (let k = 0; k < parts.length; k++) {
         if (k === isinIdx) continue;
         const cleaned = parts[k].text.replace(/[`,\s]/g, "");
+        if (k < isinIdx) {
+          if (/^\d{5,}\/\d+/.test(parts[k].text) || /^[A-Z0-9]{5,}\/\d+/.test(parts[k].text)) {
+            folioNo = parts[k].text;
+          } else if (/^MF[A-Z]/.test(parts[k].text)) {
+            folioNo = parts[k].text;
+          }
+          continue;
+        }
         if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
           numItems.push(parts[k].text);
         } else if (/^\d{5,}\/\d+/.test(parts[k].text) || /^[A-Z0-9]{5,}\/\d+/.test(parts[k].text)) {
+          folioNo = parts[k].text;
+        } else if (/^MF[A-Z]/.test(parts[k].text)) {
           folioNo = parts[k].text;
         } else if (!parts[k].text.match(/^IN[EF]/)) {
           schemeName += (schemeName ? " " : "") + parts[k].text;
         }
       }
 
-      for (let j = i + 1; j < Math.min(i + 8, allRows.length); j++) {
+      for (let j = i + 1; j < Math.min(i + 4, allRows.length); j++) {
         const nextLine = allRows[j].line;
         if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total") ||
-            nextLine.includes("Notes:") || nextLine.includes("Summary of") || nextLine.includes("PORTFOLIO")) break;
+            nextLine.includes("Notes:") || nextLine.includes("Summary of") || nextLine.includes("PORTFOLIO") ||
+            nextLine.includes("Grand Total")) break;
 
         const nextParts = allRows[j].items;
+        let hasOnlyNumbers = true;
         for (const p of nextParts) {
           const cleaned = p.text.replace(/[`,\s]/g, "");
           if (/^MF[A-Z]/.test(p.text) || /^\d{5,}\/\d+/.test(p.text) || /^[A-Z0-9]{5,}\/\d+/.test(p.text)) {
@@ -689,8 +707,11 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
             if (fm) folioNo = fm[1];
           } else if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
             numItems.push(p.text);
-          } else if (/^[A-Z]/.test(p.text) && !p.text.includes("NOT ") && !p.text.match(/^MF/) && !p.text.match(/^IN[EF]/)) {
-            schemeName += " " + p.text;
+          } else if (/^[A-Z]/.test(p.text) && !p.text.includes("NOT ") && !p.text.match(/^MF/) && !p.text.match(/^IN[EF]/) && p.text.length > 1) {
+            hasOnlyNumbers = false;
+            if (numItems.length === 0) {
+              schemeName += " " + p.text;
+            }
           }
         }
       }
@@ -703,33 +724,53 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       let unrealisedGain: number | null = null;
       let annualisedReturn: number | null = null;
 
-      if (numItems.length >= 7) {
-        units = parseIndianNumber(numItems[0]);
-        avgCost = parseIndianNumber(numItems[1]);
-        totalCost = parseIndianNumber(numItems[2]);
-        currentNav = parseIndianNumber(numItems[3]);
-        currentValue = parseIndianNumber(numItems[4]);
-        unrealisedGain = parseIndianNumber(numItems[5]);
-        annualisedReturn = parseIndianNumber(numItems[6]);
-      } else if (numItems.length >= 5) {
-        units = parseIndianNumber(numItems[0]);
-        avgCost = parseIndianNumber(numItems[1]);
-        totalCost = parseIndianNumber(numItems[2]);
-        currentNav = parseIndianNumber(numItems[3]);
-        currentValue = parseIndianNumber(numItems[4]);
-      } else if (numItems.length >= 3) {
-        units = parseIndianNumber(numItems[0]);
-        currentNav = parseIndianNumber(numItems[1]);
-        currentValue = parseIndianNumber(numItems[2]);
-      } else if (numItems.length === 2) {
-        units = parseIndianNumber(numItems[0]);
-        currentValue = parseIndianNumber(numItems[1]);
+      const validNums = numItems.filter(n => {
+        const v = parseIndianNumber(n);
+        return !isNaN(v) && Math.abs(v) < 1e10;
+      });
+
+      if (validNums.length >= 7) {
+        units = parseIndianNumber(validNums[0]);
+        avgCost = parseIndianNumber(validNums[1]);
+        totalCost = parseIndianNumber(validNums[2]);
+        currentNav = parseIndianNumber(validNums[3]);
+        currentValue = parseIndianNumber(validNums[4]);
+        unrealisedGain = parseIndianNumber(validNums[5]);
+        annualisedReturn = parseIndianNumber(validNums[6]);
+      } else if (validNums.length >= 5) {
+        units = parseIndianNumber(validNums[0]);
+        avgCost = parseIndianNumber(validNums[1]);
+        totalCost = parseIndianNumber(validNums[2]);
+        currentNav = parseIndianNumber(validNums[3]);
+        currentValue = parseIndianNumber(validNums[4]);
+      } else if (validNums.length >= 3) {
+        units = parseIndianNumber(validNums[0]);
+        currentNav = parseIndianNumber(validNums[1]);
+        currentValue = parseIndianNumber(validNums[2]);
+      } else if (validNums.length === 2) {
+        units = parseIndianNumber(validNums[0]);
+        currentValue = parseIndianNumber(validNums[1]);
+      }
+
+      if (units > 0 && currentNav && currentNav > 0) {
+        const expectedValue = units * currentNav;
+        if (currentValue > 0 && (currentValue > expectedValue * 10 || currentValue < expectedValue * 0.1)) {
+          if (expectedValue > 1) {
+            currentValue = Math.round(expectedValue * 100) / 100;
+          }
+        }
       }
 
       if ((units > 0 || currentValue > 0) && currentValue > 1) {
+        let cleanedScheme = schemeName.trim()
+          .replace(/\bStatement\b/gi, "")
+          .replace(/\bas\s+of\b.*$/i, "")
+          .replace(/\s{2,}/g, " ")
+          .replace(/^[\s,.-]+|[\s,.-]+$/g, "")
+          .trim();
         mfFolios.push({
           isin,
-          schemeName: schemeName.trim(),
+          schemeName: cleanedScheme,
           folioNo,
           units,
           avgCost,

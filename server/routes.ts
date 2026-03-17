@@ -5936,11 +5936,13 @@ Respond with ONLY valid JSON:
   app.post("/api/cas/import", async (req: Request, res: Response) => {
     try {
       const { dpAccounts, mutualFunds, asOfDate, entityName, importMutualFunds } = req.body;
+      console.log(`[cas-import] Starting import: ${(dpAccounts || []).length} DP accounts, ${(importMutualFunds || []).length} MFs, asOfDate=${asOfDate}`);
 
       const hasDpAccounts = dpAccounts && Array.isArray(dpAccounts) && dpAccounts.length > 0;
       const hasMfImport = importMutualFunds && Array.isArray(importMutualFunds) && importMutualFunds.length > 0;
 
       if (!hasDpAccounts && !hasMfImport) {
+        console.log(`[cas-import] No accounts or mutual funds selected`);
         res.status(400).json({ message: "No accounts or mutual funds selected for import" });
         return;
       }
@@ -6028,12 +6030,12 @@ Respond with ONLY valid JSON:
         let mfPortfolio = null;
 
         const allPortfolios = await storage.getPortfolios(getUserId(req));
-        mfPortfolio = allPortfolios.find(p => p.name === mfPortfolioName && p.type === "EQUITY_MF");
+        mfPortfolio = allPortfolios.find(p => p.name === mfPortfolioName && (p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF"));
 
         if (!mfPortfolio) {
           mfPortfolio = await storage.createPortfolio({
             name: mfPortfolioName,
-            type: "EQUITY_MF",
+            type: "MUTUAL_FUND",
             parentId: null,
             manager: null,
             description: "Mutual funds imported from CAS statement",
@@ -6088,6 +6090,7 @@ Respond with ONLY valid JSON:
 
       seedCompaniesFromHoldings().catch(() => {});
 
+      console.log(`[cas-import] Success: ${results.length} portfolios imported`, results.map(r => `${r.portfolioName}: ${r.holdingsCount} holdings`).join(", "));
       res.json({ imported: results, totalAccounts: results.length });
     } catch (err: any) {
       console.error("[cas-import] Error:", err);
