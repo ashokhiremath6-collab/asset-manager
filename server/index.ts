@@ -30,13 +30,14 @@ app.use((req, res, next) => {
 
 app.use(
   express.json({
+    limit: "50mb",
     verify: (req, _res, buf) => {
       req.rawBody = buf;
     },
   }),
 );
 
-app.use(express.urlencoded({ extended: false }));
+app.use(express.urlencoded({ extended: false, limit: "50mb" }));
 
 const PgStore = connectPgSimple(session);
 
@@ -92,6 +93,33 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
         CONSTRAINT "session_pkey" PRIMARY KEY ("sid")
       ) WITH (OIDS=FALSE);
       CREATE INDEX IF NOT EXISTS "IDX_session_expire" ON "session" ("expire");
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS "insurance_policies" (
+        "id" varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+        "user_id" varchar,
+        "policy_number" text NOT NULL,
+        "policy_name" text NOT NULL,
+        "insurer" text,
+        "policy_type" text,
+        "plan_name" text,
+        "premium_amount" real,
+        "sum_assured" real,
+        "current_value" real,
+        "maturity_date" text,
+        "start_date" text,
+        "premium_frequency" text,
+        "status" text DEFAULT 'Active',
+        "nominee" text,
+        "units" real,
+        "nav" real,
+        "fund_value" real,
+        "notes" text,
+        "source" text,
+        "created_at" timestamp NOT NULL DEFAULT now(),
+        "updated_at" timestamp NOT NULL DEFAULT now()
+      );
     `);
 
     app.use(

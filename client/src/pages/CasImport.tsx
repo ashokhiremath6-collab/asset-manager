@@ -200,37 +200,67 @@ export default function CasImport() {
     setImporting(true);
     try {
       const mfToImport = importMfs && result.mutualFunds.folios.length > 0
-        ? result.mutualFunds.folios
+        ? result.mutualFunds.folios.map(mf => ({
+            isin: mf.isin,
+            schemeName: mf.schemeName,
+            folioNo: mf.folioNo,
+            units: mf.units,
+            currentNav: mf.currentNav,
+            currentValue: mf.currentValue,
+            isDebtFund: mf.isDebtFund || false,
+          }))
         : [];
       const insToImport = hasInsToImport ? result.insurancePolicies : [];
+
+      const importBody = {
+        dpAccounts: selectedAccounts.map((dp) => ({
+          depository: dp.depository,
+          dpName: dp.dpName,
+          dpId: dp.dpId,
+          clientId: dp.clientId,
+          classification: dp.classification,
+          portfolioName: dp.portfolioName,
+          portfolioId: dp.portfolioId,
+          holdings: dp.holdings.map((h: any) => ({
+            isin: h.isin,
+            companyName: h.companyName,
+            ticker: h.ticker,
+            quantity: h.quantity,
+            marketPrice: h.marketPrice,
+            currentValue: h.currentValue,
+            faceValue: h.faceValue,
+          })),
+          totalValue: dp.totalValue,
+        })),
+        importMutualFunds: mfToImport,
+        importInsurance: insToImport,
+        asOfDate: result.statementDate || new Date().toISOString().split("T")[0],
+      };
+
+      console.log("[cas-import] Sending import request:", {
+        dpAccounts: importBody.dpAccounts.length,
+        mfs: mfToImport.length,
+        insurance: insToImport.length,
+        bodySize: JSON.stringify(importBody).length,
+      });
 
       const response = await fetch("/api/cas/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dpAccounts: selectedAccounts.map((dp) => ({
-            depository: dp.depository,
-            dpName: dp.dpName,
-            dpId: dp.dpId,
-            clientId: dp.clientId,
-            classification: dp.classification,
-            portfolioName: dp.portfolioName,
-            portfolioId: dp.portfolioId,
-            holdings: dp.holdings,
-            totalValue: dp.totalValue,
-          })),
-          importMutualFunds: mfToImport,
-          importInsurance: insToImport,
-          asOfDate: result.statementDate || new Date().toISOString().split("T")[0],
-        }),
+        body: JSON.stringify(importBody),
       });
 
       if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.message || "Failed to import");
+        let errMsg = `Server error ${response.status}`;
+        try {
+          const err = await response.json();
+          errMsg = err.message || errMsg;
+        } catch {}
+        throw new Error(errMsg);
       }
 
       const importResult = await response.json();
+      console.log("[cas-import] Import result:", importResult);
 
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["/api/snapshots"] });
