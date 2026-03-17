@@ -306,11 +306,17 @@ export async function registerRoutes(
   app.post("/api/logout", (req: Request, res: Response) => {
     req.logout((err) => {
       if (err) { res.status(500).json({ message: "Logout failed" }); return; }
-      res.json({ message: "Logged out" });
+      req.session.destroy((destroyErr) => {
+        if (destroyErr) { res.status(500).json({ message: "Session destruction failed" }); return; }
+        res.clearCookie("connect.sid");
+        res.json({ message: "Logged out" });
+      });
     });
   });
 
   app.get("/api/user", (req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Pragma", "no-cache");
     if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
     const user = req.user as any;
     res.json({ id: user.id, username: user.username });
