@@ -454,11 +454,34 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
   const isin = extractIsin(row.line);
   if (!isin) return { holding: null, endIdx: startIdx + 1 };
 
-  const parts = row.items;
-  const isinIdx = parts.findIndex(p => p.text === isin || p.text.includes(isin));
-  if (isinIdx < 0) return { holding: null, endIdx: startIdx + 1 };
+  const allItems: { text: string }[] = [...row.items];
+  let endIdx = startIdx + 1;
 
-  const textParts = parts.slice(isinIdx + 1);
+  for (let j = startIdx + 1; j < Math.min(startIdx + 8, rows.length); j++) {
+    const nextRow = rows[j];
+    const nextLine = nextRow.line;
+    if (extractIsin(nextLine)) break;
+    if (nextLine.includes("Sub Total") || nextLine === "Total" || nextLine.match(/^Total\s/)) break;
+    if (nextLine.includes("Demat Account") || nextLine.includes("Mutual Fund Folios")) break;
+    if (/^(Equities|Corporate Bonds|Government Sec|Sovereign Gold|Preference Shares)/i.test(nextLine)) break;
+    if (/of which locked/i.test(nextLine)) {
+      endIdx = j + 1;
+      continue;
+    }
+    if (/^(ISIN|Company Name|Coupon Rate|Face Value|Market Price|Value in)/i.test(nextLine)) {
+      endIdx = j + 1;
+      continue;
+    }
+    for (const item of nextRow.items) {
+      allItems.push(item);
+    }
+    endIdx = j + 1;
+  }
+
+  const isinIdx = allItems.findIndex(p => p.text === isin || p.text.includes(isin));
+  if (isinIdx < 0) return { holding: null, endIdx };
+
+  const textParts = allItems.slice(isinIdx + 1);
   let companyName = "";
   const numberParts: string[] = [];
   const textFragments: string[] = [];
@@ -467,74 +490,36 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
     const cleaned = p.text.replace(/[`,\s]/g, "");
     if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
       numberParts.push(p.text);
-    } else if (p.text === "Not Available" || p.text === "NOT AVAILABLE" || p.text === "N/A") {
+    } else if (/Not\s*Available/i.test(p.text) || p.text === "N/A") {
       numberParts.push("0");
+    } else if (/of which locked/i.test(p.text)) {
+      continue;
     } else {
       textFragments.push(p.text);
     }
   }
 
-  companyName = textFragments.filter(t =>
-    !t.match(/^(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Cumul)/i) &&
-    !t.match(/^\d{2}[-/]\w{3}[-/]\d{4}$/)
-  ).join(" ");
-
   let couponRate: string | null = null;
   let maturityDate: string | null = null;
+  const nameFragments: string[] = [];
 
   for (const t of textFragments) {
-    if (t.match(/^(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Cumul)/i) || t.match(/\d+\.?\d*%/)) {
-      couponRate = t;
-    }
-    const dateMatch = t.match(/(\d{2}[-/]\w{3,}[-/]\d{4})/);
-    if (dateMatch) {
-      maturityDate = dateMatch[1];
-    }
-  }
-
-  let endIdx = startIdx + 1;
-  for (let j = startIdx + 1; j < Math.min(startIdx + 5, rows.length); j++) {
-    const nextRow = rows[j];
-    const nextLine = nextRow.line;
-    if (extractIsin(nextLine) || nextLine.includes("Sub Total") || nextLine.includes("Total")) break;
-    if (nextLine.includes("Demat Account") || nextLine.includes("Mutual Fund") || nextLine.includes("Equities")) break;
-
-    const tickerMatch = nextLine.match(/^([A-Z][A-Z0-9]+)\.(NSE|BSE)/);
-    if (tickerMatch) {
-      endIdx = j + 1;
-      continue;
-    }
-
-    const dateMatch = nextLine.match(/(\d{2}[-/]\w{3,}[-/]\d{4})/);
-    if (dateMatch && !maturityDate) {
-      maturityDate = dateMatch[1];
-    }
-
-    if (nextLine.match(/^(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Cumul)/i)) {
-      if (!couponRate) couponRate = nextLine.trim();
-      endIdx = j + 1;
-      continue;
-    }
-
-    if (/^[A-Z]/.test(nextLine) && !/^[\d,]+\./.test(nextLine)) {
-      companyName += " " + nextLine;
-      endIdx = j + 1;
-    } else {
-      const cleaned = nextLine.replace(/[`,\s]/g, "");
-      if (/^-?[\d,]+\.?\d*$/.test(cleaned)) {
-        numberParts.push(nextLine);
-        endIdx = j + 1;
-      } else if (nextLine === "Not Available" || nextLine === "NOT AVAILABLE") {
-        numberParts.push("0");
-        endIdx = j + 1;
-      } else {
-        break;
-      }
+    if (t.match(/^(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Cumul)/i) || t.match(/\d+\.?\d*\s*%/)) {
+      couponRate = couponRate ? `${couponRate} ${t}` : t;
+    } else if (t.match(/(\d{2}[-/]\w{3,}[-/]\d{4})/)) {
+      const dateMatch = t.match(/(\d{2}[-/]\w{3,}[-/]\d{4})/);
+      if (dateMatch) maturityDate = dateMatch[1];
+    } else if (/^(Fixed\s+Interest|Floating\s+Rate|Zero\s+Coupon|Variable\s+Rate)/i.test(t)) {
+      couponRate = couponRate ? `${couponRate} ${t}` : t;
+    } else if (t.match(/^(Bonds?|Debentures?|Securities?)$/i)) {
+      couponRate = couponRate ? `${couponRate} ${t}` : t;
+    } else if (t.length > 1 && !t.match(/^(ISIN|UCC|NAV|locked)/i)) {
+      nameFragments.push(t);
     }
   }
 
-  companyName = companyName
-    .replace(/\b(Once|Twice|Semi|Annual|Quarter|Monthly|Half)\b.*$/i, "")
+  companyName = nameFragments.join(" ")
+    .replace(/\b(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Fixed Interest|Floating Rate)\b.*$/i, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 
@@ -544,11 +529,16 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
   let currentValue = 0;
 
   const nums = numberParts.map(n => parseIndianNumber(n));
+  console.log(`[cas-parse] FI number extraction for ${isin}: nums=[${nums.join(", ")}] (${nums.length} values), texts=[${textFragments.slice(0, 5).join("|")}], name="${companyName}"`);
+
   if (nums.length >= 4) {
     quantity = nums[0];
     faceValuePerUnit = nums[1] || null;
     marketPrice = nums[2] || null;
     currentValue = nums[3];
+    if (nums.length >= 5 && nums[4] > currentValue) {
+      currentValue = nums[4];
+    }
   } else if (nums.length >= 3) {
     quantity = nums[0];
     faceValuePerUnit = nums[1] || null;
@@ -564,12 +554,25 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
     currentValue = quantity * faceValuePerUnit;
   }
 
-  if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
+  if (nums.length >= 2) {
+    const maxNum = Math.max(...nums);
+    if (maxNum > currentValue * 2 && maxNum > 1000) {
+      currentValue = maxNum;
+      console.log(`[cas-parse] FI value override: used max num ${maxNum} as currentValue for ${isin}`);
+    }
+  }
+
+  if (quantity <= 0 && currentValue <= 0) {
+    console.log(`[cas-parse] FI parse rejected for ${isin}: quantity=${quantity}, currentValue=${currentValue}`);
+    return { holding: null, endIdx };
+  }
+
+  console.log(`[cas-parse] FI parse success: ${companyName} (${instrumentType}) ${isin}: qty=${quantity}, face=${faceValuePerUnit}, mktPrice=${marketPrice}, value=${currentValue}, coupon=${couponRate}, maturity=${maturityDate}`);
 
   return {
     holding: {
       isin,
-      companyName: cleanCompanyName(companyName),
+      companyName: cleanCompanyName(companyName) || companyName,
       instrumentType,
       couponRate,
       maturityDate,
@@ -754,8 +757,9 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       sectionType = "mf_demat";
     } else if (line.includes("Alternate Investment Fund") && !line.includes("Value")) {
       sectionType = "aif";
-    } else if (/Corporate\s+Bonds?\s*\(C\)/i.test(line) && !line.includes("Value") && !line.includes("%")) {
+    } else if (/Corporate\s+Bonds?\s*\(C\)/i.test(line) && !line.includes("%") && !line.includes("Portfolio Composition")) {
       sectionType = "corporate_bond";
+      console.log(`[cas-parse] Detected Corporate Bonds section at line ${i}: "${line.substring(0, 100)}"`);
     } else if (/Government\s+Securities?\s*\(G\)/i.test(line) && !line.includes("Value") && !line.includes("%")) {
       sectionType = "govt_security";
     } else if (/Sovereign\s+Gold\s+Bonds?\s*\(SGB\)/i.test(line) && !line.includes("Value") && !line.includes("%")) {
