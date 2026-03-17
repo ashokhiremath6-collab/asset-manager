@@ -173,12 +173,32 @@ async function extractAllRows(data: Uint8Array, password: string): Promise<TextR
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
 
-    const rowMap: Record<number, TextItem[]> = {};
+    const rawItems: { x: number; y: number; text: string }[] = [];
     for (const item of content.items as any[]) {
       if (!item.str || !item.str.trim()) continue;
-      const y = Math.round(item.transform[5]);
-      if (!rowMap[y]) rowMap[y] = [];
-      rowMap[y].push({ x: Math.round(item.transform[4]), text: item.str.trim() });
+      rawItems.push({
+        x: Math.round(item.transform[4]),
+        y: item.transform[5],
+        text: item.str.trim(),
+      });
+    }
+    rawItems.sort((a, b) => b.y - a.y);
+
+    const rowMap: Record<number, TextItem[]> = {};
+    const yBuckets: number[] = [];
+    for (const item of rawItems) {
+      let assignedY = Math.round(item.y);
+      for (const existingY of yBuckets) {
+        if (Math.abs(item.y - existingY) <= 2) {
+          assignedY = Math.round(existingY);
+          break;
+        }
+      }
+      if (!yBuckets.some(ey => Math.abs(item.y - ey) <= 2)) {
+        yBuckets.push(item.y);
+      }
+      if (!rowMap[assignedY]) rowMap[assignedY] = [];
+      rowMap[assignedY].push({ x: item.x, text: item.text });
     }
 
     const rows = Object.entries(rowMap)
@@ -454,24 +474,41 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
   const isin = extractIsin(row.line);
   if (!isin) return { holding: null, endIdx: startIdx + 1 };
 
+  console.log(`[cas-parse] FI raw dump for ${isin} starting at row ${startIdx}:`);
+  for (let d = startIdx; d < Math.min(startIdx + 15, rows.length); d++) {
+    const r = rows[d];
+    const itemTexts = r.items.map((it: any) => `"${it.text}"(x=${it.x || '?'})`).join(', ');
+    console.log(`[cas-parse]   row[${d}] y=${r.y} line="${r.line.substring(0, 100)}" items=[${itemTexts}]`);
+    if (r.line.includes("Sub Total") || (r.line.includes("Mutual Fund") && d > startIdx + 2)) break;
+  }
+
   const allItems: { text: string }[] = [...row.items];
   let endIdx = startIdx + 1;
 
-  for (let j = startIdx + 1; j < Math.min(startIdx + 8, rows.length); j++) {
+  for (let j = startIdx + 1; j < Math.min(startIdx + 15, rows.length); j++) {
     const nextRow = rows[j];
     const nextLine = nextRow.line;
-    if (extractIsin(nextLine)) break;
-    if (nextLine.includes("Sub Total") || nextLine === "Total" || nextLine.match(/^Total\s/)) break;
-    if (nextLine.includes("Demat Account") || nextLine.includes("Mutual Fund Folios")) break;
-    if (/^(Equities|Corporate Bonds|Government Sec|Sovereign Gold|Preference Shares)/i.test(nextLine)) break;
+    if (extractIsin(nextLine)) {
+      console.log(`[cas-parse] FI collect: break at row ${j} — found ISIN in "${nextLine.substring(0, 60)}"`);
+      break;
+    }
+    if (nextLine.includes("Sub Total") || nextLine === "Total" || nextLine.match(/^Total\s/)) {
+      console.log(`[cas-parse] FI collect: break at row ${j} — Sub Total/Total`);
+      break;
+    }
+    if (nextLine.includes("Demat Account") || nextLine.includes("Mutual Fund Folios")) {
+      console.log(`[cas-parse] FI collect: break at row ${j} — new section boundary`);
+      break;
+    }
+    if (/^(Equities|Government Sec|Sovereign Gold|Preference Shares)/i.test(nextLine)) {
+      console.log(`[cas-parse] FI collect: break at row ${j} — new asset section`);
+      break;
+    }
     if (/of which locked/i.test(nextLine)) {
       endIdx = j + 1;
       continue;
     }
-    if (/^(ISIN|Company Name|Coupon Rate|Face Value|Market Price|Value in)/i.test(nextLine)) {
-      endIdx = j + 1;
-      continue;
-    }
+    console.log(`[cas-parse] FI collect: adding row ${j} items: "${nextLine.substring(0, 80)}"`);
     for (const item of nextRow.items) {
       allItems.push(item);
     }
