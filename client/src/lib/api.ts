@@ -29,6 +29,7 @@ export const api = {
     fetchAPI(`/portfolios/${id}`, { method: "DELETE" }),
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
+  getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
 
   // Entities

@@ -10,7 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Briefcase, ArrowRight, Trash2, TrendingUp, Building2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Plus, Briefcase, ArrowRight, Trash2, TrendingUp, Building2, IndianRupee } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function PMS() {
@@ -38,6 +39,25 @@ export default function PMS() {
   });
 
   const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
+
+  const isConsolidated = (name: string) => {
+    const n = (name || "").trim().toUpperCase();
+    return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+  };
+  const activePms = pmsPortfolios.filter((p: any) => !isConsolidated(p.name));
+
+  const { data: pmsSummary } = useQuery({
+    queryKey: ["pms-summary"],
+    queryFn: api.getPmsSummary,
+    staleTime: 60000,
+    enabled: activePms.length > 0,
+  });
+
+  const fmtCr = (val: number) => {
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${val.toLocaleString("en-IN")}`;
+  };
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "PMS" }),
@@ -158,6 +178,32 @@ export default function PMS() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {pmsSummary && pmsSummary.totalValue > 0 && (
+        <div className="grid grid-cols-3 gap-4" data-testid="pms-summary-banner">
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total PMS Value</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-value">{fmtCr(pmsSummary.totalValue)}</p>
+              <p className="text-xs text-muted-foreground mt-1">Across {pmsSummary.pmsCount} PMS portfolios</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-stocks">{pmsSummary.totalStocks}</p>
+              <p className="text-xs text-muted-foreground mt-1">Holdings across all PMS</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5 pb-4">
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">PMS Count</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-count">{pmsSummary.portfolioCount}</p>
+              <p className="text-xs text-muted-foreground mt-1">Active portfolios</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>

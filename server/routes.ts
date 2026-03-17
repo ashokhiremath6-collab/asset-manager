@@ -398,6 +398,33 @@ export async function registerRoutes(
     res.json(enriched);
   });
 
+  app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
+    try {
+      const userIds = await getVisibleUserIds(req);
+      const allPortfolios = await storage.getPortfolios(userIds);
+      const isConsolidated = (name: string) => {
+        const n = (name || "").trim().toUpperCase();
+        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+      };
+      const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS" && !isConsolidated(p.name));
+      let totalValue = 0;
+      let totalStocks = 0;
+      let pmsCount = 0;
+      for (const pms of pmsPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(pms.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        totalValue += latest.totalValue || 0;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        totalStocks += holdings.length;
+        pmsCount++;
+      }
+      res.json({ totalValue, totalStocks, pmsCount, portfolioCount: pmsPortfolios.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
     try {
       const userIds = await getVisibleUserIds(req);
