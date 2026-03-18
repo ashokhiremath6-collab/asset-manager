@@ -8,7 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { api } from "@/lib/api";
 import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent } from "lucide-react";
 
 interface FixedIncomeHolding {
@@ -85,11 +84,19 @@ export default function FixedIncome() {
 
   const { data: holdings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
     queryKey: ["/api/fixed-income"],
-    queryFn: () => api("/api/fixed-income"),
+    queryFn: async () => {
+      const res = await fetch("/api/fixed-income", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch");
+      return res.json();
+    },
   });
 
   const createMut = useMutation({
-    mutationFn: (data: any) => api("/api/fixed-income", { method: "POST", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+    mutationFn: async (data: any) => {
+      const res = await fetch("/api/fixed-income", { method: "POST", credentials: "include", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || "Failed"); }
+      return res.json();
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
@@ -101,7 +108,11 @@ export default function FixedIncome() {
   });
 
   const updateMut = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: any }) => api(`/api/fixed-income/${id}`, { method: "PUT", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } }),
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const res = await fetch(`/api/fixed-income/${id}`, { method: "PUT", credentials: "include", body: JSON.stringify(data), headers: { "Content-Type": "application/json" } });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || "Failed"); }
+      return res.json();
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
@@ -114,7 +125,10 @@ export default function FixedIncome() {
   });
 
   const deleteMut = useMutation({
-    mutationFn: (id: string) => api(`/api/fixed-income/${id}`, { method: "DELETE" }),
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/fixed-income/${id}`, { method: "DELETE", credentials: "include" });
+      if (!res.ok) throw new Error("Failed");
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });

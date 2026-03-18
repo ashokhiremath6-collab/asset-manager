@@ -55,9 +55,9 @@ const PORTFOLIO_TYPES = [
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "FIXED_INCOME", label: "Fixed Income", icon: Scale, href: "/fixed-income" },
+  { type: "INSURANCE", label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity" },
-  { type: "INSURANCE", label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
 ];
 
 const OTHER_NAV_ITEMS = [

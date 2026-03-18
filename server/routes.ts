@@ -6468,8 +6468,17 @@ Respond with ONLY valid JSON:
 
       if (hasInsuranceImport) {
         let insCreated = 0;
+        const existingIns = await storage.getInsurancePolicies(getUserId(req));
         for (const ins of importInsurance) {
           try {
+            const existingByPolicy = existingIns.find(e =>
+              (e.policyNumber && ins.policyNumber && e.policyNumber === ins.policyNumber) ||
+              (e.policyName && ins.policyName && e.policyName === ins.policyName && e.insurer === ins.insurer)
+            );
+            if (existingByPolicy) {
+              console.log(`[cas-import] Skipping duplicate insurance: ${ins.policyName} (${ins.policyNumber})`);
+              continue;
+            }
             await storage.createInsurancePolicy({
               policyNumber: ins.policyNumber || "Unknown",
               policyName: ins.policyName || ins.insurer || "Insurance Policy",
