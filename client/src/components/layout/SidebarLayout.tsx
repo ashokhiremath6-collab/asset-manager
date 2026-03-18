@@ -57,6 +57,7 @@ const PORTFOLIO_TYPES = [
   { type: "FIXED_INCOME", label: "Fixed Income", icon: Scale, href: "/fixed-income" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity" },
+  { type: "INSURANCE", label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
 ];
 
 const OTHER_NAV_ITEMS = [
@@ -78,7 +79,6 @@ const OTHER_NAV_ITEMS = [
   { label: "Stress Testing", icon: AlertTriangle, href: "/stress-test" },
   { label: "Exit Calendar", icon: CalendarClock, href: "/exit-calendar" },
   { label: "Audit Trail", icon: History, href: "/audit-trail" },
-  { label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
   { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Watchlist", icon: List, href: "/watchlist" },

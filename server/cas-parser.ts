@@ -488,6 +488,8 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
     const bLine = bRow.line;
     if (/Corporate\s+Bond|Government\s+Sec|Sovereign\s+Gold|Money\s+Market|Securitised|Preference\s+Share|Sub\s+Total|Demat\s+Account|Total\b/i.test(bLine)) break;
     if (extractIsin(bLine)) break;
+    // Skip column header rows (e.g. "ISIN Company Name Coupon Rate...")
+    if (/\bISIN\b|Company Name|Coupon Rate|Face Value|Market Price|Per Bond/i.test(bLine)) continue;
     const cleaned = bLine.replace(/[`,\s]/g, "");
     if (/^-?[\d,]+\.?\d*$/.test(cleaned)) continue;
     if (bLine.length > 2 && !bLine.match(/^\d/)) {

@@ -1,6 +1,5 @@
 import { useState, useCallback } from "react";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +24,7 @@ import {
   ChevronRight,
   Trash2,
   Landmark,
+  ExternalLink,
 } from "lucide-react";
 
 interface CasHolding {
@@ -124,7 +124,6 @@ const classificationIcons: Record<string, typeof Building2> = {
 };
 
 export default function CasImport() {
-  const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -138,6 +137,7 @@ export default function CasImport() {
   const [importInsurancePolicies, setImportInsurancePolicies] = useState(true);
   const [importFixedIncome, setImportFixedIncome] = useState(true);
   const [clearing, setClearing] = useState(false);
+  const [importedSummary, setImportedSummary] = useState<{ categories: {name: string; count: number; value: number}[]; totalAccounts: number } | null>(null);
 
   const { data: portfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -294,12 +294,17 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
 
+      const categories = (importResult.imported || []).map((imp: any) => ({
+        name: imp.portfolioName,
+        count: imp.holdingsCount,
+        value: imp.totalValue || 0,
+      }));
+      setImportedSummary({ categories, totalAccounts: importResult.totalAccounts });
+
       toast({
         title: "Import Complete",
-        description: `Imported ${importResult.totalAccounts} category(s) with holdings`,
+        description: `Successfully imported ${importResult.totalAccounts} category(s)`,
       });
-
-      navigate("/");
     } catch (err: any) {
       toast({ title: "Import Error", description: err.message, variant: "destructive" });
     } finally {
@@ -795,46 +800,72 @@ export default function CasImport() {
             </Card>
           )}
 
-          <div className="flex items-center justify-between bg-muted/30 rounded-lg p-4">
-            <div className="text-sm">
-              <span className="font-medium">{totalSelected}</span> account{totalSelected !== 1 ? "s" : ""} ·{" "}
-              <span className="font-medium">{totalHoldings}</span> holdings ·{" "}
-              {importMfs && result?.mutualFunds.folios.length ? (
-                <><span className="font-medium">{result.mutualFunds.folios.length}</span> MF schemes · </>
-              ) : null}
-              {importFixedIncome && result?.fixedIncomeHoldings?.length ? (
-                <><span className="font-medium">{result.fixedIncomeHoldings.length}</span> fixed income · </>
-              ) : null}
-              {importInsurancePolicies && result?.insurancePolicies?.length ? (
-                <><span className="font-medium">{result.insurancePolicies.length}</span> insurance · </>
-              ) : null}
-              <span className="font-medium">{fmtINR(
-                totalValue
-                + (importMfs ? (result?.mutualFunds.totalValue || 0) : 0)
-                + (importFixedIncome ? (result?.fixedIncomeHoldings?.reduce((s, h) => s + (h.currentValue || 0), 0) || 0) : 0)
-                + (importInsurancePolicies ? (result?.insurancePolicies?.reduce((s, p) => s + (p.currentValue || 0), 0) || 0) : 0)
-              )}</span>
+          {importedSummary ? (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-semibold">
+                <CheckCircle2 className="h-5 w-5" />
+                Import Complete — {importedSummary.totalAccounts} categories saved
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {importedSummary.categories.map((cat, i) => (
+                  <div key={i} className="bg-background/60 rounded p-2 text-xs">
+                    <div className="font-medium">{cat.name}</div>
+                    <div className="text-muted-foreground">{cat.count} items · {fmtINR(cat.value)}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button variant="outline" size="sm" onClick={() => window.location.href = "/"}>
+                  <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+                  Go to Dashboard
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setImportedSummary(null)}>
+                  Import Again
+                </Button>
+              </div>
             </div>
-            <Button
-              size="lg"
-              onClick={handleImport}
-              disabled={importing || (totalSelected === 0 && !(importMfs && result?.mutualFunds.folios.length) && !(importFixedIncome && result?.fixedIncomeHoldings?.length) && !(importInsurancePolicies && result?.insurancePolicies?.length))}
-              data-testid="button-import-cas"
-            >
-              {importing ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Importing...
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-4 w-4 mr-2" />
-                  Import All Selected
-                  <ArrowRight className="h-4 w-4 ml-2" />
-                </>
-              )}
-            </Button>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between bg-muted/30 rounded-lg p-4">
+              <div className="text-sm">
+                <span className="font-medium">{totalSelected}</span> account{totalSelected !== 1 ? "s" : ""} ·{" "}
+                <span className="font-medium">{totalHoldings}</span> holdings ·{" "}
+                {importMfs && result?.mutualFunds.folios.length ? (
+                  <><span className="font-medium">{result.mutualFunds.folios.length}</span> MF schemes · </>
+                ) : null}
+                {importFixedIncome && result?.fixedIncomeHoldings?.length ? (
+                  <><span className="font-medium">{result.fixedIncomeHoldings.length}</span> fixed income · </>
+                ) : null}
+                {importInsurancePolicies && result?.insurancePolicies?.length ? (
+                  <><span className="font-medium">{result.insurancePolicies.length}</span> insurance · </>
+                ) : null}
+                <span className="font-medium">{fmtINR(
+                  totalValue
+                  + (importMfs ? (result?.mutualFunds.totalValue || 0) : 0)
+                  + (importFixedIncome ? (result?.fixedIncomeHoldings?.reduce((s, h) => s + (h.currentValue || 0), 0) || 0) : 0)
+                  + (importInsurancePolicies ? (result?.insurancePolicies?.reduce((s, p) => s + (p.currentValue || 0), 0) || 0) : 0)
+                )}</span>
+              </div>
+              <Button
+                size="lg"
+                onClick={handleImport}
+                disabled={importing || (totalSelected === 0 && !(importMfs && result?.mutualFunds.folios.length) && !(importFixedIncome && result?.fixedIncomeHoldings?.length) && !(importInsurancePolicies && result?.insurancePolicies?.length))}
+                data-testid="button-import-cas"
+              >
+                {importing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Importing...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 mr-2" />
+                    Import All Selected
+                    <ArrowRight className="h-4 w-4 ml-2" />
+                  </>
+                )}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>
