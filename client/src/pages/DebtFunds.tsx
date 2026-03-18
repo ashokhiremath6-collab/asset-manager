@@ -106,6 +106,13 @@ export default function DebtFunds() {
     queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
   });
 
+  const { data: casHoldings } = useQuery({
+    queryKey: ["debt-fund-consolidated"],
+    queryFn: async () => { const r = await fetch("/api/portfolios/debt-fund-consolidated"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
+  });
+  const casHoldingsList: any[] = casHoldings?.holdings || [];
+  const casTotalValue: number = casHoldings?.totalValue || 0;
+
   const createMutation = useMutation({
     mutationFn: async (data: any) => { const r = await fetch("/api/debt-funds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }); if (!r.ok) { const e = await r.json().catch(() => ({ message: "Error" })); throw new Error(e.message); } return r.json(); },
     onSuccess: () => {
@@ -464,21 +471,90 @@ export default function DebtFunds() {
         </Card>
       </div>
 
-      <Tabs defaultValue="holdings" className="space-y-4">
+      <Tabs defaultValue={funds.length === 0 && casHoldingsList.length > 0 ? "cas" : "holdings"} className="space-y-4">
         <TabsList data-testid="debt-funds-tabs">
           <TabsTrigger value="holdings" data-testid="tab-holdings">Holdings</TabsTrigger>
+          {casHoldingsList.length > 0 && (
+            <TabsTrigger value="cas" data-testid="tab-cas-holdings">
+              CAS Holdings <span className="ml-1.5 text-xs bg-blue-500/20 text-blue-600 px-1.5 py-0.5 rounded-full">{casHoldingsList.length}</span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="credit" data-testid="tab-credit">Credit Quality</TabsTrigger>
           <TabsTrigger value="sensitivity" data-testid="tab-sensitivity">Rate Sensitivity</TabsTrigger>
           <TabsTrigger value="category" data-testid="tab-category">By Category</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="cas">
+          <Card>
+            <CardContent className="p-0">
+              <div className="p-4 border-b flex items-center justify-between">
+                <div>
+                  <div className="font-semibold">CAS-Imported Debt Fund Holdings</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
+                    {casHoldingsList.length} funds · Total: {fmtCurrency(casTotalValue)}
+                    {casHoldings?.asOfDate && <span className="ml-2">as of {casHoldings.asOfDate}</span>}
+                  </div>
+                </div>
+              </div>
+              {casHoldingsList.length === 0 ? (
+                <div className="p-12 text-center text-muted-foreground text-sm">No CAS-imported debt fund holdings</div>
+              ) : (
+                <div className="overflow-auto">
+                  <Table data-testid="table-cas-holdings">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Fund Name</TableHead>
+                        <TableHead>Holder</TableHead>
+                        <TableHead className="text-right">Units</TableHead>
+                        <TableHead className="text-right">Avg NAV</TableHead>
+                        <TableHead className="text-right">Invested</TableHead>
+                        <TableHead className="text-right">Current Value</TableHead>
+                        <TableHead className="text-right">Gain/Loss</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {casHoldingsList.map((h: any, i: number) => {
+                        const invested = (h.avgCost || 0) * (h.quantity || 0);
+                        const current = h.currentValue || 0;
+                        const gain = current - invested;
+                        const gainPct = invested > 0 ? (gain / invested) * 100 : 0;
+                        return (
+                          <TableRow key={h.id || i} data-testid={`row-cas-holding-${i}`}>
+                            <TableCell>
+                              <div className="font-medium text-sm">{h.companyName}</div>
+                              {h.portfolioName && <div className="text-xs text-muted-foreground">{h.portfolioName}</div>}
+                            </TableCell>
+                            <TableCell className="text-sm">{h.entityName || "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{h.quantity ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{h.avgCost ? fmtCurrency(h.avgCost) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{invested > 0 ? fmtCurrency(invested) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm font-semibold">{fmtCurrency(current)}</TableCell>
+                            <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+                              {fmtCurrency(gain)}
+                              <div className="text-xs">{gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%</div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
 
         <TabsContent value="holdings">
           {funds.length === 0 ? (
             <Card>
               <CardContent className="p-12 text-center">
                 <Banknote className="h-12 w-12 mx-auto text-muted-foreground/40 mb-4" />
-                <h3 className="text-lg font-semibold mb-2">No Debt Funds Yet</h3>
-                <p className="text-sm text-muted-foreground mb-4">Add your fixed-income mutual fund investments to start tracking</p>
+                <h3 className="text-lg font-semibold mb-2">No Manually-Added Debt Funds</h3>
+                <p className="text-sm text-muted-foreground mb-4">
+                  {casHoldingsList.length > 0
+                    ? `You have ${casHoldingsList.length} CAS-imported funds in the "CAS Holdings" tab.`
+                    : "Add your fixed-income mutual fund investments to start tracking"}
+                </p>
                 <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-first-fund">
                   <Plus className="h-4 w-4 mr-1" /> Add Your First Debt Fund
                 </Button>

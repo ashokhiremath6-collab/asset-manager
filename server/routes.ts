@@ -459,6 +459,50 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/portfolios/debt-fund-consolidated", async (req: Request, res: Response) => {
+    try {
+      const userIds = await getVisibleUserIds(req);
+      const allPortfolios = await storage.getPortfolios(userIds);
+      const dfPortfolios = allPortfolios.filter((p: any) => p.type === "DEBT_FUND");
+      if (dfPortfolios.length === 0) {
+        res.json({ holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0 });
+        return;
+      }
+
+      const allEntities = await storage.getEntities(userIds);
+      let allHoldings: any[] = [];
+      let totalValue = 0;
+      const entityBreakdown: Record<string, number> = {};
+      let latestDate: string | null = null;
+
+      for (const p of dfPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(p.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        if (!latestDate || latest.asOfDate > latestDate) latestDate = latest.asOfDate;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        totalValue += latest.totalValue || 0;
+        for (const h of holdings) {
+          const entity = allEntities.find(e => e.id === h.entityId);
+          const entityName = entity?.name || "Unknown";
+          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
+          allHoldings.push({ ...h, entityName, portfolioName: p.name });
+        }
+      }
+
+      res.json({
+        holdings: allHoldings,
+        totalValue,
+        totalSchemes: allHoldings.length,
+        entityBreakdown,
+        portfolioCount: dfPortfolios.length,
+        asOfDate: latestDate,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
     try {
       const userIds = await getVisibleUserIds(req);

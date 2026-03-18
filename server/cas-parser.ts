@@ -482,6 +482,19 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
     if (r.line.includes("Sub Total") || (r.line.includes("Mutual Fund") && d > startIdx + 2)) break;
   }
 
+  let preIsinName = "";
+  for (let b = startIdx - 1; b >= Math.max(0, startIdx - 5); b--) {
+    const bRow = rows[b];
+    const bLine = bRow.line;
+    if (/Corporate\s+Bond|Government\s+Sec|Sovereign\s+Gold|Money\s+Market|Securitised|Preference\s+Share|Sub\s+Total|Demat\s+Account|Total\b/i.test(bLine)) break;
+    if (extractIsin(bLine)) break;
+    const cleaned = bLine.replace(/[`,\s]/g, "");
+    if (/^-?[\d,]+\.?\d*$/.test(cleaned)) continue;
+    if (bLine.length > 2 && !bLine.match(/^\d/)) {
+      preIsinName = preIsinName ? `${bLine} ${preIsinName}` : bLine;
+    }
+  }
+
   const allItems: { text: string }[] = [...row.items];
   let endIdx = startIdx + 1;
 
@@ -493,6 +506,14 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
       break;
     }
     if (nextLine.includes("Sub Total") || nextLine === "Total" || nextLine.match(/^Total\s/)) {
+      for (const item of nextRow.items) {
+        const cleaned = item.text.replace(/[`,\s]/g, "");
+        if (/^[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
+          allItems.push(item);
+          console.log(`[cas-parse] FI collect: captured Sub Total value "${item.text}" before break`);
+        }
+      }
+      endIdx = j + 1;
       console.log(`[cas-parse] FI collect: break at row ${j} — Sub Total/Total`);
       break;
     }
@@ -505,6 +526,13 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
       break;
     }
     if (/of which locked/i.test(nextLine)) {
+      for (const item of nextRow.items) {
+        const cleaned = item.text.replace(/[`,\s]/g, "");
+        if (/^[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
+          allItems.push(item);
+          console.log(`[cas-parse] FI collect: captured locked-in quantity "${item.text}"`);
+        }
+      }
       endIdx = j + 1;
       continue;
     }
@@ -559,6 +587,11 @@ function parseNsdlFixedIncomeHolding(rows: TextRow[], startIdx: number, instrume
     .replace(/\b(Once|Twice|Semi|Annual|Quarter|Monthly|Half|Fixed Interest|Floating Rate)\b.*$/i, "")
     .replace(/\s{2,}/g, " ")
     .trim();
+
+  if (!companyName && preIsinName) {
+    companyName = preIsinName.trim();
+    console.log(`[cas-parse] FI using pre-ISIN name for ${isin}: "${companyName}"`);
+  }
 
   let quantity = 0;
   let faceValuePerUnit: number | null = null;
