@@ -6431,8 +6431,9 @@ Respond with ONLY valid JSON:
         for (const fi of importFixedIncome) {
           try {
             const existingByIsin = existingFi.find(e => e.isin && fi.isin && e.isin === fi.isin);
-            if (existingByIsin) {
-              console.log(`[cas-import] Skipping duplicate fixed income: ${fi.companyName} (${fi.isin})`);
+            const existingByName = !fi.isin ? existingFi.find(e => !e.isin && e.instrumentName === fi.companyName) : null;
+            if (existingByIsin || existingByName) {
+              console.log(`[cas-import] Skipping duplicate fixed income: ${fi.companyName} (${fi.isin || 'no-isin'})`);
               continue;
             }
             await storage.createFixedIncomeHolding({

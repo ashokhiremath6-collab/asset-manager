@@ -55,7 +55,7 @@ export interface CasMfSection {
 }
 
 export interface CasFixedIncomeHolding {
-  isin: string;
+  isin: string | null;
   companyName: string;
   instrumentType: "CORPORATE_BOND" | "GOVT_SECURITY" | "SGB" | "ZERO_COUPON" | "MONEY_MARKET" | "SECURITISED" | "PREFERENCE_SHARE" | "OTHER";
   couponRate: string | null;
@@ -853,6 +853,27 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
     }
 
     if (line.includes("Sub Total") || (line === "Total" || line.match(/^Total\s/))) {
+      if ((sectionType === "nps" || sectionType === "postal_saving") && line.includes("Sub Total")) {
+        const numMatches = line.match(/[\d,]+\.\d{2}/g);
+        if (numMatches) {
+          const value = parseIndianNumber(numMatches[numMatches.length - 1]);
+          if (value > 0) {
+            const label = sectionType === "nps" ? "National Pension System (NPS)" : "Postal Savings Scheme";
+            console.log(`[cas-parse] ${label} Sub Total captured: ₹${value.toLocaleString()}`);
+            fixedIncomeHoldings.push({
+              isin: null,
+              companyName: label,
+              instrumentType: "OTHER",
+              couponRate: null,
+              maturityDate: null,
+              quantity: 1,
+              faceValuePerUnit: null,
+              marketPrice: null,
+              currentValue: value,
+            });
+          }
+        }
+      }
       continue;
     }
 
