@@ -310,7 +310,7 @@ export default function CasImport() {
     } finally {
       setImporting(false);
     }
-  }, [result, dpConfigs, importMfs, importInsurancePolicies, importFixedIncome, toast, queryClient, navigate]);
+  }, [result, dpConfigs, importMfs, importInsurancePolicies, importFixedIncome, toast, queryClient]);
 
   const handleClearAll = useCallback(async () => {
     if (!confirm("This will delete all portfolios, debt funds, fixed income, and insurance policies that were created from CAS imports. Continue?")) return;
