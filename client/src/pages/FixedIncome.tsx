@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -90,6 +90,17 @@ export default function FixedIncome() {
       return res.json();
     },
   });
+
+  const enrichedRef = useRef(false);
+  useEffect(() => {
+    if (enrichedRef.current || holdings.length === 0) return;
+    const needsEnrich = holdings.some(h => !h.maturityDate || !h.faceValuePerUnit);
+    if (!needsEnrich) return;
+    enrichedRef.current = true;
+    fetch("/api/fixed-income/enrich", { method: "POST", credentials: "include" })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] }))
+      .catch(() => {});
+  }, [holdings]);
 
   const createMut = useMutation({
     mutationFn: async (data: any) => {

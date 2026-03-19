@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -105,6 +105,22 @@ export default function DebtFunds() {
     queryKey: ["debt-funds"],
     queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
   });
+
+  const autoPopulatedRef = useRef(false);
+  useEffect(() => {
+    if (autoPopulatedRef.current || funds.length === 0) return;
+    const needsData = funds.some((f: any) => f.return1y == null && f.ytm == null);
+    if (!needsData) return;
+    autoPopulatedRef.current = true;
+    (async () => {
+      for (const f of funds) {
+        try {
+          await fetch(`/api/debt-funds/${f.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        } catch { /* skip */ }
+      }
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+    })();
+  }, [funds]);
 
   const { data: casHoldings } = useQuery({
     queryKey: ["debt-fund-consolidated"],

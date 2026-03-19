@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { api } from "@/lib/api";
@@ -188,6 +188,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     return true;
   });
 
+  const totalCurrentValue = (holdings || []).reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+
+  useEffect(() => {
+    if (classification && activeSnapshotId) {
+      queryClient.invalidateQueries({ queryKey: ["holdings", activeSnapshotId] });
+    }
+  }, [classification]);
+
   const activeSnapshot = snapshots?.find((s: any) => s.id === activeSnapshotId);
 
   return (
@@ -343,7 +351,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">
-                                {h.allocationPct !== null ? `${h.allocationPct?.toFixed(1)}%` : "---"}
+                                {(() => {
+                                  const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
+                                    ? h.allocationPct
+                                    : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
+                                  return alloc !== null ? `${alloc.toFixed(1)}%` : "---";
+                                })()}
                               </TableCell>
                             </TableRow>
                           );
@@ -379,7 +392,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             );
                           })()}
                           <TableCell className="text-right font-mono text-sm">
-                            {filteredHoldings.reduce((s: number, h: any) => s + (h.allocationPct || 0), 0).toFixed(1)}%
+                            {filteredHoldings.reduce((s: number, h: any) => {
+                              const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
+                                ? h.allocationPct
+                                : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
+                              return s + alloc;
+                            }, 0).toFixed(1)}%
                           </TableCell>
                         </TableRow>
                       </TableFooter>

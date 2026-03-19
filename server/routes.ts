@@ -5627,6 +5627,83 @@ Respond with ONLY valid JSON:
     res.json({ ok: true });
   });
 
+  app.post("/api/fixed-income/enrich", async (req: Request, res: Response) => {
+    try {
+      const userId = getUserId(req);
+      const holdings = await storage.getFixedIncomeHoldings(userId);
+      let updated = 0;
+
+      function extractFiFields(rawName: string) {
+        let instrumentName = rawName;
+        let maturityDate: string | null = null;
+        let faceValuePerUnit: number | null = null;
+
+        const dateMatch = instrumentName.match(/\b(\d{2}[-\/]\w{3,}[-\/]\d{4})\b/);
+        if (dateMatch) {
+          maturityDate = dateMatch[1];
+          instrumentName = instrumentName.replace(dateMatch[0], " ");
+        }
+
+        const withoutDate = instrumentName.replace(/Not\s+Available/gi, " ");
+        const numMatches = withoutDate.match(/[\d,]+(?:\.\d+)?/g);
+        if (numMatches && numMatches.length >= 2) {
+          const nums = numMatches.map((n: string) => parseFloat(n.replace(/,/g, "")));
+          const sortedDesc = [...nums].sort((a, b) => b - a);
+          const largest = sortedDesc[0];
+          const candidates = nums.filter(n => n > 0 && n !== largest && n < largest * 0.5);
+          if (candidates.length > 0) {
+            const fv = candidates.reduce((best, n) => {
+              const roundness = [100, 1000, 5000, 10000, 100000].includes(n) ? 2 : 1;
+              return roundness > (([100, 1000, 5000, 10000, 100000].includes(best) ? 2 : 1)) ? n : best;
+            }, candidates[0]);
+            faceValuePerUnit = fv;
+          }
+        }
+
+        const cleaned = instrumentName
+          .replace(/\bNot\s+Available\b/gi, "")
+          .replace(/\b[\d,]+(?:\.\d+)?\b/g, "")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+
+        return {
+          instrumentName: cleaned || rawName,
+          maturityDate,
+          faceValuePerUnit,
+        };
+      }
+
+      for (const h of holdings) {
+        const rawName = h.instrumentName || "";
+        const hasEmbeddedData = /\b\d{2}[-\/]\w{3,}[-\/]\d{4}\b/.test(rawName) || /\b[\d,]{4,}\b/.test(rawName);
+        if (!hasEmbeddedData) continue;
+
+        const extracted = extractFiFields(rawName);
+        const updates: Record<string, any> = {};
+
+        if (extracted.instrumentName && extracted.instrumentName !== rawName) {
+          updates.instrumentName = extracted.instrumentName;
+        }
+        if (!h.maturityDate && extracted.maturityDate) {
+          updates.maturityDate = extracted.maturityDate;
+        }
+        if (!h.faceValuePerUnit && extracted.faceValuePerUnit) {
+          updates.faceValuePerUnit = extracted.faceValuePerUnit;
+        }
+
+        if (Object.keys(updates).length > 0) {
+          await storage.updateFixedIncomeHolding(h.id, updates);
+          updated++;
+          console.log(`[fi-enrich] Updated ${rawName}: ${JSON.stringify(updates)}`);
+        }
+      }
+
+      res.json({ updated });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // ─── Debt Funds ─────────────────────────────────────────
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const funds = await storage.getDebtFunds(await getVisibleUserIds(req));
@@ -6436,16 +6513,42 @@ Respond with ONLY valid JSON:
               console.log(`[cas-import] Skipping duplicate fixed income: ${fi.companyName} (${fi.isin || 'no-isin'})`);
               continue;
             }
+            let fiInstrumentName = fi.companyName || "Unknown Instrument";
+            let fiMaturityDate = fi.maturityDate || null;
+            let fiFaceValuePerUnit = fi.faceValuePerUnit || null;
+
+            const fiDateMatch = fiInstrumentName.match(/\b(\d{2}[-\/]\w{3,}[-\/]\d{4})\b/);
+            if (fiDateMatch) {
+              if (!fiMaturityDate) fiMaturityDate = fiDateMatch[1];
+              fiInstrumentName = fiInstrumentName.replace(fiDateMatch[0], " ");
+            }
+
+            if (!fiFaceValuePerUnit) {
+              const fiNums = fiInstrumentName.replace(/Not\s+Available/gi, " ").match(/[\d,]+(?:\.\d+)?/g);
+              if (fiNums && fiNums.length >= 2) {
+                const parsed = fiNums.map((n: string) => parseFloat(n.replace(/,/g, "")));
+                const maxVal = Math.max(...parsed);
+                const faceCandidate = parsed.find(n => n > 0 && n !== maxVal && n < maxVal * 0.5 && n >= 10);
+                if (faceCandidate) fiFaceValuePerUnit = faceCandidate;
+              }
+            }
+
+            fiInstrumentName = fiInstrumentName
+              .replace(/\bNot\s+Available\b/gi, "")
+              .replace(/\b[\d,]+(?:\.\d+)?\b/g, "")
+              .replace(/\s{2,}/g, " ")
+              .trim() || fi.companyName || "Unknown Instrument";
+
             await storage.createFixedIncomeHolding({
-              instrumentName: fi.companyName || "Unknown Instrument",
+              instrumentName: fiInstrumentName,
               isin: fi.isin || null,
               instrumentType: fi.instrumentType || "CORPORATE_BOND",
               quantity: fi.quantity || 0,
-              faceValuePerUnit: fi.faceValuePerUnit || null,
+              faceValuePerUnit: fiFaceValuePerUnit,
               purchasePrice: null,
               currentValue: fi.currentValue || 0,
               couponRate: fi.couponRate || null,
-              maturityDate: fi.maturityDate || null,
+              maturityDate: fiMaturityDate,
               issuer: null,
               creditRating: null,
               interestFrequency: null,
