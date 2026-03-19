@@ -337,34 +337,34 @@ export default function CasImport() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="cas-password">PDF Password (PAN Number)</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="cas-password"
-                  type="password"
-                  placeholder="Enter PAN number"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  data-testid="input-cas-password"
-                />
-                <Button
-                  onClick={handleParseAndImport}
-                  disabled={!file || !password || parsing}
-                  data-testid="button-parse-cas"
-                >
-                  {parsing ? (
-                    <>
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      {parseStep === "importing" ? "Importing..." : "Parsing..."}
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="h-4 w-4 mr-2" />
-                      Parse and Import
-                    </>
-                  )}
-                </Button>
-              </div>
+              <Input
+                id="cas-password"
+                type="text"
+                placeholder="e.g. AOYPM3829B"
+                value={password}
+                onChange={(e) => setPassword(e.target.value.toUpperCase())}
+                data-testid="input-cas-password"
+              />
             </div>
+          </div>
+          <div className="flex justify-end">
+            <Button
+              onClick={handleParseAndImport}
+              disabled={!file || !password || parsing}
+              data-testid="button-parse-cas"
+            >
+              {parsing ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  {parseStep === "importing" ? "Importing..." : "Parsing..."}
+                </>
+              ) : (
+                <>
+                  <FileText className="h-4 w-4 mr-2" />
+                  Parse and Import
+                </>
+              )}
+            </Button>
           </div>
 
           {file && (
