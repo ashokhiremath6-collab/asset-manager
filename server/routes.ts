@@ -1151,8 +1151,8 @@ export async function registerRoutes(
         if (isin.startsWith("INF")) {
           const details = await fetchGrowwFundDetails(h.companyName);
           if (details) {
-            perf.return1y = details.return1y;
-            perf.return3y = details.return3y;
+            perf.return1y = details.fundReturn1y ?? null;
+            perf.return3y = details.fundReturn3y ?? null;
           }
         } else if (isin.startsWith("INE")) {
           const namePrefix = h.companyName.substring(0, 25);
