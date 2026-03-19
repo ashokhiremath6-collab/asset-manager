@@ -1139,11 +1139,11 @@ export async function registerRoutes(
     }
 
     const holdings = await storage.getHoldingsBySnapshot(id);
-    const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null }> = {};
+    const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null; theme: string | null }> = {};
 
     const processHolding = async (h: any) => {
       const isin: string | undefined = h.rawRowJson?.isin;
-      const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null };
+      const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null, theme: null as string | null };
 
       if (!isin) { results[h.id] = perf; return; }
 
@@ -1153,6 +1153,7 @@ export async function registerRoutes(
           if (details) {
             perf.return1y = details.fundReturn1y ?? null;
             perf.return3y = details.fundReturn3y ?? null;
+            perf.theme = details.subCategory || details.category || null;
           }
         } else if (isin.startsWith("INE")) {
           const ticker = h.ticker as string | null;
