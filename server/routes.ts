@@ -1129,6 +1129,62 @@ export async function registerRoutes(
     res.json({ ok: true });
   });
 
+  const snapPerfCache = new Map<string, { data: any; ts: number }>();
+
+  app.get("/api/snapshots/:id/performance", async (req: Request, res: Response) => {
+    const id = param(req, "id");
+    const cached = snapPerfCache.get(id);
+    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
+      return res.json(cached.data);
+    }
+
+    const holdings = await storage.getHoldingsBySnapshot(id);
+    const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null }> = {};
+
+    const processHolding = async (h: any) => {
+      const isin: string | undefined = h.rawRowJson?.isin;
+      const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null };
+
+      if (!isin) { results[h.id] = perf; return; }
+
+      try {
+        if (isin.startsWith("INF")) {
+          const details = await fetchGrowwFundDetails(h.companyName);
+          if (details) {
+            perf.return1y = details.return1y;
+            perf.return3y = details.return3y;
+          }
+        } else if (isin.startsWith("INE")) {
+          const namePrefix = h.companyName.substring(0, 25);
+          const matches = await storage.searchCompanies(namePrefix);
+          const comp = matches.find((c: any) => c.ticker);
+          if (comp?.ticker) {
+            try {
+              const yf = (await import("yahoo-finance2")).default;
+              const summary = await Promise.race([
+                yf.quoteSummary(comp.ticker, { modules: ["defaultKeyStatistics", "summaryDetail"] as any }),
+                new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000)),
+              ]) as any;
+              const ks = summary?.defaultKeyStatistics;
+              const sd = summary?.summaryDetail;
+              if (ks?.["52WeekChange"] != null) perf.return1y = Number(ks["52WeekChange"]) * 100;
+              if (sd?.trailingPE) perf.pe = Number(sd.trailingPE);
+            } catch { /* timeout */ }
+          }
+        }
+      } catch { /* skip */ }
+
+      results[h.id] = perf;
+    };
+
+    for (let i = 0; i < holdings.length; i += 5) {
+      await Promise.allSettled(holdings.slice(i, i + 5).map(processHolding));
+    }
+
+    snapPerfCache.set(id, { data: results, ts: Date.now() });
+    res.json(results);
+  });
+
   app.get("/api/snapshots/:id/classification", async (req: Request, res: Response) => {
     try {
       const snapshotId = param(req, "id");

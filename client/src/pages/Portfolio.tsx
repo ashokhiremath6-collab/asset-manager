@@ -81,6 +81,22 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     staleTime: 5 * 60 * 1000,
   });
 
+  const isCasSnapshot = !!(snapshots?.find((s: any) => s.id === activeSnapshotId)?.sourceName?.includes("CAS Import"));
+
+  const { data: performance, isLoading: loadingPerformance } = useQuery({
+    queryKey: ["performance", activeSnapshotId],
+    queryFn: async () => {
+      const res = await fetch(`/api/snapshots/${activeSnapshotId}/performance`, { credentials: "include" });
+      if (!res.ok) return {};
+      return res.json();
+    },
+    enabled: !!activeSnapshotId && isCasSnapshot,
+    staleTime: 15 * 60 * 1000,
+  });
+
+  const fmtPct = (v: number | null | undefined, sign = true) =>
+    v != null ? `${sign && v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—";
+
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
     onSuccess: () => {
@@ -305,13 +321,30 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableHead className="min-w-[200px]">Company</TableHead>
                           <TableHead>Sector</TableHead>
                           <TableHead className="text-right">Qty</TableHead>
-                          <TableHead className="text-right">Avg Cost</TableHead>
-                          <TableHead className="text-right">Market Price</TableHead>
-                          <TableHead className="text-right">Purchase Value</TableHead>
+                          {isCasSnapshot ? (
+                            <TableHead className="text-right">NAV / Price</TableHead>
+                          ) : (
+                            <>
+                              <TableHead className="text-right">Avg Cost</TableHead>
+                              <TableHead className="text-right">Market Price</TableHead>
+                              <TableHead className="text-right">Purchase Value</TableHead>
+                            </>
+                          )}
                           <TableHead className="text-right">Current Value</TableHead>
-                          <TableHead className="text-right">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
-                          <TableHead className="text-right">Gain (%)</TableHead>
-                          <TableHead className="text-right">Allocation</TableHead>
+                          {isCasSnapshot ? (
+                            <>
+                              <TableHead className="text-right">Alloc</TableHead>
+                              <TableHead className="text-right">1Y Ret</TableHead>
+                              <TableHead className="text-right">3Y Ret</TableHead>
+                              <TableHead className="text-right">P/E</TableHead>
+                            </>
+                          ) : (
+                            <>
+                              <TableHead className="text-right">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
+                              <TableHead className="text-right">Gain (%)</TableHead>
+                              <TableHead className="text-right">Allocation</TableHead>
+                            </>
+                          )}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -340,24 +373,55 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 <span className="text-xs text-muted-foreground">{h.sector || "—"}</span>
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
+                              {isCasSnapshot ? (
+                                <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
+                              ) : (
+                                <>
+                                  <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
+                                  <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
+                                  <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
+                                </>
+                              )}
                               <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
-                              <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                {isCash ? "—" : formatCurrencyPlain(h.gainValue, portfolioCurrency)}
-                              </TableCell>
-                              <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
-                              </TableCell>
-                              <TableCell className="text-right font-mono text-sm">
-                                {(() => {
-                                  const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
-                                    ? h.allocationPct
-                                    : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
-                                  return alloc !== null ? `${alloc.toFixed(1)}%` : "---";
-                                })()}
-                              </TableCell>
+                              {isCasSnapshot ? (() => {
+                                const perf = performance?.[h.id];
+                                const alloc = (h.allocationPct != null) ? h.allocationPct : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
+                                const isLoading = isCasSnapshot && loadingPerformance;
+                                const ret1y = perf?.return1y;
+                                const ret3y = perf?.return3y;
+                                const pe = perf?.pe;
+                                return (
+                                  <>
+                                    <TableCell className="text-right font-mono text-sm">{alloc != null ? `${alloc.toFixed(1)}%` : "—"}</TableCell>
+                                    <TableCell className={`text-right font-mono text-sm font-semibold ${ret1y == null ? "text-muted-foreground" : ret1y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                                      {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret1y)}
+                                    </TableCell>
+                                    <TableCell className={`text-right font-mono text-sm font-semibold ${ret3y == null ? "text-muted-foreground" : ret3y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                                      {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret3y)}
+                                    </TableCell>
+                                    <TableCell className="text-right font-mono text-sm text-muted-foreground">
+                                      {isLoading ? "..." : (pe != null ? pe.toFixed(1) : "—")}
+                                    </TableCell>
+                                  </>
+                                );
+                              })() : (
+                                <>
+                                  <TableCell className={`text-right font-mono text-sm ${(h.gainValue || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
+                                    {isCash ? "—" : formatCurrencyPlain(h.gainValue, portfolioCurrency)}
+                                  </TableCell>
+                                  <TableCell className={`text-right font-mono text-sm ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
+                                    {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
+                                  </TableCell>
+                                  <TableCell className="text-right font-mono text-sm">
+                                    {(() => {
+                                      const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
+                                        ? h.allocationPct
+                                        : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
+                                      return alloc !== null ? `${alloc.toFixed(1)}%` : "---";
+                                    })()}
+                                  </TableCell>
+                                </>
+                              )}
                             </TableRow>
                           );
                         })}
@@ -367,38 +431,55 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableCell>Total ({filteredHoldings.length} holdings)</TableCell>
                           <TableCell />
                           <TableCell />
-                          <TableCell />
-                          <TableCell />
-                          <TableCell className="text-right font-mono text-sm">
-                            {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0), portfolioCurrency)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm">
-                            {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
-                          </TableCell>
-                          {(() => {
-                            const totalPurchase = filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0);
-                            const totalCurrent = filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
-                            const totalGain = totalCurrent - totalPurchase;
-                            const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : 0;
-                            return (
-                              <>
-                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                  {formatCurrencyPlain(totalGain, portfolioCurrency)}
-                                </TableCell>
-                                <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                  {totalGainPct.toFixed(1)}%
-                                </TableCell>
-                              </>
-                            );
-                          })()}
-                          <TableCell className="text-right font-mono text-sm">
-                            {filteredHoldings.reduce((s: number, h: any) => {
-                              const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
-                                ? h.allocationPct
-                                : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
-                              return s + alloc;
-                            }, 0).toFixed(1)}%
-                          </TableCell>
+                          {isCasSnapshot ? (
+                            <>
+                              <TableCell />
+                              <TableCell className="text-right font-mono text-sm">
+                                {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono text-sm">
+                                {filteredHoldings.reduce((s: number, h: any) => {
+                                  const alloc = (h.allocationPct != null) ? h.allocationPct : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
+                                  return s + alloc;
+                                }, 0).toFixed(1)}%
+                              </TableCell>
+                              <TableCell /><TableCell /><TableCell />
+                            </>
+                          ) : (
+                            <>
+                              <TableCell /><TableCell />
+                              <TableCell className="text-right font-mono text-sm">
+                                {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0), portfolioCurrency)}
+                              </TableCell>
+                              <TableCell className="text-right font-mono text-sm">
+                                {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
+                              </TableCell>
+                              {(() => {
+                                const totalPurchase = filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0);
+                                const totalCurrent = filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                                const totalGain = totalCurrent - totalPurchase;
+                                const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : 0;
+                                return (
+                                  <>
+                                    <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
+                                      {formatCurrencyPlain(totalGain, portfolioCurrency)}
+                                    </TableCell>
+                                    <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
+                                      {totalGainPct.toFixed(1)}%
+                                    </TableCell>
+                                  </>
+                                );
+                              })()}
+                              <TableCell className="text-right font-mono text-sm">
+                                {filteredHoldings.reduce((s: number, h: any) => {
+                                  const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
+                                    ? h.allocationPct
+                                    : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
+                                  return s + alloc;
+                                }, 0).toFixed(1)}%
+                              </TableCell>
+                            </>
+                          )}
                         </TableRow>
                       </TableFooter>
                     </Table>
