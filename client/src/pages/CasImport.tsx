@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -94,6 +95,7 @@ const fmtINR = (v: number) => {
 export default function CasImport() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [, setLocation] = useLocation();
 
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState("");
@@ -227,7 +229,7 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      await queryClient.fetchQuery({ queryKey: ["dashboard"], queryFn: api.getDashboard, staleTime: 0 });
 
       const categories = (importResult.imported || []).map((imp: any) => ({
         name: imp.portfolioName,
@@ -391,7 +393,7 @@ export default function CasImport() {
             ))}
           </div>
           <div className="flex gap-2 pt-1">
-            <Button variant="outline" size="sm" onClick={() => window.location.href = "/"} data-testid="button-go-dashboard">
+            <Button variant="outline" size="sm" onClick={() => setLocation("/")} data-testid="button-go-dashboard">
               <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
               Go to Dashboard
             </Button>
