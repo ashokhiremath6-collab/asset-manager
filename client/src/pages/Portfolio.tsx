@@ -336,7 +336,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               <TableHead className="text-right">Alloc</TableHead>
                               <TableHead className="text-right">1Y Ret</TableHead>
                               <TableHead className="text-right">3Y Ret</TableHead>
-                              <TableHead className="text-right">P/E</TableHead>
                             </>
                           ) : (
                             <>
@@ -389,7 +388,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 const isLoading = isCasSnapshot && loadingPerformance;
                                 const ret1y = perf?.return1y;
                                 const ret3y = perf?.return3y;
-                                const pe = perf?.pe;
                                 return (
                                   <>
                                     <TableCell className="text-right font-mono text-sm">{alloc != null ? `${alloc.toFixed(1)}%` : "—"}</TableCell>
@@ -398,9 +396,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                     </TableCell>
                                     <TableCell className={`text-right font-mono text-sm font-semibold ${ret3y == null ? "text-muted-foreground" : ret3y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
                                       {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret3y)}
-                                    </TableCell>
-                                    <TableCell className="text-right font-mono text-sm text-muted-foreground">
-                                      {isLoading ? "..." : (pe != null ? pe.toFixed(1) : "—")}
                                     </TableCell>
                                   </>
                                 );
@@ -443,7 +438,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   return s + alloc;
                                 }, 0).toFixed(1)}%
                               </TableCell>
-                              <TableCell /><TableCell /><TableCell />
+                              <TableCell /><TableCell />
                             </>
                           ) : (
                             <>

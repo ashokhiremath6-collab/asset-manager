@@ -1162,8 +1162,7 @@ export async function registerRoutes(
               const withT = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
                 Promise.race([p, new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]) as any;
 
-              const [summary, chartData] = await Promise.allSettled([
-                withT(yf.quoteSummary(ticker, { modules: ["summaryDetail"] as any }), 12000),
+              const chartResult = await Promise.allSettled([
                 withT((yf as any).chart(ticker, {
                   period1: (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d; })(),
                   interval: "1mo",
@@ -1171,11 +1170,7 @@ export async function registerRoutes(
                 }), 12000),
               ]);
 
-              if (summary.status === "fulfilled" && summary.value) {
-                const sd = (summary.value as any)?.summaryDetail;
-                if (sd?.trailingPE) perf.pe = Number(sd.trailingPE);
-              }
-
+              const chartData = chartResult[0];
               if (chartData.status === "fulfilled" && chartData.value) {
                 const quotes = (chartData.value as any)?.quotes as any[];
                 if (quotes?.length >= 2) {
