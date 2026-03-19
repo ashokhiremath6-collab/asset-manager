@@ -191,8 +191,11 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
       const fs = await import("fs");
       const distPath = path.resolve(process.cwd(), "dist", "public");
       if (fs.existsSync(distPath)) {
-        app.use(express.static(distPath));
+        app.use(express.static(distPath, { maxAge: "1y", immutable: true, index: false }));
         app.use("/{*path}", (_req: Request, res: Response) => {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+          res.setHeader("Pragma", "no-cache");
+          res.setHeader("Expires", "0");
           res.sendFile(path.resolve(distPath, "index.html"));
         });
         console.log("Static files configured from:", distPath);
