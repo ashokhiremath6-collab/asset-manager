@@ -151,6 +151,18 @@ export default function CasImport() {
     staleTime: 30000,
   });
 
+  const { data: fixedIncomeItems } = useQuery<any[]>({
+    queryKey: ["/api/fixed-income"],
+    queryFn: async () => { const res = await fetch("/api/fixed-income", { credentials: "include" }); return res.json(); },
+    staleTime: 30000,
+  });
+
+  const { data: insurancePoliciesData } = useQuery<any[]>({
+    queryKey: ["/api/insurance-policies"],
+    queryFn: async () => { const res = await fetch("/api/insurance-policies", { credentials: "include" }); return res.json(); },
+    staleTime: 30000,
+  });
+
   const handleFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) {
@@ -342,14 +354,17 @@ export default function CasImport() {
     }
   }, [toast, queryClient]);
 
-  const casPortfolioCount = portfolios?.filter((p: any) => {
+  const casPortfolios = portfolios?.filter((p: any) => {
     if (p.description && (p.description.includes("Imported from NSDL/CDSL CAS") || p.description.includes("Mutual funds imported from CAS"))) return true;
     if (p.name && p.name.startsWith("CAS Import")) return true;
     if (p.name && /^Direct Equity\s*-\s*(HDFC|ICICI|KOTAK|AXIS|SBI|YES|INDUSIND|IDBI|CANARA|UNION|FEDERAL|BANDHAN|PUNJAB)/i.test(p.name)) return true;
     return false;
-  }).length || 0;
-
-  const casDebtFundCount = debtFunds?.filter((df: any) => df.notes && df.notes.includes("Imported from CAS")).length || 0;
+  }) || [];
+  const casPortfolioCount = casPortfolios.length;
+  const casDebtFunds = debtFunds?.filter((df: any) => df.notes && df.notes.includes("Imported from CAS")) || [];
+  const casDebtFundCount = casDebtFunds.length;
+  const casFixedIncome = fixedIncomeItems?.filter((fi: any) => fi.notes && fi.notes.includes("CAS")) || [];
+  const casInsurance = insurancePoliciesData?.filter((ip: any) => ip.notes && ip.notes.includes("CAS")) || [];
   const totalCasItemCount = casPortfolioCount + casDebtFundCount;
 
   const updateDpConfig = (index: number, updates: Partial<DpConfig>) => {
@@ -436,7 +451,7 @@ export default function CasImport() {
                   ) : (
                     <>
                       <FileText className="h-4 w-4 mr-2" />
-                      Parse
+                      Parse and Import
                     </>
                   )}
                 </Button>
@@ -452,6 +467,50 @@ export default function CasImport() {
           )}
         </CardContent>
       </Card>
+
+      {totalCasItemCount > 0 && !result && (
+        <Card className="border-emerald-500/30 bg-emerald-500/5">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="h-4 w-4" />
+              Currently Imported from CAS
+            </CardTitle>
+            <CardDescription>The following data is already saved and visible across the app</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {casPortfolios.map((p: any) => (
+                <div key={p.id} className="bg-background/70 rounded-md p-3 border border-emerald-500/20">
+                  <div className="text-xs font-semibold truncate" title={p.name}>{p.name}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5 capitalize">{p.type?.replace(/_/g, " ").toLowerCase()}</div>
+                  {p.currency && <div className="text-xs text-muted-foreground">{p.currency}</div>}
+                </div>
+              ))}
+              {casDebtFundCount > 0 && (
+                <div className="bg-background/70 rounded-md p-3 border border-amber-500/20">
+                  <div className="text-xs font-semibold">Debt Funds</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{casDebtFundCount} funds → Debt Funds page</div>
+                </div>
+              )}
+              {casFixedIncome.length > 0 && (
+                <div className="bg-background/70 rounded-md p-3 border border-blue-500/20">
+                  <div className="text-xs font-semibold">Fixed Income</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{casFixedIncome.length} holdings → Fixed Income page</div>
+                </div>
+              )}
+              {casInsurance.length > 0 && (
+                <div className="bg-background/70 rounded-md p-3 border border-purple-500/20">
+                  <div className="text-xs font-semibold">Insurance Policies</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{casInsurance.length} policies → Insurance Policies page</div>
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground mt-3">
+              To update with a new CAS, clear all imports first, then re-import. Or upload a new CAS below to add additional accounts.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {result && (
         <>
