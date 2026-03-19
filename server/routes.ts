@@ -1155,21 +1155,36 @@ export async function registerRoutes(
             perf.return3y = details.fundReturn3y ?? null;
           }
         } else if (isin.startsWith("INE")) {
-          const namePrefix = h.companyName.substring(0, 25);
-          const matches = await storage.searchCompanies(namePrefix);
-          const comp = matches.find((c: any) => c.ticker);
-          if (comp?.ticker) {
+          const ticker = h.ticker as string | null;
+          if (ticker) {
             try {
               const yf = (await import("yahoo-finance2")).default;
-              const summary = await Promise.race([
-                yf.quoteSummary(comp.ticker, { modules: ["defaultKeyStatistics", "summaryDetail"] as any }),
-                new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000)),
-              ]) as any;
-              const ks = summary?.defaultKeyStatistics;
-              const sd = summary?.summaryDetail;
-              if (ks?.["52WeekChange"] != null) perf.return1y = Number(ks["52WeekChange"]) * 100;
-              if (sd?.trailingPE) perf.pe = Number(sd.trailingPE);
-            } catch { /* timeout */ }
+              const withT = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
+                Promise.race([p, new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]) as any;
+
+              const [summary, chartData] = await Promise.allSettled([
+                withT(yf.quoteSummary(ticker, { modules: ["summaryDetail"] as any }), 12000),
+                withT((yf as any).chart(ticker, {
+                  period1: (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d; })(),
+                  interval: "1mo",
+                  includeAdjustedClose: true,
+                }), 12000),
+              ]);
+
+              if (summary.status === "fulfilled" && summary.value) {
+                const sd = (summary.value as any)?.summaryDetail;
+                if (sd?.trailingPE) perf.pe = Number(sd.trailingPE);
+              }
+
+              if (chartData.status === "fulfilled" && chartData.value) {
+                const quotes = (chartData.value as any)?.quotes as any[];
+                if (quotes?.length >= 2) {
+                  const first = quotes[0]?.adjclose ?? quotes[0]?.close;
+                  const last = quotes[quotes.length - 1]?.adjclose ?? quotes[quotes.length - 1]?.close;
+                  if (first && last && first > 0) perf.return1y = ((last / first) - 1) * 100;
+                }
+              }
+            } catch { /* skip */ }
           }
         }
       } catch { /* skip */ }
