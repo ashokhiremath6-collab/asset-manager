@@ -823,9 +823,17 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
       }
     }
 
+    // When the SOA folio section starts, stop the main loop from capturing those entries as demat MF
+    // Also reset currentDpIdx so the !sectionType fallback doesn't capture folio entries into a DP account
+    if ((line.includes("Mutual Fund Folios") && line.includes("(F)") && !line.includes("%") && !line.includes("Value in") && !/\d{1,3}(?:,\d{2,3})*\.\d{2}\s*$/.test(line)) ||
+        (line.includes("MF Folios") && !line.includes("%"))) {
+      sectionType = null;
+      currentDpIdx = -1;
+    }
+
     if (line.includes("Equity Shares") || (line.includes("Equities (E)") && !line.includes("Value"))) {
       sectionType = "equity";
-    } else if (line.includes("Mutual Funds (M)") && currentDpIdx >= 0) {
+    } else if (line.includes("Mutual Funds (M)") && currentDpIdx >= 0 && !line.includes("%") && !line.includes("Value in")) {
       sectionType = "mf_demat";
     } else if (line.includes("Alternate Investment Fund") && !line.includes("Value")) {
       sectionType = "aif";
@@ -1033,7 +1041,10 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
 
       if (i > mfFolioStart && (row.line.includes("Summary of value") || row.line.includes("PORTFOLIO COMPOSITION") ||
           row.line.includes("Demat Account") || row.line.includes("GRAND TOTAL") ||
-          isMfFolioSectionHeader(row.line))) break;
+          isMfFolioSectionHeader(row.line) ||
+          // Stop at demat MF section headers to avoid picking up demat-form MF entries
+          /^Mutual\s+Funds\s*\(M\)\s*$/.test(row.line.trim()) ||
+          (row.line.includes("Mutual Funds") && row.line.includes("(M)") && !row.line.includes("Folios")))) break;
 
       const isin = extractIsin(row.line);
       if (!isin || !isin.startsWith("INF")) continue;
@@ -1054,21 +1065,34 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
         return false;
       }
 
+      let pendingFractionalDigits: string | null = null;
+
       for (let k = 0; k < parts.length; k++) {
         if (k === isinIdx) continue;
-        const cleaned = parts[k].text.replace(/[`,\s]/g, "");
+        const rawText = parts[k].text;
+        const cleaned = rawText.replace(/[`,\s]/g, "");
         if (k < isinIdx) {
-          if (isFolioNumber(parts[k].text)) {
-            folioNo = parts[k].text;
+          if (isFolioNumber(rawText)) {
+            folioNo = rawText;
           }
           continue;
         }
-        if (isFolioNumber(parts[k].text)) {
-          folioNo = parts[k].text;
+
+        // Handle combined "FOLIONUMBER UNITVALUE" text items (PDF layout artefact)
+        // e.g. "91020562141 4,89,410.1" where folio and units are merged into one text chunk
+        const combinedFolioUnits = rawText.match(/^(\d{7,})\s+([\d,]+\.\d*)$/);
+        if (combinedFolioUnits) {
+          folioNo = combinedFolioUnits[1];
+          numItems.push(combinedFolioUnits[2]);
+          continue;
+        }
+
+        if (isFolioNumber(rawText)) {
+          folioNo = rawText;
         } else if (/^-?[\d,]+\.?\d*$/.test(cleaned) && cleaned.length > 0) {
-          numItems.push(parts[k].text);
-        } else if (!parts[k].text.match(/^IN[EF]/)) {
-          schemeName += (schemeName ? " " : "") + parts[k].text;
+          numItems.push(rawText);
+        } else if (!rawText.match(/^IN[EF]/)) {
+          schemeName += (schemeName ? " " : "") + rawText;
         }
       }
 
@@ -1211,12 +1235,11 @@ export async function parseNsdlCas(buffer: Buffer, password: string): Promise<Ca
   const DEBT_KEYWORDS = /liquid|ultra short|short duration|low duration|money market|medium duration|medium term|long duration|long term|dynamic bond|corporate bond|corp bond|credit risk|banking.*psu|gilt|floater|overnight|debt|fixed income|income fund|constant maturity|short term|bond fund|sovereign|treasury|arbitrage/i;
   const EQUITY_KEYWORDS = /equity|mid\s*cap|large\s*cap|small\s*cap|flexi|multi\s*cap|index|nifty|sensex|bluechip|focused|contra|value\s+fund|dividend|growth\s+plan|elss|tax\s+sav/i;
 
-  const allMfFolios = [...mfFolios];
-  for (const dmf of dematMfFolios) {
-    if (!allMfFolios.some(f => f.isin === dmf.isin)) {
-      allMfFolios.push(dmf);
-    }
-  }
+  // Merge SOA folios and demat MF holdings
+  // NOTE: The same ISIN can legitimately appear in both demat form AND SOA folio form
+  // (e.g. INF754K01RS8 is held in ICICI demat AND has a separate SOA folio)
+  // Do NOT deduplicate by ISIN alone — keep both entries
+  const allMfFolios = [...mfFolios, ...dematMfFolios];
 
   for (const mf of allMfFolios) {
     const matchesDebt = DEBT_KEYWORDS.test(mf.schemeName);
