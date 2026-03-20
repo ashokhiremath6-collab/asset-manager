@@ -1141,6 +1141,10 @@ export async function registerRoutes(
     const holdings = await storage.getHoldingsBySnapshot(id);
     const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null; theme: string | null }> = {};
 
+    for (const h of holdings) {
+      results[h.id] = { return1y: null, return3y: null, pe: null, theme: null };
+    }
+
     const processHolding = async (h: any) => {
       const isin: string | undefined = h.rawRowJson?.isin;
       const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null, theme: null as string | null };
@@ -1188,9 +1192,11 @@ export async function registerRoutes(
       results[h.id] = perf;
     };
 
-    for (let i = 0; i < holdings.length; i += 5) {
-      await Promise.allSettled(holdings.slice(i, i + 5).map(processHolding));
-    }
+    const withTimeout = (h: any) => Promise.race([
+      processHolding(h),
+      new Promise<void>(resolve => setTimeout(resolve, 8000)),
+    ]);
+    await Promise.allSettled(holdings.map(withTimeout));
 
     snapPerfCache.set(id, { data: results, ts: Date.now() });
     res.json(results);
