@@ -85,6 +85,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     snapshots?.find((s: any) => s.id === activeSnapshotId)?.sourceName?.includes("CAS Import") ||
     portfolioName?.includes("CAS Import")
   );
+  const isCasMfSnapshot = isCasSnapshot && (
+    portfolioName?.toLowerCase().includes("mutual fund") ||
+    portfolioMeta?.type === "MUTUAL_FUND"
+  );
 
   const { data: performance, isLoading: loadingPerformance } = useQuery({
     queryKey: ["performance", activeSnapshotId],
@@ -337,8 +341,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           {isCasSnapshot ? (
                             <>
                               <TableHead className="text-right">Alloc</TableHead>
-                              <TableHead className="text-right">1Y Ret</TableHead>
-                              <TableHead className="text-right">3Y Ret</TableHead>
+                              {isCasMfSnapshot && <TableHead className="text-right">1Y Ret</TableHead>}
+                              {isCasMfSnapshot && <TableHead className="text-right">3Y Ret</TableHead>}
                             </>
                           ) : (
                             <>
@@ -390,18 +394,22 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               {isCasSnapshot ? (() => {
                                 const perf = performance?.[h.id];
                                 const alloc = (h.allocationPct != null) ? h.allocationPct : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
-                                const isLoading = isCasSnapshot && loadingPerformance;
+                                const isLoading = isCasMfSnapshot && loadingPerformance;
                                 const ret1y = perf?.return1y;
                                 const ret3y = perf?.return3y;
                                 return (
                                   <>
                                     <TableCell className="text-right font-mono text-sm">{alloc != null ? `${alloc.toFixed(1)}%` : "—"}</TableCell>
-                                    <TableCell className={`text-right font-mono text-sm font-semibold ${ret1y == null ? "text-muted-foreground" : ret1y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                                      {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret1y)}
-                                    </TableCell>
-                                    <TableCell className={`text-right font-mono text-sm font-semibold ${ret3y == null ? "text-muted-foreground" : ret3y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                                      {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret3y)}
-                                    </TableCell>
+                                    {isCasMfSnapshot && (
+                                      <TableCell className={`text-right font-mono text-sm font-semibold ${ret1y == null ? "text-muted-foreground" : ret1y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                                        {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret1y)}
+                                      </TableCell>
+                                    )}
+                                    {isCasMfSnapshot && (
+                                      <TableCell className={`text-right font-mono text-sm font-semibold ${ret3y == null ? "text-muted-foreground" : ret3y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                                        {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret3y)}
+                                      </TableCell>
+                                    )}
                                   </>
                                 );
                               })() : (
@@ -443,7 +451,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   return s + alloc;
                                 }, 0).toFixed(1)}%
                               </TableCell>
-                              <TableCell /><TableCell />
+                              {isCasMfSnapshot && <><TableCell /><TableCell /></>}
                             </>
                           ) : (
                             <>

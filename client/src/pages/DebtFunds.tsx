@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, Trash2, Pencil, RefreshCw, Loader2,
+  Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
   Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X
@@ -588,10 +588,10 @@ export default function DebtFunds() {
                       <TableHead className="text-right">Current</TableHead>
                       <TableHead className="text-right">Returns</TableHead>
                       <TableHead className="text-right">YTM</TableHead>
-                      <TableHead className="text-right">Mod. Duration</TableHead>
-                      <TableHead className="text-right">1Y Return</TableHead>
-                      <TableHead className="text-right">3Y Return</TableHead>
-                      <TableHead className="w-24">Actions</TableHead>
+                      <TableHead className="text-right">Mod. Dur.</TableHead>
+                      <TableHead className="text-right">1Y Ret</TableHead>
+                      <TableHead className="text-right">3Y Ret</TableHead>
+                      <TableHead className="w-14">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -633,11 +633,6 @@ export default function DebtFunds() {
                                   onClick={() => openEdit(f)}
                                   data-testid={`button-edit-${f.id}`}>
                                   <Pencil className="h-3 w-3" />
-                                </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7 text-red-500"
-                                  onClick={() => setDeleteId(f.id)}
-                                  data-testid={`button-delete-${f.id}`}>
-                                  <Trash2 className="h-3 w-3" />
                                 </Button>
                               </div>
                             </TableCell>
@@ -1022,8 +1017,8 @@ export default function DebtFunds() {
                             <TableHead className="text-right">YTM</TableHead>
                             <TableHead className="text-right">Duration</TableHead>
                             <TableHead className="text-right">Expense</TableHead>
-                            <TableHead className="text-right">1Y Return</TableHead>
-                            <TableHead className="text-right">3Y Return</TableHead>
+                            <TableHead className="text-right">1Y Ret</TableHead>
+                            <TableHead className="text-right">3Y Ret</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
