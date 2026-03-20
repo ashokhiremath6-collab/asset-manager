@@ -6442,6 +6442,18 @@ Respond with ONLY valid JSON:
 
         const createdHoldings = await storage.createHoldings(holdingsToInsert);
 
+        for (const h of dp.holdings) {
+          if (h.ticker && h.companyName) {
+            const existing = await storage.searchCompanies(h.companyName);
+            const exact = existing.find((c: any) => c.name.toLowerCase() === h.companyName.toLowerCase());
+            if (exact && !exact.ticker) {
+              await storage.updateCompany(exact.id, { ticker: h.ticker, market: "India", exchange: "NSE" });
+            } else if (!exact) {
+              await storage.createCompany({ name: h.companyName, ticker: h.ticker, exchange: "NSE", market: "India", currency: "INR" });
+            }
+          }
+        }
+
         results.push({
           portfolioId: portfolio.id,
           portfolioName: portfolio.name,

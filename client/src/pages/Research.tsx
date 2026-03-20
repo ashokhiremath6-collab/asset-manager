@@ -126,6 +126,7 @@ export default function Research() {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
     const companyName = params.get("company");
+    const tickerParam = params.get("ticker");
     if (companyName && (allCompanies.length > 0 || allMfCompanyDetails.length > 0)) {
       const normalizedSearch = companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
       const searchPool = [...allCompanies, ...allMfCompanyDetails];
@@ -138,6 +139,9 @@ export default function Research() {
           const n = c.name.toLowerCase();
           return n.includes(normalizedSearch) || normalizedSearch.includes(n.replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim());
         });
+      }
+      if (!match && tickerParam) {
+        match = searchPool.find((c: any) => c.ticker === tickerParam);
       }
       if (match) {
         setSelectedCompany(match);
