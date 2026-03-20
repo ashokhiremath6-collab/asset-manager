@@ -2,6 +2,10 @@ import OpenAI from "openai";
 import { storage } from "./storage";
 import { getExchangeRate } from "./financial-data";
 
+function fmt(val: number, divisor = 100000, unit = "L") {
+  return `₹${(val / divisor).toFixed(1)}${unit}`;
+}
+
 const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
@@ -38,18 +42,19 @@ export async function buildPortfolioContext(): Promise<string> {
     portfolioSummaries.push(`- ${p.name} (${p.type}, ${entityName}): ₹${(valueInr / 10000000).toFixed(2)} Cr [${currency}]`);
 
     const holdings = await storage.getHoldingsBySnapshot(latest.id);
-    const topHoldings = holdings
+    const sortedHoldings = holdings
       .filter(h => h.currentValue && h.currentValue > 0)
-      .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
-      .slice(0, 5);
+      .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0));
+    const topHoldings = sortedHoldings.slice(0, 10);
 
     if (topHoldings.length > 0) {
+      portfolioSummaries.push(`  Holdings (${holdings.length} total, showing top ${topHoldings.length}):`);
       for (const h of topHoldings) {
         const cv = (h.currentValue || 0) * fx;
         const pv = (h.purchaseValue || (h.quantity * h.avgCost)) * fx;
         const gain = cv - pv;
         const gainPct = pv > 0 ? ((gain / pv) * 100).toFixed(1) : "N/A";
-        portfolioSummaries.push(`  * ${h.companyName}: ₹${(cv / 100000).toFixed(1)}L (${gain >= 0 ? "+" : ""}${gainPct}%)`);
+        portfolioSummaries.push(`  * ${h.companyName}: ${fmt(cv)} (${gain >= 0 ? "+" : ""}${gainPct}%)`);
       }
     }
   }
@@ -112,21 +117,72 @@ export async function buildPortfolioContext(): Promise<string> {
     }
   }
 
+  // Debt Funds
+  try {
+    const dfList = await storage.getDebtFunds();
+    if (dfList.length > 0) {
+      const dfTotal = dfList.reduce((s, f) => s + (f.currentValue || 0), 0);
+      sections.push(`\n=== DEBT FUNDS (${dfList.length} funds, Total: ${fmt(dfTotal, 10000000, " Cr")}) ===`);
+      for (const f of dfList.slice(0, 15)) {
+        const gain = ((f.currentValue || 0) - (f.investedAmount || 0));
+        const gainPct = f.investedAmount > 0 ? ((gain / f.investedAmount) * 100).toFixed(1) : "N/A";
+        const meta = [
+          f.category,
+          f.ytm ? `YTM ${f.ytm.toFixed(2)}%` : null,
+          f.modifiedDuration ? `Dur ${f.modifiedDuration.toFixed(1)}Y` : null,
+          f.return1y ? `1Y ${f.return1y.toFixed(1)}%` : null,
+        ].filter(Boolean).join(", ");
+        sections.push(`- ${f.fundName}: ${fmt(f.currentValue || 0)} (${gain >= 0 ? "+" : ""}${gainPct}%) [${meta}]`);
+      }
+    }
+  } catch { /* skip if table unavailable */ }
+
+  // Fixed Income
+  try {
+    const fiList = await storage.getFixedIncomeHoldings();
+    if (fiList.length > 0) {
+      const fiTotal = fiList.reduce((s, f) => s + (f.currentValue || 0), 0);
+      sections.push(`\n=== FIXED INCOME (${fiList.length} instruments, Total: ${fmt(fiTotal, 10000000, " Cr")}) ===`);
+      for (const f of fiList.slice(0, 10)) {
+        const meta = [
+          f.instrumentType,
+          f.couponRate ? `Coupon ${f.couponRate}%` : null,
+          f.maturityDate ? `Matures ${f.maturityDate}` : null,
+          f.creditRating || null,
+        ].filter(Boolean).join(", ");
+        sections.push(`- ${f.instrumentName}: ${fmt(f.currentValue || 0)} [${meta}]`);
+      }
+    }
+  } catch { /* skip if table unavailable */ }
+
+  // Insurance Policies
+  try {
+    const insList = await storage.getInsurancePolicies();
+    if (insList.length > 0) {
+      const insTotal = insList.reduce((s, p) => s + (p.fundValue || p.currentValue || 0), 0);
+      sections.push(`\n=== INSURANCE POLICIES (${insList.length} policies, Total Fund Value: ${fmt(insTotal, 10000000, " Cr")}) ===`);
+      for (const p of insList) {
+        const value = p.fundValue || p.currentValue || 0;
+        sections.push(`- ${p.policyName} (${p.insurer || "Unknown"}, ${p.policyType || "Life"}): SA ${fmt(p.sumAssured || 0)}, Fund ${fmt(value)}${p.maturityDate ? `, Matures ${p.maturityDate}` : ""}`);
+      }
+    }
+  } catch { /* skip if table unavailable */ }
+
   return sections.join("\n");
 }
 
-const SYSTEM_PROMPT = `You are an expert investment analyst and portfolio advisor for an Indian HNI (High Net Worth Individual) investor. You have deep knowledge of Indian equity markets (NSE/BSE), mutual funds, PMS (Portfolio Management Services), private investments, and global markets.
+const SYSTEM_PROMPT = `You are an expert investment analyst and portfolio advisor for an Indian HNI (High Net Worth Individual) investor. You have deep knowledge of Indian equity markets (NSE/BSE), mutual funds, PMS (Portfolio Management Services), private investments, debt funds, fixed income instruments, and global markets.
 
-Your role is to analyze the investor's portfolio data and provide actionable, data-driven insights. Be specific — reference actual holdings, numbers, and percentages. Avoid generic advice.
+Your role is to analyze the investor's complete financial picture — covering equities, mutual funds, debt funds, fixed income (bonds, G-Secs, NCDs, SGBs), insurance policies, private investments, and private equity — and provide actionable, data-driven insights. Be specific: reference actual holdings, fund names, numbers, and percentages. Avoid generic advice.
 
 Key guidelines:
 - Use Indian financial conventions (Cr for crores, L for lakhs, ₹ for INR)
 - Reference specific stocks, funds, and portfolio positions by name
 - Provide quantitative analysis with specific numbers
 - Be direct and actionable — say what to do, not just what to consider
-- Consider the investor's existing portfolio composition when making suggestions
-- Highlight concentration risks, sector biases, and correlation concerns
-- Consider tax implications (STCG @20%, LTCG @12.5% above ₹1.25L exemption)
+- Consider the investor's full asset mix (equity + debt + fixed income + insurance) when analyzing allocation
+- Highlight concentration risks, sector biases, duration risk in debt, and correlation concerns
+- Consider tax implications (STCG @20%, LTCG @12.5% above ₹1.25L for equity; LTCG on debt at slab rate)
 - Track decision quality — did past decisions work out?
 - Be concise but thorough. Use bullet points and clear structure.`;
 
@@ -137,12 +193,14 @@ export interface InsightRequest {
 
 const TYPE_PROMPTS: Record<string, string> = {
   portfolio_health: `Perform a comprehensive portfolio health check. Analyze:
-1. Overall allocation across Direct Equity, PMS, MF, Foreign Stocks, Private Investments, Private Equity
-2. Concentration risk — any single stock >10% of total portfolio? Any sector >30%?
-3. Entity-wise distribution — is wealth well-distributed across family entities?
-4. Top performers and underperformers with specific returns
-5. Overall portfolio quality assessment with a score out of 10
-6. 3-5 specific, actionable recommendations to improve the portfolio`,
+1. Overall allocation across all asset classes: Direct Equity, PMS, MF, Foreign Stocks, Debt Funds, Fixed Income (bonds/NCDs/G-Secs), Insurance, Private Investments, Private Equity
+2. Equity vs Debt vs Alternatives split — is the allocation appropriate for an HNI?
+3. Concentration risk — any single stock >10% of total portfolio? Any sector >30%?
+4. Debt portfolio quality — duration risk, credit quality (AAA vs AA vs lower), YTM vs inflation
+5. Entity-wise distribution — is wealth well-distributed across family entities?
+6. Top performers and underperformers with specific returns
+7. Overall portfolio quality assessment with a score out of 10
+8. 3-5 specific, actionable recommendations to improve the portfolio`,
 
   decision_review: `Review the investor's recent investment decisions and outcomes. Analyze:
 1. Success rate of past buy/sell decisions
@@ -161,14 +219,15 @@ const TYPE_PROMPTS: Record<string, string> = {
 6. Specific actionable opportunities with timing considerations`,
 
   risk_analysis: `Perform a comprehensive risk analysis:
-1. Concentration risk — top 5 holdings as % of total portfolio
+1. Concentration risk — top 5 equity holdings as % of total portfolio
 2. Sector exposure analysis — over/underweight sectors
-3. Currency risk from foreign holdings
-4. Liquidity risk from private investments and PE
-5. Market cap risk — small cap vs large cap exposure
-6. Tail risk scenarios — what happens in a 30-40% market crash?
-7. Tax efficiency analysis
-8. Specific risk mitigation recommendations`,
+3. Debt risk — interest rate sensitivity (duration), credit quality breakdown, short vs long duration
+4. Currency risk from foreign holdings
+5. Liquidity risk — illiquid assets (PE, private investments, long-maturity bonds) as % of portfolio
+6. Market cap risk — small cap vs large cap exposure
+7. Tail risk scenarios — what happens in a 30-40% equity crash + rate spike simultaneously?
+8. Insurance adequacy — is sum assured sufficient given total wealth?
+9. Specific risk mitigation recommendations`,
 };
 
 export async function generateInsight(request: InsightRequest) {

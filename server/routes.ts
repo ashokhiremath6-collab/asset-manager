@@ -6724,6 +6724,9 @@ Respond with ONLY valid JSON:
 
       seedCompaniesFromHoldings().catch(() => {});
 
+      // Run garbled-name fix immediately after import so AI features see clean names
+      import("./seed-entities").then(m => m.fixGarbledEquityHoldingNames()).catch(() => {});
+
       console.log(`[cas-import] Success: ${results.length} categories imported`, results.map(r => `${r.portfolioName}: ${r.holdingsCount} holdings`).join(", "));
       res.json({ imported: results, totalAccounts: results.length });
     } catch (err: any) {

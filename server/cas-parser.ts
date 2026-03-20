@@ -268,11 +268,7 @@ function parseCdslHolding(rows: TextRow[], startIdx: number): { holding: CasHold
     endIdx = j + 1;
   }
 
-  companyName = companyName
-    .replace(/#?(NEW\s+)?EQUITY\s+SHARES?.*$/i, "")
-    .replace(/\s*#\s*/g, " ")
-    .replace(/-\s*$/, "")
-    .trim();
+  companyName = cleanEquityName(companyName);
 
   if (quantity <= 0 && currentValue <= 0) return { holding: null, endIdx };
 
@@ -358,7 +354,7 @@ function parseNsdlEquityHolding(rows: TextRow[], startIdx: number): { holding: C
     }
   }
 
-  companyName = (companyName + companyContinuation).trim();
+  companyName = cleanEquityName((companyName + companyContinuation).trim());
 
   const nums = numberParts.map(n => n.replace(/See\s*Note/gi, "0"));
   let faceValue: number | null = null;
@@ -674,6 +670,26 @@ const NSDL_NOISE_PHRASES = [
   "\\bStatement\\b", "\\bServices\\b(?=\\s+\\(India\\))", "Depository Participant",
   "\\bPage\\s*\\d+", "\\bSr\\.?\\s*No\\.?\\b",
 ];
+
+function cleanEquityName(name: string): string {
+  let n = name;
+  // Remove "EQUITY SHARES" variants (before face value to avoid partial matches)
+  n = n.replace(/[\s-]*#?(NEW\s+)?EQUITY\s+SHARES?(\s*OF\s*R[SE]S?\.?\s*[\d\/]+\/?[\d]*)?[\s-]*/gi, " ");
+  // Remove face value mentions: "F.V. RS.2", "RS.1/-", "RS. 10", "RE 1", "RS 5" — only when trailing
+  n = n.replace(/\s+(F\.?\s*V\.?\s*)?R[SE]S?\.?\s*[\d]+\s*\/?[-\s]*$/gi, "");
+  // Remove "- EQ", "-EQ" suffixes
+  n = n.replace(/\s*[-–]\s*EQ\b.*$/gi, "");
+  // Remove trailing "-", "--", " -"
+  n = n.replace(/\s*-+\s*$/, "").replace(/^-+\s*/, "");
+  // Remove # and trailing punctuation
+  n = n.replace(/\s*#\s*/g, " ").replace(/[,;]+$/, "");
+  // Remove date patterns like "(27/09/2029)"
+  n = n.replace(/\(\d{1,2}\/\d{1,2}\/\d{4}\)/g, "");
+  // Collapse whitespace
+  n = n.replace(/\s{2,}/g, " ").trim();
+  // Fallback: if cleaning wiped out everything, return original
+  return n.length >= 3 ? n : name.trim();
+}
 
 function cleanCompanyName(name: string): string {
   let cleaned = name;
