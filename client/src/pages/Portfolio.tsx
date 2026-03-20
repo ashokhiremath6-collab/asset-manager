@@ -322,7 +322,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[200px]">Company</TableHead>
-                          <TableHead>{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
+                          <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
                           <TableHead className="text-right">Qty</TableHead>
                           {isCasSnapshot ? (
                             <TableHead className="text-right">NAV / Price</TableHead>
@@ -371,7 +371,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {!isSubPortfolio && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="whitespace-nowrap">
                                 <span className="text-xs text-muted-foreground">
                                   {isCasSnapshot ? (performance?.[h.id]?.theme || h.sector || "—") : (h.sector || "—")}
                                 </span>
