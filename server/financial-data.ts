@@ -506,22 +506,25 @@ export async function getCompanyNews(
   const relevanceKeywords = buildRelevanceKeywords(companyName, ticker);
   const baseTicker = ticker ? ticker.replace(/\.(NS|BO|L|SI|AX|TO)$/i, "") : null;
 
-  const companyQueries = [
+  const companyQueries: string[] = baseTicker ? [
+    `"${baseTicker}"`,
+    `"${baseTicker}" share price`,
+    `"${baseTicker}" ${isUS ? "earnings revenue" : "results quarterly"}`,
+  ] : [
     `"${cleanName}"`,
-    baseTicker ? `"${baseTicker}" share price` : null,
     `"${cleanName}" ${isUS ? "earnings revenue" : "results quarterly"}`,
-  ].filter(Boolean) as string[];
+  ];
 
-  const researchQueries = isUS
-    ? [
-        `"${cleanName}" analyst target price`,
-        baseTicker ? `"${baseTicker}" buy sell hold rating` : null,
-      ].filter(Boolean) as string[]
-    : [
-        `"${cleanName}" target price buy sell`,
-        baseTicker ? `"${baseTicker}" brokerage report` : null,
-        `"${cleanName}" analyst recommendation`,
-      ].filter(Boolean) as string[];
+  const researchQueries: string[] = baseTicker ? [
+    `"${baseTicker}" target price`,
+    `"${baseTicker}" ${isUS ? "buy sell hold rating" : "brokerage report"}`,
+    `"${baseTicker}" analyst recommendation`,
+  ] : isUS ? [
+    `"${cleanName}" analyst target price`,
+  ] : [
+    `"${cleanName}" target price buy sell`,
+    `"${cleanName}" analyst recommendation`,
+  ];
 
   const fetchCount = maxPerCategory * 3;
   const companyPromises = companyQueries.map(q => fetchGoogleNewsRSS(q, fetchCount, market));
