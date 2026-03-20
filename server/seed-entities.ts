@@ -1,6 +1,8 @@
 import { db } from "./db";
 import { entities, entityAliases, companies, equityHoldings, portfolios, snapshots } from "@shared/schema";
-import { eq, sql, isNull } from "drizzle-orm";
+import { eq, sql, isNull, isNotNull } from "drizzle-orm";
+import YahooFinanceDefault from "yahoo-finance2";
+const yahooFinance = new YahooFinanceDefault();
 
 const ELN_PATTERNS = [
   /\beln\b/i,
@@ -272,4 +274,42 @@ export async function seedDefaultPortfolios() {
 
   await db.update(snapshots).set({ portfolioId: directEquity.id }).where(isNull(snapshots.portfolioId));
   console.log(`[seed] Associated existing snapshots with Direct Equity portfolio`);
+}
+
+function looksGarbled(name: string): boolean {
+  if (!name) return true;
+  if (name.startsWith("(") || name.startsWith("OF ") || /^\W/.test(name)) return true;
+  if (name.length < 8) return true;
+  if (/^[a-z]/.test(name)) return true;
+  return false;
+}
+
+export async function fixGarbledEquityHoldingNames() {
+  const rows = await db
+    .selectDistinct({ companyName: equityHoldings.companyName, ticker: equityHoldings.ticker })
+    .from(equityHoldings)
+    .where(isNotNull(equityHoldings.ticker));
+
+  const garbled = rows.filter(r => r.ticker && looksGarbled(r.companyName));
+  if (garbled.length === 0) return;
+  console.log(`[seed] Fixing ${garbled.length} garbled company names via Yahoo Finance...`);
+
+  for (const row of garbled) {
+    if (!row.ticker) continue;
+    try {
+      const result: any = await yahooFinance.quoteSummary(row.ticker, { modules: ["price"] });
+      const properName = result?.price?.longName || result?.price?.shortName;
+      if (properName && !looksGarbled(properName)) {
+        await db.update(equityHoldings)
+          .set({ companyName: properName })
+          .where(eq(equityHoldings.ticker, row.ticker));
+        await db.update(companies)
+          .set({ name: properName })
+          .where(eq(companies.ticker, row.ticker));
+        console.log(`[seed] Fixed: "${row.companyName}" -> "${properName}" (${row.ticker})`);
+      }
+    } catch (e: any) {
+      console.warn(`[seed] Could not fix name for ${row.ticker}: ${e.message?.slice(0, 60)}`);
+    }
+  }
 }

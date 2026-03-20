@@ -7,7 +7,7 @@ import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
-import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
+import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
@@ -247,7 +247,11 @@ export async function registerRoutes(
 ): Promise<Server> {
   await seedEntities();
   await seedDefaultPortfolios();
-  seedCompaniesFromHoldings().catch((err) => {
+  seedCompaniesFromHoldings().then(() =>
+    fixGarbledEquityHoldingNames().catch((err) => {
+      console.error("[seed] fixGarbledNames error:", err.message);
+    })
+  ).catch((err) => {
     console.error("[seed] Background seeding error:", err.message);
   });
   seedPmsIndustrySchemes().catch((err) => {
@@ -1789,8 +1793,24 @@ export async function registerRoutes(
         res.json({ company: [], industry: [] });
         return;
       }
+
+      let companyName = company.name;
+      const looksGarbled = company.name.startsWith("(") || company.name.startsWith("OF ") ||
+        company.name.length < 8 || /^\W/.test(company.name);
+
+      if (looksGarbled && company.ticker) {
+        try {
+          const result: any = await yahooFinanceRoutes.quoteSummary(company.ticker, { modules: ["price"] });
+          const properName = result?.price?.longName || result?.price?.shortName;
+          if (properName && properName.length > 3) {
+            companyName = properName;
+            storage.updateCompany(company.id, { name: properName }).catch(() => {});
+          }
+        } catch {}
+      }
+
       const companyMarket = company.market || "India";
-      const news = await getCompanyNews(company.name, company.ticker, company.sector, 8, companyMarket);
+      const news = await getCompanyNews(companyName, company.ticker, company.sector, 8, companyMarket);
       res.json(news);
     } catch (err: any) {
       res.status(500).json({ error: err.message });

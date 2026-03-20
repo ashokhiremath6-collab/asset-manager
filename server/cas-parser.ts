@@ -301,8 +301,17 @@ function parseNsdlEquityHolding(rows: TextRow[], startIdx: number): { holding: C
   const isinIdx = parts.findIndex(p => p.text === isin || p.text.includes(isin));
   if (isinIdx < 0) return { holding: null, endIdx: startIdx + 1 };
 
+  // Company name may appear BEFORE the ISIN in NSDL PDFs (left column layout)
+  const beforeIsin = parts.slice(0, isinIdx);
+  const beforeName = beforeIsin
+    .filter(p => {
+      const cleaned = p.text.replace(/[`,\s]/g, "");
+      return !/^-?[\d,]+\.?\d*$/.test(cleaned) && !p.text.includes("See Note");
+    })
+    .map(p => p.text).join(" ").trim();
+
   const textParts = parts.slice(isinIdx + 1);
-  let companyName = "";
+  let companyName = beforeName;
   const numberParts: string[] = [];
 
   for (const p of textParts) {
