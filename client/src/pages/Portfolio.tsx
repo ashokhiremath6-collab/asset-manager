@@ -81,7 +81,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     staleTime: 5 * 60 * 1000,
   });
 
-  const isCasSnapshot = !!(snapshots?.find((s: any) => s.id === activeSnapshotId)?.sourceName?.includes("CAS Import"));
+  const isCasSnapshot = !!(
+    snapshots?.find((s: any) => s.id === activeSnapshotId)?.sourceName?.includes("CAS Import") ||
+    portfolioName?.includes("CAS Import")
+  );
 
   const { data: performance, isLoading: loadingPerformance } = useQuery({
     queryKey: ["performance", activeSnapshotId],
