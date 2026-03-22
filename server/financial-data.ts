@@ -333,8 +333,9 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     netMargin: profitMargins || null,
     epsGrowth: (ks as any).earningsQuarterlyGrowth || null,
     currentPrice: (fd as any).currentPrice || (pr as any).regularMarketPrice || null,
-    fiftyTwoWeekHigh: (sd as any).fiftyTwoWeekHigh || null,
-    fiftyTwoWeekLow: (sd as any).fiftyTwoWeekLow || null,
+    // price module has real-time 52W data; summaryDetail can be stale for small-caps
+    fiftyTwoWeekHigh: (pr as any).fiftyTwoWeekHigh || (sd as any).fiftyTwoWeekHigh || null,
+    fiftyTwoWeekLow: (pr as any).fiftyTwoWeekLow || (sd as any).fiftyTwoWeekLow || null,
     dividendYield: (sd as any).dividendYield || null,
     beta: (sd as any).beta || (ks as any).beta || null,
     debtToEquity: debtToEquity || null,
@@ -354,6 +355,11 @@ export async function getStockMetrics(ticker: string, screenerTicker?: string, c
     if (!metrics.fiftyTwoWeekHigh && screenerData.high) metrics.fiftyTwoWeekHigh = screenerData.high;
     if (!metrics.fiftyTwoWeekLow && screenerData.low) metrics.fiftyTwoWeekLow = screenerData.low;
     if (!metrics.marketCap && screenerData.marketCap) metrics.marketCap = screenerData.marketCap * 1e7;
+    // New Screener fields as fallback for missing Yahoo Finance fundamentals
+    if (!metrics.operatingMargin && screenerData.opm != null) metrics.operatingMargin = screenerData.opm;
+    if (!metrics.netMargin && screenerData.netMargin != null) metrics.netMargin = screenerData.netMargin;
+    if (!metrics.debtToEquity && screenerData.debtToEquity != null) metrics.debtToEquity = screenerData.debtToEquity;
+    if (!metrics.revenueGrowth && screenerData.revenueGrowth != null) metrics.revenueGrowth = screenerData.revenueGrowth;
   }
 
   if (chartFallback) {
@@ -705,6 +711,10 @@ export interface ScreenerData {
   currentPrice: number | null;
   high: number | null;
   low: number | null;
+  opm: number | null;
+  netMargin: number | null;
+  debtToEquity: number | null;
+  revenueGrowth: number | null;
   pros: string[];
   cons: string[];
 }
@@ -730,6 +740,17 @@ function extractHighLow(html: string): { high: number | null; low: number | null
   };
 }
 
+function extractFinTableRow(html: string, rowLabel: string): number | null {
+  // Screener financial tables: <td class="text">OPM %</td><td>15.23</td>...
+  // The label may have HTML like anchors inside the cell
+  const escaped = rowLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`<td[^>]*>\\s*(?:<[^>]+>)*\\s*${escaped}\\s*(?:<\\/[^>]+>)*\\s*<\\/td>\\s*<td[^>]*>([\\d,.]+)<\\/td>`, 'i');
+  const match = html.match(regex);
+  if (!match) return null;
+  const val = parseFloat(match[1].replace(/,/g, ''));
+  return isNaN(val) ? null : val;
+}
+
 function extractListItems(html: string, sectionClass: string): string[] {
   const sectionRegex = new RegExp(`<div class="${sectionClass}"[^>]*>[\\s\\S]*?<ul>([\\s\\S]*?)<\\/ul>`, 'i');
   const sectionMatch = html.match(sectionRegex);
@@ -752,7 +773,8 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
   const emptyResult: ScreenerData = {
     stockPE: null, sectorPE: null, sectorName: null, roce: null, roe: null,
     marketCap: null, bookValue: null, dividendYield: null, faceValue: null,
-    currentPrice: null, high: null, low: null, pros: [], cons: [],
+    currentPrice: null, high: null, low: null, opm: null, netMargin: null,
+    debtToEquity: null, revenueGrowth: null, pros: [], cons: [],
   };
 
   try {
@@ -792,6 +814,24 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
       if (nameMatch) sectorName = nameMatch[1].trim();
     }
 
+    // Extract OPM and net margin from financial tables (P&L annual section)
+    const opmRaw = extractFinTableRow(html, 'OPM %');
+    const opm = opmRaw != null ? opmRaw / 100 : null;
+
+    // Net Profit Margin: compute from net profit / sales in the annual P&L table
+    let netMargin: number | null = null;
+    const salesVal = extractFinTableRow(html, 'Sales');
+    const netProfitVal = extractFinTableRow(html, 'Net Profit');
+    if (salesVal && netProfitVal && salesVal > 0) {
+      netMargin = netProfitVal / salesVal;
+    }
+
+    // D/E from Screener: "Debt to equity" or "Debt / Eq"
+    const deToEquityRaw = extractFinTableRow(html, 'Debt to equity') ?? extractFinTableRow(html, 'Debt / Eq');
+
+    // Revenue growth: look for "Sales growth" or "Compounded Sales Growth"
+    const salesGrowth = extractFinTableRow(html, 'Sales growth');
+
     const data: ScreenerData = {
       stockPE: extractRatioValue(ratiosSection, 'Stock P/E'),
       sectorPE: null,
@@ -805,6 +845,10 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
       currentPrice: extractRatioValue(ratiosSection, 'Current Price'),
       high,
       low,
+      opm,
+      netMargin,
+      debtToEquity: deToEquityRaw,
+      revenueGrowth: salesGrowth != null ? salesGrowth / 100 : null,
       pros: extractListItems(html, 'pros'),
       cons: extractListItems(html, 'cons'),
     };

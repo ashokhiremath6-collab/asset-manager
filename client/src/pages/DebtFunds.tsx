@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -600,8 +600,8 @@ export default function DebtFunds() {
                       const gainP = f.investedAmount > 0 ? (gain / f.investedAmount) * 100 : 0;
                       const isExpanded = expandedId === f.id;
                       return (
-                        <>
-                          <TableRow key={f.id} className="cursor-pointer hover:bg-muted/40" data-testid={`row-fund-${f.id}`}
+                        <Fragment key={f.id}>
+                          <TableRow className="cursor-pointer hover:bg-muted/40" data-testid={`row-fund-${f.id}`}
                             onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             <TableCell>
                               {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -733,7 +733,7 @@ export default function DebtFunds() {
                               </TableCell>
                             </TableRow>
                           )}
-                        </>
+                        </Fragment>
                       );
                     })}
                   </TableBody>
