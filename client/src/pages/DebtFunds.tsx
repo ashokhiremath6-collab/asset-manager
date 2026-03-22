@@ -440,29 +440,31 @@ export default function DebtFunds() {
       </div>
 
       <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
-        <Card data-testid="card-total-invested">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Total Invested</div>
-            <div className="text-sm font-bold font-mono">{fmtCurrency(totalInvested)}</div>
-          </CardContent>
-        </Card>
+        {!noCostBasisTotal && (
+          <Card data-testid="card-total-invested">
+            <CardContent className="p-3">
+              <div className="text-xs text-muted-foreground mb-0.5">Total Invested</div>
+              <div className="text-sm font-bold font-mono">{fmtCurrency(totalInvested)}</div>
+            </CardContent>
+          </Card>
+        )}
         <Card data-testid="card-current-value">
           <CardContent className="p-3">
             <div className="text-xs text-muted-foreground mb-0.5">Current Value</div>
             <div className="text-sm font-bold font-mono">{fmtCurrency(totalCurrent)}</div>
           </CardContent>
         </Card>
-        <Card data-testid="card-total-returns">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Total Returns</div>
-            <div className={`text-sm font-bold font-mono ${noCostBasisTotal ? "text-muted-foreground" : totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
-              {noCostBasisTotal ? <span className="text-muted-foreground">— (no cost basis)</span> : <>
+        {!noCostBasisTotal && (
+          <Card data-testid="card-total-returns">
+            <CardContent className="p-3">
+              <div className="text-xs text-muted-foreground mb-0.5">Total Returns</div>
+              <div className={`text-sm font-bold font-mono ${totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
                 {fmtCurrency(totalGain)}
                 <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
-              </>}
-            </div>
-          </CardContent>
-        </Card>
+              </div>
+            </CardContent>
+          </Card>
+        )}
         <Card data-testid="card-avg-ytm">
           <CardContent className="p-3">
             <div className="text-xs text-muted-foreground mb-0.5">Wtd. Avg YTM</div>
@@ -587,9 +589,9 @@ export default function DebtFunds() {
                       <TableHead className="w-8"></TableHead>
                       <TableHead>Fund Name</TableHead>
                       <TableHead>Category</TableHead>
-                      <TableHead className="text-right">Invested</TableHead>
+                      {!noCostBasisTotal && <TableHead className="text-right">Invested</TableHead>}
                       <TableHead className="text-right">Current</TableHead>
-                      <TableHead className="text-right">Returns</TableHead>
+                      {!noCostBasisTotal && <TableHead className="text-right">Returns</TableHead>}
                       <TableHead className="text-right">YTM</TableHead>
                       <TableHead className="text-right">Mod. Dur.</TableHead>
                       <TableHead className="text-right">1Y Ret</TableHead>
@@ -615,14 +617,16 @@ export default function DebtFunds() {
                               {f.fundHouse && <div className="text-xs text-muted-foreground">{f.fundHouse}</div>}
                             </TableCell>
                             <TableCell>{categoryBadge(f.category)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
+                            {!noCostBasisTotal && <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>}
                             <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${noCostBasis ? "text-muted-foreground" : gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                              {noCostBasis ? <span className="text-muted-foreground">—</span> : <>
-                                {fmtCurrency(gain)}
-                                <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
-                              </>}
-                            </TableCell>
+                            {!noCostBasisTotal && (
+                              <TableCell className={`text-right font-mono text-sm ${noCostBasis ? "text-muted-foreground" : gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
+                                {noCostBasis ? <span className="text-muted-foreground">—</span> : <>
+                                  {fmtCurrency(gain)}
+                                  <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
+                                </>}
+                              </TableCell>
+                            )}
                             <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm != null ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{f.modifiedDuration != null ? `${f.modifiedDuration.toFixed(2)} yrs` : "—"}</TableCell>
                             <TableCell className={`text-right font-mono text-sm ${returnColor(f.return1y)}`}>{fmtPct(f.return1y)}</TableCell>
@@ -1021,7 +1025,7 @@ export default function DebtFunds() {
                         <TableHeader>
                           <TableRow>
                             <TableHead>Fund Name</TableHead>
-                            <TableHead className="text-right">Invested</TableHead>
+                            {!catNoCostBasis && <TableHead className="text-right">Invested</TableHead>}
                             <TableHead className="text-right">Current</TableHead>
                             <TableHead className="text-right">YTM</TableHead>
                             <TableHead className="text-right">Duration</TableHead>
@@ -1034,7 +1038,7 @@ export default function DebtFunds() {
                           {catFunds.map((f: any) => (
                             <TableRow key={f.id}>
                               <TableCell className="text-sm">{f.fundName}</TableCell>
-                              <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
+                              {!catNoCostBasis && <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>}
                               <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
                               <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{f.modifiedDuration ? `${f.modifiedDuration.toFixed(2)}` : "—"}</TableCell>
