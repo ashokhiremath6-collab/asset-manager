@@ -1149,6 +1149,20 @@ export async function registerRoutes(
       results[h.id] = { return1y: null, return3y: null, pe: null, theme: null };
     }
 
+    // Pre-load mutual_fund_data and companies for fast lookup
+    const [allCompaniesSnap, allMfData] = await Promise.all([
+      storage.getCompanies(),
+      storage.getAllMutualFundData(),
+    ]);
+    const companyNameToId: Record<string, string> = {};
+    for (const c of allCompaniesSnap) {
+      companyNameToId[c.name.toLowerCase()] = c.id;
+    }
+    const mfDataByCompanyId: Record<string, any> = {};
+    for (const d of allMfData) {
+      mfDataByCompanyId[d.companyId] = d;
+    }
+
     const processHolding = async (h: any) => {
       const isin: string | undefined = h.rawRowJson?.isin;
       const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null, theme: null as string | null };
@@ -1157,11 +1171,32 @@ export async function registerRoutes(
 
       try {
         if (isin.startsWith("INF")) {
-          const details = await fetchGrowwFundDetails(h.companyName);
-          if (details) {
-            perf.return1y = details.fundReturn1y ?? null;
-            perf.return3y = details.fundReturn3y ?? null;
-            perf.theme = details.subCategory || details.category || null;
+          // Primary: use mfapi.in via stored numeric scheme code (reliable, no name-matching needed)
+          const companyId = companyNameToId[h.companyName.toLowerCase()];
+          const mfData = companyId ? mfDataByCompanyId[companyId] : null;
+          const schemeCode = mfData?.schemeCode && !/^INF/i.test(mfData.schemeCode) ? mfData.schemeCode : null;
+
+          if (schemeCode) {
+            const { calculateMfPerformance } = await import("./mf-data");
+            const mfPerf = await calculateMfPerformance(schemeCode);
+            if (mfPerf) {
+              perf.return1y = mfPerf.return1y;
+              perf.return3y = mfPerf.return3y;
+              // Store latest nav and returns for future use
+              if (mfPerf.return1y != null) {
+                storage.upsertMutualFundData({ companyId, schemeCode, navLatest: mfPerf.navLatest ?? undefined, return1y: mfPerf.return1y, return3y: mfPerf.return3y ?? undefined, return5y: mfPerf.return5y ?? undefined }).catch(() => {});
+              }
+            }
+          }
+
+          // Fallback / theme: Groww API (also fills in theme/category)
+          if (perf.return1y == null || !perf.theme) {
+            const details = await fetchGrowwFundDetails(h.companyName);
+            if (details) {
+              if (perf.return1y == null) perf.return1y = details.fundReturn1y ?? null;
+              if (perf.return3y == null) perf.return3y = details.fundReturn3y ?? null;
+              perf.theme = details.subCategory || details.category || null;
+            }
           }
         } else if (isin.startsWith("INE")) {
           const ticker = h.ticker as string | null;
@@ -1171,21 +1206,39 @@ export async function registerRoutes(
               const withT = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
                 Promise.race([p, new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]) as any;
 
-              const chartResult = await Promise.allSettled([
+              const threeYearsAgo = new Date(); threeYearsAgo.setFullYear(threeYearsAgo.getFullYear() - 3);
+
+              const [chart1y, chart3y] = await Promise.allSettled([
                 withT((yf as any).chart(ticker, {
                   period1: (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d; })(),
                   interval: "1mo",
                   includeAdjustedClose: true,
                 }), 12000),
+                withT((yf as any).chart(ticker, {
+                  period1: threeYearsAgo,
+                  interval: "1mo",
+                  includeAdjustedClose: true,
+                }), 12000),
               ]);
 
-              const chartData = chartResult[0];
-              if (chartData.status === "fulfilled" && chartData.value) {
-                const quotes = (chartData.value as any)?.quotes as any[];
+              if (chart1y.status === "fulfilled" && chart1y.value) {
+                const quotes = (chart1y.value as any)?.quotes as any[];
                 if (quotes?.length >= 2) {
                   const first = quotes[0]?.adjclose ?? quotes[0]?.close;
                   const last = quotes[quotes.length - 1]?.adjclose ?? quotes[quotes.length - 1]?.close;
                   if (first && last && first > 0) perf.return1y = ((last / first) - 1) * 100;
+                }
+              }
+
+              if (chart3y.status === "fulfilled" && chart3y.value) {
+                const quotes = (chart3y.value as any)?.quotes as any[];
+                if (quotes?.length >= 2) {
+                  const first = quotes[0]?.adjclose ?? quotes[0]?.close;
+                  const last = quotes[quotes.length - 1]?.adjclose ?? quotes[quotes.length - 1]?.close;
+                  if (first && last && first > 0) {
+                    const years = quotes.length / 12;
+                    perf.return3y = years >= 1 ? (Math.pow(last / first, 1 / Math.max(years, 1)) - 1) * 100 : ((last / first) - 1) * 100;
+                  }
                 }
               }
             } catch { /* skip */ }
