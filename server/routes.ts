@@ -5898,8 +5898,9 @@ Respond with ONLY valid JSON:
         }
       }
 
-      if (fund.schemeCode || details?.schemeCode) {
-        const code = fund.schemeCode || details?.schemeCode;
+      if (details?.schemeCode || fund.schemeCode) {
+        // Prefer Groww-resolved numeric AMFI code over the stored value (which may be an ISIN from CAS import)
+        const code = details?.schemeCode || fund.schemeCode;
         try {
           const navRes = await fetch(`https://api.mfapi.in/mf/${code}`);
           if (navRes.ok) {
