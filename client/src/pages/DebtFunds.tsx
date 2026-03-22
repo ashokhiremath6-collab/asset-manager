@@ -355,6 +355,8 @@ export default function DebtFunds() {
   const totalCurrent = funds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
   const totalGain = totalCurrent - totalInvested;
   const totalGainPct = totalInvested > 0 ? (totalGain / totalInvested) * 100 : 0;
+  // Funds with no purchase date + zero gain have no cost basis (CAS import sets invested=current)
+  const noCostBasisTotal = funds.length > 0 && Math.abs(totalGain) < 1 && funds.every((f: any) => f.purchaseDate == null);
 
   const fundsWithYtm = funds.filter((f: any) => f.ytm != null);
   const weightedYtm = fundsWithYtm.length > 0
@@ -453,9 +455,11 @@ export default function DebtFunds() {
         <Card data-testid="card-total-returns">
           <CardContent className="p-3">
             <div className="text-xs text-muted-foreground mb-0.5">Total Returns</div>
-            <div className={`text-sm font-bold font-mono ${totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
-              {fmtCurrency(totalGain)}
-              <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
+            <div className={`text-sm font-bold font-mono ${noCostBasisTotal ? "text-muted-foreground" : totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+              {noCostBasisTotal ? <span className="text-muted-foreground">— (no cost basis)</span> : <>
+                {fmtCurrency(totalGain)}
+                <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
+              </>}
             </div>
           </CardContent>
         </Card>
@@ -597,6 +601,7 @@ export default function DebtFunds() {
                     {funds.map((f: any) => {
                       const gain = (f.currentValue || 0) - (f.investedAmount || 0);
                       const gainP = f.investedAmount > 0 ? (gain / f.investedAmount) * 100 : 0;
+                      const noCostBasis = f.purchaseDate == null && Math.abs(gain) < 0.01;
                       const isExpanded = expandedId === f.id;
                       return (
                         <Fragment key={f.id}>
@@ -612,9 +617,11 @@ export default function DebtFunds() {
                             <TableCell>{categoryBadge(f.category)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
-                            <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                              {fmtCurrency(gain)}
-                              <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
+                            <TableCell className={`text-right font-mono text-sm ${noCostBasis ? "text-muted-foreground" : gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
+                              {noCostBasis ? <span className="text-muted-foreground">—</span> : <>
+                                {fmtCurrency(gain)}
+                                <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
+                              </>}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm != null ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{f.modifiedDuration != null ? `${f.modifiedDuration.toFixed(2)} yrs` : "—"}</TableCell>
@@ -988,6 +995,7 @@ export default function DebtFunds() {
                 const catInvested = catFunds.reduce((s: number, f: any) => s + (f.investedAmount || 0), 0);
                 const catCurrent = catFunds.reduce((s: number, f: any) => s + (f.currentValue || 0), 0);
                 const catGain = catCurrent - catInvested;
+                const catNoCostBasis = Math.abs(catGain) < 1 && catFunds.every((f: any) => f.purchaseDate == null);
                 const catPct = totalCurrent > 0 ? (catCurrent / totalCurrent) * 100 : 0;
                 return (
                   <Card key={cat}>
@@ -999,9 +1007,11 @@ export default function DebtFunds() {
                         </CardTitle>
                         <div className="flex items-center gap-4 text-sm">
                           <span className="font-mono">{fmtCurrency(catCurrent)}</span>
-                          <span className={`font-mono ${catGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                            {catGain >= 0 ? "+" : ""}{catGain > 0 ? fmtCurrency(catGain) : fmtCurrency(catGain)}
-                          </span>
+                          {!catNoCostBasis && (
+                            <span className={`font-mono ${catGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
+                              {catGain >= 0 ? "+" : ""}{fmtCurrency(catGain)}
+                            </span>
+                          )}
                           <Badge variant="outline">{catPct.toFixed(1)}% of portfolio</Badge>
                         </div>
                       </div>
