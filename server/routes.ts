@@ -61,18 +61,27 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
     const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
 
     for (const h of holdings) {
+      // Skip REITs, InvITs and other non-MF instruments held in MF portfolio accounts
+      const hIsin: string | undefined = h.rawRowJson?.isin || h.ticker || undefined;
+      if (hIsin && !hIsin.startsWith("INF")) {
+        console.log(`[mf-decision] Skipping non-MF holding "${h.companyName}" (ISIN: ${hIsin}) — REIT/InvIT/equity`);
+        continue;
+      }
+
+      // Exact name match only — broad "includes" causes wrong company → wrong scheme code
       const holdingNameLower = h.companyName.toLowerCase().trim();
       const company = allCompanies.find((c: any) =>
         c.name.toLowerCase().trim() === holdingNameLower ||
-        (h.ticker && c.ticker === h.ticker) ||
-        holdingNameLower.includes(c.name.toLowerCase().trim()) ||
-        c.name.toLowerCase().trim().includes(holdingNameLower)
+        (h.ticker && c.ticker === h.ticker)
       );
 
       let schemeCode: string | null = null;
       if (company) {
         const mfData = await storage.getMutualFundData(company.id);
-        schemeCode = mfData?.schemeCode || null;
+        // Only accept numeric AMFI codes — reject ISINs stored as scheme codes
+        if (mfData?.schemeCode && !/^INF/i.test(mfData.schemeCode)) {
+          schemeCode = mfData.schemeCode;
+        }
       }
 
       if (!schemeCode) {
