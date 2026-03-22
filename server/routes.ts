@@ -5960,10 +5960,33 @@ Respond with ONLY valid JSON:
         }
       }
 
-      if (details?.schemeCode || fund.schemeCode) {
-        // Prefer Groww-resolved numeric AMFI code over the stored value (which may be an ISIN from CAS import)
-        const code = details?.schemeCode || fund.schemeCode;
-        try {
+      {
+        // Resolve a numeric AMFI scheme code — reject ISINs (INF...) which mfapi.in doesn't support
+        const isIsin = (s: string | null | undefined) => s ? /^INF/i.test(s) : false;
+        let resolvedCode: string | null =
+          (!isIsin(details?.schemeCode) ? details?.schemeCode : null) ||
+          (!isIsin(fund.schemeCode) ? fund.schemeCode : null) || null;
+
+        if (!resolvedCode) {
+          // Try name-based AMFI search as fallback (handles CAS-imported funds with ISIN scheme codes)
+          try {
+            const { searchAndMatchScheme } = await import("./mf-data");
+            const match = await searchAndMatchScheme(fund.fundName);
+            if (match) {
+              resolvedCode = String(match.schemeCode);
+              updateData.schemeCode = resolvedCode;
+              console.log(`[debt-funds-populate] Resolved AMFI code for "${fund.fundName}" via name search: ${resolvedCode}`);
+            }
+          } catch (e) {
+            console.warn(`[debt-funds-populate] Name search failed for "${fund.fundName}":`, (e as any).message);
+          }
+        } else if (isIsin(fund.schemeCode) && !isIsin(details?.schemeCode) && details?.schemeCode) {
+          // Groww resolved a numeric code — save it to replace the stored ISIN
+          updateData.schemeCode = resolvedCode;
+        }
+
+        const code = resolvedCode;
+        if (code) try {
           const navRes = await fetch(`https://api.mfapi.in/mf/${code}`);
           if (navRes.ok) {
             const navData = await navRes.json();
