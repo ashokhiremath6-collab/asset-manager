@@ -104,6 +104,7 @@ export default function DebtFunds() {
   const { data: funds = [], isLoading } = useQuery({
     queryKey: ["debt-funds"],
     queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
+    staleTime: 0,
   });
 
   const autoPopulatedRef = useRef(false);
