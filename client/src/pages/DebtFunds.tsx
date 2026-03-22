@@ -110,17 +110,15 @@ export default function DebtFunds() {
   const autoPopulatedRef = useRef(false);
   useEffect(() => {
     if (autoPopulatedRef.current || funds.length === 0) return;
-    const needsData = funds.some((f: any) => f.return1y == null && f.ytm == null);
-    if (!needsData) return;
+    const fundsNeedingData = funds.filter((f: any) => f.return1y == null && f.ytm == null);
+    if (fundsNeedingData.length === 0) return;
     autoPopulatedRef.current = true;
-    (async () => {
-      for (const f of funds) {
-        try {
-          await fetch(`/api/debt-funds/${f.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-        } catch { /* skip */ }
-      }
-      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
-    })();
+    // Run populates in parallel — sequential was slow (5-8s per fund × 6 = 30-48s)
+    Promise.all(
+      fundsNeedingData.map((f: any) =>
+        fetch(`/api/debt-funds/${f.id}/populate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {})
+      )
+    ).then(() => queryClient.invalidateQueries({ queryKey: ["debt-funds"] }));
   }, [funds]);
 
   const { data: casHoldings } = useQuery({
