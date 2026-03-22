@@ -103,6 +103,7 @@ export default function AuthPage() {
                 <Label htmlFor="username">Username</Label>
                 <Input
                   id="username"
+                  name="username"
                   data-testid="input-username"
                   type="text"
                   value={username}
@@ -116,6 +117,7 @@ export default function AuthPage() {
                 <Label htmlFor="password">Password</Label>
                 <Input
                   id="password"
+                  name="password"
                   data-testid="input-password"
                   type="password"
                   value={password}
