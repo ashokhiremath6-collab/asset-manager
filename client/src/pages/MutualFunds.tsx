@@ -48,7 +48,15 @@ export default function MutualFunds() {
     queryFn: api.getEntities,
   });
 
-  const mfPortfolios = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
+  const mfPortfoliosRaw = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
+  // Deduplicate by name — when the same portfolio name exists across shared-group users,
+  // keep only the most recently created one (array is ordered by createdAt ASC, so last wins)
+  const mfPortfolios = Object.values(
+    mfPortfoliosRaw.reduce((acc: Record<string, any>, p: any) => {
+      acc[p.name] = p;
+      return acc;
+    }, {})
+  );
 
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "MUTUAL_FUND" }),

@@ -520,7 +520,12 @@ export async function registerRoutes(
     try {
       const userIds = await getVisibleUserIds(req);
       const allPortfolios = await storage.getPortfolios(userIds);
-      const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
+      // Deduplicate by name — portfolios are ordered by createdAt ASC so last entry wins (most recent)
+      const mfPortfolioMap = new Map<string, any>();
+      for (const p of allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND")) {
+        mfPortfolioMap.set(p.name, p);
+      }
+      const mfPortfolios = Array.from(mfPortfolioMap.values());
       if (mfPortfolios.length === 0) {
         res.json({ holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0 });
         return;
@@ -2291,7 +2296,18 @@ export async function registerRoutes(
       const n = (p.name || "").trim().toUpperCase();
       return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
     };
-    const dashboardPortfolios = allPortfolios.filter(p => !isConsolidatedPortfolio(p));
+    // Deduplicate MUTUAL_FUND portfolios by name across shared-group users (keep most recent — ordered by createdAt ASC so last wins)
+    const dedupedPortfolios: any[] = [];
+    const mfNameSeen = new Map<string, any>();
+    for (const p of allPortfolios.filter(p => !isConsolidatedPortfolio(p))) {
+      if (p.type === "MUTUAL_FUND") {
+        mfNameSeen.set(p.name, p);
+      } else {
+        dedupedPortfolios.push(p);
+      }
+    }
+    for (const p of mfNameSeen.values()) dedupedPortfolios.push(p);
+    const dashboardPortfolios = dedupedPortfolios;
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
