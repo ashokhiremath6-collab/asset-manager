@@ -3518,9 +3518,9 @@ export async function registerRoutes(
 
   app.get("/api/private-investments/summary", async (req: Request, res: Response) => {
     try {
-      const userId = getUserId(req);
-      const investments = await storage.getPrivateInvestments(userId);
-      const allEntities = await storage.getEntities(userId);
+      const visibleUserIds = await getVisibleUserIds(req);
+      const investments = await storage.getPrivateInvestments(visibleUserIds);
+      const allEntities = await storage.getEntities(visibleUserIds);
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
       const fxCache: Record<string, number> = { INR: 1 };
