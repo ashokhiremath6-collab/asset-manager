@@ -207,7 +207,7 @@ export default function PMS() {
 
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
-      ) : pmsPortfolios.length === 0 ? (
+      ) : activePms.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Briefcase className="size-12 text-muted-foreground/40 mb-4" />
@@ -223,7 +223,7 @@ export default function PMS() {
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {pmsPortfolios.map((pms: any) => (
+          {activePms.map((pms: any) => (
             <PMSCard key={pms.id} pms={pms} onDelete={() => setConfirmDeleteId(pms.id)} />
           ))}
         </div>
