@@ -5918,7 +5918,7 @@ Respond with ONLY valid JSON:
         if (details.expenseRatio) updateData.expenseRatio = details.expenseRatio;
         if (details.exitLoad) updateData.exitLoad = details.exitLoad;
         if (details.growwRating) updateData.growwRating = details.growwRating;
-        if (details.schemeCode) updateData.schemeCode = details.schemeCode;
+        if (details.schemeCode && !/^INF/i.test(details.schemeCode)) updateData.schemeCode = details.schemeCode;
         if (details.ytm) updateData.ytm = details.ytm;
         if (details.modifiedDuration) updateData.modifiedDuration = details.modifiedDuration;
         if (details.averageMaturity) updateData.averageMaturity = details.averageMaturity;
@@ -5982,6 +5982,11 @@ Respond with ONLY valid JSON:
           }
         } else if (isIsin(fund.schemeCode) && !isIsin(details?.schemeCode) && details?.schemeCode) {
           // Groww resolved a numeric code — save it to replace the stored ISIN
+          updateData.schemeCode = resolvedCode;
+        }
+
+        // Final safeguard: resolved numeric code always wins over any ISIN that may have ended up in updateData
+        if (resolvedCode && !isIsin(resolvedCode) && isIsin(updateData.schemeCode)) {
           updateData.schemeCode = resolvedCode;
         }
 
