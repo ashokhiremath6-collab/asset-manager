@@ -80,10 +80,10 @@ interface PmsScheme {
 
 type SortKey = "compositeScore" | "infoRatioSI" | "sharpe1y" | "alpha1y" | "alphaSI" | "aumCr" | "return1y" | "return3y" | "return5y" | "returnSI" | "consistencyRatio" | "sd1y" | "beta1y" | "pctPositiveMonths" | "relativeAlpha1y";
 
+type RiskFilter = "all" | "low" | "moderate" | "high";
+
 function computeCompositeScore(s: PmsScheme): number {
   let score = 0;
-  const totalWeight = 1.0;
-
   if (s.alphaSI != null) { score += Math.min(s.alphaSI, 30) * 0.20; }
   if (s.alpha1y != null) { score += Math.min(s.alpha1y, 30) * 0.15; }
   if (s.return3y != null) { score += Math.min(s.return3y, 40) * 0.15; }
@@ -92,8 +92,53 @@ function computeCompositeScore(s: PmsScheme): number {
   if (s.consistencyRatio != null) { score += (s.consistencyRatio / 100) * 10 * 0.10; }
   if (s.return1y != null) { score += Math.min(s.return1y, 50) * 0.10; }
   if (s.sd1y != null) { score += Math.max(0, (25 - s.sd1y)) * 0.06; }
+  return score;
+}
 
-  return score / totalWeight;
+interface ScoreComponent { label: string; weight: number; contrib: number; maxContrib: number; hasData: boolean; }
+function computeScoreBreakdown(s: PmsScheme): ScoreComponent[] {
+  return [
+    { label: "Alpha (Since Inception)", weight: 20, contrib: s.alphaSI != null ? Math.min(s.alphaSI, 30) * 0.20 : 0, maxContrib: 30 * 0.20, hasData: s.alphaSI != null },
+    { label: "Alpha (1Y)", weight: 15, contrib: s.alpha1y != null ? Math.min(s.alpha1y, 30) * 0.15 : 0, maxContrib: 30 * 0.15, hasData: s.alpha1y != null },
+    { label: "Return 3Y CAGR", weight: 15, contrib: s.return3y != null ? Math.min(s.return3y, 40) * 0.15 : 0, maxContrib: 40 * 0.15, hasData: s.return3y != null },
+    { label: "Sharpe Ratio (1Y)", weight: 12, contrib: s.sharpe1y != null ? Math.max(0, s.sharpe1y) * 8 * 0.12 : 0, maxContrib: 3 * 8 * 0.12, hasData: s.sharpe1y != null },
+    { label: "Info Ratio (Since Inc.)", weight: 12, contrib: s.infoRatioSI != null ? Math.max(0, s.infoRatioSI) * 8 * 0.12 : 0, maxContrib: 2 * 8 * 0.12, hasData: s.infoRatioSI != null },
+    { label: "Consistency", weight: 10, contrib: s.consistencyRatio != null ? (s.consistencyRatio / 100) * 10 * 0.10 : 0, maxContrib: 10 * 0.10, hasData: s.consistencyRatio != null },
+    { label: "Return 1Y", weight: 10, contrib: s.return1y != null ? Math.min(s.return1y, 50) * 0.10 : 0, maxContrib: 50 * 0.10, hasData: s.return1y != null },
+    { label: "Low Volatility (SD)", weight: 6, contrib: s.sd1y != null ? Math.max(0, (25 - s.sd1y)) * 0.06 : 0, maxContrib: 25 * 0.06, hasData: s.sd1y != null },
+  ];
+}
+
+function getRiskLevel(s: PmsScheme): "low" | "moderate" | "high" | "unknown" {
+  if (s.sd1y == null && s.beta1y == null) return "unknown";
+  const sd = s.sd1y ?? 15;
+  const beta = s.beta1y ?? 1;
+  if (sd > 20 || beta > 1.1) return "high";
+  if (sd > 14 || beta > 0.9) return "moderate";
+  return "low";
+}
+
+function computeDownsideScore(s: PmsScheme): number | null {
+  let score = 0; let pts = 0;
+  if (s.sd1y != null) { score += Math.max(0, Math.min(10, (25 - s.sd1y) / 1.5)); pts++; }
+  if (s.beta1y != null) { score += Math.max(0, Math.min(10, (1.2 - s.beta1y) / 0.12)); pts++; }
+  if (s.pctPositiveMonths != null) { score += Math.max(0, Math.min(10, (s.pctPositiveMonths - 40) / 6)); pts++; }
+  if (s.consistencyRatio != null) { score += Math.max(0, Math.min(10, s.consistencyRatio / 10)); pts++; }
+  if (pts === 0) return null;
+  return Math.round((score / pts) * 10) / 10;
+}
+
+function computeSignal(s: PmsScheme, allSchemes: PmsScheme[]): { label: string; color: string; bg: string; quartile: number; pctile: number } {
+  const peers = allSchemes.filter(p => p.category === s.category && p.category != null);
+  const pool = peers.length >= 4 ? peers : allSchemes;
+  const scores = pool.map(p => computeCompositeScore(p)).sort((a, b) => a - b);
+  const myScore = computeCompositeScore(s);
+  const rank = scores.filter(v => v <= myScore).length;
+  const pctile = Math.round((rank / scores.length) * 100);
+  if (pctile >= 75) return { label: "Top Tier", color: "text-emerald-500", bg: "bg-emerald-500/15 border-emerald-500/30", quartile: 1, pctile };
+  if (pctile >= 50) return { label: "Competitive", color: "text-blue-400", bg: "bg-blue-400/15 border-blue-400/30", quartile: 2, pctile };
+  if (pctile >= 25) return { label: "Watch", color: "text-yellow-500", bg: "bg-yellow-500/15 border-yellow-500/30", quartile: 3, pctile };
+  return { label: "Underperform", color: "text-red-400", bg: "bg-red-400/15 border-red-400/30", quartile: 4, pctile };
 }
 
 const fmtPct = (v: number | null | undefined) => {
@@ -355,6 +400,7 @@ function VerdictSummary({ schemes }: { schemes: PmsScheme[] }) {
 export default function PmsLeagueTable() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("compositeScore");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -400,13 +446,16 @@ export default function PmsLeagueTable() {
     if (categoryFilter !== "all") {
       list = list.filter(s => s.category === categoryFilter);
     }
+    if (riskFilter !== "all") {
+      list = list.filter(s => getRiskLevel(s) === riskFilter);
+    }
     list.sort((a, b) => {
       const av = sortKey === "compositeScore" ? computeCompositeScore(a) : ((a as any)[sortKey] ?? -Infinity);
       const bv = sortKey === "compositeScore" ? computeCompositeScore(b) : ((b as any)[sortKey] ?? -Infinity);
       return sortDir === "desc" ? bv - av : av - bv;
     });
     return list;
-  }, [schemes, search, categoryFilter, sortKey, sortDir]);
+  }, [schemes, search, categoryFilter, riskFilter, sortKey, sortDir]);
 
   const summary = useMemo(() => {
     if (filtered.length === 0) return null;
@@ -583,19 +632,19 @@ export default function PmsLeagueTable() {
         <CardHeader className="pb-3">
           <div className="flex flex-col md:flex-row items-start md:items-center gap-3 justify-between">
             <CardTitle className="text-base">Scheme Comparison</CardTitle>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <div className="relative">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
                   placeholder="Search PMS..."
                   value={search}
                   onChange={e => setSearch(e.target.value)}
-                  className="pl-9 h-9 w-56"
+                  className="pl-9 h-9 w-48"
                   data-testid="input-search-pms"
                 />
               </div>
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="h-9 w-44" data-testid="select-category-filter">
+                <SelectTrigger className="h-9 w-40" data-testid="select-category-filter">
                   <SelectValue placeholder="All Categories" />
                 </SelectTrigger>
                 <SelectContent>
@@ -603,6 +652,18 @@ export default function PmsLeagueTable() {
                   {categories.map(c => (
                     <SelectItem key={c} value={c}>{c}</SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+              <Select value={riskFilter} onValueChange={v => setRiskFilter(v as RiskFilter)}>
+                <SelectTrigger className="h-9 w-36" data-testid="select-risk-filter">
+                  <Shield className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
+                  <SelectValue placeholder="Risk Level" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Risk Levels</SelectItem>
+                  <SelectItem value="low">🟢 Low Risk</SelectItem>
+                  <SelectItem value="moderate">🟡 Moderate Risk</SelectItem>
+                  <SelectItem value="high">🔴 High Risk</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -617,6 +678,7 @@ export default function PmsLeagueTable() {
                   </th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-8">#</th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background min-w-[220px]">Strategy / Manager</th>
+                  <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Signal</th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Category</th>
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background whitespace-nowrap">Inception</th>
                   <SortHeader label="Score" sortField="compositeScore" />
@@ -679,6 +741,16 @@ export default function PmsLeagueTable() {
                             </div>
                           </TableCell>
                           <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
+                            {(() => {
+                              const sig = computeSignal(s, schemes);
+                              return (
+                                <Badge className={`text-[10px] px-1.5 border whitespace-nowrap font-medium ${sig.bg} ${sig.color}`}>
+                                  {sig.label}
+                                </Badge>
+                              );
+                            })()}
+                          </TableCell>
+                          <TableCell onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {s.category && <Badge variant="secondary" className="text-[10px] whitespace-nowrap">{s.category}</Badge>}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground" onClick={() => setExpandedId(isExpanded ? null : s.id)}>
@@ -721,8 +793,8 @@ export default function PmsLeagueTable() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={19} className="p-4">
-                              <ExpandedDetail scheme={s} />
+                            <TableCell colSpan={20} className="p-4">
+                              <ExpandedDetail scheme={s} allSchemes={schemes} />
                             </TableCell>
                           </TableRow>
                         )}
@@ -738,14 +810,16 @@ export default function PmsLeagueTable() {
       <div className="text-xs text-muted-foreground flex items-center gap-1.5 px-1">
         <Info className="h-3.5 w-3.5" />
         <span>
-          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%). Select 2-5 schemes to compare.
+          Signal = peer percentile within category (Top Tier ≥75th, Competitive ≥50th, Watch ≥25th, Underperform &lt;25th).
+          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%).
+          Downside Protection Score (0–10) based on SD, Beta, +ve Months, Consistency. Click any row to see Score Breakdown.
         </span>
       </div>
     </div>
   );
 }
 
-function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
+function ExpandedDetail({ scheme: s, allSchemes }: { scheme: PmsScheme; allSchemes: PmsScheme[] }) {
   const fundAge = s.inceptionDate
     ? (() => {
         const inc = new Date(s.inceptionDate + "T00:00:00");
@@ -775,9 +849,47 @@ function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
   })();
 
   const consistencyScore = s.pctPositiveMonths ?? 50;
+  const signal = computeSignal(s, allSchemes);
+  const breakdown = computeScoreBreakdown(s);
+  const downsideScore = computeDownsideScore(s);
+  const peerCount = allSchemes.filter(p => p.category === s.category && p.category != null).length;
 
   return (
     <div className="space-y-4" data-testid="expanded-detail">
+
+      {/* Signal + Peer Context Strip */}
+      <div className="flex flex-wrap items-center gap-3 border border-border/50 rounded-lg px-3 py-2 bg-background/50">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-muted-foreground font-medium">Signal</span>
+          <Badge className={`text-xs px-2 py-0.5 border font-semibold ${signal.bg} ${signal.color}`}>
+            {signal.label}
+          </Badge>
+        </div>
+        <div className="h-4 w-px bg-border" />
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">Peer Percentile:</span>
+          <span className="font-semibold">{signal.pctile}th</span>
+          {peerCount >= 4 && <span className="text-muted-foreground">among {peerCount} {s.category} funds</span>}
+        </div>
+        <div className="h-4 w-px bg-border" />
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">Composite Score:</span>
+          <span className="font-semibold font-mono">{computeCompositeScore(s).toFixed(1)}</span>
+        </div>
+        {downsideScore != null && (
+          <>
+            <div className="h-4 w-px bg-border" />
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <Shield className={`h-3.5 w-3.5 ${downsideScore >= 7 ? "text-emerald-500" : downsideScore >= 4 ? "text-yellow-500" : "text-red-400"}`} />
+              <span className="text-muted-foreground">Downside Protection:</span>
+              <span className={`font-semibold ${downsideScore >= 7 ? "text-emerald-500" : downsideScore >= 4 ? "text-yellow-500" : "text-red-400"}`}>
+                {downsideScore.toFixed(1)}/10
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <div className="flex items-center gap-1.5">
           <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
@@ -902,6 +1014,42 @@ function ExpandedDetail({ scheme: s }: { scheme: PmsScheme }) {
               <span className="font-medium">{s.asOfDate || "—"}</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Score Breakdown */}
+      <div>
+        <h4 className="text-xs font-semibold text-muted-foreground mb-2.5 uppercase tracking-wide flex items-center gap-1.5">
+          <Star className="h-3.5 w-3.5" /> Score Breakdown
+          <span className="text-[10px] font-normal normal-case ml-1 text-muted-foreground/60">— how each factor contributes to the composite score</span>
+        </h4>
+        <div className="space-y-1.5">
+          {breakdown.map((comp) => {
+            const pct = comp.maxContrib > 0 ? Math.min(100, Math.max(0, (comp.contrib / comp.maxContrib) * 100)) : 0;
+            const isGood = pct >= 60;
+            const isMid = pct >= 30 && pct < 60;
+            return (
+              <div key={comp.label} className="flex items-center gap-3 text-[11px]">
+                <div className="w-40 shrink-0 text-muted-foreground truncate">{comp.label}</div>
+                <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${!comp.hasData ? "bg-muted-foreground/30" : isGood ? "bg-emerald-500" : isMid ? "bg-yellow-400" : "bg-red-400"}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <div className="w-16 text-right font-mono shrink-0">
+                  {comp.hasData ? (
+                    <span className={isGood ? "text-emerald-500" : isMid ? "text-yellow-500" : "text-red-400"}>
+                      {comp.contrib.toFixed(2)} <span className="text-muted-foreground">/ {comp.maxContrib.toFixed(2)}</span>
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground/50">No data</span>
+                  )}
+                </div>
+                <div className="w-8 text-right shrink-0 text-muted-foreground">{comp.weight}%</div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>
