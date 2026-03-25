@@ -38,6 +38,7 @@ import {
   insurancePolicies, type InsurancePolicy, type InsertInsurancePolicy,
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
+  mfManagerHistory, type MfManagerHistory, type InsertMfManagerHistory,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -118,6 +119,10 @@ export interface IStorage {
   getResearchedEquityIds(userId?: UserIdFilter): Promise<string[]>;
   addResearchedEquity(companyId: string, userId?: string): Promise<void>;
   removeResearchedEquity(companyId: string, userId?: string): Promise<void>;
+  getMfManagerHistory(companyId: string): Promise<MfManagerHistory[]>;
+  upsertMfManagerCurrent(companyId: string, managerName: string, startDate: string | null, source: string): Promise<void>;
+  addMfManagerHistoryEntry(data: InsertMfManagerHistory): Promise<MfManagerHistory>;
+  deleteMfManagerHistoryEntry(id: string): Promise<void>;
   getPrivateInvestments(userId?: UserIdFilter): Promise<PrivateInvestment[]>;
   getPrivateInvestment(id: string): Promise<PrivateInvestment | undefined>;
   getPrivateInvestmentsByEntity(entityId: string): Promise<PrivateInvestment[]>;
@@ -582,6 +587,48 @@ export class DatabaseStorage implements IStorage {
       ? and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.userId, userId))
       : eq(researchedEquities.companyId, companyId);
     await db.delete(researchedEquities).where(conditions);
+  }
+  // ─── MF Manager History ──────────────────────────────
+  async getMfManagerHistory(companyId: string): Promise<MfManagerHistory[]> {
+    return db.select().from(mfManagerHistory)
+      .where(eq(mfManagerHistory.companyId, companyId))
+      .orderBy(desc(mfManagerHistory.isCurrent), desc(mfManagerHistory.startDate));
+  }
+  async upsertMfManagerCurrent(companyId: string, managerName: string, startDate: string | null, source: string): Promise<void> {
+    // Get existing history for this fund
+    const existing = await db.select().from(mfManagerHistory).where(eq(mfManagerHistory.companyId, companyId));
+    const currentEntries = existing.filter(e => e.isCurrent);
+    const sameManager = currentEntries.find(e => e.managerName.toLowerCase().trim() === managerName.toLowerCase().trim());
+    if (sameManager) {
+      // Already tracked — update startDate if we now have one and didn't before
+      if (startDate && !sameManager.startDate) {
+        await db.update(mfManagerHistory).set({ startDate }).where(eq(mfManagerHistory.id, sameManager.id));
+      }
+      return;
+    }
+    // Manager changed — end all current entries
+    if (currentEntries.length > 0) {
+      const today = new Date().toISOString().split("T")[0];
+      await db.update(mfManagerHistory)
+        .set({ isCurrent: false, endDate: today })
+        .where(and(eq(mfManagerHistory.companyId, companyId), eq(mfManagerHistory.isCurrent, true)));
+    }
+    // Insert new current entry
+    await db.insert(mfManagerHistory).values({ companyId, managerName, startDate, endDate: null, isCurrent: true, source });
+  }
+  async addMfManagerHistoryEntry(data: InsertMfManagerHistory): Promise<MfManagerHistory> {
+    if (data.isCurrent) {
+      // Mark all existing current entries as ended
+      const today = new Date().toISOString().split("T")[0];
+      await db.update(mfManagerHistory)
+        .set({ isCurrent: false, endDate: today })
+        .where(and(eq(mfManagerHistory.companyId, data.companyId), eq(mfManagerHistory.isCurrent, true)));
+    }
+    const [row] = await db.insert(mfManagerHistory).values(data).returning();
+    return row;
+  }
+  async deleteMfManagerHistoryEntry(id: string): Promise<void> {
+    await db.delete(mfManagerHistory).where(eq(mfManagerHistory.id, id));
   }
   // ─── Private Investments ────────────────────────────
   async getPrivateInvestments(userId?: UserIdFilter): Promise<PrivateInvestment[]> {

@@ -820,3 +820,20 @@ export const researchedEquities = pgTable("researched_equities", {
 });
 
 export type ResearchedEquity = typeof researchedEquities.$inferSelect;
+
+// ─── MF Manager History ──────────────────────────────────
+export const mfManagerHistory = pgTable("mf_manager_history", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  managerName: text("manager_name").notNull(),
+  startDate: text("start_date"),       // "YYYY-MM-DD" when they took over (null = unknown)
+  endDate: text("end_date"),           // null = still managing
+  isCurrent: boolean("is_current").default(false).notNull(),
+  source: text("source").default("manual").notNull(), // 'groww' | 'manual'
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertMfManagerHistorySchema = createInsertSchema(mfManagerHistory).omit({ id: true, createdAt: true });
+export type MfManagerHistory = typeof mfManagerHistory.$inferSelect;
+export type InsertMfManagerHistory = z.infer<typeof insertMfManagerHistorySchema>;

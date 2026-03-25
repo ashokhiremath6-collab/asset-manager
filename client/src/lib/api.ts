@@ -361,4 +361,11 @@ export const api = {
     fetchAPI(`/pms-churn/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deletePmsChurn: (id: string) =>
     fetchAPI(`/pms-churn/${id}`, { method: "DELETE" }),
+
+  getMfManagerHistory: (companyId: string) =>
+    fetchAPI(`/mf-manager-history/${companyId}`),
+  addMfManagerHistoryEntry: (data: any) =>
+    fetchAPI("/mf-manager-history", { method: "POST", body: JSON.stringify(data) }),
+  deleteMfManagerHistoryEntry: (id: string) =>
+    fetchAPI(`/mf-manager-history/${id}`, { method: "DELETE" }),
 };

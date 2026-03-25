@@ -14,7 +14,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
   ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
-  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart, Newspaper
+  Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart, Newspaper,
+  Clock, PlusCircle, Trash2, UserCheck
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -260,6 +261,27 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
     queryKey: ["mf-top-ranked"],
     queryFn: () => fetch("/api/mf-data/top-ranked").then(r => r.json()),
     staleTime: 10 * 60 * 1000,
+  });
+
+  const { data: managerHistory = [] } = useQuery<any[]>({
+    queryKey: ["mf-manager-history", company.id],
+    queryFn: () => api.getMfManagerHistory(company.id),
+    staleTime: 60 * 1000,
+  });
+
+  const [showAddManagerForm, setShowAddManagerForm] = useState(false);
+  const [newManagerForm, setNewManagerForm] = useState({ managerName: "", startDate: "", endDate: "", isCurrent: false, notes: "" });
+
+  const addManagerMut = useMutation({
+    mutationFn: (data: any) => api.addMfManagerHistoryEntry({ ...data, companyId: company.id }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["mf-manager-history", company.id] }); setShowAddManagerForm(false); setNewManagerForm({ managerName: "", startDate: "", endDate: "", isCurrent: false, notes: "" }); toast({ title: "Manager entry added" }); },
+    onError: () => toast({ title: "Failed to add entry", variant: "destructive" }),
+  });
+
+  const deleteManagerMut = useMutation({
+    mutationFn: (id: string) => api.deleteMfManagerHistoryEntry(id),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["mf-manager-history", company.id] }); toast({ title: "Entry deleted" }); },
+    onError: () => toast({ title: "Failed to delete", variant: "destructive" }),
   });
 
   const [thesis, setThesis] = useState("");
@@ -1289,6 +1311,111 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     )}
                   </div>
                 </div>
+
+                {/* Fund Manager History */}
+                <Card>
+                  <CardHeader className="pb-2">
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
+                        <UserCheck className="size-4" />
+                        Fund Manager History
+                      </CardTitle>
+                      <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => setShowAddManagerForm(true)} data-testid="button-add-manager-entry">
+                        <PlusCircle className="size-3" /> Add Entry
+                      </Button>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5">Track manager continuity and tenure. Auto-populated from Groww when available.</p>
+                  </CardHeader>
+                  <CardContent>
+                    {managerHistory.length === 0 ? (
+                      <p className="text-xs text-muted-foreground py-2">No manager history recorded yet. Click "Fetch Fund Details" in the Fund Details card or add entries manually.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {managerHistory.map((entry: any) => {
+                          let tenure = "";
+                          if (entry.startDate) {
+                            const start = new Date(entry.startDate);
+                            const end = entry.endDate ? new Date(entry.endDate) : new Date();
+                            const months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth());
+                            const yrs = Math.floor(months / 12);
+                            const mos = months % 12;
+                            tenure = yrs > 0 ? `${yrs}y${mos > 0 ? ` ${mos}m` : ""}` : `${mos}m`;
+                          }
+                          return (
+                            <div key={entry.id} className={`flex items-start gap-3 p-2.5 rounded-md border ${entry.isCurrent ? "border-emerald-200 bg-emerald-50/30 dark:border-emerald-800 dark:bg-emerald-950/20" : "border-border bg-muted/20"}`} data-testid={`manager-entry-${entry.id}`}>
+                              <div className="mt-0.5">
+                                {entry.isCurrent ? <UserCheck className="size-4 text-emerald-600" /> : <Clock className="size-4 text-muted-foreground" />}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-medium">{entry.managerName}</span>
+                                  {entry.isCurrent && <Badge className="text-[10px] h-4 bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900 dark:text-emerald-300">Current</Badge>}
+                                  {entry.source === "groww" && <Badge variant="outline" className="text-[10px] h-4">Groww</Badge>}
+                                </div>
+                                <div className="flex items-center gap-3 mt-0.5 flex-wrap">
+                                  {entry.startDate && (
+                                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                                      <Calendar className="size-3" />
+                                      {entry.startDate}{entry.endDate ? ` → ${entry.endDate}` : " → present"}
+                                    </span>
+                                  )}
+                                  {tenure && (
+                                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                                      <Clock className="size-3" /> {tenure}
+                                    </span>
+                                  )}
+                                </div>
+                                {entry.notes && <p className="text-[11px] text-muted-foreground mt-0.5 italic">{entry.notes}</p>}
+                              </div>
+                              <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive shrink-0" onClick={() => deleteManagerMut.mutate(entry.id)} data-testid={`button-delete-manager-${entry.id}`}>
+                                <Trash2 className="size-3" />
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Add Manager Entry Dialog */}
+                <Dialog open={showAddManagerForm} onOpenChange={setShowAddManagerForm}>
+                  <DialogContent className="max-w-sm">
+                    <DialogHeader>
+                      <DialogTitle className="text-sm">Add Manager History Entry</DialogTitle>
+                    </DialogHeader>
+                    <div className="space-y-3">
+                      <div>
+                        <label className="text-xs text-muted-foreground">Manager Name *</label>
+                        <Input value={newManagerForm.managerName} onChange={e => setNewManagerForm({ ...newManagerForm, managerName: e.target.value })} placeholder="e.g. Neelesh Surana" className="h-8 text-sm mt-1" data-testid="input-manager-name" />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-xs text-muted-foreground">Start Date</label>
+                          <Input type="date" value={newManagerForm.startDate} onChange={e => setNewManagerForm({ ...newManagerForm, startDate: e.target.value })} className="h-8 text-sm mt-1" data-testid="input-manager-start" />
+                        </div>
+                        <div>
+                          <label className="text-xs text-muted-foreground">End Date</label>
+                          <Input type="date" value={newManagerForm.endDate} onChange={e => setNewManagerForm({ ...newManagerForm, endDate: e.target.value })} className="h-8 text-sm mt-1" data-testid="input-manager-end" placeholder="Leave blank if current" />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input type="checkbox" id="isCurrent" checked={newManagerForm.isCurrent} onChange={e => setNewManagerForm({ ...newManagerForm, isCurrent: e.target.checked, endDate: e.target.checked ? "" : newManagerForm.endDate })} className="size-3.5" data-testid="checkbox-manager-current" />
+                        <label htmlFor="isCurrent" className="text-xs cursor-pointer">Currently managing this fund</label>
+                      </div>
+                      <div>
+                        <label className="text-xs text-muted-foreground">Notes (optional)</label>
+                        <Input value={newManagerForm.notes} onChange={e => setNewManagerForm({ ...newManagerForm, notes: e.target.value })} placeholder="e.g. Left to join another AMC" className="h-8 text-sm mt-1" data-testid="input-manager-notes" />
+                      </div>
+                    </div>
+                    <DialogFooter className="gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setShowAddManagerForm(false)}>Cancel</Button>
+                      <Button size="sm" disabled={!newManagerForm.managerName.trim() || addManagerMut.isPending} onClick={() => addManagerMut.mutate(newManagerForm)} data-testid="button-save-manager-entry">
+                        {addManagerMut.isPending ? "Saving..." : "Save"}
+                      </Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               </>
             );
           })()}

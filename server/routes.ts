@@ -2878,6 +2878,10 @@ export async function registerRoutes(
             }
 
             await storage.upsertMutualFundData(updateData);
+            // Auto-track manager history
+            if (growwDetails.fundManager) {
+              storage.upsertMfManagerCurrent(d.companyId, growwDetails.fundManager, growwDetails.managerSince || null, "groww").catch(() => {});
+            }
           } catch (err: any) {
             console.error(`[mf-bulk-refresh] Groww populate error for ${d.companyId}:`, err.message);
           }
@@ -3060,10 +3064,55 @@ export async function registerRoutes(
       }
 
       const saved = await storage.upsertMutualFundData(updateData);
+      // Auto-track manager history
+      if (details.fundManager) {
+        storage.upsertMfManagerCurrent(companyId, details.fundManager, details.managerSince || null, "groww").catch(() => {});
+      }
       res.json({ saved, fetched: details });
     } catch (err) {
       console.error("Auto-populate error:", err);
       res.status(500).json({ message: "Failed to auto-populate fund details" });
+    }
+  });
+
+  // ─── MF Manager History routes ─────────────────────────────────────────────
+  app.get("/api/mf-manager-history/:companyId", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+    try {
+      const entries = await storage.getMfManagerHistory(req.params.companyId);
+      res.json(entries);
+    } catch (err) {
+      res.status(500).json({ message: "Failed to fetch manager history" });
+    }
+  });
+
+  app.post("/api/mf-manager-history", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+    try {
+      const { companyId, managerName, startDate, endDate, isCurrent, notes } = req.body;
+      if (!companyId || !managerName) return res.status(400).json({ message: "companyId and managerName are required" });
+      const entry = await storage.addMfManagerHistoryEntry({
+        companyId,
+        managerName: managerName.trim(),
+        startDate: startDate || null,
+        endDate: endDate || null,
+        isCurrent: !!isCurrent,
+        source: "manual",
+        notes: notes || null,
+      });
+      res.json(entry);
+    } catch (err) {
+      res.status(500).json({ message: "Failed to add manager history entry" });
+    }
+  });
+
+  app.delete("/api/mf-manager-history/:id", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+    try {
+      await storage.deleteMfManagerHistoryEntry(req.params.id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ message: "Failed to delete manager history entry" });
     }
   });
 

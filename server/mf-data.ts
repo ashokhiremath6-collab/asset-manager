@@ -32,6 +32,8 @@ export interface GrowwFundDetails {
   ytm: number | null;
   modifiedDuration: number | null;
   averageMaturity: number | null;
+  managerSince: string | null;
+  coManagers: string[] | null;
 }
 
 export async function growwFetch(url: string): Promise<any> {
@@ -243,6 +245,22 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       }
     }
 
+    // Parse manager since date and co-managers
+    let managerSince: string | null = null;
+    let coManagers: string[] | null = null;
+    if (detailRes.fund_manager_since) managerSince = String(detailRes.fund_manager_since);
+    else if (detailRes.managing_since) managerSince = String(detailRes.managing_since);
+    // Check fund_managers array (some schemes return multiple managers)
+    if (Array.isArray(detailRes.fund_managers) && detailRes.fund_managers.length > 0) {
+      const allManagers = detailRes.fund_managers
+        .map((m: any) => (m.name || m.manager_name || m.fund_manager || "").trim())
+        .filter(Boolean);
+      if (!managerSince && detailRes.fund_managers[0]?.managing_since) {
+        managerSince = String(detailRes.fund_managers[0].managing_since);
+      }
+      if (allManagers.length > 1) coManagers = allManagers.slice(1);
+    }
+
     const details: GrowwFundDetails = {
       fundManager: detailRes.fund_manager || null,
       aum: detailRes.aum ? Math.round(detailRes.aum * 100) / 100 : null,
@@ -270,6 +288,8 @@ export async function fetchGrowwFundDetails(schemeName: string, schemeCode?: str
       ytm,
       modifiedDuration,
       averageMaturity,
+      managerSince,
+      coManagers,
     };
 
     growwCache.set(cacheKey, { data: details, ts: Date.now() });
