@@ -78,6 +78,13 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
       let schemeCode: string | null = null;
       let storedFundManager: string | null = null;
       let storedManagerSince: string | null = null;
+      let cachedReturn1y: number | null = null;
+      let cachedReturn3y: number | null = null;
+      let cachedReturn5y: number | null = null;
+      let cachedSharpe: number | null = null;
+      let cachedSortino: number | null = null;
+      let cachedMaxDD: number | null = null;
+      let cachedStdDev: number | null = null;
       if (company) {
         const mfData = await storage.getMutualFundData(company.id);
         // Only accept numeric AMFI codes — reject ISINs stored as scheme codes
@@ -85,6 +92,13 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
           schemeCode = mfData.schemeCode;
         }
         storedFundManager = mfData?.fundManager || null;
+        cachedReturn1y = mfData?.return1y ?? null;
+        cachedReturn3y = mfData?.return3y ?? null;
+        cachedReturn5y = mfData?.return5y ?? null;
+        cachedSharpe = mfData?.sharpeRatio ?? null;
+        cachedSortino = (mfData as any)?.sortinoRatio ?? null;
+        cachedMaxDD = mfData?.maxDrawdown ?? null;
+        cachedStdDev = mfData?.stdDeviation ?? null;
       }
 
       if (!schemeCode) {
@@ -147,6 +161,13 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
         purchaseDate: null,
         fundManager: storedFundManager,
         managerSince: storedManagerSince,
+        cachedReturn1y,
+        cachedReturn3y,
+        cachedReturn5y,
+        cachedSharpe,
+        cachedSortino,
+        cachedMaxDD,
+        cachedStdDev,
       });
     }
   }
@@ -4380,6 +4401,24 @@ RULES:
             }
           }
 
+          // Persist newly computed metrics back to DB so next run can use as fallback
+          for (const fund of engineResult.funds) {
+            if (!fund.companyId) continue;
+            try {
+              const updates: Record<string, any> = { companyId: fund.companyId };
+              if (fund.return1y != null) updates.return1y = fund.return1y;
+              if (fund.return3y != null) updates.return3y = fund.return3y;
+              if (fund.return5y != null) updates.return5y = fund.return5y;
+              if (fund.sharpeRatio != null) updates.sharpeRatio = fund.sharpeRatio;
+              if (fund.sortinoRatio != null) updates.sortinoRatio = fund.sortinoRatio;
+              if (fund.maxDrawdown != null) updates.maxDrawdown = fund.maxDrawdown;
+              if (fund.stdDeviation != null) updates.stdDeviation = fund.stdDeviation;
+              if (Object.keys(updates).length > 1) {
+                await storage.upsertMutualFundData(updates as any);
+              }
+            } catch {}
+          }
+
           return { ...engineResult, skippedFunds: skippedCount, skippedFundNames: skippedNames, deduplicatedFundNames: deduplicatedNames };
         })(),
         timeoutPromise,
@@ -4448,6 +4487,13 @@ RULES:
               purchaseDate: null,
               fundManager: null,
               managerSince: null,
+              cachedReturn1y: null,
+              cachedReturn3y: null,
+              cachedReturn5y: null,
+              cachedSharpe: null,
+              cachedSortino: null,
+              cachedMaxDD: null,
+              cachedStdDev: null,
             });
           }
 

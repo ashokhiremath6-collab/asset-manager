@@ -12,6 +12,13 @@ export interface FundInput {
   purchaseDate: string | null;
   fundManager: string | null;
   managerSince: string | null;
+  cachedReturn1y: number | null;
+  cachedReturn3y: number | null;
+  cachedReturn5y: number | null;
+  cachedSharpe: number | null;
+  cachedSortino: number | null;
+  cachedMaxDD: number | null;
+  cachedStdDev: number | null;
 }
 
 export interface FundScore {
@@ -877,10 +884,10 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const perf = perfResults.get(fund.schemeCode);
     const groww = growwResults.get(fund.schemeCode);
 
-    const sharpe = perf?.sharpeRatio ?? null;
-    const sortino = perf?.sortinoRatio ?? null;
-    const maxDD = perf?.maxDrawdown ?? null;
-    const stdDev = perf?.stdDeviation ?? null;
+    const sharpe = perf?.sharpeRatio ?? fund.cachedSharpe ?? null;
+    const sortino = perf?.sortinoRatio ?? fund.cachedSortino ?? null;
+    const maxDD = perf?.maxDrawdown ?? fund.cachedMaxDD ?? null;
+    const stdDev = perf?.stdDeviation ?? fund.cachedStdDev ?? null;
     const expense = groww?.expenseRatio ?? null;
     const category = groww?.category || perf?.category || null;
     const benchmark = groww?.benchmark || null;
@@ -906,9 +913,9 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
     const growwR3y = groww?.fundReturn3y != null ? Math.round(groww.fundReturn3y * 100) / 100 : null;
     const growwR5y = groww?.fundReturn5y != null ? Math.round(groww.fundReturn5y * 100) / 100 : null;
 
-    const r1y = perfR1y ?? growwR1y;
-    const r3y = perfR3y ?? growwR3y;
-    const r5y = perfR5y ?? growwR5y;
+    const r1y = perfR1y ?? growwR1y ?? fund.cachedReturn1y ?? null;
+    const r3y = perfR3y ?? growwR3y ?? fund.cachedReturn3y ?? null;
+    const r5y = perfR5y ?? growwR5y ?? fund.cachedReturn5y ?? null;
 
     if (!perf && groww) {
       console.log(`[mf-decision] Using Groww fallback for ${fund.companyName}: r1y=${growwR1y}, r3y=${growwR3y}, r5y=${growwR5y}`);

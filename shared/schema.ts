@@ -328,6 +328,7 @@ export const mutualFundData = pgTable("mutual_fund_data", {
   categoryRank: integer("category_rank"),
   categoryTotal: integer("category_total"),
   sharpeRatio: real("sharpe_ratio"),
+  sortinoRatio: real("sortino_ratio"),
   stdDeviation: real("std_deviation"),
   maxDrawdown: real("max_drawdown"),
   beta: real("beta"),
