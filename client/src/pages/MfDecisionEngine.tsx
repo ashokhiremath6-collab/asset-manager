@@ -764,7 +764,14 @@ export default function MfDecisionEngine() {
       ]);
       const portfolio = portfolioRes.status === "fulfilled" ? portfolioRes.value : null;
       const market = marketRes.status === "fulfilled" ? marketRes.value : null;
-      if (!portfolio && !market) throw new Error("Both portfolio and market analysis failed.");
+      if (!portfolio && !market) {
+        const portfolioErr = portfolioRes.status === "rejected" ? (portfolioRes.reason as Error)?.message : null;
+        const marketErr = marketRes.status === "rejected" ? (marketRes.reason as Error)?.message : null;
+        const parts: string[] = [];
+        if (portfolioErr) parts.push(`Portfolio: ${portfolioErr}`);
+        if (marketErr) parts.push(`Market: ${marketErr}`);
+        throw new Error(parts.length > 0 ? parts.join(" | ") : "Both portfolio and market analysis failed.");
+      }
       return { portfolio, market };
     },
     onSuccess: ({ portfolio, market }) => {
@@ -963,7 +970,7 @@ export default function MfDecisionEngine() {
                   <p className="font-medium">Running Compare & Switch Analysis</p>
                   <p className="text-sm text-muted-foreground mt-1">
                     Scoring your portfolio funds and fetching top 20 market funds simultaneously.
-                    This may take 1-2 minutes.
+                    Fetching NAV data from mfapi.in — this may take 2–5 minutes on slow days.
                   </p>
                 </div>
               </CardContent>

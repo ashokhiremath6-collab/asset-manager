@@ -4348,9 +4348,9 @@ RULES:
 
   // ─── MF Decision Engine ─────────────────────────────────
   app.post("/api/mf-decision-engine", async (req: Request, res: Response) => {
-    const ENGINE_TIMEOUT = 120000;
+    const ENGINE_TIMEOUT = 300000;
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Decision engine timed out after 2 minutes. External APIs (mfapi.in, Groww) may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
+      setTimeout(() => reject(new Error("Decision engine timed out after 5 minutes. External APIs (mfapi.in, Groww) may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
     );
 
     try {
@@ -4383,9 +4383,9 @@ RULES:
 
   // ─── MF Decision Engine — Top 20 Market-Wide ────────────
   app.post("/api/mf-decision-engine/top-market", async (_req: Request, res: Response) => {
-    const ENGINE_TIMEOUT = 120000;
+    const ENGINE_TIMEOUT = 300000;
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Top market analysis timed out after 2 minutes. External APIs may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
+      setTimeout(() => reject(new Error("Top market analysis timed out after 5 minutes. External APIs may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
     );
 
     try {

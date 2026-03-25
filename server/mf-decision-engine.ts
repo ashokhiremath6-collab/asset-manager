@@ -822,7 +822,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
           if (perf) perfResults.set(fund.schemeCode, perf);
           if (groww) growwResults.set(fund.schemeCode, groww);
 
-          const navData = await fetchNavHistory(fund.schemeCode);
+          const navData = await fetchNavHistory(fund.schemeCode, 0);
           if (navData?.data) {
             const series = new Map<string, number>();
             for (const entry of navData.data) {
