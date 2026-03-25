@@ -76,12 +76,15 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
       );
 
       let schemeCode: string | null = null;
+      let storedFundManager: string | null = null;
+      let storedManagerSince: string | null = null;
       if (company) {
         const mfData = await storage.getMutualFundData(company.id);
         // Only accept numeric AMFI codes — reject ISINs stored as scheme codes
         if (mfData?.schemeCode && !/^INF/i.test(mfData.schemeCode)) {
           schemeCode = mfData.schemeCode;
         }
+        storedFundManager = mfData?.fundManager || null;
       }
 
       if (!schemeCode) {
@@ -142,6 +145,8 @@ async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInp
         investedValue: h.purchaseValue ?? null,
         units: h.quantity ?? null,
         purchaseDate: null,
+        fundManager: storedFundManager,
+        managerSince: storedManagerSince,
       });
     }
   }
@@ -4432,6 +4437,8 @@ RULES:
               investedValue: null,
               units: null,
               purchaseDate: null,
+              fundManager: null,
+              managerSince: null,
             });
           }
 

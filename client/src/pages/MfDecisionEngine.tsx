@@ -84,6 +84,8 @@ interface FundScore {
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
   decisionReason: string;
+  fundManager: string | null;
+  managerSince: string | null;
 }
 
 interface MarketRegime {
@@ -338,6 +340,11 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                             {fund.category ? ` · ${fund.category}` : ""}
                             {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                           </p>
+                          {fund.fundManager && (
+                            <p className="text-[11px] text-blue-400/80 truncate max-w-[250px]">
+                              {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                            </p>
+                          )}
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtINR(fund.currentValue)}</TableCell>
@@ -610,6 +617,11 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
                                 {isPortfolio && fund.entityName && (fund.category || fund.aum) ? " · " : ""}
                                 {fund.category || ""}{fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                               </p>
+                              {fund.fundManager && (
+                                <p className="text-[10px] text-blue-400/80 truncate max-w-[240px]">
+                                  {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </TableCell>
@@ -1382,6 +1394,9 @@ export default function MfDecisionEngine() {
                             <Badge variant="outline" className={`text-[10px] px-1.5 ${decisionColors[fund.decision]}`}>{fund.decisionLabel}</Badge>
                             <span className="text-xs font-mono text-muted-foreground">{fund.compositeScore.toFixed(2)}</span>
                           </div>
+                          {fund.fundManager && (
+                            <p className="text-[10px] text-blue-400/80 truncate mt-0.5">{fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}</p>
+                          )}
                           {(fund.alpha3y !== null || fund.alpha5y !== null) && (
                             <p className="text-[10px] text-muted-foreground mt-0.5">
                               {fund.alpha3y !== null && <span className={fund.alpha3y >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}>{`3Yα ${fmtPct(fund.alpha3y)}`}</span>}
@@ -1666,6 +1681,11 @@ export default function MfDecisionEngine() {
                                         {fund.category ? `${fund.entityName ? " · " : ""}${fund.category}` : ""}
                                         {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                                       </p>
+                                      {fund.fundManager && (
+                                        <p className="text-[11px] text-blue-400/80 truncate max-w-[260px]">
+                                          {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                                        </p>
+                                      )}
                                     </div>
                                   </div>
                                 </TableCell>

@@ -10,6 +10,8 @@ export interface FundInput {
   investedValue: number | null;
   units: number | null;
   purchaseDate: string | null;
+  fundManager: string | null;
+  managerSince: string | null;
 }
 
 export interface FundScore {
@@ -55,6 +57,8 @@ export interface FundScore {
   decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
   decisionLabel: string;
   decisionReason: string;
+  fundManager: string | null;
+  managerSince: string | null;
 }
 
 export interface MarketRegime {
@@ -983,6 +987,8 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       decision,
       decisionLabel: getDecisionLabel(decision),
       decisionReason: "",
+      fundManager: groww?.fundManager || fund.fundManager || null,
+      managerSince: groww?.managerSince || fund.managerSince || null,
     };
 
     fundScore.decisionReason = getDecisionReason(fundScore);
