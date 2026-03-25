@@ -544,7 +544,15 @@ const NAV_CACHE_TTL = 4 * 60 * 60 * 1000;
 
 const NIFTY_500_TRI_SCHEME = "147625";
 let benchmarkCache: { data: BenchmarkReturns; ts: number } | null = null;
-const BENCHMARK_CACHE_TTL = 60 * 60 * 1000;
+const BENCHMARK_CACHE_TTL = 4 * 60 * 60 * 1000; // 4 hours, matches NAV cache
+
+// Pre-seed from DB so cold restarts don't lose prior results
+export function seedBenchmarkCache(data: BenchmarkReturns): void {
+  if (!benchmarkCache) benchmarkCache = { data, ts: Date.now() };
+}
+export function getCurrentBenchmarkData(): BenchmarkReturns | null {
+  return benchmarkCache?.data ?? null;
+}
 
 export interface BenchmarkReturns {
   return6m: number | null;

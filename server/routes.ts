@@ -13,7 +13,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier } from "./mf-data";
+import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import YahooFinanceDefault from "yahoo-finance2";
 const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
@@ -4388,9 +4388,23 @@ RULES:
             return { error: true, status: 400, message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." };
           }
 
+          // Pre-seed benchmark cache from DB so cold restarts use persisted data
+          try {
+            const savedBm = await storage.getAppSetting<BenchmarkReturns>("benchmark_nifty500_tri");
+            if (savedBm) seedBenchmarkCache(savedBm);
+          } catch {}
+
           console.log(`[mf-decision] Running engine for ${fundInputs.length} funds (${skippedCount} skipped - no scheme)...`);
           const engineResult = await runDecisionEngine(fundInputs);
           console.log(`[mf-decision] Engine complete. ${engineResult.buyFunds.length} BUY, ${engineResult.holdAccumulateFunds.length} HOLD/ACC, ${engineResult.holdWatchFunds.length} HOLD/WATCH, ${engineResult.reduceFunds.length} REDUCE, ${engineResult.sellFunds.length} SELL`);
+
+          // Persist benchmark returns to DB so next cold-start can use them
+          try {
+            const bm = getCurrentBenchmarkData();
+            if (bm && (bm.return1y != null || bm.return3y != null || bm.return5y != null)) {
+              await storage.setAppSetting("benchmark_nifty500_tri", bm);
+            }
+          } catch {}
 
           // Auto-save current manager to mfManagerHistory DB for portfolio funds, then enrich
           for (const fund of engineResult.funds) {

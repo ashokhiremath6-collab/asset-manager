@@ -838,3 +838,10 @@ export const mfManagerHistory = pgTable("mf_manager_history", {
 export const insertMfManagerHistorySchema = createInsertSchema(mfManagerHistory).omit({ id: true, createdAt: true });
 export type MfManagerHistory = typeof mfManagerHistory.$inferSelect;
 export type InsertMfManagerHistory = z.infer<typeof insertMfManagerHistorySchema>;
+
+// ─── App Settings (key-value store for persisting computed data across restarts) ───
+export const appSettings = pgTable("app_settings", {
+  key: varchar("key").primaryKey(),
+  valueJson: text("value_json").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});

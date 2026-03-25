@@ -39,6 +39,7 @@ import {
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
   mfManagerHistory, type MfManagerHistory, type InsertMfManagerHistory,
+  appSettings,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -56,6 +57,9 @@ export interface IStorage {
   removeGroupMember(groupId: string, userId: string): Promise<void>;
   deleteGroup(id: string): Promise<void>;
   getVisibleUserIds(userId: string): Promise<string[]>;
+
+  getAppSetting<T = unknown>(key: string): Promise<T | null>;
+  setAppSetting<T = unknown>(key: string, value: T): Promise<void>;
 
   getEntities(userId?: UserIdFilter): Promise<Entity[]>;
   createEntity(entity: InsertEntity): Promise<Entity>;
@@ -277,6 +281,20 @@ export class DatabaseStorage implements IStorage {
     const userIds = new Set(allMembers.map(m => m.userId));
     userIds.add(userId);
     return Array.from(userIds);
+  }
+
+  // ─── App Settings ────────────────────────────────────
+  async getAppSetting<T = unknown>(key: string): Promise<T | null> {
+    const [row] = await db.select().from(appSettings).where(eq(appSettings.key, key));
+    if (!row) return null;
+    try { return JSON.parse(row.valueJson) as T; } catch { return null; }
+  }
+
+  async setAppSetting<T = unknown>(key: string, value: T): Promise<void> {
+    const valueJson = JSON.stringify(value);
+    await db.insert(appSettings)
+      .values({ key, valueJson, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: appSettings.key, set: { valueJson, updatedAt: new Date() } });
   }
 
   // ─── Entities ───────────────────────────────────────
