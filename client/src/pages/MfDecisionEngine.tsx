@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -41,6 +42,9 @@ import {
   Play,
   Plus,
   PieChart,
+  History,
+  UserCheck,
+  Users,
 } from "lucide-react";
 
 interface FundScore {
@@ -218,7 +222,93 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
   );
 }
 
-function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCode: string; fundName: string; managerHistory?: { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; source: string }[] }) {
+type ManagerRecord = { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; source: string };
+
+function FundManagerHistoryDialog({ fund, open, onClose }: {
+  fund: { fundName: string; fundManager: string | null; managerSince: string | null; managerHistory?: ManagerRecord[] };
+  open: boolean;
+  onClose: () => void;
+}) {
+  const history = fund.managerHistory ?? [];
+  const hasHistory = history.length > 0;
+
+  const formatYear = (d: string | null) => d ? d.substring(0, 4) : "?";
+  const tenure = (start: string | null, end: string | null, isCurrent: boolean) => {
+    const s = start ? parseInt(start.substring(0, 4)) : null;
+    const e = isCurrent ? new Date().getFullYear() : (end ? parseInt(end.substring(0, 4)) : null);
+    if (s && e) return `${e - s} yr${e - s !== 1 ? "s" : ""}`;
+    return null;
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <Users className="size-4 text-blue-400" />
+            Fund Manager History
+          </DialogTitle>
+          <p className="text-xs text-muted-foreground truncate" title={fund.fundName}>{fund.fundName}</p>
+        </DialogHeader>
+
+        {!hasHistory && fund.fundManager && (
+          <div className="space-y-3">
+            <div className="flex items-start gap-3 p-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10">
+              <UserCheck className="size-4 text-emerald-400 mt-0.5 shrink-0" />
+              <div>
+                <p className="text-sm font-medium text-emerald-400">{fund.fundManager}</p>
+                {fund.managerSince && <p className="text-xs text-muted-foreground">Managing since {fund.managerSince}</p>}
+                <Badge variant="outline" className="text-[10px] mt-1 border-emerald-500/40 text-emerald-400">Current Manager</Badge>
+              </div>
+            </div>
+            <div className="rounded-md bg-muted/30 border border-border/50 p-3 text-xs text-muted-foreground">
+              <p className="font-medium text-foreground/70 mb-1">No historical records stored yet</p>
+              <p>To populate full manager history, open this fund's dossier and click "Fetch Fund Details". Historical data is sourced from Groww.</p>
+            </div>
+          </div>
+        )}
+
+        {!hasHistory && !fund.fundManager && (
+          <div className="rounded-md bg-muted/30 border border-border/50 p-4 text-xs text-muted-foreground text-center">
+            No manager data available. Run "Fetch Fund Details" from the fund dossier.
+          </div>
+        )}
+
+        {hasHistory && (
+          <div className="space-y-2">
+            {[...history].sort((a, b) => {
+              if (a.isCurrent) return -1;
+              if (b.isCurrent) return 1;
+              const aY = a.endDate ? parseInt(a.endDate.substring(0, 4)) : 0;
+              const bY = b.endDate ? parseInt(b.endDate.substring(0, 4)) : 0;
+              return bY - aY;
+            }).map((m) => {
+              const t = tenure(m.startDate, m.endDate, m.isCurrent);
+              return (
+                <div key={m.id} className={`flex items-start gap-3 p-3 rounded-lg border ${m.isCurrent ? "border-emerald-500/40 bg-emerald-500/10" : "border-border/50 bg-muted/20"}`}>
+                  <div className={`mt-1 size-2 rounded-full shrink-0 ${m.isCurrent ? "bg-emerald-400" : "bg-muted-foreground/40"}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-sm font-medium ${m.isCurrent ? "text-emerald-400" : "text-foreground/80"}`}>{m.managerName}</span>
+                      {m.isCurrent && <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-400">Current</Badge>}
+                      {m.source === "groww" && <Badge variant="outline" className="text-[10px]">Groww</Badge>}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {formatYear(m.startDate)} – {m.isCurrent ? "Present" : formatYear(m.endDate)}
+                      {t && <span className="ml-2 opacity-60">({t})</span>}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCode: string; fundName: string; managerHistory?: ManagerRecord[] }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["/api/mf-decision-engine/holdings", schemeCode, fundName],
     queryFn: () => api.getMfDecisionHoldings(schemeCode, fundName),
@@ -298,6 +388,7 @@ function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCod
 
 function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: string; label: string }) {
   const [expandedFund, setExpandedFund] = useState<string | null>(null);
+  const [historyFund, setHistoryFund] = useState<FundScore | null>(null);
 
   if (funds.length === 0) return null;
 
@@ -360,9 +451,29 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                             {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                           </p>
                           {fund.fundManager && (
-                            <p className="text-[11px] text-blue-400/80 truncate max-w-[250px]">
-                              {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
-                            </p>
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <p className="text-[11px] text-blue-400/80 truncate max-w-[210px]">
+                                {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                              </p>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); setHistoryFund(fund); }}
+                                title="Fund Manager History"
+                                className="shrink-0 text-blue-400/60 hover:text-blue-400 transition-colors"
+                                data-testid={`btn-manager-history-${fund.schemeCode}`}
+                              >
+                                <History className="size-3" />
+                              </button>
+                            </div>
+                          )}
+                          {!fund.fundManager && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setHistoryFund(fund); }}
+                              title="Fund Manager History"
+                              className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors"
+                              data-testid={`btn-manager-history-${fund.schemeCode}`}
+                            >
+                              <History className="size-3" /> Manager History
+                            </button>
                           )}
                         </div>
                       </TableCell>
@@ -455,6 +566,9 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
           ))}
         </div>
       </CardContent>
+      {historyFund && (
+        <FundManagerHistoryDialog fund={historyFund} open={!!historyFund} onClose={() => setHistoryFund(null)} />
+      )}
     </Card>
   );
 }
@@ -470,6 +584,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
   portfolioReturns?: { return1y: number | null; return3y: number | null; return5y: number | null } | null;
 }) {
   const [expandedCompareFund, setExpandedCompareFund] = useState<string | null>(null);
+  const [historyCompareFund, setHistoryCompareFund] = useState<MergedFund | null>(null);
   const computedPortfolioReturns = useMemo(() => {
     if (portfolioReturns?.return1y != null) return portfolioReturns;
     const calc = (key: 'return1y' | 'return3y' | 'return5y') => {
@@ -637,9 +752,19 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
                                 {fund.category || ""}{fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                               </p>
                               {fund.fundManager && (
-                                <p className="text-[10px] text-blue-400/80 truncate max-w-[240px]">
-                                  {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
-                                </p>
+                                <div className="flex items-center gap-1">
+                                  <p className="text-[10px] text-blue-400/80 truncate max-w-[210px]">
+                                    {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                                  </p>
+                                  <button onClick={(e) => { e.stopPropagation(); setHistoryCompareFund(fund); }} title="Fund Manager History" className="shrink-0 text-blue-400/60 hover:text-blue-400 transition-colors">
+                                    <History className="size-3" />
+                                  </button>
+                                </div>
+                              )}
+                              {!fund.fundManager && (
+                                <button onClick={(e) => { e.stopPropagation(); setHistoryCompareFund(fund); }} title="Fund Manager History" className="flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors">
+                                  <History className="size-3" /> Manager History
+                                </button>
                               )}
                             </div>
                           </div>
@@ -758,6 +883,9 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
           </CardContent>
         </Card>
       )}
+      {historyCompareFund && (
+        <FundManagerHistoryDialog fund={historyCompareFund} open={!!historyCompareFund} onClose={() => setHistoryCompareFund(null)} />
+      )}
     </div>
   );
 }
@@ -774,6 +902,7 @@ export default function MfDecisionEngine() {
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
   const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
   const [expandedTopMarketFund, setExpandedTopMarketFund] = useState<string | null>(null);
+  const [historyPageFund, setHistoryPageFund] = useState<FundScore | null>(null);
   const [methodologyOpen, setMethodologyOpen] = useState(false);
   const queryClient = useQueryClient();
 
@@ -1414,7 +1543,17 @@ export default function MfDecisionEngine() {
                             <span className="text-xs font-mono text-muted-foreground">{fund.compositeScore.toFixed(2)}</span>
                           </div>
                           {fund.fundManager && (
-                            <p className="text-[10px] text-blue-400/80 truncate mt-0.5">{fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}</p>
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <p className="text-[10px] text-blue-400/80 truncate max-w-[160px]">{fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}</p>
+                              <button onClick={() => setHistoryPageFund(fund)} title="Fund Manager History" className="shrink-0 text-blue-400/60 hover:text-blue-400 transition-colors">
+                                <History className="size-3" />
+                              </button>
+                            </div>
+                          )}
+                          {!fund.fundManager && (
+                            <button onClick={() => setHistoryPageFund(fund)} title="Fund Manager History" className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors">
+                              <History className="size-3" /> Manager History
+                            </button>
                           )}
                           {(fund.alpha3y !== null || fund.alpha5y !== null) && (
                             <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -1701,9 +1840,19 @@ export default function MfDecisionEngine() {
                                         {fund.aum ? ` · AUM ${fmtAum(fund.aum)}` : ""}
                                       </p>
                                       {fund.fundManager && (
-                                        <p className="text-[11px] text-blue-400/80 truncate max-w-[260px]">
-                                          {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
-                                        </p>
+                                        <div className="flex items-center gap-1">
+                                          <p className="text-[11px] text-blue-400/80 truncate max-w-[225px]">
+                                            {fund.fundManager}{fund.managerSince ? ` · since ${fund.managerSince}` : ""}
+                                          </p>
+                                          <button onClick={(e) => { e.stopPropagation(); setHistoryPageFund(fund); }} title="Fund Manager History" className="shrink-0 text-blue-400/60 hover:text-blue-400 transition-colors">
+                                            <History className="size-3" />
+                                          </button>
+                                        </div>
+                                      )}
+                                      {!fund.fundManager && (
+                                        <button onClick={(e) => { e.stopPropagation(); setHistoryPageFund(fund); }} title="Fund Manager History" className="flex items-center gap-1 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors">
+                                          <History className="size-3" /> Manager History
+                                        </button>
                                       )}
                                     </div>
                                   </div>
@@ -2140,6 +2289,9 @@ export default function MfDecisionEngine() {
           <PerformanceTracker />
         </TabsContent>
       </Tabs>
+      {historyPageFund && (
+        <FundManagerHistoryDialog fund={historyPageFund} open={!!historyPageFund} onClose={() => setHistoryPageFund(null)} />
+      )}
     </div>
   );
 }
