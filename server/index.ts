@@ -6,6 +6,8 @@ import { registerRoutes } from "./routes";
 import { createServer } from "http";
 import { pool } from "./db";
 import { setupAuth } from "./auth";
+import { warmupBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
+import { storage } from "./storage";
 
 const app = express();
 const httpServer = createServer(app);
@@ -209,6 +211,22 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
 
     appReady = true;
     log(`fully initialized and ready`);
+
+    // Background: pre-load benchmark cache from DB, then retry until mfapi.in responds
+    const getFromDb = () => storage.getAppSetting<BenchmarkReturns>("benchmark_nifty500_tri");
+    const saveToDb = (data: BenchmarkReturns) => storage.setAppSetting("benchmark_nifty500_tri", data);
+
+    async function tryBenchmarkWarmup(): Promise<void> {
+      await warmupBenchmarkCache(getFromDb, saveToDb).catch(() => {});
+      const bm = getCurrentBenchmarkData();
+      const hasData = bm && (bm.return3y != null || bm.return5y != null);
+      if (!hasData) {
+        // mfapi.in is slow — retry in 5 minutes
+        console.log("[mfapi] Benchmark data unavailable, will retry in 5 minutes...");
+        setTimeout(() => tryBenchmarkWarmup().catch(() => {}), 5 * 60 * 1000);
+      }
+    }
+    tryBenchmarkWarmup().catch(() => {});
   } catch (err) {
     console.error("FATAL: Server startup failed:", err);
     process.exit(1);

@@ -562,12 +562,45 @@ export interface BenchmarkReturns {
   label: string;
 }
 
+// Warmup: load from DB then try fresh fetch (called at server startup, non-blocking)
+export async function warmupBenchmarkCache(
+  getFromDb: () => Promise<BenchmarkReturns | null>,
+  saveToDb: (data: BenchmarkReturns) => Promise<void>
+): Promise<void> {
+  try {
+    // 1. Seed from DB immediately so engine uses saved data without waiting
+    const saved = await getFromDb();
+    if (saved) seedBenchmarkCache(saved);
+    // 2. Try fresh fetch in background (retries=0 = fail fast in 20s)
+    const perf = await calculateMfPerformance(NIFTY_500_TRI_SCHEME, 0);
+    if (perf && (perf.return1y != null || perf.return3y != null || perf.return5y != null)) {
+      const fresh: BenchmarkReturns = {
+        return6m: perf.return6m ?? null,
+        return1y: perf.return1y ?? null,
+        return3y: perf.return3y ?? null,
+        return5y: perf.return5y ?? null,
+        label: "Nifty 500 TRI",
+      };
+      benchmarkCache = { data: fresh, ts: Date.now() };
+      await saveToDb(fresh);
+      console.log("[mfapi] Benchmark warmup: fetched & saved Nifty 500 TRI returns");
+    } else if (saved) {
+      console.log("[mfapi] Benchmark warmup: mfapi.in slow, using DB-cached values");
+    } else {
+      console.warn("[mfapi] Benchmark warmup: mfapi.in unavailable and no DB cache — will retry later");
+    }
+  } catch (err) {
+    console.warn("[mfapi] Benchmark warmup failed:", err);
+  }
+}
+
 export async function calculateBenchmarkReturns(sinceDate?: string | null): Promise<BenchmarkReturns & { returnSinceDate: number | null }> {
   let base: BenchmarkReturns;
   if (benchmarkCache && Date.now() - benchmarkCache.ts < BENCHMARK_CACHE_TTL) {
     base = benchmarkCache.data;
   } else {
-    const perf = await calculateMfPerformance(NIFTY_500_TRI_SCHEME);
+    // retries=0: fail fast (20s), rely on DB cache seeded at startup
+    const perf = await calculateMfPerformance(NIFTY_500_TRI_SCHEME, 0);
     base = {
       return6m: perf?.return6m ?? null,
       return1y: perf?.return1y ?? null,
@@ -737,8 +770,8 @@ export interface MfComparisonEntry {
   growwRating: number | null;
 }
 
-export async function calculateMfPerformance(schemeCode: string): Promise<MfPerformance | null> {
-  const data = await fetchNavHistory(schemeCode);
+export async function calculateMfPerformance(schemeCode: string, retries = 2): Promise<MfPerformance | null> {
+  const data = await fetchNavHistory(schemeCode, retries);
   if (!data || !data.data || data.data.length === 0) return null;
 
   const entries = data.data;
