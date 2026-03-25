@@ -4392,13 +4392,17 @@ RULES:
           const engineResult = await runDecisionEngine(fundInputs);
           console.log(`[mf-decision] Engine complete. ${engineResult.buyFunds.length} BUY, ${engineResult.holdAccumulateFunds.length} HOLD/ACC, ${engineResult.holdWatchFunds.length} HOLD/WATCH, ${engineResult.reduceFunds.length} REDUCE, ${engineResult.sellFunds.length} SELL`);
 
-          // Enrich with manager history from DB (fast DB lookup, not API)
+          // Auto-save current manager to mfManagerHistory DB for portfolio funds, then enrich
           for (const fund of engineResult.funds) {
-            if (fund.companyId) {
-              try {
-                fund.managerHistory = await storage.getMfManagerHistory(fund.companyId);
-              } catch {}
-            }
+            if (!fund.companyId) continue;
+            try {
+              // Save current manager (upsertMfManagerCurrent is a no-op if same manager already tracked)
+              if (fund.fundManager) {
+                await storage.upsertMfManagerCurrent(fund.companyId, fund.fundManager, fund.managerSince || null, "groww");
+              }
+              // Now read back the full history (includes the just-saved entry)
+              fund.managerHistory = await storage.getMfManagerHistory(fund.companyId);
+            } catch {}
           }
 
           // Persist newly computed metrics back to DB so next run can use as fallback
