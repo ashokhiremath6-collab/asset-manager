@@ -540,7 +540,7 @@ interface MfSearchResult {
 }
 
 const navCache = new Map<string, { data: MfApiResponse; ts: number }>();
-const NAV_CACHE_TTL = 30 * 60 * 1000;
+const NAV_CACHE_TTL = 4 * 60 * 60 * 1000;
 
 const NIFTY_500_TRI_SCHEME = "147625";
 let benchmarkCache: { data: BenchmarkReturns; ts: number } | null = null;

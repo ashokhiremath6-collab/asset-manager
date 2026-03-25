@@ -4371,6 +4371,15 @@ RULES:
           const engineResult = await runDecisionEngine(fundInputs);
           console.log(`[mf-decision] Engine complete. ${engineResult.buyFunds.length} BUY, ${engineResult.holdAccumulateFunds.length} HOLD/ACC, ${engineResult.holdWatchFunds.length} HOLD/WATCH, ${engineResult.reduceFunds.length} REDUCE, ${engineResult.sellFunds.length} SELL`);
 
+          // Enrich with manager history from DB (fast DB lookup, not API)
+          for (const fund of engineResult.funds) {
+            if (fund.companyId) {
+              try {
+                fund.managerHistory = await storage.getMfManagerHistory(fund.companyId);
+              } catch {}
+            }
+          }
+
           return { ...engineResult, skippedFunds: skippedCount, skippedFundNames: skippedNames, deduplicatedFundNames: deduplicatedNames };
         })(),
         timeoutPromise,

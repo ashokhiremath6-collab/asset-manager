@@ -86,6 +86,7 @@ interface FundScore {
   decisionReason: string;
   fundManager: string | null;
   managerSince: string | null;
+  managerHistory: { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; source: string }[];
 }
 
 interface MarketRegime {
@@ -217,7 +218,7 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
   );
 }
 
-function FundHoldingsPanel({ schemeCode, fundName }: { schemeCode: string; fundName: string }) {
+function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCode: string; fundName: string; managerHistory?: { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; source: string }[] }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ["/api/mf-decision-engine/holdings", schemeCode, fundName],
     queryFn: () => api.getMfDecisionHoldings(schemeCode, fundName),
@@ -269,6 +270,24 @@ function FundHoldingsPanel({ schemeCode, fundName }: { schemeCode: string; fundN
           <div className="flex flex-wrap gap-2 mt-1">
             {data.topSectors.slice(0, 6).map((s: any, i: number) => (
               <Badge key={i} variant="outline" className="text-xs font-mono">{s.sector} {s.pct.toFixed(1)}%</Badge>
+            ))}
+          </div>
+        </div>
+      )}
+      {managerHistory && managerHistory.length > 0 && (
+        <div className="mt-2 pt-2 border-t border-border/50">
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Fund Manager History</span>
+          <div className="flex flex-wrap gap-2 mt-1.5">
+            {managerHistory.map((m) => (
+              <div key={m.id} className={`flex items-center gap-1.5 text-xs px-2 py-1 rounded-md border ${m.isCurrent ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400" : "border-border/50 bg-muted/30 text-muted-foreground"}`}>
+                <span className="font-medium">{m.managerName}</span>
+                <span className="opacity-60">
+                  {m.startDate ? m.startDate.substring(0, 4) : "?"}
+                  {" – "}
+                  {m.isCurrent ? "present" : (m.endDate ? m.endDate.substring(0, 4) : "?")}
+                </span>
+                {m.isCurrent && <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">Current</span>}
+              </div>
             ))}
           </div>
         </div>
@@ -395,7 +414,7 @@ function FundTable({ funds, decision, label }: { funds: FundScore[]; decision: s
                     {isExpanded && (
                       <TableRow key={`${fund.schemeCode}-holdings`}>
                         <TableCell colSpan={18} className="p-0">
-                          <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                          <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} managerHistory={fund.managerHistory} />
                         </TableCell>
                       </TableRow>
                     )}
@@ -675,7 +694,7 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
                       {isExpanded && (
                         <TableRow>
                           <TableCell colSpan={19} className="p-0">
-                            <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                            <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} managerHistory={fund.managerHistory} />
                           </TableCell>
                         </TableRow>
                       )}
@@ -1734,7 +1753,7 @@ export default function MfDecisionEngine() {
                               {isExpanded && (
                                 <TableRow>
                                   <TableCell colSpan={17} className="p-0">
-                                    <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} />
+                                    <FundHoldingsPanel schemeCode={fund.schemeCode} fundName={fund.fundName} managerHistory={fund.managerHistory} />
                                   </TableCell>
                                 </TableRow>
                               )}

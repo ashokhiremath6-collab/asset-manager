@@ -59,6 +59,7 @@ export interface FundScore {
   decisionReason: string;
   fundManager: string | null;
   managerSince: string | null;
+  managerHistory: { id: string; managerName: string; startDate: string | null; endDate: string | null; isCurrent: boolean; source: string }[];
 }
 
 export interface MarketRegime {
@@ -989,6 +990,7 @@ export async function runDecisionEngine(fundInputs: FundInput[]): Promise<Decisi
       decisionReason: "",
       fundManager: groww?.fundManager || fund.fundManager || null,
       managerSince: groww?.managerSince || fund.managerSince || null,
+      managerHistory: [],
     };
 
     fundScore.decisionReason = getDecisionReason(fundScore);
