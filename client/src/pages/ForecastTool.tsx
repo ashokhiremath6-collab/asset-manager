@@ -13,6 +13,7 @@ import {
 import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
+  Pencil, X,
 } from "lucide-react";
 
 const EXAMPLES = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE", "TITAN", "ASIANPAINT"];
@@ -70,6 +71,29 @@ const PE_SENSITIVITY_MULTIPLES = [0.7, 0.85, 1.0, 1.15, 1.30];
 export default function ForecastTool() {
   const [input, setInput] = useState("");
   const [ticker, setTicker] = useState("");
+  // customEPS: { "FY2026": "45.5", "FY2027": "" } — keyed by year label
+  const [customEPS, setCustomEPS] = useState<Record<string, string>>({});
+
+  const hasCustomEPS = Object.values(customEPS).some(v => v.trim() !== "" && !isNaN(parseFloat(v)));
+
+  // Returns the user-provided EPS for a year if valid, else falls back to the model EPS
+  const getEffectiveEPS = (year: string, modelEPS: number): number => {
+    const raw = customEPS[year]?.trim();
+    if (!raw) return modelEPS;
+    const v = parseFloat(raw);
+    return isNaN(v) || v <= 0 ? modelEPS : v;
+  };
+
+  // Price = effective EPS × PE multiple for the scenario
+  const getEffectivePrice = (year: string, modelEPS: number, pe: number): number => {
+    return getEffectiveEPS(year, modelEPS) * pe;
+  };
+
+  const setCustomEPSYear = (year: string, value: string) => {
+    setCustomEPS(prev => ({ ...prev, [year]: value }));
+  };
+
+  const resetCustomEPS = () => setCustomEPS({});
 
   const { data: forecast, isLoading, error, refetch } = useQuery({
     queryKey: ["stock-forecast", ticker],
@@ -81,7 +105,7 @@ export default function ForecastTool() {
 
   const handleSearch = () => {
     const t = input.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
-    if (t) { setTicker(t); }
+    if (t) { setTicker(t); resetCustomEPS(); }
   };
 
   const chartData = useMemo(() => {
@@ -123,9 +147,10 @@ export default function ForecastTool() {
     return PE_SENSITIVITY_MULTIPLES.map(mult => ({
       label: mult === 1.0 ? `PE ${fmt(assumptions.basePE)} (Base)` : `PE ${(assumptions.basePE * mult).toFixed(0)}`,
       isBase: mult === 1.0,
-      targets: projections.map((p: any) => p.projectedEPS * assumptions.basePE * mult),
+      // Use custom EPS if provided, else base model EPS
+      targets: projections.map((p: any) => getEffectiveEPS(p.year, p.projectedEPS) * assumptions.basePE * mult),
     }));
-  }, [forecast]);
+  }, [forecast, customEPS]);
 
   const separatorLabel = forecast?.assumptions?.lastFY || "";
 
@@ -384,6 +409,60 @@ export default function ForecastTool() {
                         </td>
                       ))}
                     </tr>
+
+                    {/* ── Manual EPS Override Row ──────────────────────────────── */}
+                    <tr className="border-b bg-yellow-500/5 border-yellow-500/20">
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <Pencil className="h-3.5 w-3.5 text-yellow-600 dark:text-yellow-400" />
+                          <span className="font-medium text-xs text-yellow-700 dark:text-yellow-300">EPS Override</span>
+                        </div>
+                        {hasCustomEPS && (
+                          <button
+                            onClick={resetCustomEPS}
+                            className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground hover:text-red-400 transition-colors"
+                            data-testid="button-reset-eps"
+                          >
+                            <X className="h-2.5 w-2.5" /> Reset to model
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
+                        Type your EPS estimate.<br />
+                        <span className="text-muted-foreground/60">Leave blank to use model.</span>
+                      </td>
+                      {forecast.projections.map((p: any) => {
+                        const isOverridden = !!customEPS[p.year]?.trim() && !isNaN(parseFloat(customEPS[p.year])) && parseFloat(customEPS[p.year]) > 0;
+                        return (
+                          <td key={p.year} className="text-right px-4 py-2.5">
+                            <div className="flex flex-col items-end gap-0.5">
+                              <div className="relative w-28">
+                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground pointer-events-none">₹</span>
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  placeholder={p.projectedEPS.toFixed(1)}
+                                  value={customEPS[p.year] ?? ""}
+                                  onChange={e => setCustomEPSYear(p.year, e.target.value)}
+                                  className={`w-full pl-5 pr-2 py-1 text-right text-xs font-mono rounded border bg-background focus:outline-none focus:ring-1 focus:ring-yellow-500/50 ${
+                                    isOverridden ? "border-yellow-500/60 bg-yellow-500/5" : "border-border"
+                                  }`}
+                                  data-testid={`input-custom-eps-${p.year}`}
+                                />
+                              </div>
+                              {!isOverridden && (
+                                <span className="text-[9px] text-muted-foreground/50">model: ₹{p.projectedEPS.toFixed(1)}</span>
+                              )}
+                              {isOverridden && (
+                                <span className="text-[9px] text-yellow-600 dark:text-yellow-400 font-medium">custom ↑</span>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+
                     {/* Bear */}
                     <tr className="border-b">
                       <td className="px-4 py-3">
@@ -396,17 +475,24 @@ export default function ForecastTool() {
                         <div>EPS growth {fmtPct(forecast.assumptions.bearEpsCAGR * 100, 1)}/yr</div>
                         <div>PE {forecast.assumptions.bearPE.toFixed(0)} (de-rated −32%)</div>
                       </td>
-                      {forecast.projections.map((p: any) => (
-                        <td key={p.year} className="text-right px-4 py-3">
-                          <div className="font-mono font-semibold text-red-400">₹{fmt(p.priceTargetBear)}</div>
-                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPSBear.toFixed(1)}</div>
-                          {forecast.currentPrice && (
-                            <div className="text-[10px] text-red-400/70">
-                              {fmtPct(((p.priceTargetBear - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                      {forecast.projections.map((p: any) => {
+                        const effEPS = getEffectiveEPS(p.year, p.projectedEPSBear);
+                        const price = effEPS * forecast.assumptions.bearPE;
+                        const isCustom = effEPS !== p.projectedEPSBear;
+                        return (
+                          <td key={p.year} className="text-right px-4 py-3">
+                            <div className={`font-mono font-semibold text-red-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
+                              ₹{fmt(price)}
                             </div>
-                          )}
-                        </td>
-                      ))}
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            {forecast.currentPrice && (
+                              <div className="text-[10px] text-red-400/70">
+                                {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                     {/* Base */}
                     <tr className="border-b bg-primary/5">
@@ -421,17 +507,24 @@ export default function ForecastTool() {
                         <div>PE {forecast.assumptions.basePE.toFixed(0)} (unchanged)</div>
                         <div className="text-[10px] text-muted-foreground/60">60% trend + 40% long-run mean</div>
                       </td>
-                      {forecast.projections.map((p: any) => (
-                        <td key={p.year} className="text-right px-4 py-3">
-                          <div className="font-mono font-semibold text-blue-400">₹{fmt(p.priceTargetBase)}</div>
-                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPS.toFixed(1)}</div>
-                          {forecast.currentPrice && (
-                            <div className="text-[10px] text-blue-400/70">
-                              {fmtPct(((p.priceTargetBase - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                      {forecast.projections.map((p: any) => {
+                        const effEPS = getEffectiveEPS(p.year, p.projectedEPS);
+                        const price = effEPS * forecast.assumptions.basePE;
+                        const isCustom = effEPS !== p.projectedEPS;
+                        return (
+                          <td key={p.year} className="text-right px-4 py-3">
+                            <div className={`font-mono font-semibold text-blue-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
+                              ₹{fmt(price)}
                             </div>
-                          )}
-                        </td>
-                      ))}
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            {forecast.currentPrice && (
+                              <div className="text-[10px] text-blue-400/70">
+                                {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                     {/* Bull */}
                     <tr>
@@ -446,17 +539,24 @@ export default function ForecastTool() {
                         <div>PE {forecast.assumptions.bullPE.toFixed(0)} (re-rated +15%)</div>
                         <div className="text-[10px] text-muted-foreground/60">Full trend, capped 22%</div>
                       </td>
-                      {forecast.projections.map((p: any) => (
-                        <td key={p.year} className="text-right px-4 py-3">
-                          <div className="font-mono font-semibold text-emerald-500">₹{fmt(p.priceTargetBull)}</div>
-                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPSBull.toFixed(1)}</div>
-                          {forecast.currentPrice && (
-                            <div className="text-[10px] text-emerald-500/70">
-                              {fmtPct(((p.priceTargetBull - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                      {forecast.projections.map((p: any) => {
+                        const effEPS = getEffectiveEPS(p.year, p.projectedEPSBull);
+                        const price = effEPS * forecast.assumptions.bullPE;
+                        const isCustom = effEPS !== p.projectedEPSBull;
+                        return (
+                          <td key={p.year} className="text-right px-4 py-3">
+                            <div className={`font-mono font-semibold text-emerald-500 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
+                              ₹{fmt(price)}
                             </div>
-                          )}
-                        </td>
-                      ))}
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            {forecast.currentPrice && (
+                              <div className="text-[10px] text-emerald-500/70">
+                                {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
                     </tr>
                   </tbody>
                 </table>
