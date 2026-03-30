@@ -43,6 +43,7 @@ import FixedIncome from "@/pages/FixedIncome";
 import InsurancePolicies from "@/pages/InsurancePolicies";
 import CasImport from "@/pages/CasImport";
 import GroupsPage from "@/pages/GroupsPage";
+import ForecastTool from "@/pages/ForecastTool";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { Loader2 } from "lucide-react";
@@ -71,6 +72,7 @@ function Router() {
         <Route path="/mf-decision-engine" component={MfDecisionEngine} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
         <Route path="/pe-league-table" component={PeLeagueTable} />
+        <Route path="/forecast" component={ForecastTool} />
         <Route path="/portfolio-xray" component={PortfolioXRay} />
         <Route path="/sector-heatmap" component={SectorHeatmap} />
         <Route path="/earnings-calendar" component={EarningsCalendar} />

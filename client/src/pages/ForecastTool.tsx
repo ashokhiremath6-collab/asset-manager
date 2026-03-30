@@ -1,0 +1,572 @@
+import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+  Legend, ReferenceLine, Cell, ResponsiveContainer, BarChart,
+} from "recharts";
+import {
+  TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
+  Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
+} from "lucide-react";
+
+const EXAMPLES = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE", "TITAN", "ASIANPAINT"];
+
+function fmt(n: number | null | undefined, dec = 0): string {
+  if (n == null) return "—";
+  return n.toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+function fmtPct(n: number | null | undefined, dec = 1): string {
+  if (n == null) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(dec)}%`;
+}
+function formatYear(y: string): string {
+  const m = y.match(/(\w+)\s+(\d{4})/);
+  if (!m) return y;
+  return `FY${m[2].slice(2)}`;
+}
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-popover border border-border rounded-lg p-3 text-xs shadow-lg min-w-[160px]">
+      <div className="font-semibold mb-1.5 text-foreground">{label}</div>
+      {payload.map((p: any, i: number) => (
+        <div key={i} className="flex justify-between gap-4">
+          <span style={{ color: p.color }} className="text-muted-foreground">{p.name}</span>
+          <span className="font-mono font-medium text-foreground">
+            {p.value != null ? `₹${Number(p.value).toFixed(1)}` : "—"}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const RevenueTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-popover border border-border rounded-lg p-3 text-xs shadow-lg min-w-[160px]">
+      <div className="font-semibold mb-1.5">{label}</div>
+      {payload.map((p: any, i: number) => (
+        <div key={i} className="flex justify-between gap-4">
+          <span style={{ color: p.color }} className="text-muted-foreground">{p.name}</span>
+          <span className="font-mono font-medium">
+            {p.value != null ? `₹${fmt(p.value)} Cr` : "—"}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const PE_SENSITIVITY_MULTIPLES = [0.7, 0.85, 1.0, 1.15, 1.30];
+
+export default function ForecastTool() {
+  const [input, setInput] = useState("");
+  const [ticker, setTicker] = useState("");
+
+  const { data: forecast, isLoading, error, refetch } = useQuery({
+    queryKey: ["stock-forecast", ticker],
+    queryFn: () => api.getStockForecast(ticker),
+    enabled: ticker.length > 0,
+    staleTime: 60 * 60 * 1000,
+    retry: 1,
+  });
+
+  const handleSearch = () => {
+    const t = input.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
+    if (t) { setTicker(t); }
+  };
+
+  const chartData = useMemo(() => {
+    if (!forecast || forecast.status !== 'ok') return [];
+    const hist = forecast.historicals;
+    const historical = hist.years.map((year: string, i: number) => ({
+      label: formatYear(year),
+      fullYear: year,
+      barValue: hist.eps[i],
+      normalizedEPS: hist.normalizedEps[i],
+      isDisrupted: forecast.disruption.disruptedYears.includes(year),
+      isProjected: false,
+    }));
+    const projected = forecast.projections.map((p: any) => ({
+      label: p.year,
+      fullYear: p.year,
+      barValue: p.projectedEPS,
+      normalizedEPS: p.projectedEPS,
+      isDisrupted: false,
+      isProjected: true,
+    }));
+    return [...historical, ...projected];
+  }, [forecast]);
+
+  const revenueData = useMemo(() => {
+    if (!forecast || forecast.status !== 'ok') return [];
+    const hist = forecast.historicals;
+    return hist.years.map((year: string, i: number) => ({
+      label: formatYear(year),
+      revenue: hist.sales[i],
+      netProfit: hist.netProfit[i],
+      isDisrupted: forecast.disruption.disruptedYears.includes(year),
+    }));
+  }, [forecast]);
+
+  const sensitivityRows = useMemo(() => {
+    if (!forecast || forecast.status !== 'ok') return [];
+    const { projections, assumptions } = forecast;
+    return PE_SENSITIVITY_MULTIPLES.map(mult => ({
+      label: mult === 1.0 ? `PE ${fmt(assumptions.peMultiple)} (Base)` : `PE ${(assumptions.peMultiple * mult).toFixed(0)}`,
+      isBase: mult === 1.0,
+      targets: projections.map((p: any) => p.projectedEPS * assumptions.peMultiple * mult),
+    }));
+  }, [forecast]);
+
+  const separatorLabel = forecast?.assumptions?.lastFY || "";
+
+  return (
+    <div className="space-y-5" data-testid="forecast-tool-page">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-bold flex items-center gap-2">
+          <Zap className="h-6 w-6 text-yellow-500" />
+          Stock Price Forecasting
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Fundamental earnings-based price targets — normalizes temporary disruptions and projects growth trajectory
+        </p>
+      </div>
+
+      {/* Search */}
+      <Card>
+        <CardContent className="pt-4 pb-4">
+          <div className="flex gap-2">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Enter Screener ticker (e.g. RELIANCE, INFY)"
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                onKeyDown={e => e.key === "Enter" && handleSearch()}
+                className="pl-9"
+                data-testid="input-forecast-ticker"
+              />
+            </div>
+            <Button onClick={handleSearch} disabled={!input.trim() || isLoading} data-testid="button-forecast-search">
+              {isLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Forecast"}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+            <span className="text-[11px] text-muted-foreground">Examples:</span>
+            {EXAMPLES.map(ex => (
+              <button
+                key={ex}
+                className="text-[11px] px-2 py-0.5 rounded bg-muted hover:bg-muted/70 text-muted-foreground hover:text-foreground transition-colors font-mono"
+                onClick={() => { setInput(ex); setTicker(ex); }}
+                data-testid={`button-example-${ex}`}
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1">
+            <Info className="h-3 w-3 shrink-0" />
+            Use the same ticker as Screener.in (without .NS / .BO suffix). Indian companies only.
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* Loading */}
+      {isLoading && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-20" />)}
+          </div>
+          <Skeleton className="h-72" />
+          <Skeleton className="h-56" />
+        </div>
+      )}
+
+      {/* Error */}
+      {error && !isLoading && (
+        <Card className="border-destructive/40 bg-destructive/5">
+          <CardContent className="pt-4 flex items-center gap-3 text-sm text-destructive">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <div>
+              <div className="font-medium">Could not fetch data</div>
+              <div className="text-xs text-muted-foreground mt-0.5">Check the Screener ticker spelling. The company must be listed on Screener.in.</div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Insufficient data */}
+      {forecast && forecast.status === 'insufficient_data' && !isLoading && (
+        <Card className="border-yellow-500/30 bg-yellow-500/5">
+          <CardContent className="pt-4 flex items-center gap-3 text-sm">
+            <AlertTriangle className="h-4 w-4 text-yellow-500 shrink-0" />
+            <div>
+              <div className="font-medium text-yellow-600 dark:text-yellow-400">Insufficient Data</div>
+              <div className="text-xs text-muted-foreground mt-0.5">{forecast.message}</div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Results */}
+      {forecast && forecast.status === 'ok' && !isLoading && (
+        <div className="space-y-5">
+          {/* Company header */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold">{forecast.companyName || forecast.ticker}</h2>
+              <p className="text-sm text-muted-foreground">{forecast.ticker} · Screener.in data</p>
+            </div>
+            <Badge
+              className={`text-sm px-3 py-1.5 ${
+                (forecast.upside.baseCase ?? 0) > 30 ? "bg-emerald-500/20 text-emerald-500 border-emerald-500/30" :
+                (forecast.upside.baseCase ?? 0) > 0 ? "bg-blue-500/20 text-blue-400 border-blue-500/30" :
+                "bg-red-500/20 text-red-400 border-red-500/30"
+              } border`}
+            >
+              {fmtPct(forecast.upside.baseCase)} 3Y base upside
+            </Badge>
+          </div>
+
+          {/* Key metric tiles */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <MetricTile label="Current Price" value={forecast.currentPrice != null ? `₹${fmt(forecast.currentPrice)}` : "—"} icon={IndianRupee} />
+            <MetricTile label="Current PE" value={fmt(forecast.currentPE)} icon={BarChart3}
+              sub={forecast.currentPE != null && forecast.currentPE < 15 ? "Cheap" : forecast.currentPE != null && forecast.currentPE > 40 ? "Expensive" : "Fair"} />
+            <MetricTile label="Latest EPS (₹)" value={fmt(forecast.currentEPS, 1)} icon={TrendingUp} />
+            <MetricTile label="EPS CAGR (Trend)" value={fmtPct(forecast.assumptions.epsCAGR * 100, 1)} icon={TrendingUp}
+              className={(forecast.assumptions.epsCAGR > 0.15 ? "text-emerald-500" : "text-foreground")} />
+            <MetricTile label="3Y Bull Upside" value={fmtPct(forecast.upside.bullCase)} icon={Target}
+              className={(forecast.upside.bullCase ?? 0) > 0 ? "text-emerald-500" : "text-red-400"} />
+          </div>
+
+          {/* Disruption alert */}
+          {forecast.disruption.detected && (
+            <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg px-4 py-3 text-sm">
+              <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+              <div>
+                <span className="font-semibold text-amber-600 dark:text-amber-400">Disruption Detected · </span>
+                <span className="text-muted-foreground">{forecast.disruption.description}</span>
+                <span className="text-muted-foreground ml-1">Model restores earnings to the long-run trend trajectory (orange line) to project prices.</span>
+              </div>
+            </div>
+          )}
+          {!forecast.disruption.detected && (
+            <div className="flex items-center gap-2 bg-emerald-500/5 border border-emerald-500/20 rounded-lg px-4 py-2.5 text-sm">
+              <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+              <span className="text-muted-foreground">{forecast.disruption.description}</span>
+            </div>
+          )}
+
+          {/* EPS Chart */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base flex items-center gap-2">
+                <TrendingUp className="h-4 w-4 text-primary" />
+                EPS Trend & 3-Year Forecast
+                <div className="flex items-center gap-3 ml-auto text-[11px] font-normal text-muted-foreground">
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-blue-500" /> Normal</span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-amber-500" /> Disrupted</span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-emerald-500 opacity-75" /> Projected</span>
+                  <span className="flex items-center gap-1"><span className="inline-block w-4 border-t-2 border-dashed border-orange-400" /> Trend</span>
+                </div>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={280}>
+                <ComposedChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.4} />
+                  <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => `₹${v}`} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <ReferenceLine x={separatorLabel ? formatYear(separatorLabel) : undefined}
+                    stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" opacity={0.6}
+                    label={{ value: "Forecast →", position: "insideTopRight", fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
+                  />
+                  <Bar dataKey="barValue" name="EPS (₹)" maxBarSize={48} radius={[3, 3, 0, 0]}>
+                    {chartData.map((entry, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={entry.isProjected ? "#10b981" : entry.isDisrupted ? "#f59e0b" : "hsl(var(--primary))"}
+                        opacity={entry.isProjected ? 0.75 : entry.isDisrupted ? 0.85 : 1}
+                      />
+                    ))}
+                  </Bar>
+                  <Line
+                    dataKey="normalizedEPS"
+                    name="Earnings Trend"
+                    stroke="#f97316"
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    dot={false}
+                    type="monotone"
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+              <p className="text-[11px] text-muted-foreground text-center mt-1">
+                Trend line (log-linear regression) fitted to positive EPS years · Projected EPS = trend extended forward
+              </p>
+            </CardContent>
+          </Card>
+
+          {/* Revenue & Net Profit Chart */}
+          {revenueData.some((d: any) => d.revenue != null) && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4 text-primary" />
+                  Revenue & Net Profit History (₹ Cr)
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={220}>
+                  <ComposedChart data={revenueData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.4} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => `${(v / 1000).toFixed(0)}k`} />
+                    <Tooltip content={<RevenueTooltip />} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Bar dataKey="revenue" name="Revenue" maxBarSize={40} radius={[2, 2, 0, 0]}>
+                      {revenueData.map((entry: any, idx: number) => (
+                        <Cell key={idx} fill={entry.isDisrupted ? "#f59e0b" : "hsl(var(--primary))"} opacity={0.7} />
+                      ))}
+                    </Bar>
+                    <Bar dataKey="netProfit" name="Net Profit" maxBarSize={40} radius={[2, 2, 0, 0]}>
+                      {revenueData.map((entry: any, idx: number) => (
+                        <Cell key={idx} fill={entry.isDisrupted ? "#ef4444" : "#10b981"} opacity={0.8} />
+                      ))}
+                    </Bar>
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Price Target Table */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Target className="h-4 w-4 text-primary" />
+                Price Targets — 3 Scenarios × 3 Years
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/30">
+                      <th className="text-left px-4 py-2.5 text-xs font-medium text-muted-foreground">Scenario</th>
+                      <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Assumption</th>
+                      {forecast.projections.map((p: any) => (
+                        <th key={p.year} className="text-right px-4 py-2.5 text-xs font-medium text-muted-foreground">{p.year}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* Current price row */}
+                    <tr className="border-b bg-muted/10">
+                      <td className="px-4 py-2.5 font-medium text-xs">Current Price</td>
+                      <td className="px-3 py-2.5 text-xs text-muted-foreground">PE {fmt(forecast.currentPE)}</td>
+                      {forecast.projections.map((p: any) => (
+                        <td key={p.year} className="text-right px-4 py-2.5 font-mono text-xs text-muted-foreground">
+                          ₹{fmt(forecast.currentPrice)}
+                        </td>
+                      ))}
+                    </tr>
+                    {/* EPS row */}
+                    <tr className="border-b bg-muted/5">
+                      <td className="px-4 py-2.5 text-xs text-muted-foreground">Projected EPS</td>
+                      <td className="px-3 py-2.5 text-xs text-muted-foreground">{fmtPct(forecast.assumptions.epsCAGR * 100)} CAGR</td>
+                      {forecast.projections.map((p: any) => (
+                        <td key={p.year} className="text-right px-4 py-2.5 font-mono text-xs">₹{p.projectedEPS.toFixed(1)}</td>
+                      ))}
+                    </tr>
+                    {/* Bear */}
+                    <tr className="border-b">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <TrendingDown className="h-3.5 w-3.5 text-red-400" />
+                          <span className="font-medium text-red-400 text-sm">Bear</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-xs text-muted-foreground">
+                        PE {(forecast.assumptions.peMultiple * forecast.assumptions.bearMultiple).toFixed(0)} (×{forecast.assumptions.bearMultiple})
+                      </td>
+                      {forecast.projections.map((p: any) => (
+                        <td key={p.year} className="text-right px-4 py-3">
+                          <div className="font-mono font-semibold text-red-400">₹{fmt(p.priceTargetBear)}</div>
+                          {forecast.currentPrice && (
+                            <div className="text-[10px] text-red-400/70">
+                              {fmtPct(((p.priceTargetBear - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                            </div>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    {/* Base */}
+                    <tr className="border-b bg-primary/5">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <ChevronRight className="h-3.5 w-3.5 text-blue-400" />
+                          <span className="font-medium text-blue-400 text-sm">Base</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-xs text-muted-foreground">PE {fmt(forecast.assumptions.peMultiple)} (current)</td>
+                      {forecast.projections.map((p: any) => (
+                        <td key={p.year} className="text-right px-4 py-3">
+                          <div className="font-mono font-semibold text-blue-400">₹{fmt(p.priceTargetBase)}</div>
+                          {forecast.currentPrice && (
+                            <div className="text-[10px] text-blue-400/70">
+                              {fmtPct(((p.priceTargetBase - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                            </div>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    {/* Bull */}
+                    <tr>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+                          <span className="font-medium text-emerald-500 text-sm">Bull</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-xs text-muted-foreground">
+                        PE {(forecast.assumptions.peMultiple * forecast.assumptions.bullMultiple).toFixed(0)} (×{forecast.assumptions.bullMultiple})
+                      </td>
+                      {forecast.projections.map((p: any) => (
+                        <td key={p.year} className="text-right px-4 py-3">
+                          <div className="font-mono font-semibold text-emerald-500">₹{fmt(p.priceTargetBull)}</div>
+                          {forecast.currentPrice && (
+                            <div className="text-[10px] text-emerald-500/70">
+                              {fmtPct(((p.priceTargetBull - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
+                            </div>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* PE Sensitivity */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                <BarChart3 className="h-4 w-4" />
+                PE Multiple Sensitivity — {forecast.projections[2]?.year} Price Targets
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0 pb-2">
+              <div className="overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/30">
+                      <th className="text-left px-4 py-2 font-medium text-muted-foreground">PE Multiple</th>
+                      {forecast.projections.map((p: any) => (
+                        <th key={p.year} className="text-right px-4 py-2 font-medium text-muted-foreground">{p.year}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sensitivityRows.map((row, i) => (
+                      <tr key={i} className={`border-b ${row.isBase ? "bg-primary/8 font-semibold" : ""}`}>
+                        <td className={`px-4 py-2 ${row.isBase ? "font-semibold" : "text-muted-foreground"}`}>{row.label}</td>
+                        {row.targets.map((target: number, j: number) => {
+                          const upside = forecast.currentPrice ? ((target - forecast.currentPrice) / forecast.currentPrice) * 100 : null;
+                          return (
+                            <td key={j} className="text-right px-4 py-2">
+                              <span className="font-mono">₹{fmt(target)}</span>
+                              {upside != null && (
+                                <span className={`ml-1 text-[10px] ${upside > 0 ? "text-emerald-500" : "text-red-400"}`}>
+                                  ({fmtPct(upside, 0)})
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Assumptions */}
+          <Card className="border-muted/60">
+            <CardContent className="pt-4 pb-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3 flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5" /> Model Assumptions
+              </h4>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-x-8 gap-y-2 text-xs">
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Earnings CAGR</span>
+                  <span className="font-semibold font-mono">{fmtPct(forecast.assumptions.epsCAGR * 100, 1)}</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Base PE Multiple</span>
+                  <span className="font-semibold font-mono">{fmt(forecast.assumptions.peMultiple)}</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Normalized Base EPS</span>
+                  <span className="font-semibold font-mono">₹{forecast.assumptions.baseEPS.toFixed(1)}</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Last Historical FY</span>
+                  <span className="font-semibold">{forecast.assumptions.lastFY}</span>
+                </div>
+                <div className="flex justify-between md:flex-col col-span-2">
+                  <span className="text-muted-foreground">Disrupted Years</span>
+                  <span className="font-medium">
+                    {forecast.disruption.disruptedYears.length > 0
+                      ? forecast.disruption.disruptedYears.map(formatYear).join(", ")
+                      : "None"}
+                  </span>
+                </div>
+                <div className="flex justify-between md:flex-col col-span-2">
+                  <span className="text-muted-foreground">Methodology</span>
+                  <span className="text-muted-foreground/80">Log-linear regression on historical EPS · Disrupted years excluded from trend fit</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <p className="text-[11px] text-muted-foreground px-1 flex items-start gap-1.5">
+            <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+            This is a fundamental earnings-restoration model. It does not account for structural changes in the business, industry disruption, or M&A activity.
+            Price targets are derived from EPS trend × current PE. Adjust the PE multiple based on your view of the business quality.
+            Data sourced from Screener.in. Not investment advice.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MetricTile({ label, value, sub, icon: Icon, className }: {
+  label: string; value: string; sub?: string; icon?: any; className?: string;
+}) {
+  return (
+    <div className="bg-muted/30 rounded-lg p-3 text-center" data-testid={`tile-${label.replace(/\s+/g, '-').toLowerCase()}`}>
+      <div className="flex items-center justify-center gap-1 mb-1">
+        {Icon && <Icon className="h-3.5 w-3.5 text-muted-foreground" />}
+        <span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wide">{label}</span>
+      </div>
+      <div className={`text-lg font-bold font-mono ${className || ""}`}>{value}</div>
+      {sub && <div className="text-[10px] text-muted-foreground mt-0.5">{sub}</div>}
+    </div>
+  );
+}

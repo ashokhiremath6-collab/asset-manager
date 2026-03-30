@@ -1058,3 +1058,268 @@ export async function searchYahooFinance(query: string): Promise<Array<{ name: s
     return [];
   }
 }
+
+// ─── Stock Forecast: Screener Historical P&L Parser ─────────────────────────
+
+export interface ScreenerHistoricals {
+  ticker: string;
+  companyName: string | null;
+  years: string[];
+  sales: (number | null)[];
+  netProfit: (number | null)[];
+  eps: (number | null)[];
+  opm: (number | null)[];
+  currentPrice: number | null;
+  currentPE: number | null;
+  marketCap: number | null;
+  bookValue: number | null;
+  roe: number | null;
+}
+
+export interface ForecastScenario {
+  year: string;
+  projectedEPS: number;
+  priceTargetBear: number;
+  priceTargetBase: number;
+  priceTargetBull: number;
+}
+
+export interface StockForecast {
+  ticker: string;
+  companyName: string | null;
+  status: 'ok' | 'insufficient_data' | 'error';
+  message?: string;
+  historicals: {
+    years: string[];
+    sales: (number | null)[];
+    netProfit: (number | null)[];
+    eps: (number | null)[];
+    normalizedEps: (number | null)[];
+  };
+  disruption: {
+    detected: boolean;
+    disruptedYears: string[];
+    description: string;
+  };
+  projections: ForecastScenario[];
+  assumptions: {
+    peMultiple: number;
+    epsCAGR: number;
+    baseEPS: number;
+    lastFY: string;
+    bearMultiple: number;
+    bullMultiple: number;
+  };
+  currentPrice: number | null;
+  currentPE: number | null;
+  currentEPS: number | null;
+  upside: { baseCase: number | null; bullCase: number | null };
+}
+
+function parseScreenerTableSection(html: string, sectionId: string): {
+  years: string[];
+  rows: Record<string, (number | null)[]>;
+} {
+  const start = html.indexOf(`id="${sectionId}"`);
+  if (start < 0) return { years: [], rows: {} };
+  const end = html.indexOf('</section>', start);
+  const section = html.substring(start, end > 0 ? end : Math.min(start + 120_000, html.length));
+
+  const theadMatch = section.match(/<thead[^>]*>([\s\S]*?)<\/thead>/i);
+  const years: string[] = [];
+  if (theadMatch) {
+    const thRegex = /<th[^>]*>([\s\S]*?)<\/th>/gi;
+    let m;
+    while ((m = thRegex.exec(theadMatch[1])) !== null) {
+      const text = m[1].replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, '').trim();
+      if (text) years.push(text);
+    }
+    if (years.length > 0 && years[0] === '') years.shift();
+  }
+
+  const rows: Record<string, (number | null)[]> = {};
+  const tbodyMatch = section.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i);
+  if (!tbodyMatch) return { years, rows };
+
+  const trRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+  let tr;
+  while ((tr = trRegex.exec(tbodyMatch[1])) !== null) {
+    const tdRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi;
+    const cells: string[] = [];
+    let td;
+    while ((td = tdRegex.exec(tr[1])) !== null) {
+      const text = td[1]
+        .replace(/<button[^>]*>[\s\S]*?<\/button>/gi, '')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/g, '')
+        .replace(/,/g, '')
+        .trim();
+      cells.push(text);
+    }
+    if (cells.length < 2) continue;
+    const label = cells[0].replace(/[+*%]/g, '').trim();
+    if (!label) continue;
+    const values = cells.slice(1).map(c => {
+      if (!c || c === '-' || c === '—') return null;
+      const neg = c.startsWith('(') && c.endsWith(')');
+      const num = parseFloat(c.replace(/[()]/g, ''));
+      if (isNaN(num)) return null;
+      return neg ? -num : num;
+    });
+    rows[label] = values;
+  }
+  return { years, rows };
+}
+
+const screenerHistCache: Record<string, { data: ScreenerHistoricals; ts: number }> = {};
+const SCREENER_HIST_TTL = 60 * 60 * 1000;
+
+export async function getScreenerHistoricals(screenerTicker: string): Promise<ScreenerHistoricals> {
+  const key = screenerTicker.toUpperCase();
+  const cached = screenerHistCache[key];
+  if (cached && Date.now() - cached.ts < SCREENER_HIST_TTL) return cached.data;
+
+  const empty: ScreenerHistoricals = {
+    ticker: key, companyName: null, years: [], sales: [], netProfit: [],
+    eps: [], opm: [], currentPrice: null, currentPE: null, marketCap: null, bookValue: null, roe: null,
+  };
+
+  try {
+    await new Promise(r => setTimeout(r, Math.random() * 400 + 200));
+    const fetchPage = async (url: string) => {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+        redirect: 'follow',
+      });
+      return res.ok ? res.text() : '';
+    };
+
+    let html = await fetchPage(`https://www.screener.in/company/${key}/consolidated/`);
+    if (!html || !html.includes('id="profit-loss"')) {
+      html = await fetchPage(`https://www.screener.in/company/${key}/`);
+    }
+    if (!html || !html.includes('id="profit-loss"')) return empty;
+
+    const nameMatch = html.match(/<h1[^>]*>\s*([^<\n]+)/);
+    const companyName = nameMatch?.[1]?.trim().replace(/\s+/g, ' ') || null;
+
+    const ratiosIdx = html.indexOf('id="top-ratios"');
+    const ratiosSection = ratiosIdx > -1 ? html.substring(ratiosIdx, ratiosIdx + 5000) : '';
+    const currentPE = extractRatioValue(ratiosSection, 'Stock P/E');
+    const currentPrice = extractRatioValue(ratiosSection, 'Current Price');
+    const marketCap = extractRatioValue(ratiosSection, 'Market Cap');
+    const bookValue = extractRatioValue(ratiosSection, 'Book Value');
+    const roe = extractRatioValue(ratiosSection, 'ROE');
+
+    const { years: rawYears, rows } = parseScreenerTableSection(html, 'profit-loss');
+
+    const ttmIdx = rawYears.findIndex(y => y.toLowerCase().includes('ttm'));
+    const validCount = ttmIdx >= 0 ? ttmIdx : rawYears.length;
+    const years = rawYears.slice(0, validCount);
+    const slice = (arr?: (number | null)[]) => arr ? arr.slice(0, validCount) : new Array(validCount).fill(null);
+
+    const salesRow = rows['Sales'] ?? rows['Revenue from operations'] ?? rows['Revenue'];
+    const npRow = rows['Net Profit'] ?? rows['Profit after tax'] ?? rows['PAT'];
+    const epsRow = rows['EPS in Rs'] ?? rows['EPS (in Rs)'] ?? rows['EPS'];
+    const opmRow = rows['OPM'] ?? rows['OPM %'];
+
+    const data: ScreenerHistoricals = {
+      ticker: key, companyName, years,
+      sales: slice(salesRow), netProfit: slice(npRow),
+      eps: slice(epsRow), opm: slice(opmRow),
+      currentPrice, currentPE, marketCap, bookValue, roe,
+    };
+    screenerHistCache[key] = { data, ts: Date.now() };
+    return data;
+  } catch (err: any) {
+    console.error(`[screener-hist] Error fetching ${key}: ${err.message}`);
+    return empty;
+  }
+}
+
+export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
+  const emptyForecast: StockForecast = {
+    ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
+    message: 'Need at least 4 years of positive EPS data from Screener.in',
+    historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, normalizedEps: [] },
+    disruption: { detected: false, disruptedYears: [], description: '' },
+    projections: [], assumptions: { peMultiple: 0, epsCAGR: 0, baseEPS: 0, lastFY: '', bearMultiple: 0.8, bullMultiple: 1.25 },
+    currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS: null,
+    upside: { baseCase: null, bullCase: null },
+  };
+
+  const { years, eps: epsSeries } = h;
+  const validPts: { i: number; year: string; eps: number }[] = [];
+  for (let i = 0; i < epsSeries.length; i++) {
+    const v = epsSeries[i];
+    if (v != null && v > 0 && years[i]) validPts.push({ i, year: years[i], eps: v });
+  }
+  if (validPts.length < 4) return emptyForecast;
+
+  const n = validPts.length;
+  const xs = validPts.map(p => p.i);
+  const ys = validPts.map(p => Math.log(p.eps));
+  const sumX = xs.reduce((s, x) => s + x, 0);
+  const sumY = ys.reduce((s, y) => s + y, 0);
+  const sumXY = xs.reduce((s, x, i) => s + x * ys[i], 0);
+  const sumX2 = xs.reduce((s, x) => s + x * x, 0);
+  const denom = n * sumX2 - sumX * sumX;
+  if (Math.abs(denom) < 1e-10) return { ...emptyForecast, message: 'Cannot compute regression' };
+
+  const b = (n * sumXY - sumX * sumY) / denom;
+  const a = (sumY - b * sumX) / n;
+  const epsCAGR = Math.exp(b) - 1;
+
+  const normalizedEps: (number | null)[] = years.map((_, i) => Math.exp(a + b * i));
+
+  const disruptedYears: string[] = [];
+  for (let i = 0; i < years.length; i++) {
+    const actual = epsSeries[i];
+    const trend = normalizedEps[i];
+    if (actual == null || actual <= 0) disruptedYears.push(years[i]);
+    else if (trend != null && actual < trend * 0.70) disruptedYears.push(years[i]);
+  }
+
+  let currentEPS: number | null = null;
+  for (let i = epsSeries.length - 1; i >= 0; i--) {
+    if (epsSeries[i] != null && epsSeries[i]! > 0) { currentEPS = epsSeries[i]; break; }
+  }
+
+  const lastFY = years[years.length - 1] || '';
+  const lastFYNum = parseInt(lastFY.replace(/[^0-9]/g, '').slice(-4)) || new Date().getFullYear();
+  const lastIdx = years.length - 1;
+  const peMultiple = (h.currentPE && h.currentPE > 3 && h.currentPE < 200) ? h.currentPE : 25;
+  const bearMult = 0.80;
+  const bullMult = 1.25;
+
+  const projections: ForecastScenario[] = [1, 2, 3].map(yr => {
+    const projIdx = lastIdx + yr;
+    const projEPS = Math.exp(a + b * projIdx);
+    return {
+      year: `FY${lastFYNum + yr}`,
+      projectedEPS: projEPS,
+      priceTargetBear: projEPS * peMultiple * bearMult,
+      priceTargetBase: projEPS * peMultiple,
+      priceTargetBull: projEPS * peMultiple * bullMult,
+    };
+  });
+
+  const baseCase3Y = (h.currentPrice && h.currentPrice > 0 && projections.length >= 3)
+    ? ((projections[2].priceTargetBase - h.currentPrice) / h.currentPrice) * 100 : null;
+  const bullCase3Y = (h.currentPrice && h.currentPrice > 0 && projections.length >= 3)
+    ? ((projections[2].priceTargetBull - h.currentPrice) / h.currentPrice) * 100 : null;
+
+  const disruptionDesc = disruptedYears.length > 0
+    ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Model restores earnings to pre-disruption trajectory.`
+    : 'No significant disruption detected. Projection follows historical growth trend.';
+
+  return {
+    ticker: h.ticker, companyName: h.companyName, status: 'ok',
+    historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, normalizedEps },
+    disruption: { detected: disruptedYears.length > 0, disruptedYears, description: disruptionDesc },
+    projections,
+    assumptions: { peMultiple, epsCAGR, baseEPS: Math.exp(a + b * lastIdx), lastFY, bearMultiple: bearMult, bullMultiple: bullMult },
+    currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS,
+    upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
+  };
+}

@@ -368,4 +368,7 @@ export const api = {
     fetchAPI("/mf-manager-history", { method: "POST", body: JSON.stringify(data) }),
   deleteMfManagerHistoryEntry: (id: string) =>
     fetchAPI(`/mf-manager-history/${id}`, { method: "DELETE" }),
+
+  // Stock Forecast
+  getStockForecast: (ticker: string) => fetchAPI(`/forecast/${encodeURIComponent(ticker)}`),
 };

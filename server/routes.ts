@@ -10,7 +10,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -6968,6 +6968,20 @@ Respond with ONLY valid JSON:
     } catch (err: any) {
       console.error("[cas-import] Error:", err);
       res.status(500).json({ message: err.message || "Failed to import CAS data" });
+    }
+  });
+
+  // ─── Stock Forecast ─────────────────────────────────────────────────────────
+  app.get("/api/forecast/:ticker", async (req, res) => {
+    try {
+      const { ticker } = req.params;
+      if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
+      const screenerTicker = ticker.toUpperCase().replace(/\.(NS|BO|BSE|NSE)$/i, "");
+      const historicals = await getScreenerHistoricals(screenerTicker);
+      const forecast = computeStockForecast(historicals);
+      res.json(forecast);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "Forecast failed" });
     }
   });
 
