@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -95,6 +95,51 @@ export default function ForecastTool() {
 
   const resetCustomEPS = () => setCustomEPS({});
 
+  // ── Company name search / autocomplete ────────────────────────────────────
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [debouncedInput, setDebouncedInput] = useState("");
+  const searchRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedInput(input), 380);
+    return () => clearTimeout(timer);
+  }, [input]);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node))
+        setShowDropdown(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  const { data: searchResults } = useQuery({
+    queryKey: ["forecast-company-search", debouncedInput],
+    queryFn: async () => {
+      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(debouncedInput)}`);
+      if (!r.ok) return [];
+      const data = await r.json();
+      // Prioritise Indian exchange stocks for Screener compatibility
+      return (data as any[]).sort((a, b) => {
+        const aIn = /\.(NS|BO)$/i.test(a.ticker) ? 0 : 1;
+        const bIn = /\.(NS|BO)$/i.test(b.ticker) ? 0 : 1;
+        return aIn - bIn;
+      }).slice(0, 8);
+    },
+    enabled: debouncedInput.trim().length >= 2 && showDropdown,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const handleSelectCompany = (item: { ticker: string; name: string }) => {
+    const screenerTicker = item.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+    setInput(screenerTicker);
+    setTicker(screenerTicker);
+    setShowDropdown(false);
+    resetCustomEPS();
+  };
+
   const { data: forecast, isLoading, error, refetch } = useQuery({
     queryKey: ["stock-forecast", ticker],
     queryFn: () => api.getStockForecast(ticker),
@@ -171,18 +216,42 @@ export default function ForecastTool() {
       <Card>
         <CardContent className="pt-4 pb-4">
           <div className="flex gap-2">
-            <div className="relative flex-1 max-w-md">
+            <div className="relative flex-1 max-w-md" ref={searchRef}>
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Enter Screener ticker (e.g. RELIANCE, INFY)"
+                placeholder="Company name or Screener ticker (e.g. Astec Life, RELIANCE)"
                 value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => e.key === "Enter" && handleSearch()}
+                onChange={e => { setInput(e.target.value); setShowDropdown(true); }}
+                onKeyDown={e => { if (e.key === "Enter") { setShowDropdown(false); handleSearch(); } if (e.key === "Escape") setShowDropdown(false); }}
+                onFocus={() => input.length >= 2 && setShowDropdown(true)}
                 className="pl-9"
                 data-testid="input-forecast-ticker"
               />
+              {/* Company search dropdown */}
+              {showDropdown && searchResults && searchResults.length > 0 && (
+                <div className="absolute z-50 top-full mt-1 w-full bg-background border rounded-md shadow-lg max-h-64 overflow-y-auto">
+                  {searchResults.map((item: any) => {
+                    const screenerTicker = item.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+                    const isIndian = /\.(NS|BO)$/i.test(item.ticker);
+                    return (
+                      <button
+                        key={item.ticker}
+                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2 text-sm"
+                        onMouseDown={e => { e.preventDefault(); handleSelectCompany(item); }}
+                        data-testid={`forecast-suggestion-${screenerTicker}`}
+                      >
+                        <span className="font-medium truncate">{item.name}</span>
+                        <span className="text-xs text-muted-foreground shrink-0 flex items-center gap-1">
+                          <span className="font-mono">{screenerTicker}</span>
+                          {!isIndian && <span className="text-yellow-500 text-[10px]">non-IN</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-            <Button onClick={handleSearch} disabled={!input.trim() || isLoading} data-testid="button-forecast-search">
+            <Button onClick={() => { setShowDropdown(false); handleSearch(); }} disabled={!input.trim() || isLoading} data-testid="button-forecast-search">
               {isLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Forecast"}
             </Button>
           </div>
