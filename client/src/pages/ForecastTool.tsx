@@ -597,7 +597,14 @@ export default function ForecastTool() {
                       </td>
                       <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
                         <div>EPS growth {fmtPct(forecast.assumptions.baseEpsCAGR * 100, 1)}/yr</div>
-                        <div>PE {forecast.assumptions.basePE.toFixed(0)} (unchanged)</div>
+                        <div>
+                          PE {forecast.assumptions.basePE.toFixed(0)}
+                          {(forecast.assumptions as any).peerMedianPE &&
+                           (forecast.assumptions as any).rawCurrentPE &&
+                           (forecast.assumptions as any).rawCurrentPE > (forecast.assumptions as any).peerMedianPE * 1.5 && (
+                            <span className="ml-1 text-amber-500">(peer-adj. from {((forecast.assumptions as any).rawCurrentPE as number).toFixed(0)})</span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-muted-foreground/60">60% trend + 40% long-run mean</div>
                       </td>
                       {forecast.projections.map((p: any) => {
@@ -730,8 +737,26 @@ export default function ForecastTool() {
                 </div>
                 <div className="flex justify-between md:flex-col">
                   <span className="text-muted-foreground">Base PE</span>
-                  <span className="font-semibold font-mono">{forecast.assumptions.basePE.toFixed(0)}</span>
+                  <div>
+                    <span className="font-semibold font-mono">{forecast.assumptions.basePE.toFixed(0)}</span>
+                    {(forecast.assumptions as any).peerMedianPE &&
+                     (forecast.assumptions as any).rawCurrentPE &&
+                     (forecast.assumptions as any).rawCurrentPE > (forecast.assumptions as any).peerMedianPE * 1.5 && (
+                      <span className="text-[10px] text-amber-500 ml-1">peer-adj.</span>
+                    )}
+                  </div>
                 </div>
+                {(forecast.assumptions as any).peerMedianPE && (
+                  <div className="flex justify-between md:flex-col">
+                    <span className="text-muted-foreground">Peer Median PE</span>
+                    <span className="font-semibold font-mono text-muted-foreground">
+                      {((forecast.assumptions as any).peerMedianPE as number).toFixed(0)}
+                      {(forecast.assumptions as any).rawCurrentPE && (
+                        <span className="text-[10px] ml-1">(co: {((forecast.assumptions as any).rawCurrentPE as number).toFixed(0)})</span>
+                      )}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between md:flex-col">
                   <span className="text-muted-foreground">Bull PE</span>
                   <span className="font-semibold font-mono text-emerald-500">{forecast.assumptions.bullPE.toFixed(0)} (+15%)</span>

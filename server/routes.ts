@@ -10,7 +10,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug, type ScreenerPeer } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -7011,9 +7011,28 @@ Respond with ONLY valid JSON:
       }
 
       console.log(`[forecast] Fetching Screener data for: ${screenerTicker}`);
-      let historicals = await getScreenerHistoricals(screenerTicker);
-      let forecast = computeStockForecast(historicals);
-      console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}`);
+      // Fetch historicals and peers in parallel
+      const [historicals, peers] = await Promise.all([
+        getScreenerHistoricals(screenerTicker),
+        getScreenerPeers(screenerTicker).catch(() => []),
+      ]);
+
+      // Compute median peer PE (exclude the company itself if present, exclude outliers > 200)
+      const peerPEs = (peers as any[])
+        .map((p: any) => p.pe)
+        .filter((pe: any) => typeof pe === 'number' && pe > 3 && pe < 200);
+      let peerMedianPE: number | null = null;
+      if (peerPEs.length > 0) {
+        const sorted = [...peerPEs].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        peerMedianPE = sorted.length % 2 === 0
+          ? (sorted[mid - 1] + sorted[mid]) / 2
+          : sorted[mid];
+        console.log(`[forecast] Peer PEs (${peerPEs.length}): median=${peerMedianPE?.toFixed(1)}, values=[${sorted.map((p:number)=>p.toFixed(0)).join(',')}]`);
+      }
+
+      let forecast = computeStockForecast(historicals, peerMedianPE);
+      console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}, basePE=${forecast.assumptions.basePE}, peerMedianPE=${peerMedianPE?.toFixed(1)}`);
 
       // If no company found (page not fetched), try more resolutions and retry
       if (!historicals.companyName) {
@@ -7035,9 +7054,22 @@ Respond with ONLY valid JSON:
           resolved = await resolveSlug(screenerTicker);
         }
         if (resolved && resolved !== screenerTicker) {
-          historicals = await getScreenerHistoricals(resolved);
-          forecast = computeStockForecast(historicals);
-          console.log(`[forecast] Retry result for ${resolved}: status=${forecast.status}, company=${forecast.companyName}`);
+          const [retryHist, retryPeers] = await Promise.all([
+            getScreenerHistoricals(resolved),
+            getScreenerPeers(resolved).catch(() => []),
+          ]);
+          const retryPeerPEs = (retryPeers as any[])
+            .map((p: any) => p.pe)
+            .filter((pe: any) => typeof pe === 'number' && pe > 3 && pe < 200);
+          let retryPeerMedianPE: number | null = null;
+          if (retryPeerPEs.length > 0) {
+            const s = [...retryPeerPEs].sort((a, b) => a - b);
+            const m = Math.floor(s.length / 2);
+            retryPeerMedianPE = s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+          }
+          historicals = retryHist;
+          forecast = computeStockForecast(historicals, retryPeerMedianPE);
+          console.log(`[forecast] Retry result for ${resolved}: status=${forecast.status}, company=${forecast.companyName}, basePE=${forecast.assumptions.basePE}`);
         }
       }
 

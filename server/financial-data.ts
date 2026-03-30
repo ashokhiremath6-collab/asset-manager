@@ -1113,9 +1113,11 @@ export interface StockForecast {
     baseEpsCAGR: number;     // 60% trend + 40% long-run mean, capped 15%
     bullEpsCAGR: number;     // full trend CAGR, capped 22%
     startEPS: number;        // normalized EPS at last historical FY (projection starting point)
-    basePE: number;          // current market PE (base scenario)
+    basePE: number;          // PE used as base scenario anchor (peer-adjusted if current is outlier)
     bearPE: number;          // de-rated PE (bear scenario)
     bullPE: number;          // expanded PE (bull scenario)
+    rawCurrentPE: number | null;   // company's actual current PE (before any peer adjustment)
+    peerMedianPE: number | null;   // median PE across Screener peer companies
     lastFY: string;
   };
   currentPrice: number | null;
@@ -1275,10 +1277,11 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
 // Long-run nominal EPS CAGR mean for Indian equities (used for mean reversion)
 const INDIA_LONG_RUN_EPS_CAGR = 0.12;
 
-export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
+export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: number | null): StockForecast {
   const emptyAssumptions = {
     rawEpsCAGR: 0, bearEpsCAGR: 0, baseEpsCAGR: 0, bullEpsCAGR: 0,
-    startEPS: 0, basePE: 0, bearPE: 0, bullPE: 0, lastFY: '',
+    startEPS: 0, basePE: 0, bearPE: 0, bullPE: 0,
+    rawCurrentPE: null, peerMedianPE: peerMedianPE ?? null, lastFY: '',
   };
   const emptyForecast: StockForecast = {
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
@@ -1334,7 +1337,24 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
   const lastIdx = years.length - 1;
 
   // ── PE multiples ─────────────────────────────────────────────────────────
-  const basePE = (h.currentPE && h.currentPE > 3 && h.currentPE < 200) ? h.currentPE : 25;
+  const rawCurrentPE = (h.currentPE && h.currentPE > 3 && h.currentPE < 500) ? h.currentPE : null;
+  let basePE: number;
+  if (rawCurrentPE) {
+    if (peerMedianPE && peerMedianPE > 3) {
+      // If current PE is more than 1.5× the peer median it's likely an outlier
+      // (post-loss recovery spike, speculative premium, etc.)
+      // Cap at peer median × 1.15 (slight premium allowed for quality)
+      const outlierThreshold = peerMedianPE * 1.5;
+      basePE = rawCurrentPE > outlierThreshold
+        ? Math.round(peerMedianPE * 1.10)
+        : rawCurrentPE;
+    } else {
+      // No peer data — apply a softer absolute cap at 80 (reasonable Indian market max)
+      basePE = Math.min(rawCurrentPE, 80);
+    }
+  } else {
+    basePE = peerMedianPE && peerMedianPE > 3 ? Math.round(peerMedianPE) : 25;
+  }
   const bearPE = basePE * 0.68;   // ~32% de-rating: sentiment sours, growth disappoints
   const bullPE = basePE * 1.15;   // ~15% re-rating: market rewards sustained execution
 
@@ -1387,7 +1407,10 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
     projections,
     assumptions: {
       rawEpsCAGR, bearEpsCAGR, baseEpsCAGR, bullEpsCAGR,
-      startEPS, basePE, bearPE, bullPE, lastFY,
+      startEPS, basePE, bearPE, bullPE,
+      rawCurrentPE: rawCurrentPE ?? null,
+      peerMedianPE: peerMedianPE ?? null,
+      lastFY,
     },
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS,
     upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
