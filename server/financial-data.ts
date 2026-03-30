@@ -1078,7 +1078,11 @@ export interface ScreenerHistoricals {
 
 export interface ForecastScenario {
   year: string;
-  projectedEPS: number;
+  // Scenario-specific EPS (each scenario gets its own growth rate)
+  projectedEPS: number;       // base case EPS (for chart bars)
+  projectedEPSBear: number;
+  projectedEPSBull: number;
+  trendEPS: number;           // pure regression extrapolation (reference line)
   priceTargetBear: number;
   priceTargetBase: number;
   priceTargetBull: number;
@@ -1103,12 +1107,16 @@ export interface StockForecast {
   };
   projections: ForecastScenario[];
   assumptions: {
-    peMultiple: number;
-    epsCAGR: number;
-    baseEPS: number;
+    // Per-scenario growth rates and PE multiples
+    rawEpsCAGR: number;      // historical regression CAGR (unadjusted)
+    bearEpsCAGR: number;     // 35% of trend, capped 8% — disappointing growth
+    baseEpsCAGR: number;     // 60% trend + 40% long-run mean, capped 15%
+    bullEpsCAGR: number;     // full trend CAGR, capped 22%
+    startEPS: number;        // normalized EPS at last historical FY (projection starting point)
+    basePE: number;          // current market PE (base scenario)
+    bearPE: number;          // de-rated PE (bear scenario)
+    bullPE: number;          // expanded PE (bull scenario)
     lastFY: string;
-    bearMultiple: number;
-    bullMultiple: number;
   };
   currentPrice: number | null;
   currentPE: number | null;
@@ -1237,13 +1245,20 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
   }
 }
 
+// Long-run nominal EPS CAGR mean for Indian equities (used for mean reversion)
+const INDIA_LONG_RUN_EPS_CAGR = 0.12;
+
 export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
+  const emptyAssumptions = {
+    rawEpsCAGR: 0, bearEpsCAGR: 0, baseEpsCAGR: 0, bullEpsCAGR: 0,
+    startEPS: 0, basePE: 0, bearPE: 0, bullPE: 0, lastFY: '',
+  };
   const emptyForecast: StockForecast = {
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
     message: 'Need at least 4 years of positive EPS data from Screener.in',
     historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, normalizedEps: [] },
     disruption: { detected: false, disruptedYears: [], description: '' },
-    projections: [], assumptions: { peMultiple: 0, epsCAGR: 0, baseEPS: 0, lastFY: '', bearMultiple: 0.8, bullMultiple: 1.25 },
+    projections: [], assumptions: emptyAssumptions,
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS: null,
     upside: { baseCase: null, bullCase: null },
   };
@@ -1256,6 +1271,7 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
   }
   if (validPts.length < 4) return emptyForecast;
 
+  // Log-linear regression: ln(EPS) = a + b*t
   const n = validPts.length;
   const xs = validPts.map(p => p.i);
   const ys = validPts.map(p => Math.log(p.eps));
@@ -1268,10 +1284,11 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
 
   const b = (n * sumXY - sumX * sumY) / denom;
   const a = (sumY - b * sumX) / n;
-  const epsCAGR = Math.exp(b) - 1;
+  const rawEpsCAGR = Math.exp(b) - 1;
 
   const normalizedEps: (number | null)[] = years.map((_, i) => Math.exp(a + b * i));
 
+  // Disruption detection: actual < 70% of trend or negative/missing
   const disruptedYears: string[] = [];
   for (let i = 0; i < years.length; i++) {
     const actual = epsSeries[i];
@@ -1288,19 +1305,42 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
   const lastFY = years[years.length - 1] || '';
   const lastFYNum = parseInt(lastFY.replace(/[^0-9]/g, '').slice(-4)) || new Date().getFullYear();
   const lastIdx = years.length - 1;
-  const peMultiple = (h.currentPE && h.currentPE > 3 && h.currentPE < 200) ? h.currentPE : 25;
-  const bearMult = 0.80;
-  const bullMult = 1.25;
+
+  // ── PE multiples ─────────────────────────────────────────────────────────
+  const basePE = (h.currentPE && h.currentPE > 3 && h.currentPE < 200) ? h.currentPE : 25;
+  const bearPE = basePE * 0.68;   // ~32% de-rating: sentiment sours, growth disappoints
+  const bullPE = basePE * 1.15;   // ~15% re-rating: market rewards sustained execution
+
+  // ── Scenario EPS growth rates (mean reversion applied) ───────────────────
+  // Bear: only 35% of the historical trend survives; capped at 8%.
+  //   Rationale: high-growth periods rarely repeat; disruption risk, competition.
+  const bearEpsCAGR = Math.max(0, Math.min(rawEpsCAGR * 0.35, 0.08));
+
+  // Base: 60% weight on historical trend + 40% weight on long-run mean (12%).
+  //   Rationale: Damodaran mean-reversion — fast growers converge toward market rates.
+  const baseEpsCAGR = Math.min(rawEpsCAGR * 0.60 + INDIA_LONG_RUN_EPS_CAGR * 0.40, 0.15);
+
+  // Bull: full historical trend rate, capped at 22% (very few businesses sustain more).
+  const bullEpsCAGR = Math.min(Math.max(rawEpsCAGR, 0), 0.22);
+
+  // Starting point: normalized EPS at last historical FY (removes single-year noise).
+  // This is the trend value — so all three scenarios start from the same clean base.
+  const startEPS = Math.exp(a + b * lastIdx);
 
   const projections: ForecastScenario[] = [1, 2, 3].map(yr => {
-    const projIdx = lastIdx + yr;
-    const projEPS = Math.exp(a + b * projIdx);
+    const trendEPS     = Math.exp(a + b * (lastIdx + yr));           // pure regression (reference)
+    const bearEPS      = startEPS * Math.pow(1 + bearEpsCAGR, yr);
+    const baseEPS      = startEPS * Math.pow(1 + baseEpsCAGR, yr);
+    const bullEPS      = startEPS * Math.pow(1 + bullEpsCAGR, yr);
     return {
       year: `FY${lastFYNum + yr}`,
-      projectedEPS: projEPS,
-      priceTargetBear: projEPS * peMultiple * bearMult,
-      priceTargetBase: projEPS * peMultiple,
-      priceTargetBull: projEPS * peMultiple * bullMult,
+      projectedEPS:     baseEPS,   // chart bars use base scenario
+      projectedEPSBear: bearEPS,
+      projectedEPSBull: bullEPS,
+      trendEPS,
+      priceTargetBear:  bearEPS * bearPE,
+      priceTargetBase:  baseEPS * basePE,
+      priceTargetBull:  bullEPS * bullPE,
     };
   });
 
@@ -1310,15 +1350,18 @@ export function computeStockForecast(h: ScreenerHistoricals): StockForecast {
     ? ((projections[2].priceTargetBull - h.currentPrice) / h.currentPrice) * 100 : null;
 
   const disruptionDesc = disruptedYears.length > 0
-    ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Model restores earnings to pre-disruption trajectory.`
-    : 'No significant disruption detected. Projection follows historical growth trend.';
+    ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Trend line normalized; all scenarios start from the regression baseline.`
+    : 'No significant disruption detected in the historical EPS series.';
 
   return {
     ticker: h.ticker, companyName: h.companyName, status: 'ok',
     historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, normalizedEps },
     disruption: { detected: disruptedYears.length > 0, disruptedYears, description: disruptionDesc },
     projections,
-    assumptions: { peMultiple, epsCAGR, baseEPS: Math.exp(a + b * lastIdx), lastFY, bearMultiple: bearMult, bullMultiple: bullMult },
+    assumptions: {
+      rawEpsCAGR, bearEpsCAGR, baseEpsCAGR, bullEpsCAGR,
+      startEPS, basePE, bearPE, bullPE, lastFY,
+    },
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS,
     upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
   };

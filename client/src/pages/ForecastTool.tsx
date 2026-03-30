@@ -98,8 +98,8 @@ export default function ForecastTool() {
     const projected = forecast.projections.map((p: any) => ({
       label: p.year,
       fullYear: p.year,
-      barValue: p.projectedEPS,
-      normalizedEPS: p.projectedEPS,
+      barValue: p.projectedEPS,       // base scenario EPS (mean-reverted, more conservative)
+      normalizedEPS: p.trendEPS,      // pure regression trend (reference — typically higher)
       isDisrupted: false,
       isProjected: true,
     }));
@@ -121,9 +121,9 @@ export default function ForecastTool() {
     if (!forecast || forecast.status !== 'ok') return [];
     const { projections, assumptions } = forecast;
     return PE_SENSITIVITY_MULTIPLES.map(mult => ({
-      label: mult === 1.0 ? `PE ${fmt(assumptions.peMultiple)} (Base)` : `PE ${(assumptions.peMultiple * mult).toFixed(0)}`,
+      label: mult === 1.0 ? `PE ${fmt(assumptions.basePE)} (Base)` : `PE ${(assumptions.basePE * mult).toFixed(0)}`,
       isBase: mult === 1.0,
-      targets: projections.map((p: any) => p.projectedEPS * assumptions.peMultiple * mult),
+      targets: projections.map((p: any) => p.projectedEPS * assumptions.basePE * mult),
     }));
   }, [forecast]);
 
@@ -244,8 +244,9 @@ export default function ForecastTool() {
             <MetricTile label="Current PE" value={fmt(forecast.currentPE)} icon={BarChart3}
               sub={forecast.currentPE != null && forecast.currentPE < 15 ? "Cheap" : forecast.currentPE != null && forecast.currentPE > 40 ? "Expensive" : "Fair"} />
             <MetricTile label="Latest EPS (₹)" value={fmt(forecast.currentEPS, 1)} icon={TrendingUp} />
-            <MetricTile label="EPS CAGR (Trend)" value={fmtPct(forecast.assumptions.epsCAGR * 100, 1)} icon={TrendingUp}
-              className={(forecast.assumptions.epsCAGR > 0.15 ? "text-emerald-500" : "text-foreground")} />
+            <MetricTile label="Raw EPS CAGR" value={fmtPct(forecast.assumptions.rawEpsCAGR * 100, 1)} icon={TrendingUp}
+              sub="Historical trend"
+              className={(forecast.assumptions.rawEpsCAGR > 0.15 ? "text-emerald-500" : "text-foreground")} />
             <MetricTile label="3Y Bull Upside" value={fmtPct(forecast.upside.bullCase)} icon={Target}
               className={(forecast.upside.bullCase ?? 0) > 0 ? "text-emerald-500" : "text-red-400"} />
           </div>
@@ -293,7 +294,7 @@ export default function ForecastTool() {
                     stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" opacity={0.6}
                     label={{ value: "Forecast →", position: "insideTopRight", fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
                   />
-                  <Bar dataKey="barValue" name="EPS (₹)" maxBarSize={48} radius={[3, 3, 0, 0]}>
+                  <Bar dataKey="barValue" name="Base Forecast EPS (₹)" maxBarSize={48} radius={[3, 3, 0, 0]}>
                     {chartData.map((entry, idx) => (
                       <Cell
                         key={idx}
@@ -304,7 +305,7 @@ export default function ForecastTool() {
                   </Bar>
                   <Line
                     dataKey="normalizedEPS"
-                    name="Earnings Trend"
+                    name="Historical Trend (reference)"
                     stroke="#f97316"
                     strokeWidth={2}
                     strokeDasharray="5 4"
@@ -314,7 +315,7 @@ export default function ForecastTool() {
                 </ComposedChart>
               </ResponsiveContainer>
               <p className="text-[11px] text-muted-foreground text-center mt-1">
-                Trend line (log-linear regression) fitted to positive EPS years · Projected EPS = trend extended forward
+                Orange line = raw regression trend (reference only). Green bars = base forecast — mean-reverted to 60% of trend + 40% long-run rate, more conservative.
               </p>
             </CardContent>
           </Card>
@@ -383,14 +384,6 @@ export default function ForecastTool() {
                         </td>
                       ))}
                     </tr>
-                    {/* EPS row */}
-                    <tr className="border-b bg-muted/5">
-                      <td className="px-4 py-2.5 text-xs text-muted-foreground">Projected EPS</td>
-                      <td className="px-3 py-2.5 text-xs text-muted-foreground">{fmtPct(forecast.assumptions.epsCAGR * 100)} CAGR</td>
-                      {forecast.projections.map((p: any) => (
-                        <td key={p.year} className="text-right px-4 py-2.5 font-mono text-xs">₹{p.projectedEPS.toFixed(1)}</td>
-                      ))}
-                    </tr>
                     {/* Bear */}
                     <tr className="border-b">
                       <td className="px-4 py-3">
@@ -399,12 +392,14 @@ export default function ForecastTool() {
                           <span className="font-medium text-red-400 text-sm">Bear</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">
-                        PE {(forecast.assumptions.peMultiple * forecast.assumptions.bearMultiple).toFixed(0)} (×{forecast.assumptions.bearMultiple})
+                      <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
+                        <div>EPS growth {fmtPct(forecast.assumptions.bearEpsCAGR * 100, 1)}/yr</div>
+                        <div>PE {forecast.assumptions.bearPE.toFixed(0)} (de-rated −32%)</div>
                       </td>
                       {forecast.projections.map((p: any) => (
                         <td key={p.year} className="text-right px-4 py-3">
                           <div className="font-mono font-semibold text-red-400">₹{fmt(p.priceTargetBear)}</div>
+                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPSBear.toFixed(1)}</div>
                           {forecast.currentPrice && (
                             <div className="text-[10px] text-red-400/70">
                               {fmtPct(((p.priceTargetBear - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -421,10 +416,15 @@ export default function ForecastTool() {
                           <span className="font-medium text-blue-400 text-sm">Base</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">PE {fmt(forecast.assumptions.peMultiple)} (current)</td>
+                      <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
+                        <div>EPS growth {fmtPct(forecast.assumptions.baseEpsCAGR * 100, 1)}/yr</div>
+                        <div>PE {forecast.assumptions.basePE.toFixed(0)} (unchanged)</div>
+                        <div className="text-[10px] text-muted-foreground/60">60% trend + 40% long-run mean</div>
+                      </td>
                       {forecast.projections.map((p: any) => (
                         <td key={p.year} className="text-right px-4 py-3">
                           <div className="font-mono font-semibold text-blue-400">₹{fmt(p.priceTargetBase)}</div>
+                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPS.toFixed(1)}</div>
                           {forecast.currentPrice && (
                             <div className="text-[10px] text-blue-400/70">
                               {fmtPct(((p.priceTargetBase - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -441,12 +441,15 @@ export default function ForecastTool() {
                           <span className="font-medium text-emerald-500 text-sm">Bull</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">
-                        PE {(forecast.assumptions.peMultiple * forecast.assumptions.bullMultiple).toFixed(0)} (×{forecast.assumptions.bullMultiple})
+                      <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
+                        <div>EPS growth {fmtPct(forecast.assumptions.bullEpsCAGR * 100, 1)}/yr</div>
+                        <div>PE {forecast.assumptions.bullPE.toFixed(0)} (re-rated +15%)</div>
+                        <div className="text-[10px] text-muted-foreground/60">Full trend, capped 22%</div>
                       </td>
                       {forecast.projections.map((p: any) => (
                         <td key={p.year} className="text-right px-4 py-3">
                           <div className="font-mono font-semibold text-emerald-500">₹{fmt(p.priceTargetBull)}</div>
+                          <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{p.projectedEPSBull.toFixed(1)}</div>
                           {forecast.currentPrice && (
                             <div className="text-[10px] text-emerald-500/70">
                               {fmtPct(((p.priceTargetBull - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -511,25 +514,41 @@ export default function ForecastTool() {
               <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3 flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5" /> Model Assumptions
               </h4>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-x-8 gap-y-2 text-xs">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-x-8 gap-y-3 text-xs">
                 <div className="flex justify-between md:flex-col">
-                  <span className="text-muted-foreground">Earnings CAGR</span>
-                  <span className="font-semibold font-mono">{fmtPct(forecast.assumptions.epsCAGR * 100, 1)}</span>
+                  <span className="text-muted-foreground">Raw Trend CAGR</span>
+                  <span className="font-semibold font-mono">{fmtPct(forecast.assumptions.rawEpsCAGR * 100, 1)}</span>
                 </div>
                 <div className="flex justify-between md:flex-col">
-                  <span className="text-muted-foreground">Base PE Multiple</span>
-                  <span className="font-semibold font-mono">{fmt(forecast.assumptions.peMultiple)}</span>
+                  <span className="text-muted-foreground">Bear EPS Growth</span>
+                  <span className="font-semibold font-mono text-red-400">{fmtPct(forecast.assumptions.bearEpsCAGR * 100, 1)}</span>
                 </div>
                 <div className="flex justify-between md:flex-col">
-                  <span className="text-muted-foreground">Normalized Base EPS</span>
-                  <span className="font-semibold font-mono">₹{forecast.assumptions.baseEPS.toFixed(1)}</span>
+                  <span className="text-muted-foreground">Base EPS Growth</span>
+                  <span className="font-semibold font-mono text-blue-400">{fmtPct(forecast.assumptions.baseEpsCAGR * 100, 1)}</span>
                 </div>
                 <div className="flex justify-between md:flex-col">
-                  <span className="text-muted-foreground">Last Historical FY</span>
-                  <span className="font-semibold">{forecast.assumptions.lastFY}</span>
+                  <span className="text-muted-foreground">Bull EPS Growth</span>
+                  <span className="font-semibold font-mono text-emerald-500">{fmtPct(forecast.assumptions.bullEpsCAGR * 100, 1)}</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Bear PE</span>
+                  <span className="font-semibold font-mono text-red-400">{forecast.assumptions.bearPE.toFixed(0)} (−32%)</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Base PE</span>
+                  <span className="font-semibold font-mono">{forecast.assumptions.basePE.toFixed(0)}</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Bull PE</span>
+                  <span className="font-semibold font-mono text-emerald-500">{forecast.assumptions.bullPE.toFixed(0)} (+15%)</span>
+                </div>
+                <div className="flex justify-between md:flex-col">
+                  <span className="text-muted-foreground">Start EPS (normalized)</span>
+                  <span className="font-semibold font-mono">₹{forecast.assumptions.startEPS.toFixed(1)}</span>
                 </div>
                 <div className="flex justify-between md:flex-col col-span-2">
-                  <span className="text-muted-foreground">Disrupted Years</span>
+                  <span className="text-muted-foreground">Disrupted Years (excl. from trend)</span>
                   <span className="font-medium">
                     {forecast.disruption.disruptedYears.length > 0
                       ? forecast.disruption.disruptedYears.map(formatYear).join(", ")
@@ -538,7 +557,7 @@ export default function ForecastTool() {
                 </div>
                 <div className="flex justify-between md:flex-col col-span-2">
                   <span className="text-muted-foreground">Methodology</span>
-                  <span className="text-muted-foreground/80">Log-linear regression on historical EPS · Disrupted years excluded from trend fit</span>
+                  <span className="text-muted-foreground/80">Log-linear regression → mean reversion to 12% long-run rate · Each scenario uses independent EPS growth + PE assumption</span>
                 </div>
               </div>
             </CardContent>
