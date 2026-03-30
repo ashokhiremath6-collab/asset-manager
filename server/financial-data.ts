@@ -1182,6 +1182,28 @@ function parseScreenerTableSection(html: string, sectionId: string): {
 const screenerHistCache: Record<string, { data: ScreenerHistoricals; ts: number }> = {};
 const SCREENER_HIST_TTL = 60 * 60 * 1000;
 
+// Search Screener's own API to resolve a company name → URL slug
+export async function searchScreenerSlug(query: string): Promise<string | null> {
+  try {
+    const url = `https://www.screener.in/api/company/search/?q=${encodeURIComponent(query)}&index=on`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'application/json',
+        'Referer': 'https://www.screener.in/',
+      },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0 && data[0].url) {
+      // URL format: "/company/ASTECLIFE/" → slug = "ASTECLIFE"
+      return data[0].url.replace('/company/', '').replace(/\/$/, '').toUpperCase();
+    }
+  } catch {}
+  return null;
+}
+
 export async function getScreenerHistoricals(screenerTicker: string): Promise<ScreenerHistoricals> {
   const key = screenerTicker.toUpperCase();
   const cached = screenerHistCache[key];

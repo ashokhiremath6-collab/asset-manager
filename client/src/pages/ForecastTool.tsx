@@ -302,11 +302,35 @@ export default function ForecastTool() {
       {/* Insufficient data */}
       {forecast && forecast.status === 'insufficient_data' && !isLoading && (
         <Card className="border-yellow-500/30 bg-yellow-500/5">
-          <CardContent className="pt-4 flex items-center gap-3 text-sm">
-            <AlertTriangle className="h-4 w-4 text-yellow-500 shrink-0" />
-            <div>
-              <div className="font-medium text-yellow-600 dark:text-yellow-400">Insufficient Data</div>
-              <div className="text-xs text-muted-foreground mt-0.5">{forecast.message}</div>
+          <CardContent className="pt-4 flex items-start gap-3 text-sm">
+            <AlertTriangle className="h-4 w-4 text-yellow-500 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              {forecast.companyName ? (
+                <>
+                  <div className="font-medium text-yellow-600 dark:text-yellow-400">
+                    Found: {forecast.companyName}
+                    {(forecast as any).resolvedTicker && (forecast as any).resolvedTicker !== ticker && (
+                      <span className="ml-2 text-xs font-mono text-muted-foreground">({(forecast as any).resolvedTicker})</span>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">{forecast.message}</div>
+                  <div className="text-xs text-muted-foreground">
+                    This company may have loss-making years that reduce the usable EPS history. Try checking{" "}
+                    <a href={`https://www.screener.in/company/${(forecast as any).resolvedTicker || forecast.ticker}/`} target="_blank" rel="noreferrer" className="underline text-blue-500">Screener.in</a>{" "}
+                    to verify the EPS trend.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-medium text-yellow-600 dark:text-yellow-400">Company Not Found on Screener.in</div>
+                  <div className="text-xs text-muted-foreground">
+                    Looked up: <span className="font-mono">{(forecast as any).resolvedTicker || ticker}</span>
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Try the exact NSE ticker (e.g. <span className="font-mono">ASTECLIFE</span> not <span className="font-mono">ASTEC</span>), or use the search dropdown to pick from suggestions.
+                  </div>
+                </>
+              )}
             </div>
           </CardContent>
         </Card>

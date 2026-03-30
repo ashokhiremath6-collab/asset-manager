@@ -10,7 +10,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -6977,39 +6977,58 @@ Respond with ONLY valid JSON:
       const { ticker } = req.params;
       if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
 
-      // Helper: resolve a query to an NSE/BO ticker via Yahoo Finance search
-      const resolveViaYahoo = async (query: string): Promise<string | null> => {
+      const raw = ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").trim();
+      const looksLikeName = /\s/.test(raw) || raw.length > 20;
+
+      // Resolve ticker: Screener's own search API → Yahoo Finance fallback
+      const resolveSlug = async (query: string): Promise<string | null> => {
+        // 1. Try Screener's search API (returns exact URL slug)
+        const screenerSlug = await searchScreenerSlug(query);
+        if (screenerSlug) {
+          console.log(`[forecast] Screener search: "${query}" → ${screenerSlug}`);
+          return screenerSlug;
+        }
+        // 2. Fallback: Yahoo Finance search → strip exchange suffix
         try {
           const results = await searchYahooFinance(query);
           const indian = (results as any[]).find((r: any) => /\.(NS|BO)$/i.test(r.ticker));
-          if (indian) return indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+          if (indian) {
+            const slug = indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+            console.log(`[forecast] Yahoo Finance fallback: "${query}" → ${slug}`);
+            return slug;
+          }
         } catch {}
         return null;
       };
 
-      let screenerTicker = ticker.toUpperCase().replace(/\.(NS|BO|BSE|NSE)$/i, "");
+      let screenerTicker = raw.toUpperCase();
 
-      // If input contains spaces or is unusually long it's a company name — resolve first
-      const looksLikeName = /\s/.test(screenerTicker) || screenerTicker.length > 20;
+      // If input looks like a company name, resolve to slug first
       if (looksLikeName) {
-        const resolved = await resolveViaYahoo(ticker);
+        const resolved = await resolveSlug(raw);
         if (resolved) screenerTicker = resolved;
+        else console.log(`[forecast] Could not resolve name "${raw}" — trying as-is`);
       }
 
+      console.log(`[forecast] Fetching Screener data for: ${screenerTicker}`);
       let historicals = await getScreenerHistoricals(screenerTicker);
       let forecast = computeStockForecast(historicals);
+      console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}`);
 
-      // Fallback: if still insufficient data, search Yahoo Finance and retry with the resolved ticker
-      if (forecast.status !== 'ok' && !looksLikeName) {
-        const resolved = await resolveViaYahoo(screenerTicker);
+      // If no company found (page not fetched), try resolving via Screener/Yahoo and retry
+      if (!historicals.companyName && !looksLikeName) {
+        console.log(`[forecast] Company not found for "${screenerTicker}", trying search resolution…`);
+        const resolved = await resolveSlug(screenerTicker);
         if (resolved && resolved !== screenerTicker) {
           historicals = await getScreenerHistoricals(resolved);
           forecast = computeStockForecast(historicals);
+          console.log(`[forecast] Retry result for ${resolved}: status=${forecast.status}, company=${forecast.companyName}`);
         }
       }
 
-      res.json(forecast);
+      res.json({ ...forecast, resolvedTicker: historicals.ticker });
     } catch (err: any) {
+      console.error(`[forecast] Error:`, err);
       res.status(500).json({ error: err.message || "Forecast failed" });
     }
   });
