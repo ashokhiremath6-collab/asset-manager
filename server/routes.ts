@@ -7015,10 +7015,25 @@ Respond with ONLY valid JSON:
       let forecast = computeStockForecast(historicals);
       console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}`);
 
-      // If no company found (page not fetched), try resolving via Screener/Yahoo and retry
-      if (!historicals.companyName && !looksLikeName) {
-        console.log(`[forecast] Company not found for "${screenerTicker}", trying search resolution…`);
-        const resolved = await resolveSlug(screenerTicker);
+      // If no company found (page not fetched), try more resolutions and retry
+      if (!historicals.companyName) {
+        console.log(`[forecast] Company not found for "${screenerTicker}", escalating resolution…`);
+        // For name inputs: Screener search already tried — go straight to Yahoo Finance
+        // For ticker inputs: try Screener search + Yahoo Finance
+        let resolved: string | null = null;
+        if (looksLikeName) {
+          // Screener search was used first but may have returned wrong slug — try Yahoo Finance
+          try {
+            const results = await searchYahooFinance(raw);
+            const indian = (results as any[]).find((r: any) => /\.(NS|BO)$/i.test(r.ticker));
+            if (indian) {
+              resolved = indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+              console.log(`[forecast] Yahoo Finance fallback for name: "${raw}" → ${resolved}`);
+            }
+          } catch {}
+        } else {
+          resolved = await resolveSlug(screenerTicker);
+        }
         if (resolved && resolved !== screenerTicker) {
           historicals = await getScreenerHistoricals(resolved);
           forecast = computeStockForecast(historicals);

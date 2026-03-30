@@ -1197,8 +1197,13 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
     if (!res.ok) return null;
     const data = await res.json();
     if (Array.isArray(data) && data.length > 0 && data[0].url) {
-      // URL format: "/company/ASTECLIFE/" → slug = "ASTECLIFE"
-      return data[0].url.replace('/company/', '').replace(/\/$/, '').toUpperCase();
+      // URL can be "/company/ASTECLIFE/" OR "/company/ASTEC/consolidated/"
+      // Always take only the first path segment after /company/
+      const parts = (data[0].url as string).split('/').filter(Boolean);
+      // parts: ["company", "ASTECLIFE"] or ["company", "ASTEC", "consolidated"]
+      if (parts.length >= 2 && parts[0] === 'company') {
+        return parts[1].toUpperCase();
+      }
     }
   } catch {}
   return null;
