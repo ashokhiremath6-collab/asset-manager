@@ -122,13 +122,13 @@ export default function ForecastTool() {
     const projected = forecast.projections.map((p: any) => ({
       label: p.year,
       fullYear: p.year,
-      barValue: p.projectedEPS,       // base scenario EPS (mean-reverted, more conservative)
+      barValue: getEffectiveEPS(p.year, p.projectedEPS),  // updates live when user overrides EPS
       normalizedEPS: p.trendEPS,      // pure regression trend (reference — typically higher)
       isDisrupted: false,
       isProjected: true,
     }));
     return [...historical, ...projected];
-  }, [forecast]);
+  }, [forecast, customEPS]);
 
   const revenueData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
