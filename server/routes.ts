@@ -7012,7 +7012,7 @@ Respond with ONLY valid JSON:
 
       console.log(`[forecast] Fetching Screener data for: ${screenerTicker}`);
       // Fetch historicals and peers in parallel
-      const [historicals, peers] = await Promise.all([
+      let [historicals, peers] = await Promise.all([
         getScreenerHistoricals(screenerTicker),
         getScreenerPeers(screenerTicker).catch(() => []),
       ]);
