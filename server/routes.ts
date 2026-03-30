@@ -6976,9 +6976,38 @@ Respond with ONLY valid JSON:
     try {
       const { ticker } = req.params;
       if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
-      const screenerTicker = ticker.toUpperCase().replace(/\.(NS|BO|BSE|NSE)$/i, "");
-      const historicals = await getScreenerHistoricals(screenerTicker);
-      const forecast = computeStockForecast(historicals);
+
+      // Helper: resolve a query to an NSE/BO ticker via Yahoo Finance search
+      const resolveViaYahoo = async (query: string): Promise<string | null> => {
+        try {
+          const results = await searchYahooFinance(query);
+          const indian = (results as any[]).find((r: any) => /\.(NS|BO)$/i.test(r.ticker));
+          if (indian) return indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
+        } catch {}
+        return null;
+      };
+
+      let screenerTicker = ticker.toUpperCase().replace(/\.(NS|BO|BSE|NSE)$/i, "");
+
+      // If input contains spaces or is unusually long it's a company name — resolve first
+      const looksLikeName = /\s/.test(screenerTicker) || screenerTicker.length > 20;
+      if (looksLikeName) {
+        const resolved = await resolveViaYahoo(ticker);
+        if (resolved) screenerTicker = resolved;
+      }
+
+      let historicals = await getScreenerHistoricals(screenerTicker);
+      let forecast = computeStockForecast(historicals);
+
+      // Fallback: if still insufficient data, search Yahoo Finance and retry with the resolved ticker
+      if (forecast.status !== 'ok' && !looksLikeName) {
+        const resolved = await resolveViaYahoo(screenerTicker);
+        if (resolved && resolved !== screenerTicker) {
+          historicals = await getScreenerHistoricals(resolved);
+          forecast = computeStockForecast(historicals);
+        }
+      }
+
       res.json(forecast);
     } catch (err: any) {
       res.status(500).json({ error: err.message || "Forecast failed" });
