@@ -1124,6 +1124,19 @@ export interface StockForecast {
   currentPE: number | null;
   currentEPS: number | null;
   upside: { baseCase: number | null; bullCase: number | null };
+  reverseDCF?: {
+    horizon: number;           // projection years (10)
+    baseDiscountRate: number;  // 12%
+    baseTerminalPE: number;    // peer-adjusted PE used as exit multiple
+    // Implied EPS CAGR that makes DCF(price) = today's market price
+    impliedGrowthAtBase: number | null;
+    // Sensitivity grid: every combination of discount rate × terminal PE
+    sensitivity: Array<{
+      discountRate: number;
+      terminalPE: number;
+      impliedGrowth: number | null;
+    }>;
+  };
 }
 
 function parseScreenerTableSection(html: string, sectionId: string): {
@@ -1277,6 +1290,35 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
 // Long-run nominal EPS CAGR mean for Indian equities (used for mean reversion)
 const INDIA_LONG_RUN_EPS_CAGR = 0.12;
 
+// Reverse DCF: Numerically solve for the EPS growth rate 'g' such that
+// the present value of projected earnings + terminal value equals the current price.
+// PV(g) = Σ(t=1..T) [EPS₀×(1+g)^t / (1+r)^t]  +  EPS₀×(1+g)^T × terminalPE / (1+r)^T
+// Uses bisection over g ∈ [−50%, +200%].
+function solveImpliedGrowth(
+  price: number, eps0: number, terminalPE: number, r: number, T: number
+): number | null {
+  if (!price || !eps0 || price <= 0 || eps0 <= 0 || terminalPE <= 0 || T <= 0) return null;
+
+  // PV = Σ(t=1..T) EPS₀(1+g)^t/(1+r)^t  +  EPS₀(1+g)^T × terminalPE/(1+r)^T
+  const pv = (g: number): number => {
+    let s = 0;
+    for (let t = 1; t <= T; t++) s += eps0 * Math.pow(1 + g, t) / Math.pow(1 + r, t);
+    const terminal = eps0 * Math.pow(1 + g, T) * terminalPE / Math.pow(1 + r, T);
+    return s + terminal;
+  };
+
+  // PV is monotonically increasing in g; bisect for g where pv(g) = price
+  let lo = -0.50, hi = 2.00;
+  if (pv(lo) > price) return null; // even at −50% growth, DCF > price (extreme overvaluation)
+  if (pv(hi) < price) return null; // impossible: even at +200% growth, DCF < price
+  for (let i = 0; i < 120; i++) {
+    const mid = (lo + hi) / 2;
+    pv(mid) < price ? lo = mid : hi = mid;
+    if (hi - lo < 1e-7) break;
+  }
+  return (lo + hi) / 2;
+}
+
 export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: number | null): StockForecast {
   const emptyAssumptions = {
     rawEpsCAGR: 0, bearEpsCAGR: 0, baseEpsCAGR: 0, bullEpsCAGR: 0,
@@ -1400,6 +1442,29 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
     ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Trend line normalized; all scenarios start from the regression baseline.`
     : 'No significant disruption detected in the historical EPS series.';
 
+  // ── Reverse DCF ───────────────────────────────────────────────────────────
+  // Use the most recent positive EPS as starting point (prefer currentEPS)
+  const rdcfEPS = currentEPS ?? startEPS;
+  const rdcfPrice = h.currentPrice;
+  const DCF_HORIZON = 10;
+  const DCF_DISCOUNT_RATES = [0.10, 0.12, 0.14];
+  // Terminal PE scenarios: 75% / 100% / 125% of basePE
+  const DCF_TERMINAL_PE_MULTS = [0.75, 1.00, 1.25];
+  const baseTerminalPE = basePE;
+
+  let reverseDCF: StockForecast['reverseDCF'] = undefined;
+  if (rdcfPrice && rdcfPrice > 0 && rdcfEPS && rdcfEPS > 0) {
+    const impliedGrowthAtBase = solveImpliedGrowth(rdcfPrice, rdcfEPS, baseTerminalPE, 0.12, DCF_HORIZON);
+    const sensitivity = DCF_DISCOUNT_RATES.flatMap(r =>
+      DCF_TERMINAL_PE_MULTS.map(mult => ({
+        discountRate: r,
+        terminalPE: Math.round(baseTerminalPE * mult),
+        impliedGrowth: solveImpliedGrowth(rdcfPrice, rdcfEPS, baseTerminalPE * mult, r, DCF_HORIZON),
+      }))
+    );
+    reverseDCF = { horizon: DCF_HORIZON, baseDiscountRate: 0.12, baseTerminalPE, impliedGrowthAtBase, sensitivity };
+  }
+
   return {
     ticker: h.ticker, companyName: h.companyName, status: 'ok',
     historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, normalizedEps },
@@ -1414,5 +1479,6 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
     },
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS,
     upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
+    reverseDCF,
   };
 }

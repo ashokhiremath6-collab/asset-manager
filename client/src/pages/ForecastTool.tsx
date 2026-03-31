@@ -13,7 +13,7 @@ import {
 import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
-  Pencil, X,
+  Pencil, X, Calculator,
 } from "lucide-react";
 
 const EXAMPLES = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE", "TITAN", "ASIANPAINT"];
@@ -707,6 +707,155 @@ export default function ForecastTool() {
               </div>
             </CardContent>
           </Card>
+
+          {/* ── Reverse DCF ──────────────────────────────────────────────────── */}
+          {forecast.reverseDCF && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                  <Calculator className="h-4 w-4" />
+                  Reverse DCF — Implied EPS Growth Rate
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {/* Headline */}
+                {(() => {
+                  const rdcf = forecast.reverseDCF!;
+                  const implied = rdcf.impliedGrowthAtBase;
+                  const base = forecast.assumptions.baseEpsCAGR;
+                  const bull = forecast.assumptions.bullEpsCAGR;
+                  const bear = forecast.assumptions.bearEpsCAGR;
+                  const verdict = implied == null ? null
+                    : implied < bear ? "below-bear"
+                    : implied < base ? "below-base"
+                    : implied < bull ? "above-base"
+                    : "above-bull";
+                  const verdictText: Record<string, string> = {
+                    "below-bear":  "Market is pricing in growth below even your Bear scenario — stock may be undervalued if the business stabilises.",
+                    "below-base":  "Market expects less growth than your Base forecast — potential upside if base assumptions hold.",
+                    "above-base":  "Market expects more growth than your Base scenario — execution must beat consensus to justify the price.",
+                    "above-bull":  "Market is pricing in growth above even your Bull scenario — significant optimism already baked in.",
+                  };
+                  const verdictColor: Record<string, string> = {
+                    "below-bear": "text-emerald-500", "below-base": "text-emerald-400",
+                    "above-base": "text-amber-400",  "above-bull":  "text-red-400",
+                  };
+                  return (
+                    <div className="space-y-3">
+                      {/* Key metric */}
+                      <div className="flex flex-wrap items-end gap-6">
+                        <div>
+                          <div className="text-[11px] text-muted-foreground uppercase tracking-wide mb-0.5">
+                            Implied EPS CAGR (12% discount · {rdcf.horizon}yr · exit PE {rdcf.baseTerminalPE})
+                          </div>
+                          {implied != null ? (
+                            <div className={`text-3xl font-bold font-mono ${verdict ? verdictColor[verdict] : ""}`}>
+                              {fmtPct(implied * 100, 1)}
+                            </div>
+                          ) : (
+                            <div className="text-lg font-mono text-muted-foreground">Out of range</div>
+                          )}
+                        </div>
+                        {/* Scenario comparison bar */}
+                        <div className="flex-1 min-w-[220px]">
+                          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mb-1">
+                            <span className="text-red-400">Bear {fmtPct(bear * 100, 1)}</span>
+                            <span className="mx-1">·</span>
+                            <span className="text-blue-400">Base {fmtPct(base * 100, 1)}</span>
+                            <span className="mx-1">·</span>
+                            <span className="text-emerald-400">Bull {fmtPct(bull * 100, 1)}</span>
+                          </div>
+                          <div className="relative h-2 rounded-full bg-muted overflow-visible">
+                            {/* Coloured track */}
+                            <div className="absolute inset-0 flex rounded-full overflow-hidden">
+                              <div className="flex-1 bg-red-500/30" />
+                              <div className="flex-1 bg-amber-500/30" />
+                              <div className="flex-1 bg-emerald-500/30" />
+                            </div>
+                            {/* Implied marker */}
+                            {implied != null && (
+                              <div
+                                className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-white bg-blue-500 shadow"
+                                style={{
+                                  left: `${Math.min(100, Math.max(0, ((implied - bear) / Math.max(bull - bear, 0.01)) * 100))}%`,
+                                }}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {/* Verdict */}
+                      {verdict && (
+                        <p className={`text-sm ${verdictColor[verdict]}`}>{verdictText[verdict]}</p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Sensitivity grid */}
+                <div>
+                  <div className="text-[11px] text-muted-foreground mb-2">
+                    Implied EPS CAGR at different discount rates and exit PE multiples:
+                  </div>
+                  <div className="overflow-auto">
+                    <table className="w-full text-xs border rounded-md overflow-hidden">
+                      <thead>
+                        <tr className="bg-muted/40 border-b">
+                          <th className="text-left px-3 py-2 text-muted-foreground font-medium">Exit PE</th>
+                          {[0.10, 0.12, 0.14].map(r => (
+                            <th key={r} className={`text-right px-3 py-2 font-medium ${r === 0.12 ? "text-blue-400" : "text-muted-foreground"}`}>
+                              {(r * 100).toFixed(0)}% WACC {r === 0.12 ? "(base)" : ""}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[0.75, 1.00, 1.25].map((mult, rowIdx) => {
+                          const pe = Math.round(forecast.reverseDCF!.baseTerminalPE * mult);
+                          return (
+                            <tr key={mult} className={`border-b last:border-0 ${mult === 1.00 ? "bg-blue-500/5" : ""}`}>
+                              <td className="px-3 py-2 font-medium">
+                                PE {pe}
+                                {mult === 1.00 && <span className="ml-1 text-[10px] text-muted-foreground">(base)</span>}
+                                {mult === 0.75 && <span className="ml-1 text-[10px] text-muted-foreground">(−25%)</span>}
+                                {mult === 1.25 && <span className="ml-1 text-[10px] text-muted-foreground">(+25%)</span>}
+                              </td>
+                              {[0.10, 0.12, 0.14].map(r => {
+                                const cell = forecast.reverseDCF!.sensitivity.find(
+                                  s => s.discountRate === r && s.terminalPE === pe
+                                );
+                                const g = cell?.impliedGrowth ?? null;
+                                const baseCagr = forecast.assumptions.baseEpsCAGR;
+                                const color = g == null ? "text-muted-foreground"
+                                  : g < forecast.assumptions.bearEpsCAGR ? "text-emerald-500"
+                                  : g < baseCagr ? "text-emerald-400"
+                                  : g < forecast.assumptions.bullEpsCAGR ? "text-amber-400"
+                                  : "text-red-400";
+                                return (
+                                  <td key={r} className={`text-right px-3 py-2 font-mono font-semibold ${color} ${r === 0.12 && mult === 1.00 ? "bg-blue-500/10" : ""}`}>
+                                    {g != null ? fmtPct(g * 100, 1) : "—"}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground mt-1.5">
+                    Green = market pricing below your scenario (potential upside) · Red = market pricing in more than Bull scenario (expensive)
+                  </p>
+                </div>
+
+                {/* Method note */}
+                <p className="text-[10px] text-muted-foreground">
+                  Methodology: PV = Σ(t=1..{forecast.reverseDCF!.horizon}) [EPS₀×(1+g)^t/(1+r)^t] + EPS₀×(1+g)^{forecast.reverseDCF!.horizon}×PE/(1+r)^{forecast.reverseDCF!.horizon}.
+                  Solved numerically (bisection) for g given today's market price. EPS₀ = last reported positive EPS = ₹{forecast.currentEPS?.toFixed(1) ?? "—"}.
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Assumptions */}
           <Card className="border-muted/60">
