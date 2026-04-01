@@ -1201,28 +1201,46 @@ const SCREENER_HIST_TTL = 60 * 60 * 1000;
 
 // Search Screener's own API to resolve a company name → URL slug
 export async function searchScreenerSlug(query: string): Promise<string | null> {
-  try {
-    const url = `https://www.screener.in/api/company/search/?q=${encodeURIComponent(query)}&index=on`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'X-Requested-With': 'XMLHttpRequest',
-        'Accept': 'application/json',
-        'Referer': 'https://www.screener.in/',
-      },
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (Array.isArray(data) && data.length > 0 && data[0].url) {
-      // URL can be "/company/ASTECLIFE/" OR "/company/ASTEC/consolidated/"
-      // Always take only the first path segment after /company/
-      const parts = (data[0].url as string).split('/').filter(Boolean);
-      // parts: ["company", "ASTECLIFE"] or ["company", "ASTEC", "consolidated"]
-      if (parts.length >= 2 && parts[0] === 'company') {
+  const hdrs = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'X-Requested-With': 'XMLHttpRequest',
+    'Accept': 'application/json',
+    'Referer': 'https://www.screener.in/',
+  };
+  // Return first alphanumeric slug from results — skip numeric BSE codes (old/delisted listings)
+  const firstAlphaSlug = (data: any[]): string | null => {
+    for (const item of data) {
+      if (!item.url) continue;
+      const parts = (item.url as string).split('/').filter(Boolean);
+      if (parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1])) {
         return parts[1].toUpperCase();
       }
     }
-  } catch {}
+    return null;
+  };
+
+  // Build a list of queries to try: full query, then progressively drop words from the right
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const candidates: string[] = [query];
+  for (let drop = 1; drop < words.length - 1; drop++) {
+    candidates.push(words.slice(0, words.length - drop).join(' '));
+  }
+
+  for (const q of candidates) {
+    const endpoints = [
+      `https://www.screener.in/api/company/search/?q=${encodeURIComponent(q)}&index=on`,
+      `https://www.screener.in/api/company/search/?q=${encodeURIComponent(q)}&v=3&fts=1`,
+    ];
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { headers: hdrs });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const slug = firstAlphaSlug(Array.isArray(data) ? data : []);
+        if (slug) return slug;
+      } catch {}
+    }
+  }
   return null;
 }
 
