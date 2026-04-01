@@ -83,31 +83,34 @@ const deColor  = (v: number|null) => v == null ? '' : v <= 1  ? 'text-emerald-50
 const EXAMPLES = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE", "TITAN", "ASIANPAINT", "PIDILITIND", "NESTLEIND"];
 
 // ─── Search dropdown ──────────────────────────────────────────────────────────
-function TickerSearch({ onSelect }: { onSelect: (ticker: string) => void }) {
-  const [input, setInput] = useState('');
+function TickerSearch({ value, onChange, onSelect }: {
+  value: string;
+  onChange: (v: string) => void;
+  onSelect: (ticker: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const { data: results = [] } = useQuery<any[]>({
-    queryKey: ['security-search', input],
+    queryKey: ['security-search', value],
     queryFn: async () => {
-      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(input)}`);
+      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(value)}`);
       if (!r.ok) return [];
       return r.json();
     },
-    enabled: input.trim().length >= 2,
+    enabled: value.trim().length >= 2,
     staleTime: 60_000,
   });
 
   const handleChange = useCallback((v: string) => {
-    setInput(v);
+    onChange(v);
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => setOpen(v.trim().length >= 2), 380);
-  }, []);
+  }, [onChange]);
 
   const handleSelect = (raw: string) => {
     const clean = raw.replace(/\.(NS|BO)$/i, '');
-    setInput(clean);
+    onChange(clean);
     setOpen(false);
     onSelect(clean);
   };
@@ -117,11 +120,11 @@ function TickerSearch({ onSelect }: { onSelect: (ticker: string) => void }) {
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
         <Input
-          value={input}
+          value={value}
           onChange={e => handleChange(e.target.value)}
-          onFocus={() => input.length >= 2 && setOpen(true)}
+          onFocus={() => value.length >= 2 && setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onKeyDown={e => { if (e.key === 'Enter' && input.trim()) { setOpen(false); onSelect(input.trim().toUpperCase()); } }}
+          onKeyDown={e => { if (e.key === 'Enter' && value.trim()) { setOpen(false); onSelect(value.trim()); } }}
           placeholder="Ticker or company name…"
           className="pl-9 font-mono"
           data-testid="forensic-ticker-input"
@@ -229,6 +232,7 @@ export default function ForensicAnalysis() {
   const handleSearch = (t: string) => {
     const clean = t.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
     if (!clean) return;
+    setTicker(clean);
     setActiveTicker(clean);
   };
 
@@ -272,8 +276,16 @@ export default function ForensicAnalysis() {
       <Card>
         <CardContent className="pt-5 pb-4">
           <div className="flex flex-wrap gap-3 items-center">
-            <TickerSearch onSelect={handleSearch} />
-            <Button onClick={() => handleSearch(ticker || activeTicker)} disabled={isLoading} data-testid="forensic-run-btn">
+            <TickerSearch
+              value={ticker}
+              onChange={setTicker}
+              onSelect={handleSearch}
+            />
+            <Button
+              onClick={() => handleSearch(ticker)}
+              disabled={isLoading || !ticker.trim()}
+              data-testid="forensic-run-btn"
+            >
               {isLoading ? 'Analysing…' : 'Run Analysis'}
             </Button>
             {activeTicker && (
