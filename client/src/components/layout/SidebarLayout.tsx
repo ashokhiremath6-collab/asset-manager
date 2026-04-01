@@ -37,6 +37,7 @@ import {
   Users,
   Shield,
   Zap,
+  Microscope,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -71,6 +72,7 @@ const OTHER_NAV_ITEMS = [
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },
   { label: "Stock Forecasting", icon: Zap, href: "/forecast" },
+  { label: "Forensic Analysis", icon: Microscope, href: "/forensic" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },
   { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },

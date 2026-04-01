@@ -1482,3 +1482,412 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
     reverseDCF,
   };
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FORENSIC ACCOUNTING ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface ForensicReport {
+  ticker: string;
+  companyName: string | null;
+  status: 'ok' | 'error';
+  error?: string;
+  years: string[];          // e.g. ["Mar 2019", "Mar 2020", …] most-recent last
+
+  // Raw financials (₹ Cr)
+  financials: {
+    sales:        (number|null)[];
+    ebitda:       (number|null)[];   // Operating Profit
+    depreciation: (number|null)[];
+    interest:     (number|null)[];
+    otherIncome:  (number|null)[];
+    pat:          (number|null)[];
+    opm:          (number|null)[];   // %
+    eps:          (number|null)[];
+  };
+  balanceSheet: {
+    shareCapital:    (number|null)[];
+    reserves:        (number|null)[];
+    equity:          (number|null)[];  // shareCapital + reserves
+    borrowings:      (number|null)[];
+    totalLiabilities:(number|null)[];
+    fixedAssets:     (number|null)[];
+    cwip:            (number|null)[];
+    investments:     (number|null)[];
+    debtors:         (number|null)[];  // trade receivables
+    inventory:       (number|null)[];
+    cash:            (number|null)[];
+    totalAssets:     (number|null)[];
+  };
+  cashFlows: {
+    cfo:   (number|null)[];   // Cash from Operations
+    cfi:   (number|null)[];   // Cash from Investing
+    cff:   (number|null)[];   // Cash from Financing
+    capex: (number|null)[];   // CapEx (positive value = outflow)
+    fcf:   (number|null)[];   // CFO - CapEx
+  };
+
+  // Derived forensic metrics
+  metrics: {
+    cashConversionRatio:    (number|null)[];  // CFO / PAT
+    accrualRatio:           (number|null)[];  // (PAT - CFO) / Avg TotalAssets
+    receivablesDays:        (number|null)[];  // Debtors/Sales * 365
+    inventoryDays:          (number|null)[];  // Inventory/COGS * 365
+    debtToEquity:           (number|null)[];
+    fcfMargin:              (number|null)[];  // FCF / Sales %
+    fcfYield:               number|null;      // FCF / MarketCap % (latest year)
+    otherIncomeAsPctPAT:    (number|null)[];
+    revenueGrowthYoY:       (number|null)[];
+    patGrowthYoY:           (number|null)[];
+    cfoGrowthYoY:           (number|null)[];
+  };
+
+  // Beneish M-Score (computed on latest two full years)
+  beneish: {
+    score:   number | null;
+    verdict: 'clean' | 'gray' | 'manipulator' | 'insufficient-data';
+    factors: {
+      dsri:  number|null;  // Days Sales Receivable Index
+      gmi:   number|null;  // Gross Margin Index
+      aqi:   number|null;  // Asset Quality Index
+      sgi:   number|null;  // Sales Growth Index
+      depi:  number|null;  // Depreciation Index
+      sgai:  number|null;  // SG&A Index (often null for Indian cos)
+      tata:  number|null;  // Total Accruals to Total Assets
+      lvgi:  number|null;  // Leverage Index
+    };
+  };
+
+  // Red flags
+  redFlags: Array<{
+    category: string;
+    flag: string;
+    severity: 'high'|'medium'|'low';
+    detail: string;
+  }>;
+
+  currentMarketCap: number | null;
+}
+
+// ── helpers ────────────────────────────────────────────────────────────────
+
+function safe(arr: (number|null)[], i: number): number | null {
+  return arr && arr[i] != null ? arr[i] : null;
+}
+function pctChange(a: number|null, b: number|null): number|null {
+  if (a == null || b == null || a === 0) return null;
+  return (b - a) / Math.abs(a);
+}
+function avg(a: number|null, b: number|null): number|null {
+  if (a == null || b == null) return null;
+  return (a + b) / 2;
+}
+function div(a: number|null, b: number|null): number|null {
+  if (a == null || b == null || b === 0) return null;
+  return a / b;
+}
+
+const forensicCache: Record<string, { data: ForensicReport; ts: number }> = {};
+const FORENSIC_TTL = 60 * 60 * 1000; // 1 hour
+
+export async function fetchForensicData(ticker: string): Promise<ForensicReport> {
+  const key = ticker.toUpperCase().replace(/\.(NS|BO)$/i, '');
+  const cached = forensicCache[key];
+  if (cached && Date.now() - cached.ts < FORENSIC_TTL) return cached.data;
+
+  const empty = (err: string): ForensicReport => ({
+    ticker: key, companyName: null, status: 'error', error: err,
+    years: [], financials: { sales:[], ebitda:[], depreciation:[], interest:[], otherIncome:[], pat:[], opm:[], eps:[] },
+    balanceSheet: { shareCapital:[], reserves:[], equity:[], borrowings:[], totalLiabilities:[], fixedAssets:[], cwip:[], investments:[], debtors:[], inventory:[], cash:[], totalAssets:[] },
+    cashFlows: { cfo:[], cfi:[], cff:[], capex:[], fcf:[] },
+    metrics: { cashConversionRatio:[], accrualRatio:[], receivablesDays:[], inventoryDays:[], debtToEquity:[], fcfMargin:[], fcfYield:null, otherIncomeAsPctPAT:[], revenueGrowthYoY:[], patGrowthYoY:[], cfoGrowthYoY:[] },
+    beneish: { score:null, verdict:'insufficient-data', factors:{ dsri:null,gmi:null,aqi:null,sgi:null,depi:null,sgai:null,tata:null,lvgi:null } },
+    redFlags: [], currentMarketCap: null,
+  });
+
+  try {
+    // ── 1. Resolve slug & fetch HTML ────────────────────────────────────────
+    const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
+    const fetchPage = async (url: string) => {
+      await delay(300 + Math.random() * 300);
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+        redirect: 'follow',
+      });
+      return res.ok ? res.text() : '';
+    };
+
+    let slug = key;
+    // Try searching Screener API if ticker looks like a Yahoo suffix ticker
+    const screenerSlug = await searchScreenerSlug(key);
+    if (screenerSlug) slug = screenerSlug;
+
+    let html = await fetchPage(`https://www.screener.in/company/${slug}/consolidated/`);
+    if (!html || !html.includes('id="profit-loss"')) {
+      html = await fetchPage(`https://www.screener.in/company/${slug}/`);
+    }
+    if (!html || !html.includes('id="profit-loss"')) {
+      return empty(`Company page not found on Screener for ticker: ${key}`);
+    }
+
+    // ── 2. Parse company name & current market data ─────────────────────────
+    const nameMatch = html.match(/<h1[^>]*>\s*([^<\n]+)/);
+    const companyName = nameMatch?.[1]?.trim().replace(/\s+/g, ' ') || null;
+    const ratiosIdx = html.indexOf('id="top-ratios"');
+    const ratiosSection = ratiosIdx > -1 ? html.substring(ratiosIdx, ratiosIdx + 5000) : '';
+    const currentPrice  = extractRatioValue(ratiosSection, 'Current Price');
+    const currentMarketCap = extractRatioValue(ratiosSection, 'Market Cap');
+
+    // ── 3. Parse sections ───────────────────────────────────────────────────
+    const { years: plYears, rows: plRows } = parseScreenerTableSection(html, 'profit-loss');
+    const { years: bsYears, rows: bsRows } = parseScreenerTableSection(html, 'balance-sheet');
+    const { years: cfYears, rows: cfRows } = parseScreenerTableSection(html, 'cash-flow');
+
+    // Use P&L years as canonical; remove TTM
+    const ttmIdx = plYears.findIndex(y => y.toLowerCase().includes('ttm'));
+    const validCount = Math.min(
+      ttmIdx >= 0 ? ttmIdx : plYears.length,
+      10  // cap at 10 years
+    );
+    // Take last N years (most recent last) — Screener puts oldest first
+    const years = plYears.slice(0, validCount);
+    const take = (arr?: (number|null)[], count = validCount) => arr ? arr.slice(0, count) : new Array(count).fill(null);
+
+    // P&L rows (Screener labels vary)
+    const salesRaw   = take(plRows['Sales'] ?? plRows['Revenue from operations'] ?? plRows['Revenue']);
+    const ebitdaRaw  = take(plRows['Operating Profit'] ?? plRows['EBITDA'] ?? plRows['Profit before tax and exceptional items']);
+    const deprRaw    = take(plRows['Depreciation'] ?? plRows['D,A & Impairment'] ?? plRows['Depreciation and Amortization']);
+    const intRaw     = take(plRows['Interest'] ?? plRows['Finance Costs'] ?? plRows['Finance costs']);
+    const otherIncRaw= take(plRows['Other Income'] ?? plRows['Other income']);
+    const patRaw     = take(plRows['Net Profit'] ?? plRows['Profit after tax'] ?? plRows['PAT']);
+    const opmRaw     = take(plRows['OPM'] ?? plRows['OPM %'] ?? plRows['EBITDA Margin %']);
+    const epsRaw     = take(plRows['EPS in Rs'] ?? plRows['EPS (in Rs)'] ?? plRows['EPS']);
+
+    // Balance Sheet rows
+    // Screener BS typically: Share Capital, Reserves, Borrowings, Other Liabilities, Total Liabilities
+    //                         Fixed Assets, CWIP, Investments, Trade Receivables, Inventory, Cash Equivalents, Other Assets, Total Assets
+    const scRaw   = take(bsRows['Share Capital'] ?? bsRows['Equity Share Capital']);
+    const resRaw  = take(bsRows['Reserves'] ?? bsRows['Reserves and Surplus'] ?? bsRows['Other Equity']);
+    const borrRaw = take(bsRows['Borrowings'] ?? bsRows['Long Term Borrowings'] ?? bsRows['Total Debt']);
+    const totLiabRaw = take(bsRows['Total Liabilities'] ?? bsRows['Total Equity and Liabilities']);
+    const faRaw   = take(bsRows['Fixed Assets'] ?? bsRows['Net Fixed Assets'] ?? bsRows['Property, Plant and Equipment']);
+    const cwipRaw = take(bsRows['CWIP'] ?? bsRows['Capital Work in Progress']);
+    const invRaw  = take(bsRows['Investments'] ?? bsRows['Non-Current Investments']);
+    const debtorRaw = take(bsRows['Trade Receivables'] ?? bsRows['Debtors'] ?? bsRows['Receivables'] ?? bsRows['Sundry Debtors']);
+    const inventRaw = take(bsRows['Inventory'] ?? bsRows['Inventories']);
+    const cashRaw   = take(bsRows['Cash Equivalents'] ?? bsRows['Cash and Cash Equivalents'] ?? bsRows['Cash & Equivalents']);
+    const totAssetRaw = take(bsRows['Total Assets'] ?? bsRows['Total Equity and Liabilities']);
+
+    // Cash Flow rows
+    const cfoRaw  = take(cfRows['Cash from Operating Activity'] ?? cfRows['Cash from Operations'] ?? cfRows['Net Cash from Operating Activities']);
+    const cfiRaw  = take(cfRows['Cash from Investing Activity'] ?? cfRows['Cash from Investing'] ?? cfRows['Net Cash from Investing Activities']);
+    const cffRaw  = take(cfRows['Cash from Financing Activity'] ?? cfRows['Cash from Financing'] ?? cfRows['Net Cash from Financing Activities']);
+    // CapEx: look for purchase of fixed assets row; fallback to negative CFI
+    const capexDirectRaw = take(cfRows['Purchase of Fixed Assets'] ?? cfRows['Capital Expenditure'] ?? cfRows['Additions to Fixed Assets']);
+    const capexRaw = capexDirectRaw.map((v, i) => {
+      if (v != null) return Math.abs(v);                // direct row
+      const cfi = safe(cfiRaw, i);
+      return cfi != null ? Math.abs(Math.min(cfi, 0)) : null; // fallback: negative investing as proxy
+    });
+    const fcfRaw = cfoRaw.map((v, i) => {
+      const cfo = v; const cx = safe(capexRaw, i);
+      if (cfo == null) return null;
+      return cx != null ? cfo - cx : cfo;
+    });
+
+    // Equity
+    const equityRaw = scRaw.map((v, i) => {
+      const r = safe(resRaw, i); const s = v;
+      if (s == null && r == null) return null;
+      return (s ?? 0) + (r ?? 0);
+    });
+
+    // ── 4. Derived metrics ───────────────────────────────────────────────────
+    const cashConversionRatio = patRaw.map((v, i) => div(safe(cfoRaw, i), v));
+    const accrualRatio = patRaw.map((v, i) => {
+      const cfo = safe(cfoRaw, i);
+      if (v == null || cfo == null) return null;
+      const ta0 = safe(totAssetRaw, i > 0 ? i - 1 : i);
+      const ta1 = safe(totAssetRaw, i);
+      const avgTA = avg(ta0, ta1) ?? ta1;
+      return avgTA && avgTA !== 0 ? (v - cfo) / Math.abs(avgTA) : null;
+    });
+    const receivablesDays = salesRaw.map((s, i) => {
+      const d = safe(debtorRaw, i);
+      return d != null && s ? (d / s) * 365 : null;
+    });
+    const inventoryDays = salesRaw.map((s, i) => {
+      const inv = safe(inventRaw, i);
+      const opm = safe(opmRaw, i);
+      // COGS ≈ Sales × (1 - OPM/100)
+      const cogs = (s != null && opm != null) ? s * (1 - opm / 100) : (s ?? null);
+      return inv != null && cogs && cogs !== 0 ? (inv / cogs) * 365 : null;
+    });
+    const debtToEquity = borrRaw.map((v, i) => div(v, safe(equityRaw, i)));
+    const fcfMargin = fcfRaw.map((v, i) => {
+      const s = safe(salesRaw, i);
+      return v != null && s && s !== 0 ? (v / s) * 100 : null;
+    });
+    const latestFCF = fcfRaw[fcfRaw.length - 1] ?? null;
+    const fcfYield = (latestFCF != null && currentMarketCap != null && currentMarketCap > 0)
+      ? (latestFCF / currentMarketCap) * 100 : null;
+    const otherIncomeAsPctPAT = patRaw.map((v, i) => {
+      const oi = safe(otherIncRaw, i);
+      return oi != null && v && v !== 0 ? (oi / Math.abs(v)) * 100 : null;
+    });
+    const revenueGrowthYoY = salesRaw.map((v, i) => i === 0 ? null : pctChange(safe(salesRaw, i-1), v));
+    const patGrowthYoY     = patRaw.map((v, i)   => i === 0 ? null : pctChange(safe(patRaw, i-1),   v));
+    const cfoGrowthYoY     = cfoRaw.map((v, i)   => i === 0 ? null : pctChange(safe(cfoRaw, i-1),   v));
+
+    // ── 5. Beneish M-Score ──────────────────────────────────────────────────
+    // Compute on the most recent consecutive pair (last and second-to-last years)
+    const n = validCount;
+    let bScore: number|null = null;
+    let bVerdict: ForensicReport['beneish']['verdict'] = 'insufficient-data';
+    let dsri:number|null=null, gmi:number|null=null, aqi:number|null=null, sgi:number|null=null;
+    let depi:number|null=null, sgai:number|null=null, tata:number|null=null, lvgi:number|null=null;
+
+    if (n >= 2) {
+      const t  = n - 1;  // latest year index
+      const t1 = n - 2;  // previous year index
+
+      const s0  = safe(salesRaw, t1),  s1  = safe(salesRaw, t);
+      const ni0 = safe(patRaw, t1),    ni1 = safe(patRaw, t);
+      const dr0 = safe(debtorRaw, t1), dr1 = safe(debtorRaw, t);
+      const fa0 = safe(faRaw, t1),     fa1 = safe(faRaw, t);
+      const dep0= safe(deprRaw, t1),   dep1= safe(deprRaw, t);
+      const ta0 = safe(totAssetRaw, t1),ta1= safe(totAssetRaw, t);
+      const borr0=safe(borrRaw, t1),   borr1=safe(borrRaw, t);
+      const cfo1 = safe(cfoRaw, t);
+      const inv0  = safe(invRaw, t1),  inv1 = safe(invRaw, t);
+      const cwip0 = safe(cwipRaw,t1),  cwip1= safe(cwipRaw, t);
+      const opm0  = safe(opmRaw, t1),  opm1 = safe(opmRaw, t);
+
+      // DSRI = (DR_t/Sales_t) / (DR_{t-1}/Sales_{t-1})
+      if (dr0 != null && dr1 != null && s0 && s0 !== 0 && s1 && s1 !== 0)
+        dsri = (dr1 / s1) / (dr0 / s0);
+
+      // GMI = GrossMargin_{t-1} / GrossMargin_t  — using OPM as gross margin proxy
+      if (opm0 != null && opm1 != null && opm1 !== 0)
+        gmi = opm0 / opm1;
+
+      // AQI = [1 - (FA_t + InvestmentAssets_t) / TA_t] / [1 - (FA_{t-1} + InvestmentAssets_{t-1}) / TA_{t-1}]
+      // We use PPE+CWIP+Investments as "hard" assets; rest is soft/intangibles/other
+      const hardAssets1 = (fa1 ?? 0) + (cwip1 ?? 0) + (inv1 ?? 0);
+      const hardAssets0 = (fa0 ?? 0) + (cwip0 ?? 0) + (inv0 ?? 0);
+      if (ta0 && ta0 !== 0 && ta1 && ta1 !== 0) {
+        const aqi1 = 1 - hardAssets1 / ta1;
+        const aqi0 = 1 - hardAssets0 / ta0;
+        if (aqi0 !== 0) aqi = aqi1 / aqi0;
+      }
+
+      // SGI = Sales_t / Sales_{t-1}
+      if (s0 && s0 !== 0 && s1 != null) sgi = s1 / s0;
+
+      // DEPI = (Dep_{t-1}/(Dep_{t-1}+FA_{t-1})) / (Dep_t/(Dep_t+FA_t))
+      if (dep0 != null && dep1 != null && fa0 != null && fa1 != null) {
+        const d0 = dep0 + fa0, d1 = dep1 + fa1;
+        if (d0 !== 0 && d1 !== 0) depi = (dep0 / d0) / (dep1 / d1);
+      }
+
+      // SGAI: not reliably available for Indian companies — leave null
+
+      // TATA = (NetIncome_t - CFO_t) / TotalAssets_t
+      if (ni1 != null && cfo1 != null && ta1 && ta1 !== 0)
+        tata = (ni1 - cfo1) / ta1;
+
+      // LVGI = (Borrowings_t / TA_t) / (Borrowings_{t-1} / TA_{t-1})
+      if (borr0 != null && borr1 != null && ta0 && ta0 !== 0 && ta1 && ta1 !== 0)
+        lvgi = (borr1 / ta1) / (borr0 / ta0);
+
+      // M-Score (SGAI term excluded — treat as 0 contribution)
+      const factorsAvailable = [dsri, gmi, aqi, sgi, depi, tata, lvgi].filter(v => v != null).length;
+      if (factorsAvailable >= 5) {
+        bScore = -4.84
+          + 0.920 * (dsri ?? 1)
+          + 0.528 * (gmi  ?? 1)
+          + 0.404 * (aqi  ?? 1)
+          + 0.892 * (sgi  ?? 1)
+          + 0.115 * (depi ?? 1)
+          - 0.172 * (sgai ?? 0)   // 0 if unavailable
+          + 4.679 * (tata ?? 0)
+          - 0.327 * (lvgi ?? 1);
+        bVerdict = bScore > -1.78 ? 'manipulator' : bScore > -2.22 ? 'gray' : 'clean';
+      }
+    }
+
+    // ── 6. Red flag analysis ─────────────────────────────────────────────────
+    const flags: ForensicReport['redFlags'] = [];
+    const lastI = validCount - 1;
+
+    // (a) Cash conversion below 0.8 in any of last 3 years
+    const ccr3 = cashConversionRatio.slice(-3).filter(v => v != null) as number[];
+    const lowCCR = ccr3.filter(v => v < 0.8);
+    if (lowCCR.length >= 2)
+      flags.push({ category:'Cash Quality', severity:'high', flag:'Low Cash Conversion', detail:`CFO/PAT below 80% in ${lowCCR.length} of the last 3 years — profits may not be translating into real cash.` });
+    else if (lowCCR.length === 1)
+      flags.push({ category:'Cash Quality', severity:'medium', flag:'Below-Threshold Cash Conversion', detail:'CFO/PAT dipped below 80% in 1 of the last 3 years — watch for trend.' });
+
+    // (b) Receivables growing faster than revenue
+    const recDaysOld = receivablesDays[lastI - 1], recDaysNew = receivablesDays[lastI];
+    if (recDaysOld != null && recDaysNew != null && recDaysNew > recDaysOld * 1.15)
+      flags.push({ category:'Working Capital', severity:'high', flag:'Receivables Days Expanding', detail:`Receivables days rose from ${recDaysOld.toFixed(0)} to ${recDaysNew.toFixed(0)} — collections slowing or channel stuffing risk.` });
+    else if (recDaysOld != null && recDaysNew != null && recDaysNew > recDaysOld * 1.05)
+      flags.push({ category:'Working Capital', severity:'medium', flag:'Receivables Days Creeping Up', detail:`Receivables days up from ${recDaysOld.toFixed(0)} to ${recDaysNew.toFixed(0)}.` });
+
+    // (c) Inventory days expanding
+    const invDaysOld = inventoryDays[lastI - 1], invDaysNew = inventoryDays[lastI];
+    if (invDaysOld != null && invDaysNew != null && invDaysNew > invDaysOld * 1.15)
+      flags.push({ category:'Working Capital', severity:'medium', flag:'Inventory Days Expanding', detail:`Inventory days rose from ${invDaysOld.toFixed(0)} to ${invDaysNew.toFixed(0)} — possible demand slowdown or overstocking.` });
+
+    // (d) High other income as % of PAT
+    const oiPct = otherIncomeAsPctPAT[lastI];
+    if (oiPct != null && oiPct > 30)
+      flags.push({ category:'Earnings Quality', severity:'high', flag:'High Other Income', detail:`Other income = ${oiPct.toFixed(1)}% of PAT — core operating earnings may be weaker than they appear.` });
+    else if (oiPct != null && oiPct > 15)
+      flags.push({ category:'Earnings Quality', severity:'medium', flag:'Elevated Other Income', detail:`Other income = ${oiPct.toFixed(1)}% of PAT.` });
+
+    // (e) Consecutive negative FCF
+    const fcf3 = fcfRaw.slice(-3);
+    const negFCF = fcf3.filter(v => v != null && v < 0);
+    if (negFCF.length >= 2)
+      flags.push({ category:'Cash Flow', severity:'high', flag:'Negative Free Cash Flow', detail:`FCF has been negative in ${negFCF.length} of the last 3 years — company is consuming cash, relying on debt or equity to fund operations.` });
+
+    // (f) Beneish score flag
+    if (bScore != null && bScore > -1.78)
+      flags.push({ category:'Beneish M-Score', severity:'high', flag:'Potential Earnings Manipulation', detail:`M-Score = ${bScore.toFixed(2)} (threshold > -1.78). Statistical model suggests high probability of earnings manipulation.` });
+    else if (bScore != null && bScore > -2.22)
+      flags.push({ category:'Beneish M-Score', severity:'medium', flag:'Gray Zone M-Score', detail:`M-Score = ${bScore.toFixed(2)} — in the inconclusive zone. Deeper review recommended.` });
+
+    // (g) Debt-to-equity > 2
+    const de = debtToEquity[lastI];
+    if (de != null && de > 2)
+      flags.push({ category:'Leverage', severity:'high', flag:'High Debt-to-Equity', detail:`D/E ratio = ${de.toFixed(1)}× — significant financial leverage increases risk in a downturn.` });
+    else if (de != null && de > 1)
+      flags.push({ category:'Leverage', severity:'medium', flag:'Elevated Leverage', detail:`D/E ratio = ${de.toFixed(1)}×.` });
+
+    // (h) Revenue growth vs CFO growth divergence (both latest year)
+    const revGr = revenueGrowthYoY[lastI], cfoGr = cfoGrowthYoY[lastI];
+    if (revGr != null && cfoGr != null && revGr > 0.05 && cfoGr < -0.10)
+      flags.push({ category:'Earnings Quality', severity:'high', flag:'Revenue Grows, CFO Falls', detail:`Revenue grew ${(revGr*100).toFixed(1)}% but operating cash flow fell ${(cfoGr*100).toFixed(1)}% — divergence is a classic manipulation signal.` });
+
+    // Sort: high first
+    flags.sort((a, b) => ({ high:0, medium:1, low:2 }[a.severity] - { high:0, medium:1, low:2 }[b.severity]));
+
+    const report: ForensicReport = {
+      ticker: key, companyName, status: 'ok', years,
+      financials: { sales:salesRaw, ebitda:ebitdaRaw, depreciation:deprRaw, interest:intRaw, otherIncome:otherIncRaw, pat:patRaw, opm:opmRaw, eps:epsRaw },
+      balanceSheet: { shareCapital:scRaw, reserves:resRaw, equity:equityRaw, borrowings:borrRaw, totalLiabilities:totLiabRaw, fixedAssets:faRaw, cwip:cwipRaw, investments:invRaw, debtors:debtorRaw, inventory:inventRaw, cash:cashRaw, totalAssets:totAssetRaw },
+      cashFlows: { cfo:cfoRaw, cfi:cfiRaw, cff:cffRaw, capex:capexRaw, fcf:fcfRaw },
+      metrics: { cashConversionRatio, accrualRatio, receivablesDays, inventoryDays, debtToEquity, fcfMargin, fcfYield, otherIncomeAsPctPAT, revenueGrowthYoY, patGrowthYoY, cfoGrowthYoY },
+      beneish: { score:bScore, verdict:bVerdict, factors:{ dsri,gmi,aqi,sgi,depi,sgai,tata,lvgi } },
+      redFlags: flags,
+      currentMarketCap,
+    };
+    forensicCache[key] = { data: report, ts: Date.now() };
+    return report;
+  } catch (err: any) {
+    console.error(`[forensic] Error for ${key}: ${err.message}`);
+    return empty(`Failed to fetch forensic data: ${err.message}`);
+  }
+}

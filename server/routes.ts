@@ -10,7 +10,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug, type ScreenerPeer } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, type ScreenerPeer } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -7077,6 +7077,21 @@ Respond with ONLY valid JSON:
     } catch (err: any) {
       console.error(`[forecast] Error:`, err);
       res.status(500).json({ error: err.message || "Forecast failed" });
+    }
+  });
+
+  // ── Forensic Accounting ─────────────────────────────────────────────────
+  app.get("/api/forensic/:ticker", async (req, res) => {
+    try {
+      const { ticker } = req.params;
+      if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
+      console.log(`[forensic] Request for: ${ticker}`);
+      const report = await fetchForensicData(ticker);
+      if (report.status === 'error') return res.status(404).json(report);
+      res.json(report);
+    } catch (err: any) {
+      console.error(`[forensic] Error:`, err);
+      res.status(500).json({ error: err.message || "Forensic analysis failed" });
     }
   });
 
