@@ -1648,15 +1648,18 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     const { years: cfYears, rows: cfRows } = parseScreenerTableSection(html, 'cash-flow');
     const { rows: ratRows } = parseScreenerTableSection(html, 'ratios');
 
-    // Use P&L years as canonical; remove TTM
+    // Use P&L years as canonical; remove TTM then take the most recent N years
     const ttmIdx = plYears.findIndex(y => y.toLowerCase().includes('ttm'));
-    const validCount = Math.min(
-      ttmIdx >= 0 ? ttmIdx : plYears.length,
-      10  // cap at 10 years
-    );
-    // Take last N years (most recent last) — Screener puts oldest first
-    const years = plYears.slice(0, validCount);
-    const take = (arr?: (number|null)[], count = validCount) => arr ? arr.slice(0, count) : new Array(count).fill(null);
+    const cleanYears = ttmIdx >= 0 ? plYears.slice(0, ttmIdx) : plYears;
+    const validCount = Math.min(cleanYears.length, 10);
+    // Screener puts oldest first — take the LAST validCount entries for most recent years
+    const years = cleanYears.slice(-validCount);
+    // Helper: strip TTM column then slice from the end so we always get the most recent years
+    const take = (arr?: (number|null)[], count = validCount): (number|null)[] => {
+      if (!arr) return new Array(count).fill(null);
+      const clean = ttmIdx >= 0 ? arr.slice(0, ttmIdx) : arr;
+      return clean.slice(-count);
+    };
 
     // P&L rows (Screener labels vary)
     const salesRaw   = take(plRows['Sales'] ?? plRows['Revenue from operations'] ?? plRows['Revenue']);
@@ -1728,10 +1731,11 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     const takeRatRow = (label: string): (number|null)[] => {
       const raw = ratRows[label];
       if (!raw) return salesRaw.map(() => null);
-      // Ratios section has same year count as P&L (no TTM), so index aligns directly
-      return salesRaw.map((_, i) => {
-        const v = raw[i] != null ? parseFloat(raw[i] as any) : NaN;
-        return isNaN(v) ? null : v;
+      // Ratios section has no TTM — take the last validCount entries (same window as P&L/BS/CF)
+      const sliced = raw.slice(-validCount);
+      return sliced.map(v => {
+        const n = v != null ? parseFloat(String(v)) : NaN;
+        return isNaN(n) ? null : n;
       });
     };
     const receivablesDays     = takeRatRow('Debtor Days');
