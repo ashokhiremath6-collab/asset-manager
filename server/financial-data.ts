@@ -1171,8 +1171,10 @@ function parseScreenerTableSection(html: string, sectionId: string): {
     const cells: string[] = [];
     let td;
     while ((td = tdRegex.exec(tr[1])) !== null) {
+      // Unwrap <button> elements — keep their text content (Screener wraps row labels in buttons)
       const text = td[1]
-        .replace(/<button[^>]*>[\s\S]*?<\/button>/gi, '')
+        .replace(/<button[^>]*>([\s\S]*?)<\/button>/gi, (_, c) =>
+          c.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' '))
         .replace(/<[^>]+>/g, '')
         .replace(/&nbsp;/g, '')
         .replace(/,/g, '')
@@ -1664,33 +1666,39 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     const epsRaw     = take(plRows['EPS in Rs'] ?? plRows['EPS (in Rs)'] ?? plRows['EPS']);
 
     // Balance Sheet rows
-    // Screener BS typically: Share Capital, Reserves, Borrowings, Other Liabilities, Total Liabilities
-    //                         Fixed Assets, CWIP, Investments, Trade Receivables, Inventory, Cash Equivalents, Other Assets, Total Assets
-    const scRaw   = take(bsRows['Share Capital'] ?? bsRows['Equity Share Capital']);
+    // Screener BS: Equity Capital (not "Share Capital"), Reserves, Borrowings,
+    // Other Liabilities, Total Liabilities, Fixed Assets, CWIP, Investments,
+    // Other Assets (aggregated — no separate debtors/inventory/cash on consolidated view),
+    // Total Assets
+    const scRaw   = take(bsRows['Equity Capital'] ?? bsRows['Share Capital'] ?? bsRows['Equity Share Capital']);
     const resRaw  = take(bsRows['Reserves'] ?? bsRows['Reserves and Surplus'] ?? bsRows['Other Equity']);
     const borrRaw = take(bsRows['Borrowings'] ?? bsRows['Long Term Borrowings'] ?? bsRows['Total Debt']);
     const totLiabRaw = take(bsRows['Total Liabilities'] ?? bsRows['Total Equity and Liabilities']);
     const faRaw   = take(bsRows['Fixed Assets'] ?? bsRows['Net Fixed Assets'] ?? bsRows['Property, Plant and Equipment']);
     const cwipRaw = take(bsRows['CWIP'] ?? bsRows['Capital Work in Progress']);
     const invRaw  = take(bsRows['Investments'] ?? bsRows['Non-Current Investments']);
+    // Debtors/inventory/cash: often not available separately on Screener consolidated BS
     const debtorRaw = take(bsRows['Trade Receivables'] ?? bsRows['Debtors'] ?? bsRows['Receivables'] ?? bsRows['Sundry Debtors']);
     const inventRaw = take(bsRows['Inventory'] ?? bsRows['Inventories']);
     const cashRaw   = take(bsRows['Cash Equivalents'] ?? bsRows['Cash and Cash Equivalents'] ?? bsRows['Cash & Equivalents']);
     const totAssetRaw = take(bsRows['Total Assets'] ?? bsRows['Total Equity and Liabilities']);
 
-    // Cash Flow rows
+    // Cash Flow rows — Screener labels use "Activity" not "Activities"
     const cfoRaw  = take(cfRows['Cash from Operating Activity'] ?? cfRows['Cash from Operations'] ?? cfRows['Net Cash from Operating Activities']);
     const cfiRaw  = take(cfRows['Cash from Investing Activity'] ?? cfRows['Cash from Investing'] ?? cfRows['Net Cash from Investing Activities']);
     const cffRaw  = take(cfRows['Cash from Financing Activity'] ?? cfRows['Cash from Financing'] ?? cfRows['Net Cash from Financing Activities']);
-    // CapEx: look for purchase of fixed assets row; fallback to negative CFI
+    // CapEx: Screener provides FCF directly; use CFI as CapEx proxy when no dedicated row
     const capexDirectRaw = take(cfRows['Purchase of Fixed Assets'] ?? cfRows['Capital Expenditure'] ?? cfRows['Additions to Fixed Assets']);
     const capexRaw = capexDirectRaw.map((v, i) => {
-      if (v != null) return Math.abs(v);                // direct row
+      if (v != null) return Math.abs(v);
       const cfi = safe(cfiRaw, i);
-      return cfi != null ? Math.abs(Math.min(cfi, 0)) : null; // fallback: negative investing as proxy
+      return cfi != null ? Math.abs(Math.min(cfi, 0)) : null;
     });
-    const fcfRaw = cfoRaw.map((v, i) => {
-      const cfo = v; const cx = safe(capexRaw, i);
+    // Prefer Screener's own FCF row if available; otherwise compute
+    const screenerFCFRaw = take(cfRows['Free Cash Flow']);
+    const fcfRaw = screenerFCFRaw.map((v, i) => {
+      if (v != null) return v;   // use Screener's value
+      const cfo = safe(cfoRaw, i); const cx = safe(capexRaw, i);
       if (cfo == null) return null;
       return cx != null ? cfo - cx : cfo;
     });
