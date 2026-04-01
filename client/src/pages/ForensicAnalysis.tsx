@@ -153,11 +153,16 @@ function MetricRow({ label, values, years, fmt, colorFn, tooltip }:
   return (
     <tr className="border-b last:border-0 hover:bg-muted/20 transition-colors">
       <td className="px-3 py-2 text-muted-foreground text-xs whitespace-nowrap" title={tooltip}>{label}</td>
-      {values.map((v, i) => (
-        <td key={i} className={`px-3 py-2 text-right font-mono text-xs font-semibold ${colorFn ? colorFn(v) : ''}`}>
-          {fmt(v)}
-        </td>
-      ))}
+      {values.map((v, i) => {
+        const isTTM = years[i] === 'TTM';
+        return (
+          <td key={i} className={`px-3 py-2 text-right font-mono text-xs font-semibold
+            ${isTTM ? 'bg-violet-500/5 border-l border-violet-500/20' : ''}
+            ${colorFn ? colorFn(v) : ''}`}>
+            {fmt(v)}
+          </td>
+        );
+      })}
     </tr>
   );
 }
@@ -179,7 +184,12 @@ function CollapsibleTable({ title, rows, years }:
             <thead>
               <tr className="border-b bg-muted/20">
                 <th className="text-left px-3 py-2 text-muted-foreground font-medium">Line Item</th>
-                {years.map(y => <th key={y} className="text-right px-3 py-2 text-muted-foreground font-medium">{shortYear(y)}</th>)}
+                {years.map(y => (
+                  <th key={y} className={`text-right px-3 py-2 font-medium
+                    ${y === 'TTM' ? 'text-violet-400 bg-violet-500/5 border-l border-violet-500/20' : 'text-muted-foreground'}`}>
+                    {shortYear(y)}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -187,7 +197,10 @@ function CollapsibleTable({ title, rows, years }:
                 <tr key={r.label} className="border-b last:border-0 hover:bg-muted/10">
                   <td className="px-3 py-2 text-muted-foreground">{r.label}</td>
                   {r.values.map((v, i) => (
-                    <td key={i} className="px-3 py-2 text-right font-mono">{(r.fmt ?? fmtCr)(v)}</td>
+                    <td key={i} className={`px-3 py-2 text-right font-mono
+                      ${years[i] === 'TTM' ? 'bg-violet-500/5 border-l border-violet-500/20' : ''}`}>
+                      {(r.fmt ?? fmtCr)(v)}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -449,7 +462,10 @@ export default function ForensicAnalysis() {
                     <tr className="border-b bg-muted/30">
                       <th className="text-left px-3 py-2 text-muted-foreground font-medium">Metric</th>
                       {report.years.map(y => (
-                        <th key={y} className="text-right px-3 py-2 text-muted-foreground font-medium">{shortYear(y)}</th>
+                        <th key={y} className={`text-right px-3 py-2 font-medium
+                          ${y === 'TTM' ? 'text-violet-400 bg-violet-500/5 border-l border-violet-500/20' : 'text-muted-foreground'}`}>
+                          {shortYear(y)}
+                        </th>
                       ))}
                     </tr>
                   </thead>

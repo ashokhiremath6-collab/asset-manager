@@ -1648,28 +1648,44 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     const { years: cfYears, rows: cfRows } = parseScreenerTableSection(html, 'cash-flow');
     const { rows: ratRows } = parseScreenerTableSection(html, 'ratios');
 
-    // Use P&L years as canonical; remove TTM then take the most recent N years
+    // Use P&L years as canonical; strip TTM for annual window, then re-add TTM as last column
     const ttmIdx = plYears.findIndex(y => y.toLowerCase().includes('ttm'));
-    const cleanYears = ttmIdx >= 0 ? plYears.slice(0, ttmIdx) : plYears;
-    const validCount = Math.min(cleanYears.length, 10);
-    // Screener puts oldest first — take the LAST validCount entries for most recent years
-    const years = cleanYears.slice(-validCount);
-    // Helper: strip TTM column then slice from the end so we always get the most recent years
-    const take = (arr?: (number|null)[], count = validCount): (number|null)[] => {
-      if (!arr) return new Array(count).fill(null);
-      const clean = ttmIdx >= 0 ? arr.slice(0, ttmIdx) : arr;
-      return clean.slice(-count);
+    const hasTTM  = ttmIdx >= 0;
+    const cleanYears = hasTTM ? plYears.slice(0, ttmIdx) : plYears;
+    const validCount = Math.min(cleanYears.length, 10);   // up to 10 annual years
+    // Screener puts oldest first — take the LAST validCount entries, then append TTM
+    const years = [...cleanYears.slice(-validCount), ...(hasTTM ? ['TTM'] : [])];
+    const totalCount = years.length; // validCount + (hasTTM ? 1 : 0)
+
+    // Helper: strip TTM column, slice last N annual values, then append TTM value if present
+    const take = (
+      arr?: (number|null)[],
+      count   = validCount,
+      withTTM = false,   // pass true only for P&L rows where TTM is valid
+    ): (number|null)[] => {
+      if (!arr) return new Array(totalCount).fill(null);
+      const clean = hasTTM ? arr.slice(0, ttmIdx) : arr;
+      const annual = clean.slice(-count);
+      if (!hasTTM) return annual;
+      if (withTTM) {
+        // TTM value is always the last element of the full (unstripped) row array
+        const ttmVal = arr[ttmIdx] ?? null;
+        return [...annual, ttmVal];
+      }
+      return [...annual, null]; // BS / CF / Ratios have no TTM → null
     };
 
-    // P&L rows (Screener labels vary)
-    const salesRaw   = take(plRows['Sales'] ?? plRows['Revenue from operations'] ?? plRows['Revenue']);
-    const ebitdaRaw  = take(plRows['Operating Profit'] ?? plRows['EBITDA'] ?? plRows['Profit before tax and exceptional items']);
-    const deprRaw    = take(plRows['Depreciation'] ?? plRows['D,A & Impairment'] ?? plRows['Depreciation and Amortization']);
-    const intRaw     = take(plRows['Interest'] ?? plRows['Finance Costs'] ?? plRows['Finance costs']);
-    const otherIncRaw= take(plRows['Other Income'] ?? plRows['Other income']);
-    const patRaw     = take(plRows['Net Profit'] ?? plRows['Profit after tax'] ?? plRows['PAT']);
-    const opmRaw     = take(plRows['OPM'] ?? plRows['OPM %'] ?? plRows['EBITDA Margin %']);
-    const epsRaw     = take(plRows['EPS in Rs'] ?? plRows['EPS (in Rs)'] ?? plRows['EPS']);
+    // P&L rows — pass withTTM:true so real TTM figures appear in the last column
+    const takePL = (arr?: (number|null)[]) => take(arr, validCount, true);
+
+    const salesRaw   = takePL(plRows['Sales'] ?? plRows['Revenue from operations'] ?? plRows['Revenue']);
+    const ebitdaRaw  = takePL(plRows['Operating Profit'] ?? plRows['EBITDA'] ?? plRows['Profit before tax and exceptional items']);
+    const deprRaw    = takePL(plRows['Depreciation'] ?? plRows['D,A & Impairment'] ?? plRows['Depreciation and Amortization']);
+    const intRaw     = takePL(plRows['Interest'] ?? plRows['Finance Costs'] ?? plRows['Finance costs']);
+    const otherIncRaw= takePL(plRows['Other Income'] ?? plRows['Other income']);
+    const patRaw     = takePL(plRows['Net Profit'] ?? plRows['Profit after tax'] ?? plRows['PAT']);
+    const opmRaw     = takePL(plRows['OPM'] ?? plRows['OPM %'] ?? plRows['EBITDA Margin %']);
+    const epsRaw     = takePL(plRows['EPS in Rs'] ?? plRows['EPS (in Rs)'] ?? plRows['EPS']);
 
     // Balance Sheet rows
     // Screener BS: Equity Capital (not "Share Capital"), Reserves, Borrowings,
@@ -1730,13 +1746,13 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     // (more reliable than deriving from BS since consolidated BS often aggregates debtors/inventory)
     const takeRatRow = (label: string): (number|null)[] => {
       const raw = ratRows[label];
-      if (!raw) return salesRaw.map(() => null);
-      // Ratios section has no TTM — take the last validCount entries (same window as P&L/BS/CF)
-      const sliced = raw.slice(-validCount);
-      return sliced.map(v => {
+      if (!raw) return new Array(totalCount).fill(null);
+      // Ratios section has no TTM — take the last validCount annual entries, then append null for TTM
+      const annual = raw.slice(-validCount).map(v => {
         const n = v != null ? parseFloat(String(v)) : NaN;
         return isNaN(n) ? null : n;
       });
+      return hasTTM ? [...annual, null] : annual;
     };
     const receivablesDays     = takeRatRow('Debtor Days');
     const inventoryDays       = takeRatRow('Inventory Days');
