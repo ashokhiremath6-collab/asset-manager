@@ -1533,8 +1533,10 @@ export interface ForensicReport {
   metrics: {
     cashConversionRatio:    (number|null)[];  // CFO / PAT
     accrualRatio:           (number|null)[];  // (PAT - CFO) / Avg TotalAssets
-    receivablesDays:        (number|null)[];  // Debtors/Sales * 365
-    inventoryDays:          (number|null)[];  // Inventory/COGS * 365
+    receivablesDays:        (number|null)[];  // From Screener ratios (Debtor Days)
+    inventoryDays:          (number|null)[];  // From Screener ratios (Inventory Days)
+    daysPayable:            (number|null)[];  // From Screener ratios (Days Payable)
+    cashConversionCycle:    (number|null)[];  // From Screener ratios
     debtToEquity:           (number|null)[];
     fcfMargin:              (number|null)[];  // FCF / Sales %
     fcfYield:               number|null;      // FCF / MarketCap % (latest year)
@@ -1602,7 +1604,7 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     years: [], financials: { sales:[], ebitda:[], depreciation:[], interest:[], otherIncome:[], pat:[], opm:[], eps:[] },
     balanceSheet: { shareCapital:[], reserves:[], equity:[], borrowings:[], totalLiabilities:[], fixedAssets:[], cwip:[], investments:[], debtors:[], inventory:[], cash:[], totalAssets:[] },
     cashFlows: { cfo:[], cfi:[], cff:[], capex:[], fcf:[] },
-    metrics: { cashConversionRatio:[], accrualRatio:[], receivablesDays:[], inventoryDays:[], debtToEquity:[], fcfMargin:[], fcfYield:null, otherIncomeAsPctPAT:[], revenueGrowthYoY:[], patGrowthYoY:[], cfoGrowthYoY:[] },
+    metrics: { cashConversionRatio:[], accrualRatio:[], receivablesDays:[], inventoryDays:[], daysPayable:[], cashConversionCycle:[], debtToEquity:[], fcfMargin:[], fcfYield:null, otherIncomeAsPctPAT:[], revenueGrowthYoY:[], patGrowthYoY:[], cfoGrowthYoY:[] },
     beneish: { score:null, verdict:'insufficient-data', factors:{ dsri:null,gmi:null,aqi:null,sgi:null,depi:null,sgai:null,tata:null,lvgi:null } },
     redFlags: [], currentMarketCap: null,
   });
@@ -1644,6 +1646,7 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     const { years: plYears, rows: plRows } = parseScreenerTableSection(html, 'profit-loss');
     const { years: bsYears, rows: bsRows } = parseScreenerTableSection(html, 'balance-sheet');
     const { years: cfYears, rows: cfRows } = parseScreenerTableSection(html, 'cash-flow');
+    const { rows: ratRows } = parseScreenerTableSection(html, 'ratios');
 
     // Use P&L years as canonical; remove TTM
     const ttmIdx = plYears.findIndex(y => y.toLowerCase().includes('ttm'));
@@ -1720,17 +1723,21 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
       const avgTA = avg(ta0, ta1) ?? ta1;
       return avgTA && avgTA !== 0 ? (v - cfo) / Math.abs(avgTA) : null;
     });
-    const receivablesDays = salesRaw.map((s, i) => {
-      const d = safe(debtorRaw, i);
-      return d != null && s ? (d / s) * 365 : null;
-    });
-    const inventoryDays = salesRaw.map((s, i) => {
-      const inv = safe(inventRaw, i);
-      const opm = safe(opmRaw, i);
-      // COGS ≈ Sales × (1 - OPM/100)
-      const cogs = (s != null && opm != null) ? s * (1 - opm / 100) : (s ?? null);
-      return inv != null && cogs && cogs !== 0 ? (inv / cogs) * 365 : null;
-    });
+    // Working capital days — sourced from Screener's pre-computed Ratios section
+    // (more reliable than deriving from BS since consolidated BS often aggregates debtors/inventory)
+    const takeRatRow = (label: string): (number|null)[] => {
+      const raw = ratRows[label];
+      if (!raw) return salesRaw.map(() => null);
+      // Ratios section has same year count as P&L (no TTM), so index aligns directly
+      return salesRaw.map((_, i) => {
+        const v = raw[i] != null ? parseFloat(raw[i] as any) : NaN;
+        return isNaN(v) ? null : v;
+      });
+    };
+    const receivablesDays     = takeRatRow('Debtor Days');
+    const inventoryDays       = takeRatRow('Inventory Days');
+    const daysPayable         = takeRatRow('Days Payable');
+    const cashConversionCycle = takeRatRow('Cash Conversion Cycle');
     const debtToEquity = borrRaw.map((v, i) => div(v, safe(equityRaw, i)));
     const fcfMargin = fcfRaw.map((v, i) => {
       const s = safe(salesRaw, i);
@@ -1887,7 +1894,7 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
       financials: { sales:salesRaw, ebitda:ebitdaRaw, depreciation:deprRaw, interest:intRaw, otherIncome:otherIncRaw, pat:patRaw, opm:opmRaw, eps:epsRaw },
       balanceSheet: { shareCapital:scRaw, reserves:resRaw, equity:equityRaw, borrowings:borrRaw, totalLiabilities:totLiabRaw, fixedAssets:faRaw, cwip:cwipRaw, investments:invRaw, debtors:debtorRaw, inventory:inventRaw, cash:cashRaw, totalAssets:totAssetRaw },
       cashFlows: { cfo:cfoRaw, cfi:cfiRaw, cff:cffRaw, capex:capexRaw, fcf:fcfRaw },
-      metrics: { cashConversionRatio, accrualRatio, receivablesDays, inventoryDays, debtToEquity, fcfMargin, fcfYield, otherIncomeAsPctPAT, revenueGrowthYoY, patGrowthYoY, cfoGrowthYoY },
+      metrics: { cashConversionRatio, accrualRatio, receivablesDays, inventoryDays, daysPayable, cashConversionCycle, debtToEquity, fcfMargin, fcfYield, otherIncomeAsPctPAT, revenueGrowthYoY, patGrowthYoY, cfoGrowthYoY },
       beneish: { score:bScore, verdict:bVerdict, factors:{ dsri,gmi,aqi,sgi,depi,sgai,tata,lvgi } },
       redFlags: flags,
       currentMarketCap,

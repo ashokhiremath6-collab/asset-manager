@@ -41,6 +41,7 @@ interface ForensicReport {
   metrics: {
     cashConversionRatio: (number|null)[]; accrualRatio: (number|null)[];
     receivablesDays: (number|null)[]; inventoryDays: (number|null)[];
+    daysPayable: (number|null)[]; cashConversionCycle: (number|null)[];
     debtToEquity: (number|null)[]; fcfMargin: (number|null)[];
     fcfYield: number|null; otherIncomeAsPctPAT: (number|null)[];
     revenueGrowthYoY: (number|null)[]; patGrowthYoY: (number|null)[];
@@ -233,8 +234,10 @@ export default function ForensicAnalysis() {
     if (!report) return [];
     return report.years.map((y, i) => ({
       year: shortYear(y),
-      'Receivables Days': report.metrics.receivablesDays[i],
-      'Inventory Days':   report.metrics.inventoryDays[i],
+      'Receivables Days':   report.metrics.receivablesDays[i],
+      'Inventory Days':     report.metrics.inventoryDays[i],
+      'Days Payable':       report.metrics.daysPayable[i],
+      'Cash Conv. Cycle':   report.metrics.cashConversionCycle[i],
     }));
   }, [report]);
 
@@ -464,11 +467,19 @@ export default function ForensicAnalysis() {
                     <MetricRow label="Receivables Days" values={report.metrics.receivablesDays} years={report.years}
                       fmt={fmtDays}
                       colorFn={v => v == null ? '' : v < 60 ? 'text-emerald-500' : v < 90 ? 'text-amber-400' : 'text-red-400'}
-                      tooltip="(Debtors / Revenue) × 365. Rising trend = collections slowing." />
+                      tooltip="Debtor days from Screener ratios. Rising trend = collections slowing." />
                     <MetricRow label="Inventory Days" values={report.metrics.inventoryDays} years={report.years}
                       fmt={fmtDays}
                       colorFn={v => v == null ? '' : v < 60 ? 'text-emerald-500' : v < 90 ? 'text-amber-400' : 'text-red-400'}
-                      tooltip="(Inventory / COGS) × 365. Rising trend = possible demand slowdown." />
+                      tooltip="Inventory days from Screener ratios. Rising trend = possible demand slowdown." />
+                    <MetricRow label="Days Payable" values={report.metrics.daysPayable} years={report.years}
+                      fmt={fmtDays}
+                      colorFn={v => v == null ? '' : v > 30 ? 'text-emerald-500' : 'text-amber-400'}
+                      tooltip="How long the company takes to pay its suppliers. Higher = better cash management." />
+                    <MetricRow label="Cash Conv. Cycle" values={report.metrics.cashConversionCycle} years={report.years}
+                      fmt={fmtDays}
+                      colorFn={v => v == null ? '' : v < 30 ? 'text-emerald-500' : v < 60 ? 'text-amber-400' : 'text-red-400'}
+                      tooltip="Receivable Days + Inventory Days − Payable Days. Lower (or negative) = excellent working capital efficiency." />
                     <MetricRow label="Debt-to-Equity" values={report.metrics.debtToEquity} years={report.years}
                       fmt={v => v == null ? '—' : v.toFixed(2) + '×'} colorFn={deColor}
                       tooltip="Borrowings ÷ (Share Capital + Reserves)." />
@@ -514,10 +525,12 @@ export default function ForensicAnalysis() {
                   <Legend iconType="circle" iconSize={8} />
                   <Line dataKey="Receivables Days" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />
                   <Line dataKey="Inventory Days" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
+                  <Line dataKey="Days Payable" stroke="#22c55e" strokeWidth={2} dot={{ r: 3 }} strokeDasharray="4 2" />
+                  <Line dataKey="Cash Conv. Cycle" stroke="#f43f5e" strokeWidth={2} dot={{ r: 3 }} />
                 </ComposedChart>
               </ResponsiveContainer>
               <p className="text-[10px] text-muted-foreground mt-2">
-                Rising receivables or inventory days indicate deteriorating working capital management.
+                Cash Conversion Cycle = Receivable Days + Inventory Days − Payable Days. Lower (or negative) is better.
               </p>
             </CardContent>
           </Card>
