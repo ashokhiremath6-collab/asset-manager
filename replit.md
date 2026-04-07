@@ -60,6 +60,8 @@ Equity Decision Desk is a professional equity portfolio management application d
     - `Drizzle ORM`
 
 ## Recent Changes
+- **Portfolio Bridge Analysis** (Apr 2026): New `/bridge` page for comparing two portfolio snapshots across dates. Select any two snapshots (same or different portfolios) and run a bridge analysis to see: new purchases, full exits, added/reduced positions, and pure valuation changes. Features a waterfall chart showing the value bridge from opening to closing, summary cards (Opening → Purchases → Exits → Valuation Change → Closing), and a detailed filterable/sortable holdings table. API: `GET /api/bridge?snapshotA=<id>&snapshotB=<id>`. Frontend: `BridgeAnalysis.tsx`. Sidebar: Analytics section, next to Forensic Analysis.
+
 - **Forensic Accounting Tool** (Apr 2026): New `/forensic` page for analysing earnings quality of any listed Indian company. Pulls P&L, Balance Sheet, and Cash Flow for up to 10 years from Screener.in (consolidated preferred). Computes: (1) **Beneish M-Score** (7-factor fraud-detection model; verdict: clean/gray/manipulator); (2) **Cash Conversion Ratio** (CFO/PAT); (3) **Free Cash Flow** and FCF margin/yield; (4) **Accrual ratio**; (5) **Receivables & Inventory Days** trend; (6) **Debt-to-Equity**; (7) **Other Income as % of PAT**; (8) **Revenue/PAT/CFO growth YoY**. Automated red flag engine with severity ratings (high/medium). Charts: PAT vs CFO vs FCF bar+line chart; receivables/inventory days trend. Collapsible raw P&L, Balance Sheet, and Cash Flow tables. API: `GET /api/forensic/:ticker`. Frontend: `ForensicAnalysis.tsx`. Cached 1 hour. Sidebar: Analytics section, next to Stock Forecasting.
 
 

@@ -38,6 +38,7 @@ import {
   Shield,
   Zap,
   Microscope,
+  GitCompare,
   RefreshCw,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
@@ -74,6 +75,7 @@ const OTHER_NAV_ITEMS = [
   { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },
   { label: "Stock Forecasting", icon: Zap, href: "/forecast" },
   { label: "Forensic Analysis", icon: Microscope, href: "/forensic" },
+  { label: "Portfolio Bridge", icon: GitCompare, href: "/bridge" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Earnings Calendar", icon: Calendar, href: "/earnings-calendar" },
   { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },

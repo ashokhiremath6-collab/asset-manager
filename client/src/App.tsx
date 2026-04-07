@@ -45,6 +45,7 @@ import CasImport from "@/pages/CasImport";
 import GroupsPage from "@/pages/GroupsPage";
 import ForecastTool from "@/pages/ForecastTool";
 import ForensicAnalysis from "@/pages/ForensicAnalysis";
+import BridgeAnalysis from "@/pages/BridgeAnalysis";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
@@ -76,6 +77,7 @@ function Router() {
         <Route path="/pe-league-table" component={PeLeagueTable} />
         <Route path="/forecast" component={ForecastTool} />
         <Route path="/forensic" component={ForensicAnalysis} />
+        <Route path="/bridge" component={BridgeAnalysis} />
         <Route path="/portfolio-xray" component={PortfolioXRay} />
         <Route path="/sector-heatmap" component={SectorHeatmap} />
         <Route path="/earnings-calendar" component={EarningsCalendar} />

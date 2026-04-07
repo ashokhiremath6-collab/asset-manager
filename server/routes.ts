@@ -7199,6 +7199,93 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Portfolio Bridge Analysis ───────────────────────────────────────────
+  app.get("/api/bridge", async (req: Request, res: Response) => {
+    const { snapshotA, snapshotB } = req.query as { snapshotA?: string; snapshotB?: string };
+    if (!snapshotA || !snapshotB) return res.status(400).json({ message: "snapshotA and snapshotB are required" });
+
+    const [snapA, snapB] = await Promise.all([
+      storage.getSnapshot(snapshotA),
+      storage.getSnapshot(snapshotB),
+    ]);
+    if (!snapA) return res.status(404).json({ message: "Snapshot A not found" });
+    if (!snapB) return res.status(404).json({ message: "Snapshot B not found" });
+
+    const [holdingsA, holdingsB, portA, portB] = await Promise.all([
+      storage.getHoldingsBySnapshot(snapshotA),
+      storage.getHoldingsBySnapshot(snapshotB),
+      snapA.portfolioId ? storage.getPortfolio(snapA.portfolioId) : Promise.resolve(undefined),
+      snapB.portfolioId ? storage.getPortfolio(snapB.portfolioId) : Promise.resolve(undefined),
+    ]);
+
+    const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, " ").replace(/\s+/g, " ").trim();
+
+    const mapA = new Map<string, typeof holdingsA[0]>();
+    for (const h of holdingsA) mapA.set(normalize(h.companyName), h);
+    const mapB = new Map<string, typeof holdingsB[0]>();
+    for (const h of holdingsB) mapB.set(normalize(h.companyName), h);
+
+    const items: any[] = [];
+    let totalPurchases = 0, totalExits = 0, totalValuationChanges = 0;
+
+    const openingValue = holdingsA.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+    const closingValue = holdingsB.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+
+    const allKeys = new Set([...mapA.keys(), ...mapB.keys()]);
+    for (const key of allKeys) {
+      const hA = mapA.get(key);
+      const hB = mapB.get(key);
+      const valA = hA?.currentValue ?? 0;
+      const valB = hB?.currentValue ?? 0;
+      const qtyA = hA?.quantity ?? 0;
+      const qtyB = hB?.quantity ?? 0;
+      const delta = valB - valA;
+
+      let type: string;
+      if (!hA) {
+        type = "new_purchase";
+        totalPurchases += valB;
+      } else if (!hB) {
+        type = "exit";
+        totalExits += valA;
+      } else if (qtyB > qtyA * 1.01) {
+        type = "added";
+        totalValuationChanges += delta;
+      } else if (qtyB < qtyA * 0.99) {
+        type = "reduced";
+        totalValuationChanges += delta;
+      } else {
+        type = delta >= 0 ? "valuation_up" : "valuation_down";
+        totalValuationChanges += delta;
+      }
+
+      items.push({
+        name: hB?.companyName ?? hA?.companyName,
+        ticker: hB?.ticker ?? hA?.ticker,
+        type,
+        valueA: valA,
+        valueB: valB,
+        delta,
+        qtyA,
+        qtyB,
+        purchaseValue: hB?.purchaseValue ?? hA?.purchaseValue,
+        gainPct: hB?.gainPct,
+      });
+    }
+
+    items.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+    res.json({
+      snapshotA: { id: snapA.id, asOfDate: snapA.asOfDate, totalValue: openingValue, portfolioName: portA?.name ?? "Portfolio A" },
+      snapshotB: { id: snapB.id, asOfDate: snapB.asOfDate, totalValue: closingValue, portfolioName: portB?.name ?? "Portfolio B" },
+      openingValue,
+      closingValue,
+      netChange: closingValue - openingValue,
+      summary: { newPurchases: totalPurchases, exits: totalExits, valuationChanges: totalValuationChanges },
+      items,
+    });
+  });
+
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
   app.get("/api/version", (_req, res) => {
     res.json({ buildTime: SERVER_BUILD_TIME });
