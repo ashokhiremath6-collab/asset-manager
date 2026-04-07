@@ -436,13 +436,19 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
     staleTime: 60000,
   });
 
-  const currencySymbol = portfolio.currency === "GBP" ? "£" : portfolio.currency === "EUR" ? "€" : portfolio.currency === "SGD" ? "S$" : "$";
+  const isInr = portfolio.currency === "INR";
+  const currencySymbol = portfolio.currency === "GBP" ? "£" : portfolio.currency === "EUR" ? "€" : portfolio.currency === "SGD" ? "S$" : portfolio.currency === "INR" ? "₹" : "$";
 
   const formatVal = (val: number) => {
-    if (val >= 1e9) return `${(val / 1e9).toFixed(2)}B`;
-    if (val >= 1e6) return `${(val / 1e6).toFixed(2)}M`;
-    if (val >= 1e3) return `${(val / 1e3).toFixed(1)}K`;
-    return val.toLocaleString("en-US");
+    if (isInr) {
+      if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+      if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+      return `₹${val.toLocaleString("en-IN")}`;
+    }
+    if (val >= 1e9) return `${currencySymbol}${(val / 1e9).toFixed(2)}B`;
+    if (val >= 1e6) return `${currencySymbol}${(val / 1e6).toFixed(2)}M`;
+    if (val >= 1e3) return `${currencySymbol}${(val / 1e3).toFixed(1)}K`;
+    return `${currencySymbol}${val.toLocaleString("en-US")}`;
   };
 
   return (
@@ -479,7 +485,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
             <p className="text-sm font-semibold" data-testid={`text-foreign-value-${portfolio.id}`}>
-              {summary?.totalValue ? `${currencySymbol}${formatVal(summary.totalValue)}` : "--"}
+              {summary?.totalValue ? formatVal(summary.totalValue) : "--"}
             </p>
           </div>
           <div className="bg-muted/50 rounded-md p-2">
