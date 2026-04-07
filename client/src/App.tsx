@@ -47,6 +47,7 @@ import ForecastTool from "@/pages/ForecastTool";
 import ForensicAnalysis from "@/pages/ForensicAnalysis";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { Loader2 } from "lucide-react";
 
 function Router() {
@@ -134,6 +135,7 @@ function App() {
       <TooltipProvider>
         <Toaster />
         <AppContent />
+        <UpdateBanner />
       </TooltipProvider>
     </QueryClientProvider>
   );

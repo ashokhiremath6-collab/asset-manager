@@ -21,6 +21,7 @@ const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceD
 const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const SERVER_BUILD_TIME = Date.now().toString();
 
 async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
   const allPortfolios = await storage.getPortfolios(userId);
@@ -7194,6 +7195,11 @@ Respond with ONLY valid JSON:
       console.error(`[forensic] Error:`, err);
       res.status(500).json({ error: err.message || "Forensic analysis failed" });
     }
+  });
+
+  // ─── Version / build-stamp endpoint ─────────────────────────────────────
+  app.get("/api/version", (_req, res) => {
+    res.json({ buildTime: SERVER_BUILD_TIME });
   });
 
   return httpServer;

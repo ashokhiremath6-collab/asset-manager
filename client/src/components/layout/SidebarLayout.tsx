@@ -38,6 +38,7 @@ import {
   Shield,
   Zap,
   Microscope,
+  RefreshCw,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -418,6 +419,14 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
           <div className="overflow-hidden flex-1">
             <p className="text-sm font-medium text-sidebar-foreground truncate">{userData?.username || "User"}</p>
           </div>
+          <button
+            data-testid="button-reload-page"
+            onClick={() => window.location.reload()}
+            className="p-1.5 rounded text-sidebar-foreground/50 hover:text-sidebar-foreground hover:bg-sidebar-accent/50 transition-colors"
+            title="Reload app"
+          >
+            <RefreshCw className="size-4" />
+          </button>
           <button
             data-testid="button-logout"
             onClick={handleLogout}
