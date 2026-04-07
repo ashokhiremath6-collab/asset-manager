@@ -21,6 +21,15 @@ import {
   Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X
 } from "lucide-react";
 
+function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
+  if (!invested || !current || !purchaseDate || invested <= 0) return null;
+  const t0 = new Date(purchaseDate).getTime();
+  if (isNaN(t0)) return null;
+  const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
+  if (years <= 0) return null;
+  return (Math.pow(current / invested, 1 / years) - 1) * 100;
+}
+
 const DEBT_CATEGORIES = [
   "Liquid", "Ultra Short Duration", "Low Duration", "Money Market",
   "Short Duration", "Medium Duration", "Medium to Long Duration",
@@ -592,6 +601,7 @@ export default function DebtFunds() {
                       {!noCostBasisTotal && <TableHead className="text-right">Invested</TableHead>}
                       <TableHead className="text-right">Current</TableHead>
                       {!noCostBasisTotal && <TableHead className="text-right">Returns</TableHead>}
+                      {!noCostBasisTotal && <TableHead className="text-right">IRR p.a.</TableHead>}
                       <TableHead className="text-right">YTM</TableHead>
                       <TableHead className="text-right">Mod. Dur.</TableHead>
                       <TableHead className="text-right">1Y Ret</TableHead>
@@ -627,6 +637,17 @@ export default function DebtFunds() {
                                 </>}
                               </TableCell>
                             )}
+                            {!noCostBasisTotal && (() => {
+                              const irr = computeAnnualizedIRR(f.investedAmount, f.currentValue, f.purchaseDate);
+                              return (
+                                <TableCell className="text-right font-mono text-sm">
+                                  {irr === null
+                                    ? <span className="text-muted-foreground">—</span>
+                                    : <span className={`font-semibold ${irr >= 0 ? "text-emerald-700" : "text-red-500"}`}>{irr.toFixed(1)}%</span>
+                                  }
+                                </TableCell>
+                              );
+                            })()}
                             <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm != null ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{f.modifiedDuration != null ? `${f.modifiedDuration.toFixed(2)} yrs` : "—"}</TableCell>
                             <TableCell className={`text-right font-mono text-sm ${returnColor(f.return1y)}`}>{fmtPct(f.return1y)}</TableCell>
@@ -649,7 +670,7 @@ export default function DebtFunds() {
                           </TableRow>
                           {isExpanded && (
                             <TableRow key={`${f.id}-detail`} className="bg-muted/20">
-                              <TableCell colSpan={11}>
+                              <TableCell colSpan={!noCostBasisTotal ? 12 : 9}>
                                 <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 p-3">
                                   <div>
                                     <div className="text-xs text-muted-foreground">Fund Manager</div>
