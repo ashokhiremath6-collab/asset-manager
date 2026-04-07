@@ -57,6 +57,8 @@ export default function ForeignStocks() {
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "FOREIGN_STOCKS" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setShowCreate(false);
       setNewPortfolio({ name: "", manager: "", description: "", market: "US", currency: "USD", entityId: "" });
       toast({ title: "Foreign stocks portfolio created" });
@@ -68,6 +70,8 @@ export default function ForeignStocks() {
     mutationFn: (id: string) => api.deletePortfolio(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast({ title: "Foreign stocks portfolio deleted" });
     },
   });
