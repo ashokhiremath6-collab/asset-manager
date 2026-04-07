@@ -1,0 +1,277 @@
+import * as XLSX from "xlsx";
+
+export interface WealthHolding {
+  companyName: string;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  quantity: number;
+  lotSize: number | null;
+  avgCost: number | null;
+  allocationPct: number | null;
+  purchaseValue: number | null;
+  marketPrice: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  valuationDate: string | null;
+  irrPct: number | null;
+  needsReview: boolean;
+  rawHoldingText: string;
+  rawRowJson: Record<string, any>;
+}
+
+export interface WealthGroup {
+  subcategory: string;
+  asOfDate: string | null;
+  currency: string;
+  holdings: WealthHolding[];
+}
+
+export interface WealthRegisterResult {
+  isWealthRegister: true;
+  reportTitle: string;
+  reportDate: string | null;
+  groups: WealthGroup[];
+  errors: string[];
+}
+
+const TOP_LEVEL_SECTIONS = new Set([
+  "all denominated assets in inr",
+  "cash", "equity", "fixed income", "alternatives",
+  "real estate", "lrs", "total", "short term funds",
+]);
+
+function extractIRR(val: any): number | null {
+  if (typeof val === "number") return val;
+  if (typeof val === "string") {
+    const n = parseFloat(val.replace(/[^0-9.\-]/g, ""));
+    return isNaN(n) ? null : n;
+  }
+  return null;
+}
+
+function parseEntityBlock(holdingText: string): {
+  companyName: string; entityName: string; accountId: string; currency: string;
+} {
+  const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
+  const matches: RegExpExecArray[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = entityRegex.exec(holdingText)) !== null) matches.push(m);
+
+  let companyName = holdingText.replace(/\n/g, " ").trim();
+  let entityName = "";
+  let accountId = "";
+  let currency = "";
+  let needsReview = false;
+
+  if (matches.length > 0) {
+    const match = matches[matches.length - 1];
+    const raw = match[1];
+    companyName = holdingText.replace(match[0], "").replace(/\n/g, " ").trim();
+    const parts = raw.split(":").map((p) => p.trim());
+    if (parts.length >= 3) {
+      entityName = parts[0];
+      accountId = parts.slice(1, parts.length - 1).join(":");
+      currency = parts[parts.length - 1];
+    } else if (parts.length === 2) {
+      entityName = parts[0];
+      currency = parts[1];
+    } else {
+      needsReview = true;
+    }
+  } else {
+    needsReview = true;
+  }
+
+  return { companyName, entityName, accountId, currency };
+}
+
+function parseValuationDate(val: any): string | null {
+  if (!val) return null;
+  if (typeof val === "string" && val.trim()) {
+    const d = new Date(val.trim());
+    if (!isNaN(d.getTime())) return d.toISOString().split("T")[0];
+    return val.trim();
+  }
+  if (typeof val === "number" && val > 1) {
+    const d = XLSX.SSF.parse_date_code(val);
+    if (d) return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | null {
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return null;
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return null;
+  const ws = wb.Sheets[sheetName];
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+  // Detect format: look for "Wealth Register Report" in first 3 rows
+  const isWealthRegister = rawRows.slice(0, 4).some((row) =>
+    (row || []).some((cell: any) =>
+      typeof cell === "string" && cell.includes("Wealth Register Report")
+    )
+  );
+  if (!isWealthRegister) return null;
+
+  // Extract report date from row 1 text: "... as on DD-MMM-YYYY ..."
+  let reportDate: string | null = null;
+  let reportTitle = "Wealth Register Report";
+  const row1 = (rawRows[1] || []).find((c: any) => typeof c === "string" && c.includes("as on"));
+  if (row1) {
+    reportTitle = row1;
+    const dm = row1.match(/as on (\d{2}-\w{3}-\d{4})/i);
+    if (dm) {
+      reportDate = dm[1];
+    }
+  }
+
+  // Find header row: col 1 = "IRR %" (or contains IRR), col 3 = "Quantity"
+  let headerRowIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const col1 = String(row[1] || "").trim().toLowerCase();
+    const col3 = String(row[3] || "").trim().toLowerCase();
+    if (col1.includes("irr") && col3.includes("quantity")) {
+      headerRowIndex = i;
+      break;
+    }
+  }
+  if (headerRowIndex < 0) return null;
+
+  // Column indices (0-based)
+  const COL_NAME = 0;
+  const COL_IRR = 1;
+  const COL_ALLOC = 2;
+  const COL_QTY = 3;
+  const COL_LOT = 4;
+  const COL_AVGCOST = 5;
+  const COL_MKTPRICE = 6;
+  const COL_VALDATE = 7;
+  const COL_PURCHVAL = 8;
+  const COL_CURVAL = 9;
+  const COL_GAINVAL = 10;
+  const COL_GAINPCT = 11;
+
+  const groups: WealthGroup[] = [];
+  let inLRS = false;
+  let currentGroup: WealthGroup | null = null;
+  const errors: string[] = [];
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+
+    const nameRaw = row[COL_NAME];
+    if (!nameRaw || String(nameRaw).trim() === "") continue;
+
+    const nameStr = String(nameRaw).trim();
+    const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
+
+    // Skip "Total" and note rows
+    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+
+    const qty = row[COL_QTY];
+    const hasQty = typeof qty === "number" && qty > 0;
+
+    if (!hasQty) {
+      // Section header or subcategory header
+      if (nameLower === "lrs") {
+        inLRS = true;
+        continue;
+      }
+      if (TOP_LEVEL_SECTIONS.has(nameLower) && nameLower !== "lrs") {
+        // Top-level non-LRS section — exit LRS mode
+        if (inLRS) {
+          inLRS = false;
+          currentGroup = null;
+        }
+        continue;
+      }
+      if (inLRS) {
+        // New LRS subcategory
+        currentGroup = {
+          subcategory: nameStr.replace(/\n/g, " ").trim(),
+          asOfDate: reportDate,
+          currency: "USD",
+          holdings: [],
+        };
+        groups.push(currentGroup);
+      }
+      continue;
+    }
+
+    // It's a holding row
+    if (!inLRS || !currentGroup) continue;
+
+    const { companyName, entityName, accountId, currency } = parseEntityBlock(nameStr);
+    const irrRaw = row[COL_IRR];
+    const irrPct = extractIRR(irrRaw);
+    const alloc = typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null;
+    const lotSize = typeof row[COL_LOT] === "number" ? row[COL_LOT] : null;
+    const avgCost = typeof row[COL_AVGCOST] === "number" ? row[COL_AVGCOST] : null;
+    const marketPrice = typeof row[COL_MKTPRICE] === "number" ? row[COL_MKTPRICE] : null;
+    const valuationDate = parseValuationDate(row[COL_VALDATE]);
+    const purchaseValue = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+    const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+    const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+    let gainPct = typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null;
+    if (gainPct === null && gainValue !== null && purchaseValue && purchaseValue > 0) {
+      gainPct = (gainValue / purchaseValue) * 100;
+    }
+
+    const rawRowJson: Record<string, any> = {
+      irr: irrPct,
+      valuationDate,
+      accountId,
+    };
+
+    currentGroup.holdings.push({
+      companyName,
+      entityName,
+      accountId,
+      currency: currency || "USD",
+      quantity: qty,
+      lotSize,
+      avgCost,
+      allocationPct: alloc != null ? alloc * 100 : null,
+      purchaseValue,
+      marketPrice,
+      currentValue,
+      gainValue,
+      gainPct,
+      valuationDate,
+      irrPct,
+      needsReview: !entityName,
+      rawHoldingText: nameStr.replace(/\n/g, " "),
+      rawRowJson,
+    });
+  }
+
+  // Set dominant currency per group
+  for (const g of groups) {
+    const freq: Record<string, number> = {};
+    for (const h of g.holdings) {
+      freq[h.currency] = (freq[h.currency] || 0) + 1;
+    }
+    const dominant = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]?.[0] || "USD";
+    g.currency = dominant;
+  }
+
+  return {
+    isWealthRegister: true,
+    reportTitle,
+    reportDate,
+    groups: groups.filter((g) => g.holdings.length > 0),
+    errors,
+  };
+}

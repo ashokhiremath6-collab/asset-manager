@@ -5,6 +5,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
+import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
@@ -890,6 +891,105 @@ export async function registerRoutes(
       res.json({ snapshot, holdingsCount: createdHoldings.length });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to save snapshot" });
+    }
+  });
+
+  // ─── Wealth Register Upload (preview) ──────────────────────────
+  app.post("/api/snapshots/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const result = tryParseWealthRegister(file.buffer);
+      if (!result) {
+        res.status(400).json({ message: "File does not appear to be a Wealth Register Report. Please upload the correct Excel file." });
+        return;
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  // ─── Wealth Register Confirm (create one portfolio per group) ──────────────────────────
+  app.post("/api/snapshots/confirm-wealth-register", async (req: Request, res: Response) => {
+    try {
+      const userId = getUserId(req);
+      const { groups, reportDate, selectedGroups } = req.body as {
+        groups: any[];
+        reportDate: string | null;
+        selectedGroups: string[];
+      };
+
+      if (!groups || !Array.isArray(groups) || groups.length === 0) {
+        res.status(400).json({ message: "No groups provided" }); return;
+      }
+
+      const selectedSet = new Set<string>(selectedGroups || groups.map((g: any) => g.subcategory));
+      const asOfDate = reportDate || new Date().toISOString().split("T")[0];
+      const created: { portfolioName: string; holdings: number }[] = [];
+
+      for (const group of groups) {
+        if (!selectedSet.has(group.subcategory)) continue;
+        if (!group.holdings || group.holdings.length === 0) continue;
+
+        const portfolioName = `LRS – ${group.subcategory}`;
+        const currency = group.currency || "USD";
+
+        const totalValue = group.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+
+        const portfolio = await storage.createPortfolio({
+          name: portfolioName,
+          type: "FOREIGN_STOCKS",
+          market: "Global",
+          currency,
+          description: `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}).`,
+          userId,
+        });
+
+        const snapshot = await storage.createSnapshot({
+          asOfDate,
+          sourceName: "Wealth Register Report",
+          totalValue: totalValue || null,
+          portfolioId: portfolio.id,
+        });
+
+        const holdingsToInsert = [];
+        for (const h of group.holdings) {
+          const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId);
+          holdingsToInsert.push({
+            snapshotId: snapshot.id,
+            entityId,
+            companyName: h.companyName,
+            ticker: null,
+            exchange: null,
+            market: "Global",
+            currency: h.currency || currency,
+            accountId: h.accountId || null,
+            quantity: h.quantity,
+            lotSize: h.lotSize || null,
+            avgCost: h.avgCost || null,
+            allocationPct: h.allocationPct || null,
+            purchaseValue: h.purchaseValue || null,
+            marketPrice: h.marketPrice || null,
+            currentValue: h.currentValue || null,
+            gainValue: h.gainValue || null,
+            gainPct: h.gainPct || null,
+            purchaseDate: null,
+            needsReview: h.needsReview || needsReview,
+            rawHoldingText: h.rawHoldingText || h.companyName,
+            rawRowJson: h.rawRowJson || null,
+          });
+        }
+
+        await storage.createHoldings(holdingsToInsert);
+        created.push({ portfolioName, holdings: holdingsToInsert.length });
+      }
+
+      seedCompaniesFromHoldings().catch(() => {});
+
+      res.json({ created });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to import portfolios" });
     }
   });
 

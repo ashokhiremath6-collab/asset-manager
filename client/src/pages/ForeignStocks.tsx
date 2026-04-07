@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -7,10 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, Trash2, TrendingUp } from "lucide-react";
+import { Plus, Globe, ArrowRight, Trash2, TrendingUp, Upload, FileSpreadsheet, CheckCircle } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 
@@ -19,6 +21,15 @@ export default function ForeignStocks() {
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showWealthImport, setShowWealthImport] = useState(false);
+  const [wealthStep, setWealthStep] = useState<"upload" | "preview" | "done">("upload");
+  const [wealthParsed, setWealthParsed] = useState<any>(null);
+  const [wealthSelected, setWealthSelected] = useState<Set<string>>(new Set());
+  const [wealthUploading, setWealthUploading] = useState(false);
+  const [wealthConfirming, setWealthConfirming] = useState(false);
+  const [wealthResult, setWealthResult] = useState<any[]>([]);
+  const wealthFileRef = useRef<HTMLInputElement>(null);
+
   const [newPortfolio, setNewPortfolio] = useState({
     name: "",
     manager: "",
@@ -76,6 +87,59 @@ export default function ForeignStocks() {
     },
   });
 
+  async function handleWealthUpload(file: File) {
+    setWealthUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/snapshots/upload-wealth-register", { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Upload failed");
+      setWealthParsed(data);
+      setWealthSelected(new Set(data.groups.map((g: any) => g.subcategory)));
+      setWealthStep("preview");
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message, variant: "destructive" });
+    } finally {
+      setWealthUploading(false);
+    }
+  }
+
+  async function handleWealthConfirm() {
+    if (!wealthParsed) return;
+    setWealthConfirming(true);
+    try {
+      const res = await fetch("/api/snapshots/confirm-wealth-register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groups: wealthParsed.groups,
+          reportDate: wealthParsed.reportDate,
+          selectedGroups: Array.from(wealthSelected),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Import failed");
+      setWealthResult(data.created);
+      setWealthStep("done");
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+    } finally {
+      setWealthConfirming(false);
+    }
+  }
+
+  function resetWealthDialog() {
+    setWealthStep("upload");
+    setWealthParsed(null);
+    setWealthSelected(new Set());
+    setWealthResult([]);
+    if (wealthFileRef.current) wealthFileRef.current.value = "";
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -83,7 +147,11 @@ export default function ForeignStocks() {
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-foreign-stocks-title">Foreign Stocks</h1>
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your international equity investments</p>
         </div>
-        <Dialog open={showCreate} onOpenChange={setShowCreate}>
+        <div className="flex gap-2">
+          <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
+            <Upload className="size-4 mr-2" /> Import LRS
+          </Button>
+          <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-foreign">
               <Plus className="size-4 mr-2" /> Add Portfolio
@@ -176,7 +244,128 @@ export default function ForeignStocks() {
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
+
+      {/* Wealth Register Import Dialog */}
+      <Dialog open={showWealthImport} onOpenChange={(open) => { if (!open) { resetWealthDialog(); } setShowWealthImport(open); }}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileSpreadsheet className="size-5 text-blue-500" /> Import LRS / Wealth Register
+            </DialogTitle>
+          </DialogHeader>
+
+          {wealthStep === "upload" && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Upload your DBS Wealth Register Report Excel file. The report will be parsed and each LRS sub-category (Bank Cash, Bonds, Stocks, etc.) will become a separate Foreign Stocks portfolio.
+              </p>
+              <div
+                className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
+                onClick={() => wealthFileRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files[0];
+                  if (f) handleWealthUpload(f);
+                }}
+                data-testid="dropzone-wealth-register"
+              >
+                {wealthUploading ? (
+                  <p className="text-muted-foreground text-sm">Parsing file...</p>
+                ) : (
+                  <>
+                    <Upload className="size-8 mx-auto text-muted-foreground mb-3" />
+                    <p className="text-sm font-medium">Click to upload or drag & drop</p>
+                    <p className="text-xs text-muted-foreground mt-1">Excel (.xlsx, .xls) files only</p>
+                  </>
+                )}
+              </div>
+              <input
+                ref={wealthFileRef}
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                data-testid="input-wealth-file"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleWealthUpload(f);
+                }}
+              />
+            </div>
+          )}
+
+          {wealthStep === "preview" && wealthParsed && (
+            <div className="space-y-4">
+              <div className="bg-muted/40 rounded-md px-3 py-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Report: </span>{wealthParsed.reportTitle}
+                {wealthParsed.reportDate && <span className="ml-2">· {wealthParsed.reportDate}</span>}
+              </div>
+              <p className="text-sm text-muted-foreground">Select which LRS sub-categories to import. Each will become a separate portfolio.</p>
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {wealthParsed.groups.map((g: any) => {
+                  const checked = wealthSelected.has(g.subcategory);
+                  const totalVal = g.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                  return (
+                    <div
+                      key={g.subcategory}
+                      className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${checked ? "border-primary/50 bg-primary/5" : "border-muted"}`}
+                      onClick={() => {
+                        const next = new Set(wealthSelected);
+                        if (checked) next.delete(g.subcategory); else next.add(g.subcategory);
+                        setWealthSelected(next);
+                      }}
+                      data-testid={`wealth-group-${g.subcategory.replace(/\s+/g, "-")}`}
+                    >
+                      <Checkbox checked={checked} className="mt-0.5" onCheckedChange={() => {}} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium leading-tight">LRS – {g.subcategory}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {g.holdings.length} holding{g.holdings.length !== 1 ? "s" : ""}
+                          {totalVal > 0 && <span className="ml-2 font-medium text-foreground">{g.currency} {totalVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>}
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="text-xs shrink-0">{g.currency}</Badge>
+                    </div>
+                  );
+                })}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setWealthStep("upload")}>Back</Button>
+                <Button
+                  data-testid="button-confirm-wealth-import"
+                  disabled={wealthSelected.size === 0 || wealthConfirming}
+                  onClick={handleWealthConfirm}
+                >
+                  {wealthConfirming ? "Importing..." : `Import ${wealthSelected.size} Portfolio${wealthSelected.size !== 1 ? "s" : ""}`}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+
+          {wealthStep === "done" && (
+            <div className="space-y-4">
+              <div className="flex flex-col items-center py-4 gap-3">
+                <CheckCircle className="size-12 text-green-500" />
+                <p className="text-base font-semibold">Import successful</p>
+                <p className="text-sm text-muted-foreground text-center">{wealthResult.length} portfolio{wealthResult.length !== 1 ? "s" : ""} created from your LRS Wealth Register Report.</p>
+              </div>
+              <div className="space-y-1.5">
+                {wealthResult.map((r: any) => (
+                  <div key={r.portfolioName} className="flex items-center justify-between bg-muted/40 rounded px-3 py-2 text-sm" data-testid={`wealth-result-${r.portfolioName}`}>
+                    <span className="font-medium">{r.portfolioName}</span>
+                    <Badge variant="secondary">{r.holdings} holdings</Badge>
+                  </div>
+                ))}
+              </div>
+              <DialogFooter>
+                <Button onClick={() => { setShowWealthImport(false); resetWealthDialog(); }}>Done</Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {foreignSummary && foreignSummary.totalValueInr > 0 && (
         <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
