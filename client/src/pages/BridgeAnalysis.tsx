@@ -298,9 +298,23 @@ function BridgeResults({ bridge, currency }: { bridge: any; currency: string }) 
   );
 }
 
+// ── Portfolio type labels ─────────────────────────────────────────────────────
+const TYPE_LABELS: Record<string, string> = {
+  DIRECT_EQUITY:       "Direct Stocks",
+  PMS:                 "PMS",
+  MUTUAL_FUND:         "Equity Mutual Funds",
+  FOREIGN_STOCKS:      "LRS / Foreign Stocks",
+  PRIVATE_INVESTMENTS: "Private Investments",
+  PRIVATE_EQUITY:      "Private Equity",
+  DEBT_FUND:           "Debt Funds",
+};
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function BridgeAnalysis() {
   const [mode, setMode] = useState<"snapshots" | "files">("snapshots");
+
+  // ── Category filter state ──
+  const [selectedCategory, setSelectedCategory] = useState<string>("all");
 
   // ── Snapshot mode state ──
   const [portfolioA, setPortfolioA] = useState("");
@@ -326,6 +340,21 @@ export default function BridgeAnalysis() {
     queryKey: ["/api/portfolios"],
     queryFn: () => api.getPortfolios(),
   });
+
+  // Derive available categories from actual portfolio data
+  const availableCategories = useMemo(() => {
+    const types = new Set(portfolios.map((p: any) => p.type).filter(Boolean));
+    return Array.from(types).sort((a, b) => {
+      const order = ["DIRECT_EQUITY", "PMS", "MUTUAL_FUND", "FOREIGN_STOCKS", "DEBT_FUND", "PRIVATE_INVESTMENTS", "PRIVATE_EQUITY"];
+      return (order.indexOf(a) ?? 99) - (order.indexOf(b) ?? 99);
+    });
+  }, [portfolios]);
+
+  // Filtered portfolio list based on selected category
+  const filteredPortfolios = useMemo(() =>
+    selectedCategory === "all" ? portfolios : portfolios.filter((p: any) => p.type === selectedCategory),
+    [portfolios, selectedCategory]
+  );
 
   const { data: snapshotsA = [] } = useQuery<any[]>({
     queryKey: ["/api/portfolios", portfolioA, "snapshots"],
@@ -448,7 +477,33 @@ export default function BridgeAnalysis() {
       {/* ── Saved Snapshots mode ── */}
       {mode === "snapshots" && (
         <Card>
-          <CardContent className="pt-5">
+          <CardContent className="pt-5 space-y-5">
+            {/* Category filter */}
+            <div className="flex items-center gap-3 pb-4 border-b">
+              <p className="text-sm font-medium shrink-0">Filter by category:</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => { setSelectedCategory("all"); setPortfolioA(""); setPortfolioB(""); setSnapshotA(""); setSnapshotB(""); }}
+                  className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors",
+                    selectedCategory === "all" ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground border-border hover:border-primary/50")}
+                  data-testid="cat-all"
+                >
+                  All
+                </button>
+                {availableCategories.map((type: string) => (
+                  <button
+                    key={type}
+                    onClick={() => { setSelectedCategory(type); setPortfolioA(""); setPortfolioB(""); setSnapshotA(""); setSnapshotB(""); setSnapshotBridge(null); }}
+                    className={cn("text-xs px-3 py-1.5 rounded-full border transition-colors",
+                      selectedCategory === type ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground border-border hover:border-primary/50")}
+                    data-testid={`cat-${type.toLowerCase()}`}
+                  >
+                    {TYPE_LABELS[type] ?? type}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
@@ -459,7 +514,7 @@ export default function BridgeAnalysis() {
                 </div>
                 <Select value={portfolioA} onValueChange={v => { setPortfolioA(v); setSnapshotA(""); }}>
                   <SelectTrigger data-testid="select-portfolio-a"><SelectValue placeholder="Select portfolio…" /></SelectTrigger>
-                  <SelectContent>{portfolios.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+                  <SelectContent>{filteredPortfolios.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
                 </Select>
                 {portfolioA && (
                   <Select value={snapshotA} onValueChange={setSnapshotA} disabled={!snapshotsA.length}>
@@ -480,7 +535,7 @@ export default function BridgeAnalysis() {
                 </div>
                 <Select value={portfolioB} onValueChange={v => { setPortfolioB(v); setSnapshotB(""); }}>
                   <SelectTrigger data-testid="select-portfolio-b"><SelectValue placeholder="Select portfolio…" /></SelectTrigger>
-                  <SelectContent>{portfolios.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+                  <SelectContent>{filteredPortfolios.map((p: any) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
                 </Select>
                 {portfolioB && (
                   <Select value={snapshotB} onValueChange={setSnapshotB} disabled={!snapshotsB.length}>
