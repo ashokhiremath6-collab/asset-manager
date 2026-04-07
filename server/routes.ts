@@ -7199,6 +7199,64 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Portfolio Bridge — in-memory compare from two holdings arrays ───────
+  app.post("/api/bridge/compare", async (req: Request, res: Response) => {
+    try {
+      const { holdingsA, holdingsB, dateA, dateB, labelA, labelB } = req.body;
+      if (!Array.isArray(holdingsA) || !Array.isArray(holdingsB)) {
+        return res.status(400).json({ message: "holdingsA and holdingsB must be arrays" });
+      }
+
+      const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, " ").replace(/\s+/g, " ").trim();
+      const mapA = new Map<string, any>();
+      for (const h of holdingsA) mapA.set(normalize(h.companyName || h.name || ""), h);
+      const mapB = new Map<string, any>();
+      for (const h of holdingsB) mapB.set(normalize(h.companyName || h.name || ""), h);
+
+      const items: any[] = [];
+      let totalPurchases = 0, totalExits = 0, totalValuationChanges = 0;
+      const openingValue = holdingsA.reduce((s: number, h: any) => s + (h.currentValue ?? 0), 0);
+      const closingValue = holdingsB.reduce((s: number, h: any) => s + (h.currentValue ?? 0), 0);
+
+      const allKeys = new Set([...mapA.keys(), ...mapB.keys()]);
+      for (const key of allKeys) {
+        if (!key) continue;
+        const hA = mapA.get(key);
+        const hB = mapB.get(key);
+        const valA = hA?.currentValue ?? 0;
+        const valB = hB?.currentValue ?? 0;
+        const qtyA = hA?.quantity ?? 0;
+        const qtyB = hB?.quantity ?? 0;
+        const delta = valB - valA;
+
+        let type: string;
+        if (!hA) { type = "new_purchase"; totalPurchases += valB; }
+        else if (!hB) { type = "exit"; totalExits += valA; }
+        else if (qtyB > qtyA * 1.01) { type = "added"; totalValuationChanges += delta; }
+        else if (qtyB < qtyA * 0.99) { type = "reduced"; totalValuationChanges += delta; }
+        else { type = delta >= 0 ? "valuation_up" : "valuation_down"; totalValuationChanges += delta; }
+
+        items.push({
+          name: hB?.companyName ?? hA?.companyName ?? key,
+          ticker: hB?.ticker ?? hA?.ticker,
+          type, valueA: valA, valueB: valB, delta, qtyA, qtyB,
+          gainPct: hB?.gainPct,
+        });
+      }
+      items.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+      res.json({
+        snapshotA: { asOfDate: dateA || "Date A", portfolioName: labelA || "Snapshot A", totalValue: openingValue },
+        snapshotB: { asOfDate: dateB || "Date B", portfolioName: labelB || "Snapshot B", totalValue: closingValue },
+        openingValue, closingValue, netChange: closingValue - openingValue,
+        summary: { newPurchases: totalPurchases, exits: totalExits, valuationChanges: totalValuationChanges },
+        items,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Compare failed" });
+    }
+  });
+
   // ─── Portfolio Bridge Analysis ───────────────────────────────────────────
   app.get("/api/bridge", async (req: Request, res: Response) => {
     const { snapshotA, snapshotB } = req.query as { snapshotA?: string; snapshotB?: string };
