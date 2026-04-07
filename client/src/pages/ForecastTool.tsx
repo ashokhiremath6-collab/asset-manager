@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +69,7 @@ const RevenueTooltip = ({ active, payload, label }: any) => {
 const PE_SENSITIVITY_MULTIPLES = [0.7, 0.85, 1.0, 1.15, 1.30];
 
 export default function ForecastTool() {
+  const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [ticker, setTicker] = useState("");
   // customEPS: { "FY2026": "45.5", "FY2027": "" } — keyed by year label
@@ -150,7 +151,13 @@ export default function ForecastTool() {
 
   const handleSearch = () => {
     const t = input.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
-    if (t) { setTicker(t); resetCustomEPS(); }
+    if (!t) return;
+    resetCustomEPS();
+    if (t === ticker) {
+      queryClient.invalidateQueries({ queryKey: ["stock-forecast", t] });
+    } else {
+      setTicker(t);
+    }
   };
 
   const chartData = useMemo(() => {
@@ -289,11 +296,14 @@ export default function ForecastTool() {
       {/* Error */}
       {error && !isLoading && (
         <Card className="border-destructive/40 bg-destructive/5">
-          <CardContent className="pt-4 flex items-center gap-3 text-sm text-destructive">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <div>
+          <CardContent className="pt-4 flex items-start gap-3 text-sm text-destructive">
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+            <div className="flex-1">
               <div className="font-medium">Could not fetch data</div>
-              <div className="text-xs text-muted-foreground mt-0.5">Check the Screener ticker spelling. The company must be listed on Screener.in.</div>
+              <div className="text-xs text-muted-foreground mt-0.5">{(error as any)?.message || 'Check the Screener ticker spelling. The company must be listed on Screener.in.'}</div>
+              <Button size="sm" variant="outline" className="mt-3" onClick={() => queryClient.invalidateQueries({ queryKey: ["stock-forecast", ticker] })} data-testid="button-forecast-retry">
+                Retry
+              </Button>
             </div>
           </CardContent>
         </Card>

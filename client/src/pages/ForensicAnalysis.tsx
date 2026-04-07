@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -218,6 +218,7 @@ function CollapsibleTable({ title, rows, years }:
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function ForensicAnalysis() {
   const [, navigate] = useLocation();
+  const queryClient = useQueryClient();
   const [ticker, setTicker] = useState('');
   const [activeTicker, setActiveTicker] = useState('');
 
@@ -226,14 +227,24 @@ export default function ForensicAnalysis() {
     queryFn: () => api.getForensicData(activeTicker),
     enabled: !!activeTicker,
     staleTime: 30 * 60 * 1000,
-    retry: 1,
+    retry: 0,
   });
 
   const handleSearch = (t: string) => {
     const clean = t.trim().toUpperCase().replace(/\.(NS|BO)$/i, '');
     if (!clean) return;
     setTicker(clean);
-    setActiveTicker(clean);
+    // If same ticker, force invalidate cache so we get a fresh fetch
+    if (clean === activeTicker) {
+      queryClient.invalidateQueries({ queryKey: ['forensic', clean] });
+    } else {
+      setActiveTicker(clean);
+    }
+  };
+
+  const handleRetry = () => {
+    if (!activeTicker) return;
+    queryClient.invalidateQueries({ queryKey: ['forensic', activeTicker] });
   };
 
   // ── Chart data ─────────────────────────────────────────────────────────────
@@ -314,11 +325,14 @@ export default function ForensicAnalysis() {
       {isError && (
         <Card className="border-destructive/40">
           <CardContent className="pt-6">
-            <div className="flex gap-3 items-start text-destructive">
-              <AlertTriangle className="h-5 w-5 mt-0.5 shrink-0" />
-              <div>
-                <p className="font-semibold">Analysis failed</p>
+            <div className="flex gap-3 items-start">
+              <AlertTriangle className="h-5 w-5 mt-0.5 shrink-0 text-destructive" />
+              <div className="flex-1">
+                <p className="font-semibold text-destructive">Analysis failed</p>
                 <p className="text-sm mt-1 text-muted-foreground">{(error as any)?.message ?? 'Could not fetch data from Screener. Check the ticker and try again.'}</p>
+                <Button size="sm" variant="outline" className="mt-3" onClick={handleRetry} data-testid="button-forensic-retry">
+                  Retry
+                </Button>
               </div>
             </div>
           </CardContent>
