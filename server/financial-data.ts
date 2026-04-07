@@ -1219,10 +1219,36 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
     return null;
   };
 
-  // Build a list of queries to try: full query, then progressively drop words from the right
+  // Return slug from results that best matches the query words
+  const queryWords = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const bestMatchSlug = (data: any[]): string | null => {
+    const items = (Array.isArray(data) ? data : []).filter((item: any) => {
+      if (!item.url) return false;
+      const parts = (item.url as string).split('/').filter(Boolean);
+      return parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1]);
+    });
+    if (items.length === 0) return null;
+    // Score each result: count how many query words appear in the slug or name
+    let bestScore = -1;
+    let bestSlug: string | null = null;
+    for (const item of items) {
+      const parts = (item.url as string).split('/').filter(Boolean);
+      const slug = parts[1].toLowerCase();
+      const name = (item.name || item.company_name || '').toLowerCase();
+      const combined = slug + ' ' + name;
+      const score = queryWords.filter((w) => combined.includes(w)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSlug = parts[1].toUpperCase();
+      }
+    }
+    return bestSlug;
+  };
+
+  // Build a list of queries to try: full query, then progressively drop words from the right (including single first word)
   const words = query.trim().split(/\s+/).filter(Boolean);
   const candidates: string[] = [query];
-  for (let drop = 1; drop < words.length - 1; drop++) {
+  for (let drop = 1; drop < words.length; drop++) {
     candidates.push(words.slice(0, words.length - drop).join(' '));
   }
 
@@ -1236,7 +1262,7 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
         const res = await fetch(url, { headers: hdrs });
         if (!res.ok) continue;
         const data = await res.json();
-        const slug = firstAlphaSlug(Array.isArray(data) ? data : []);
+        const slug = bestMatchSlug(Array.isArray(data) ? data : []);
         if (slug) return slug;
       } catch {}
     }

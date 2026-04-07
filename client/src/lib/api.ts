@@ -9,7 +9,7 @@ async function fetchAPI(path: string, options?: RequestInit) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || "API Error");
+    throw new Error(err.message || err.error || "API Error");
   }
   return res.json();
 }
