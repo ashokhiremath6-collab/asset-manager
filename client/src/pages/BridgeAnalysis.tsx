@@ -373,6 +373,16 @@ export default function BridgeAnalysis() {
     return p?.currency || "INR";
   }, [portfolioA, portfolios]);
 
+  // ── Clear / reset all state ──
+  const clearSnapshots = () => {
+    setPortfolioA(""); setPortfolioB(""); setSnapshotA(""); setSnapshotB("");
+    setSnapshotBridge(null); setSnapshotError(null);
+  };
+  const clearFiles = () => {
+    setParsedA(null); setParsedB(null); setFileBridge(null);
+    setErrorA(null); setErrorB(null); setFileCompareError(null);
+  };
+
   // ── Snapshot mode: run analysis ──
   const runSnapshotBridge = async () => {
     if (!snapshotA || !snapshotB) return;
@@ -548,9 +558,20 @@ export default function BridgeAnalysis() {
               </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-between gap-3">
+            <div className="mt-4 flex items-center justify-between gap-3 flex-wrap">
               {snapshotError && <p className="text-sm text-red-500">{snapshotError}</p>}
-              <div className="ml-auto">
+              <div className="flex items-center gap-2 ml-auto">
+                {(portfolioA || portfolioB || snapshotBridge) && (
+                  <Button
+                    variant="ghost"
+                    onClick={clearSnapshots}
+                    data-testid="button-clear-snapshots"
+                    className="gap-2 text-muted-foreground"
+                  >
+                    <X className="size-4" />
+                    Clear
+                  </Button>
+                )}
                 <Button
                   onClick={runSnapshotBridge}
                   disabled={!snapshotA || !snapshotB || snapshotA === snapshotB || snapshotLoading}
@@ -594,21 +615,40 @@ export default function BridgeAnalysis() {
               />
             </div>
 
-            {parsedA && parsedB && (
-              <div className="flex items-center justify-between gap-3 pt-2 border-t">
+            {(parsedA || parsedB) && (
+              <div className="flex items-center justify-between gap-3 pt-2 border-t flex-wrap">
                 <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                  <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                  <span>Both files parsed — {parsedA.holdingsCount} and {parsedB.holdingsCount} holdings ready to compare</span>
+                  {parsedA && parsedB ? (
+                    <>
+                      <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
+                      <span>Both files parsed — {parsedA.holdingsCount} and {parsedB.holdingsCount} holdings ready to compare</span>
+                    </>
+                  ) : (
+                    <span>{parsedA ? `File A loaded (${parsedA.holdingsCount} holdings)` : `File B loaded (${parsedB?.holdingsCount} holdings)`} — upload the other file to compare</span>
+                  )}
                 </div>
-                <Button
-                  onClick={runFileBridge}
-                  disabled={fileComparing}
-                  data-testid="button-compare-files"
-                  className="gap-2"
-                >
-                  {fileComparing ? <RefreshCw className="size-4 animate-spin" /> : <BarChart2 className="size-4" />}
-                  Compare Now
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={clearFiles}
+                    data-testid="button-clear-files"
+                    className="gap-2 text-muted-foreground"
+                  >
+                    <X className="size-4" />
+                    Clear All
+                  </Button>
+                  {parsedA && parsedB && (
+                    <Button
+                      onClick={runFileBridge}
+                      disabled={fileComparing}
+                      data-testid="button-compare-files"
+                      className="gap-2"
+                    >
+                      {fileComparing ? <RefreshCw className="size-4 animate-spin" /> : <BarChart2 className="size-4" />}
+                      Compare Now
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
             {fileCompareError && <p className="text-sm text-red-500">{fileCompareError}</p>}
