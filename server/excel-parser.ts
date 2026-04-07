@@ -14,9 +14,28 @@ interface ParsedHolding {
   currentValue: number | null;
   gainValue: number | null;
   gainPct: number | null;
+  purchaseDate: string | null;
   needsReview: boolean;
   rawHoldingText: string;
   rawRowJson: Record<string, any>;
+}
+
+function parseExcelDate(val: any): string | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return val.toISOString().split("T")[0];
+  }
+  if (typeof val === "number" && val > 1) {
+    const d = XLSX.SSF.parse_date_code(val);
+    if (d) return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
+  }
+  if (typeof val === "string" && val.trim()) {
+    const cleaned = val.trim();
+    const d = new Date(cleaned);
+    if (!isNaN(d.getTime())) return d.toISOString().split("T")[0];
+    return cleaned;
+  }
+  return null;
 }
 
 export interface ParseResult {
@@ -124,6 +143,9 @@ function parsePmsFormat(
     ),
     unrealizedGainPct: headers.findIndex(
       (h) => h && h.includes("Un-realized") && h.includes("%")
+    ),
+    purchaseDate: headers.findIndex(
+      (h) => h && /purchase\s*date|investment\s*date|buy\s*date|date\s*of\s*(purchase|investment|buy)/i.test(h)
     ),
   };
 
@@ -254,6 +276,7 @@ function parsePmsFormat(
       currentValue,
       gainValue,
       gainPct,
+      purchaseDate: colMap.purchaseDate >= 0 ? parseExcelDate(row[colMap.purchaseDate]) : null,
       needsReview,
       rawHoldingText: holdingText,
       rawRowJson,
@@ -298,6 +321,9 @@ function parseMfFormat(
   const colInvestor = findColExact(headers, "Investor", "Investor Name", "Holder", "Name", "Applicant");
   const colAllocation = findColExact(headers, "Allocation", "Weight", "% of Portfolio");
   const colCurrency = findColExact(headers, "Currency", "Ccy");
+  const colPurchaseDate = headers.findIndex(
+    (h) => h && /purchase\s*date|investment\s*date|buy\s*date|date\s*of\s*(purchase|investment|buy)/i.test(h)
+  );
 
   if (colScheme < 0) {
     return {
@@ -429,6 +455,7 @@ function parseMfFormat(
       currentValue,
       gainValue,
       gainPct,
+      purchaseDate: colPurchaseDate >= 0 ? parseExcelDate(row[colPurchaseDate]) : null,
       needsReview: !investorName,
       rawHoldingText: schemeName,
       rawRowJson,

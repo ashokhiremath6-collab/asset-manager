@@ -17,6 +17,15 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyPlain, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 
+function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
+  if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
+  const t0 = new Date(purchaseDate).getTime();
+  if (isNaN(t0)) return null;
+  const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
+  if (years <= 0) return null;
+  return (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
+}
+
 const CAP_COLORS: Record<string, string> = {
   "Large Cap": "#6366f1",
   "Mid Cap": "#f59e0b",
@@ -348,6 +357,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableHead className="text-right">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right">Gain (%)</TableHead>
+                              <TableHead className="text-right">IRR p.a.</TableHead>
                               <TableHead className="text-right">Allocation</TableHead>
                             </>
                           )}
@@ -418,6 +428,18 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   </TableCell>
                                   <TableCell className="text-right font-mono text-sm">
                                     {(() => {
+                                      if (isCash) return "—";
+                                      const irr = computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate);
+                                      if (irr === null) return <span className="text-muted-foreground text-xs">—</span>;
+                                      return (
+                                        <span className={`font-semibold ${irr >= 0 ? "text-emerald-700 dark:text-emerald-600" : "text-red-600 dark:text-red-400"}`}>
+                                          {irr.toFixed(1)}%
+                                        </span>
+                                      );
+                                    })()}
+                                  </TableCell>
+                                  <TableCell className="text-right font-mono text-sm">
+                                    {(() => {
                                       const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
                                         ? h.allocationPct
                                         : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
@@ -471,6 +493,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                     <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
                                       {totalGainPct.toFixed(1)}%
                                     </TableCell>
+                                    <TableCell />
                                   </>
                                 );
                               })()}

@@ -876,6 +876,7 @@ export async function registerRoutes(
           currentValue: h.currentValue,
           gainValue: h.gainValue,
           gainPct: h.gainPct,
+          purchaseDate: h.purchaseDate || null,
           needsReview: h.needsReview || needsReview,
           rawHoldingText: h.rawHoldingText,
           rawRowJson: h.rawRowJson || null,
