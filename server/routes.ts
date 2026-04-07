@@ -934,7 +934,8 @@ export async function registerRoutes(
         if (!group.holdings || group.holdings.length === 0) continue;
 
         const portfolioName = `LRS – ${group.subcategory}`;
-        const currency = group.currency || "USD";
+        // Values in Wealth Register Report are already INR-denominated totals
+        const investmentCurrency = group.currency || "USD";
 
         const totalValue = group.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
@@ -942,8 +943,8 @@ export async function registerRoutes(
           name: portfolioName,
           type: "FOREIGN_STOCKS",
           market: "Global",
-          currency,
-          description: `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}).`,
+          currency: "INR",
+          description: `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`,
           userId,
         });
 
@@ -964,7 +965,8 @@ export async function registerRoutes(
             ticker: null,
             exchange: null,
             market: "Global",
-            currency: h.currency || currency,
+            // Values are already in INR; store original denomination in rawRowJson
+            currency: "INR",
             accountId: h.accountId || null,
             quantity: h.quantity,
             lotSize: h.lotSize || null,
@@ -978,7 +980,7 @@ export async function registerRoutes(
             purchaseDate: null,
             needsReview: h.needsReview || needsReview,
             rawHoldingText: h.rawHoldingText || h.companyName,
-            rawRowJson: h.rawRowJson || null,
+            rawRowJson: { ...(h.rawRowJson || {}), investmentCurrency: h.currency || investmentCurrency },
           });
         }
 
