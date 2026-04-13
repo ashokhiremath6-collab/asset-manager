@@ -7,14 +7,56 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2, Users, Key, Database } from "lucide-react";
+import { Plus, Trash2, Users, Key, Database, ShieldCheck, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+
+const ADMIN_USER_ID = "c06e9493-9ccd-4578-aa88-276bed0fa12c";
 
 export default function Settings() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [newAlias, setNewAlias] = useState("");
   const [selectedEntityId, setSelectedEntityId] = useState("");
+  const [resetDialog, setResetDialog] = useState<{ id: string; username: string } | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+
+  const { data: currentUser } = useQuery<{ id: string; username: string }>({
+    queryKey: ["current-user"],
+    queryFn: () => fetch("/api/user").then(r => r.json()),
+  });
+  const isAdmin = currentUser?.id === ADMIN_USER_ID;
+
+  const { data: allUsers, refetch: refetchUsers } = useQuery<{ id: string; username: string }[]>({
+    queryKey: ["admin-users"],
+    queryFn: () => fetch("/api/admin/users").then(r => r.json()),
+    enabled: isAdmin,
+  });
+
+  const resetPasswordMut = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      fetch(`/api/admin/users/${id}/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newPassword: password }),
+      }).then(r => r.json()),
+    onSuccess: (data) => {
+      toast({ title: "Password reset", description: data.message });
+      setResetDialog(null);
+      setNewPassword("");
+    },
+    onError: () => toast({ title: "Error", description: "Failed to reset password", variant: "destructive" }),
+  });
+
+  const deleteUserMut = useMutation({
+    mutationFn: (id: string) =>
+      fetch(`/api/admin/users/${id}`, { method: "DELETE" }).then(r => r.json()),
+    onSuccess: (data) => {
+      toast({ title: "User deleted", description: data.message });
+      refetchUsers();
+    },
+    onError: () => toast({ title: "Error", description: "Failed to delete user", variant: "destructive" }),
+  });
 
   const { data: entities } = useQuery({
     queryKey: ["entities"],
@@ -192,6 +234,91 @@ export default function Settings() {
           <p className="text-sm text-muted-foreground">PostgreSQL database is connected and operational. All data is persisted automatically.</p>
         </CardContent>
       </Card>
+
+      {/* Admin: User Management */}
+      {isAdmin && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="size-5 text-muted-foreground" />
+              <CardTitle className="text-base">User Management</CardTitle>
+            </div>
+            <CardDescription>Admin only — reset passwords or delete accounts.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex justify-end mb-3">
+              <Button size="sm" variant="outline" onClick={() => refetchUsers()}>
+                <RefreshCw className="size-4 mr-1" /> Refresh
+              </Button>
+            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Username</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">ID</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(allUsers ?? []).map((u) => (
+                  <TableRow key={u.id}>
+                    <TableCell className="font-medium">{u.username}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground font-mono">{u.id.slice(0, 8)}…</TableCell>
+                    <TableCell className="text-right space-x-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => { setResetDialog(u); setNewPassword(""); }}
+                      >
+                        <Key className="size-3 mr-1" /> Reset PW
+                      </Button>
+                      {u.id !== ADMIN_USER_ID && (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => {
+                            if (confirm(`Delete user "${u.username}"? This cannot be undone.`)) {
+                              deleteUserMut.mutate(u.id);
+                            }
+                          }}
+                        >
+                          <Trash2 className="size-3 mr-1" /> Delete
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Reset Password Dialog */}
+      <Dialog open={!!resetDialog} onOpenChange={(o) => { if (!o) { setResetDialog(null); setNewPassword(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reset password — {resetDialog?.username}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <Input
+              placeholder="New password (min 6 chars)"
+              type="text"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setResetDialog(null); setNewPassword(""); }}>Cancel</Button>
+            <Button
+              disabled={newPassword.length < 6 || resetPasswordMut.isPending}
+              onClick={() => resetDialog && resetPasswordMut.mutate({ id: resetDialog.id, password: newPassword })}
+            >
+              Reset Password
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -363,6 +363,45 @@ export async function registerRoutes(
     res.json({ id: user.id, username: user.username });
   });
 
+  // ─── Admin user management (ashok only) ─────────────────────────────────
+  const ADMIN_USER_ID = "c06e9493-9ccd-4578-aa88-276bed0fa12c";
+  function requireAdmin(req: Request, res: Response, next: NextFunction) {
+    if (!req.isAuthenticated() || (req.user as any)?.id !== ADMIN_USER_ID) {
+      res.status(403).json({ message: "Admin access required" });
+      return;
+    }
+    next();
+  }
+
+  app.get("/api/admin/users", requireAdmin, async (req: Request, res: Response) => {
+    const allUsers = await storage.listAllUsers();
+    res.json(allUsers.map(u => ({ id: u.id, username: u.username })));
+  });
+
+  app.post("/api/admin/users/:id/reset-password", requireAdmin, async (req: Request, res: Response) => {
+    const { newPassword } = req.body;
+    if (!newPassword || newPassword.length < 6) {
+      res.status(400).json({ message: "Password must be at least 6 characters" });
+      return;
+    }
+    const user = await storage.getUser(req.params.id);
+    if (!user) { res.status(404).json({ message: "User not found" }); return; }
+    const hashed = await hashPassword(newPassword);
+    await storage.updateUserPassword(req.params.id, hashed);
+    res.json({ message: `Password reset for ${user.username}` });
+  });
+
+  app.delete("/api/admin/users/:id", requireAdmin, async (req: Request, res: Response) => {
+    if (req.params.id === ADMIN_USER_ID) {
+      res.status(400).json({ message: "Cannot delete admin account" });
+      return;
+    }
+    const user = await storage.getUser(req.params.id);
+    if (!user) { res.status(404).json({ message: "User not found" }); return; }
+    await storage.deleteUser(req.params.id);
+    res.json({ message: `User ${user.username} (${req.params.id}) deleted` });
+  });
+
   app.use("/api", (req: Request, res: Response, next: NextFunction) => {
     if (["/register", "/login", "/logout", "/user"].includes(req.path)) return next();
     requireAuth(req, res, next);

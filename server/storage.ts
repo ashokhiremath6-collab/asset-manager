@@ -48,6 +48,9 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  listAllUsers(): Promise<User[]>;
+  updateUserPassword(id: string, hashedPassword: string): Promise<void>;
+  deleteUser(id: string): Promise<void>;
 
   createGroup(name: string, createdBy: string): Promise<Group>;
   getGroups(userId: string): Promise<(Group & { memberCount: number; role: string })[]>;
@@ -231,6 +234,15 @@ export class DatabaseStorage implements IStorage {
   async createUser(user: InsertUser): Promise<User> {
     const [created] = await db.insert(users).values(user).returning();
     return created;
+  }
+  async listAllUsers(): Promise<User[]> {
+    return db.select().from(users).orderBy(users.username);
+  }
+  async updateUserPassword(id: string, hashedPassword: string): Promise<void> {
+    await db.update(users).set({ password: hashedPassword }).where(eq(users.id, id));
+  }
+  async deleteUser(id: string): Promise<void> {
+    await db.delete(users).where(eq(users.id, id));
   }
 
   // ─── Groups ─────────────────────────────────────────
