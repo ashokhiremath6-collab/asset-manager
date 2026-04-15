@@ -2710,35 +2710,59 @@ export async function registerRoutes(
       "mf": "", "fund": "", "funds": "",
     };
 
-    const expandQuery = (input: string): string => {
-      const words = input.toLowerCase().split(/\s+/);
-      const expanded = words.map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w);
-      return expanded.filter(Boolean).join(" ");
+    const STOP_WORDS = new Set(["fund", "funds", "mf", "scheme", "plan", "growth", "direct", "idcw", "dividend", "option", "regular", "the", "and", "of", "in", "for"]);
+
+    // Expand abbreviations in query
+    const expandWords = (input: string) =>
+      input.toLowerCase().split(/\s+/).map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w).filter(Boolean).join(" ");
+
+    // Score a fund name against query keywords (0-1 per keyword matched)
+    const scoreResult = (name: string, keywords: string[]): number => {
+      const nameLower = name.toLowerCase();
+      return keywords.reduce((sum, kw) => sum + (nameLower.includes(kw) ? 1 : 0), 0) / Math.max(keywords.length, 1);
     };
 
-    let results = await searchMutualFunds(q);
+    // Extract meaningful keywords from query
+    const rawWords = q.toLowerCase().split(/\s+/);
+    const keywords = rawWords
+      .map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w)
+      .filter(w => w.length >= 3 && !STOP_WORDS.has(w));
 
-    if (results.length === 0) {
-      const expanded = expandQuery(q);
-      if (expanded !== q.toLowerCase()) {
-        results = await searchMutualFunds(expanded);
-      }
+    // Build multiple search queries to run in parallel
+    const searchQueries = new Set<string>();
+    searchQueries.add(q);                                        // exact user query
+    searchQueries.add(expandWords(q));                           // abbreviation-expanded
+    // Also search with just the distinctive keywords (skip fund house words if >3 keywords)
+    if (keywords.length >= 2) {
+      searchQueries.add(keywords.join(" "));
+      // Try last N keywords (usually the most distinctive part of the name)
+      if (keywords.length >= 3) searchQueries.add(keywords.slice(1).join(" "));
+      if (keywords.length >= 4) searchQueries.add(keywords.slice(-3).join(" "));
     }
 
-    if (results.length === 0) {
-      const words = q.toLowerCase().split(/\s+/).filter(w => !["fund", "funds", "mf", "scheme", "plan", "growth", "direct"].includes(w));
-      if (words.length >= 2) {
-        const expandedWords = words.map(w => MF_ABBREVS[w] !== undefined ? MF_ABBREVS[w] : w).filter(Boolean);
-        for (const combo of [expandedWords.join(" "), expandedWords.slice(0, 2).join(" ")]) {
-          if (combo) {
-            results = await searchMutualFunds(combo);
-            if (results.length > 0) break;
-          }
+    // Run all searches in parallel
+    const allResultArrays = await Promise.all([...searchQueries].map(sq => searchMutualFunds(sq)));
+
+    // Merge and deduplicate by schemeCode
+    const seen = new Map<string, { schemeCode: string; schemeName: string; score: number }>();
+    for (const results of allResultArrays) {
+      for (const r of results) {
+        const sc = String(r.schemeCode);
+        const score = scoreResult(r.schemeName, keywords);
+        const existing = seen.get(sc);
+        if (!existing || score > existing.score) {
+          seen.set(sc, { ...r, score });
         }
       }
     }
 
-    res.json(results);
+    // Sort by score descending, then alphabetically
+    const sorted = [...seen.values()]
+      .sort((a, b) => b.score - a.score || a.schemeName.localeCompare(b.schemeName))
+      .slice(0, 20)
+      .map(({ schemeCode, schemeName }) => ({ schemeCode, schemeName }));
+
+    res.json(sorted);
   });
 
   // ─── MF Research: comprehensive fund data for any fund by scheme code ───

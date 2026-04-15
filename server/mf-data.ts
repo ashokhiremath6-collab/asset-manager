@@ -635,7 +635,13 @@ export async function calculateBenchmarkReturns(sinceDate?: string | null): Prom
   return { ...base, returnSinceDate };
 }
 
+const mfSearchCache = new Map<string, { results: MfSearchResult[]; ts: number }>();
+const MF_SEARCH_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+
 export async function searchMutualFunds(query: string): Promise<MfSearchResult[]> {
+  const key = query.toLowerCase().trim();
+  const cached = mfSearchCache.get(key);
+  if (cached && Date.now() - cached.ts < MF_SEARCH_CACHE_TTL) return cached.results;
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -643,10 +649,12 @@ export async function searchMutualFunds(query: string): Promise<MfSearchResult[]
     clearTimeout(timeout);
     if (!res.ok) return [];
     const data = await res.json();
-    return (data || []).slice(0, 20).map((item: any) => ({
+    const results = (data || []).slice(0, 30).map((item: any) => ({
       schemeCode: item.schemeCode,
       schemeName: item.schemeName,
     }));
+    mfSearchCache.set(key, { results, ts: Date.now() });
+    return results;
   } catch (err: any) {
     if (err.name === "AbortError") {
       console.warn(`[mfapi] Search timed out for: ${query}`);
