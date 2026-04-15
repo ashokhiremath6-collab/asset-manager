@@ -2741,6 +2741,111 @@ export async function registerRoutes(
     res.json(results);
   });
 
+  // ─── MF Research: comprehensive fund data for any fund by scheme code ───
+  app.get("/api/mf/research", async (req: Request, res: Response) => {
+    const schemeCode = (req.query.schemeCode as string) || "";
+    const fundName = (req.query.fundName as string) || "";
+    if (!schemeCode) { res.status(400).json({ message: "schemeCode required" }); return; }
+    try {
+      const [perf, growwDetails] = await Promise.all([
+        calculateMfPerformance(schemeCode),
+        fetchGrowwFundDetails(fundName || `Scheme ${schemeCode}`, schemeCode),
+      ]);
+
+      if (!perf) { res.status(404).json({ message: "No NAV data found for this scheme." }); return; }
+
+      // Fetch top holdings if we have Groww search ID
+      let holdings: any = null;
+      if (growwDetails?.searchId) {
+        try { holdings = await fetchMfHoldings(growwDetails.searchId); } catch {}
+      }
+
+      // Score the fund via the decision engine
+      const fundInput: FundInput = {
+        companyId: "",
+        companyName: fundName || perf.schemeName || `Scheme ${schemeCode}`,
+        schemeCode,
+        portfolioName: "Research",
+        entityName: null,
+        currentValue: null,
+        investedValue: null,
+        units: null,
+        purchaseDate: null,
+        fundManager: growwDetails?.fundManager || null,
+        managerSince: growwDetails?.managerSince || null,
+        cachedReturn1y: perf.return1y,
+        cachedReturn3y: perf.return3y,
+        cachedReturn5y: perf.return5y,
+        cachedSharpe: perf.sharpeRatio,
+        cachedSortino: perf.sortinoRatio,
+        cachedMaxDD: perf.maxDrawdown,
+        cachedStdDev: perf.stdDeviation,
+      };
+      let scoreResult: any = null;
+      try {
+        const engineResult = await runDecisionEngine([fundInput]);
+        scoreResult = engineResult.funds[0] || null;
+      } catch {}
+
+      res.json({
+        schemeCode,
+        schemeName: perf.schemeName || fundName,
+        fundHouse: perf.fundHouse || growwDetails?.fundHouse || null,
+        category: perf.category || growwDetails?.category || null,
+        benchmark: perf.benchmark?.label || null,
+        inceptionDate: perf.inceptionDate || null,
+        fundAge: perf.fundAge || null,
+        navLatest: perf.navLatest,
+        navDate: perf.navDate,
+        aum: growwDetails?.aum ?? null,
+        expenseRatio: growwDetails?.expenseRatio ?? null,
+        fundManager: growwDetails?.fundManager || null,
+        managerSince: growwDetails?.managerSince || null,
+        returns: {
+          return6m: perf.return6m,
+          return1y: perf.return1y,
+          return3y: perf.return3y,
+          return5y: perf.return5y,
+          returnSinceInception: perf.returnSinceInception,
+        },
+        benchmarkReturns: perf.benchmark ? {
+          label: perf.benchmark.label,
+          return6m: perf.benchmark.return6m,
+          return1y: perf.benchmark.return1y,
+          return3y: perf.benchmark.return3y,
+          return5y: perf.benchmark.return5y,
+        } : null,
+        risk: {
+          sharpeRatio: perf.sharpeRatio,
+          sortinoRatio: perf.sortinoRatio,
+          stdDeviation: perf.stdDeviation,
+          maxDrawdown: perf.maxDrawdown,
+        },
+        navHistory: perf.navHistory,
+        holdings: holdings?.holdings?.slice(0, 15) || [],
+        portfolioDate: holdings?.portfolioDate || null,
+        score: scoreResult ? {
+          compositeScore: scoreResult.compositeScore,
+          decision: scoreResult.decision,
+          decisionLabel: scoreResult.decisionLabel,
+          decisionReason: scoreResult.decisionReason,
+          scoreReturns: scoreResult.scoreReturns,
+          scoreSortino: scoreResult.scoreSortino,
+          scoreSharpe: scoreResult.scoreSharpe,
+          scoreDrawdown: scoreResult.scoreDrawdown,
+          scoreDiversification: scoreResult.scoreDiversification,
+          scoreCost: scoreResult.scoreCost,
+          scoreAUM: scoreResult.scoreAUM,
+          scoreFundAge: scoreResult.scoreFundAge,
+          scoreConcentration: scoreResult.scoreConcentration,
+        } : null,
+      });
+    } catch (err: any) {
+      console.error("[mf-research] Error:", err.message);
+      res.status(500).json({ message: err.message || "Research failed" });
+    }
+  });
+
   app.post("/api/mf/research-add", async (req: Request, res: Response) => {
     try {
       const { schemeName, schemeCode } = req.body;
