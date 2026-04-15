@@ -23,7 +23,7 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const SERVER_BUILD_TIME = Date.now().toString();
 
-async function buildMfFundInputs(userId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
+async function buildMfFundInputs(userId?: string | string[]): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
   const allPortfolios = await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
 
@@ -4525,7 +4525,8 @@ RULES:
     try {
       const result = await Promise.race([
         (async () => {
-          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs(getUserId(req));
+          const visibleIds = await storage.getVisibleUserIds(getUserId(req));
+          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs(visibleIds);
 
           if (fundInputs.length === 0) {
             return { error: true, status: 400, message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." };
