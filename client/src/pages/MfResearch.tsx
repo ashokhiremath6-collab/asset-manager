@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, TrendingUp, TrendingDown, BarChart3, Star, Users, Calendar, DollarSign, Percent, Activity, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Search, TrendingUp, TrendingDown, BarChart3, Star, Users, Calendar, DollarSign, Percent, Activity, ChevronRight, RefreshCw } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { cn } from "@/lib/utils";
 
@@ -313,8 +314,20 @@ export default function MfResearch() {
           <Card>
             <CardContent className="pt-5 pb-4">
               <div className="flex flex-wrap items-start gap-4 justify-between">
-                <div>
-                  <h3 className="text-xl font-bold leading-tight">{d.schemeName}</h3>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start gap-2">
+                    <h3 className="text-xl font-bold leading-tight flex-1">{d.schemeName}</h3>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="shrink-0 mt-0.5 h-7 w-7 text-muted-foreground hover:text-foreground"
+                      onClick={() => researchQ.refetch()}
+                      disabled={researchQ.isFetching}
+                      title="Refresh fund data"
+                    >
+                      <RefreshCw className={cn("size-4", researchQ.isFetching && "animate-spin")} />
+                    </Button>
+                  </div>
                   <div className="flex flex-wrap gap-2 mt-2">
                     {d.fundHouse && <Badge variant="outline" className="text-xs">{d.fundHouse}</Badge>}
                     {d.category && <Badge variant="secondary" className="text-xs">{d.category}</Badge>}
