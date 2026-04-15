@@ -635,6 +635,86 @@ export async function calculateBenchmarkReturns(sinceDate?: string | null): Prom
   return { ...base, returnSinceDate };
 }
 
+// ─── Full scheme list for local search ──────────────────────────────────────
+interface AllSchemeEntry { schemeCode: number; schemeName: string }
+let allSchemesCache: AllSchemeEntry[] | null = null;
+let allSchemesCacheTs = 0;
+const ALL_SCHEMES_TTL = 24 * 60 * 60 * 1000; // 24 hours
+let allSchemesFetchPromise: Promise<AllSchemeEntry[]> | null = null;
+
+async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
+  if (allSchemesCache && Date.now() - allSchemesCacheTs < ALL_SCHEMES_TTL) return allSchemesCache;
+  if (allSchemesFetchPromise) return allSchemesFetchPromise;
+  allSchemesFetchPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30000);
+      const res = await fetch(`${MF_API_BASE}`, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: AllSchemeEntry[] = await res.json();
+      allSchemesCache = data;
+      allSchemesCacheTs = Date.now();
+      console.log(`[mfapi] Loaded ${data.length} schemes for local search`);
+      return data;
+    } catch (err: any) {
+      console.warn("[mfapi] Could not fetch full scheme list:", err.message);
+      return allSchemesCache || [];
+    } finally {
+      allSchemesFetchPromise = null;
+    }
+  })();
+  return allSchemesFetchPromise;
+}
+
+// Warm up scheme list on module load (non-blocking)
+fetchAllSchemes().catch(() => {});
+
+function localSearchSchemes(query: string, schemes: AllSchemeEntry[]): MfSearchResult[] {
+  const STOP = new Set(["fund", "funds", "mf", "scheme", "plan", "option", "regular", "direct", "the", "and", "of", "in", "for", "payout", "reinvestment", "idcw", "dividend", "cumulative", "growth", "quarterly", "monthly", "annual", "half", "yearly"]);
+
+  const normalize = (s: string) => s.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim();
+
+  const qNorm = normalize(query);
+  const qWords = qNorm.split(/\s+/).filter(w => w.length >= 3 && !STOP.has(w));
+
+  if (qWords.length === 0) return [];
+
+  const scored: { scheme: AllSchemeEntry; score: number }[] = [];
+
+  for (const scheme of schemes) {
+    const nameNorm = normalize(scheme.schemeName);
+
+    // Exact phrase match gets highest score
+    if (nameNorm.includes(qNorm)) {
+      scored.push({ scheme, score: 100 });
+      continue;
+    }
+
+    // Score: fraction of query words found in name
+    let matches = 0;
+    for (const w of qWords) {
+      if (nameNorm.includes(w)) matches++;
+    }
+    if (matches === 0) continue;
+
+    const fraction = matches / qWords.length;
+    // Bonus for consecutive word order
+    let score = fraction * 10;
+    // Strongly prefer funds where all keywords match
+    if (matches === qWords.length) score += 5;
+    // Prefer shorter names (more specific match)
+    score -= nameNorm.length / 500;
+
+    scored.push({ scheme, score });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 20)
+    .map(({ scheme }) => ({ schemeCode: scheme.schemeCode, schemeName: scheme.schemeName }));
+}
+
 const mfSearchCache = new Map<string, { results: MfSearchResult[]; ts: number }>();
 const MF_SEARCH_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
@@ -642,6 +722,18 @@ export async function searchMutualFunds(query: string): Promise<MfSearchResult[]
   const key = query.toLowerCase().trim();
   const cached = mfSearchCache.get(key);
   if (cached && Date.now() - cached.ts < MF_SEARCH_CACHE_TTL) return cached.results;
+
+  // Try local search first if we have the full scheme list
+  const allSchemes = allSchemesCache || [];
+  if (allSchemes.length > 0) {
+    const localResults = localSearchSchemes(query, allSchemes);
+    if (localResults.length > 0) {
+      mfSearchCache.set(key, { results: localResults, ts: Date.now() });
+      return localResults;
+    }
+  }
+
+  // Fallback to mfapi search API
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
