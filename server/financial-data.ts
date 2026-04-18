@@ -1207,16 +1207,18 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
     'Accept': 'application/json',
     'Referer': 'https://www.screener.in/',
   };
-  // Return first alphanumeric slug from results — skip numeric BSE codes (old/delisted listings)
+  // Return first valid slug from results — prefer alpha slugs (NSE-listed) over numeric BSE codes
   const firstAlphaSlug = (data: any[]): string | null => {
+    let numericFallback: string | null = null;
     for (const item of data) {
       if (!item.url) continue;
       const parts = (item.url as string).split('/').filter(Boolean);
-      if (parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1])) {
-        return parts[1].toUpperCase();
+      if (parts.length >= 2 && parts[0] === 'company') {
+        if (!/^\d+$/.test(parts[1])) return parts[1].toUpperCase(); // prefer alpha
+        if (!numericFallback) numericFallback = parts[1].toUpperCase(); // keep as fallback
       }
     }
-    return null;
+    return numericFallback;
   };
 
   // Return slug from results that best matches the query words
@@ -1225,10 +1227,11 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
     const items = (Array.isArray(data) ? data : []).filter((item: any) => {
       if (!item.url) return false;
       const parts = (item.url as string).split('/').filter(Boolean);
-      return parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1]);
+      return parts.length >= 2 && parts[0] === 'company';
     });
     if (items.length === 0) return null;
     // Score each result: count how many query words appear in the slug or name
+    // Alpha slugs get +0.5 bonus over numeric BSE codes
     let bestScore = -1;
     let bestSlug: string | null = null;
     for (const item of items) {
@@ -1236,7 +1239,9 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
       const slug = parts[1].toLowerCase();
       const name = (item.name || item.company_name || '').toLowerCase();
       const combined = slug + ' ' + name;
-      const score = queryWords.filter((w) => combined.includes(w)).length;
+      const keywordScore = queryWords.filter((w) => combined.includes(w)).length;
+      const alphaBonus = /^\d+$/.test(parts[1]) ? 0 : 0.5;
+      const score = keywordScore + alphaBonus;
       if (score > bestScore) {
         bestScore = score;
         bestSlug = parts[1].toUpperCase();
