@@ -131,12 +131,15 @@ function TickerSearch({ value, onChange, onSelect }: {
         />
       </div>
       {open && screenerResults.length > 0 && (
-        <div className="absolute z-50 mt-1 w-full max-w-sm rounded-md border bg-popover shadow-lg overflow-hidden">
+        <div className="absolute z-50 mt-1 w-full max-w-sm rounded-lg border border-border bg-popover shadow-xl overflow-hidden">
+          <div className="px-3 py-1.5 bg-muted/50 border-b border-border">
+            <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">Select company</span>
+          </div>
           {screenerResults.slice(0, 10).map((r) => (
             <button key={r.slug} onMouseDown={() => handleSelect(r.slug)}
-              className="w-full text-left px-3 py-2 text-sm hover:bg-accent flex items-center gap-3 border-b border-border/30 last:border-0">
-              <span className="font-mono font-semibold text-foreground">{r.slug}</span>
-              <span className="text-muted-foreground truncate">{r.name}</span>
+              className="w-full text-left px-3 py-2.5 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-3 border-b border-border/30 last:border-0">
+              <span className="font-medium text-foreground truncate">{r.name}</span>
+              <span className="font-mono text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded shrink-0">{r.slug}</span>
             </button>
           ))}
         </div>

@@ -257,16 +257,19 @@ export default function ForecastTool() {
               />
               {/* Company search dropdown */}
               {showDropdown && searchResults.length > 0 && (
-                <div className="absolute z-50 top-full mt-1 w-full bg-background border rounded-md shadow-lg max-h-64 overflow-y-auto">
+                <div className="absolute z-50 top-full mt-1 w-full bg-popover border border-border rounded-lg shadow-xl overflow-hidden">
+                  <div className="px-3 py-1.5 bg-muted/50 border-b border-border">
+                    <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium">Select company</span>
+                  </div>
                   {searchResults.map((item) => (
                     <button
                       key={item.slug}
-                      className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2 text-sm border-b border-border/30 last:border-0"
+                      className="w-full text-left px-3 py-2.5 hover:bg-accent transition-colors flex items-center justify-between gap-3 border-b border-border/30 last:border-0"
                       onMouseDown={e => { e.preventDefault(); handleSelectCompany(item); }}
                       data-testid={`forecast-suggestion-${item.slug}`}
                     >
-                      <span className="font-medium truncate">{item.name}</span>
-                      <span className="text-xs text-muted-foreground shrink-0 font-mono">{item.slug}</span>
+                      <span className="font-medium text-sm text-foreground">{item.name}</span>
+                      <span className="text-xs text-muted-foreground shrink-0 font-mono bg-muted px-1.5 py-0.5 rounded">{item.slug}</span>
                     </button>
                   ))}
                 </div>

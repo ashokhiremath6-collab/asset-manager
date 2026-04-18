@@ -1287,7 +1287,8 @@ export async function searchScreenerAll(query: string): Promise<{ slug: string; 
     for (const item of (Array.isArray(data) ? data : [])) {
       if (!item.url) continue;
       const parts = (item.url as string).split('/').filter(Boolean);
-      if (parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1])) {
+      // Include both alpha slugs (e.g. AGARWALEYE) and numeric BSE codes (e.g. 526783)
+      if (parts.length >= 2 && parts[0] === 'company') {
         results.push({ slug: parts[1].toUpperCase(), name: item.name || item.company_name || parts[1] });
       }
     }
