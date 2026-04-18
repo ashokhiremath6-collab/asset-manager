@@ -1401,7 +1401,7 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
   };
   const emptyForecast: StockForecast = {
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
-    message: 'Need at least 4 years of positive EPS data from Screener.in',
+    message: 'Need at least 2 years of positive EPS data from Screener.in',
     historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, normalizedEps: [] },
     disruption: { detected: false, disruptedYears: [], description: '' },
     projections: [], assumptions: emptyAssumptions,
@@ -1415,7 +1415,40 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
     const v = epsSeries[i];
     if (v != null && v > 0 && years[i]) validPts.push({ i, year: years[i], eps: v });
   }
-  if (validPts.length < 4) return emptyForecast;
+
+  // If insufficient EPS data but have positive Net Profit, derive proxy EPS using EPS/NP ratio
+  // from the most recent year that has both values
+  if (validPts.length < 2 && h.netProfit && h.netProfit.some(v => v != null && v > 0)) {
+    // Find a year with both EPS and NP to compute shares outstanding
+    let sharesImplied: number | null = null;
+    for (let i = years.length - 1; i >= 0; i--) {
+      const eps = epsSeries[i];
+      const np = h.netProfit[i];
+      if (eps != null && eps > 0 && np != null && np > 0) {
+        sharesImplied = np / eps; // Cr shares (NP in Cr, EPS in Rs → shares in Cr)
+        break;
+      }
+    }
+    // Fall back: if no EPS data at all, use latest positive NP with current PE to estimate
+    if (sharesImplied == null && h.currentPrice && h.currentPE && h.currentPE > 0) {
+      const impliedEPS = h.currentPrice / h.currentPE;
+      const latestNP = [...(h.netProfit || [])].reverse().find(v => v != null && v > 0);
+      if (impliedEPS > 0 && latestNP) sharesImplied = latestNP / impliedEPS;
+    }
+    if (sharesImplied && sharesImplied > 0) {
+      for (let i = 0; i < years.length; i++) {
+        const np = h.netProfit[i];
+        if (np != null && np > 0 && years[i] && epsSeries[i] == null) {
+          const derivedEPS = np / sharesImplied;
+          if (derivedEPS > 0) validPts.push({ i, year: years[i], eps: derivedEPS });
+        }
+      }
+      // Re-sort by index after adding derived points
+      validPts.sort((a, b) => a.i - b.i);
+    }
+  }
+
+  if (validPts.length < 2) return emptyForecast;
 
   // Log-linear regression: ln(EPS) = a + b*t
   const n = validPts.length;
