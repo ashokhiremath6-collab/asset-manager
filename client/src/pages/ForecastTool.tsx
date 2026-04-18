@@ -116,27 +116,48 @@ export default function ForecastTool() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const { data: searchResults } = useQuery({
-    queryKey: ["forecast-company-search", debouncedInput],
+  // Screener.in search (primary — returns all matching Indian companies by name)
+  const { data: screenerResults } = useQuery({
+    queryKey: ["forecast-screener-search", debouncedInput],
     queryFn: async () => {
-      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(debouncedInput)}`);
+      const r = await fetch(`/api/forecast/search?q=${encodeURIComponent(debouncedInput)}`);
       if (!r.ok) return [];
-      const data = await r.json();
-      // Prioritise Indian exchange stocks for Screener compatibility
-      return (data as any[]).sort((a, b) => {
-        const aIn = /\.(NS|BO)$/i.test(a.ticker) ? 0 : 1;
-        const bIn = /\.(NS|BO)$/i.test(b.ticker) ? 0 : 1;
-        return aIn - bIn;
-      }).slice(0, 8);
+      return r.json() as Promise<{ slug: string; name: string }[]>;
     },
     enabled: debouncedInput.trim().length >= 2 && showDropdown,
     staleTime: 5 * 60 * 1000,
   });
 
-  const handleSelectCompany = (item: { ticker: string; name: string }) => {
-    const screenerTicker = item.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
-    setInput(screenerTicker);
-    setTicker(screenerTicker);
+  // Yahoo Finance search (fallback for non-Indian / when Screener returns nothing)
+  const { data: yahooResults } = useQuery({
+    queryKey: ["forecast-company-search", debouncedInput],
+    queryFn: async () => {
+      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(debouncedInput)}`);
+      if (!r.ok) return [];
+      const data = await r.json();
+      return (data as any[]).sort((a, b) => {
+        const aIn = /\.(NS|BO)$/i.test(a.ticker) ? 0 : 1;
+        const bIn = /\.(NS|BO)$/i.test(b.ticker) ? 0 : 1;
+        return aIn - bIn;
+      }).slice(0, 6);
+    },
+    enabled: debouncedInput.trim().length >= 2 && showDropdown && (!screenerResults || screenerResults.length === 0),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  // Unified search results: prefer Screener (has exact Indian company slugs), fallback to Yahoo
+  type SearchItem = { slug: string; name: string; source: "screener" | "yahoo" };
+  const searchResults: SearchItem[] = screenerResults && screenerResults.length > 0
+    ? screenerResults.slice(0, 10).map(r => ({ ...r, source: "screener" as const }))
+    : (yahooResults || []).map((r: any) => ({
+        slug: r.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase(),
+        name: r.name,
+        source: "yahoo" as const,
+      }));
+
+  const handleSelectCompany = (item: SearchItem) => {
+    setInput(item.slug);
+    setTicker(item.slug);
     setShowDropdown(false);
     resetCustomEPS();
   };
@@ -235,26 +256,19 @@ export default function ForecastTool() {
                 data-testid="input-forecast-ticker"
               />
               {/* Company search dropdown */}
-              {showDropdown && searchResults && searchResults.length > 0 && (
+              {showDropdown && searchResults.length > 0 && (
                 <div className="absolute z-50 top-full mt-1 w-full bg-background border rounded-md shadow-lg max-h-64 overflow-y-auto">
-                  {searchResults.map((item: any) => {
-                    const screenerTicker = item.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
-                    const isIndian = /\.(NS|BO)$/i.test(item.ticker);
-                    return (
-                      <button
-                        key={item.ticker}
-                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2 text-sm"
-                        onMouseDown={e => { e.preventDefault(); handleSelectCompany(item); }}
-                        data-testid={`forecast-suggestion-${screenerTicker}`}
-                      >
-                        <span className="font-medium truncate">{item.name}</span>
-                        <span className="text-xs text-muted-foreground shrink-0 flex items-center gap-1">
-                          <span className="font-mono">{screenerTicker}</span>
-                          {!isIndian && <span className="text-yellow-500 text-[10px]">non-IN</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {searchResults.map((item) => (
+                    <button
+                      key={item.slug}
+                      className="w-full text-left px-3 py-2 hover:bg-muted flex items-center justify-between gap-2 text-sm border-b border-border/30 last:border-0"
+                      onMouseDown={e => { e.preventDefault(); handleSelectCompany(item); }}
+                      data-testid={`forecast-suggestion-${item.slug}`}
+                    >
+                      <span className="font-medium truncate">{item.name}</span>
+                      <span className="text-xs text-muted-foreground shrink-0 font-mono">{item.slug}</span>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

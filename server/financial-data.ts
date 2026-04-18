@@ -1270,6 +1270,33 @@ export async function searchScreenerSlug(query: string): Promise<string | null> 
   return null;
 }
 
+// Search Screener and return ALL matching results (for autocomplete)
+export async function searchScreenerAll(query: string): Promise<{ slug: string; name: string }[]> {
+  const hdrs = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'X-Requested-With': 'XMLHttpRequest',
+    'Accept': 'application/json',
+    'Referer': 'https://www.screener.in/',
+  };
+  try {
+    const url = `https://www.screener.in/api/company/search/?q=${encodeURIComponent(query)}&index=on`;
+    const res = await fetch(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const results: { slug: string; name: string }[] = [];
+    for (const item of (Array.isArray(data) ? data : [])) {
+      if (!item.url) continue;
+      const parts = (item.url as string).split('/').filter(Boolean);
+      if (parts.length >= 2 && parts[0] === 'company' && !/^\d+$/.test(parts[1])) {
+        results.push({ slug: parts[1].toUpperCase(), name: item.name || item.company_name || parts[1] });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 export async function getScreenerHistoricals(screenerTicker: string): Promise<ScreenerHistoricals> {
   const key = screenerTicker.toUpperCase();
   const cached = screenerHistCache[key];

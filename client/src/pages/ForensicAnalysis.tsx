@@ -91,10 +91,11 @@ function TickerSearch({ value, onChange, onSelect }: {
   const [open, setOpen] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const { data: results = [] } = useQuery<any[]>({
-    queryKey: ['security-search', value],
+  // Primary: Screener.in search (returns all Indian companies by name)
+  const { data: screenerResults = [] } = useQuery<{ slug: string; name: string }[]>({
+    queryKey: ['forensic-screener-search', value],
     queryFn: async () => {
-      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(value)}`);
+      const r = await fetch(`/api/forecast/search?q=${encodeURIComponent(value)}`);
       if (!r.ok) return [];
       return r.json();
     },
@@ -108,11 +109,10 @@ function TickerSearch({ value, onChange, onSelect }: {
     debounceRef.current = setTimeout(() => setOpen(v.trim().length >= 2), 380);
   }, [onChange]);
 
-  const handleSelect = (raw: string) => {
-    const clean = raw.replace(/\.(NS|BO)$/i, '');
-    onChange(clean);
+  const handleSelect = (slug: string) => {
+    onChange(slug);
     setOpen(false);
-    onSelect(clean);
+    onSelect(slug);
   };
 
   return (
@@ -130,20 +130,15 @@ function TickerSearch({ value, onChange, onSelect }: {
           data-testid="forensic-ticker-input"
         />
       </div>
-      {open && results.length > 0 && (
+      {open && screenerResults.length > 0 && (
         <div className="absolute z-50 mt-1 w-full max-w-sm rounded-md border bg-popover shadow-lg overflow-hidden">
-          {results.slice(0, 8).map((r: any) => {
-            const ticker = r.ticker ?? r.symbol ?? '';
-            const name   = r.name ?? r.longname ?? ticker;
-            const clean  = ticker.replace(/\.(NS|BO)$/i, '');
-            return (
-              <button key={ticker} onMouseDown={() => handleSelect(ticker)}
-                className="w-full text-left px-3 py-2 text-sm hover:bg-accent flex items-center gap-3">
-                <span className="font-mono font-semibold text-foreground">{clean}</span>
-                <span className="text-muted-foreground truncate">{name}</span>
-              </button>
-            );
-          })}
+          {screenerResults.slice(0, 10).map((r) => (
+            <button key={r.slug} onMouseDown={() => handleSelect(r.slug)}
+              className="w-full text-left px-3 py-2 text-sm hover:bg-accent flex items-center gap-3 border-b border-border/30 last:border-0">
+              <span className="font-mono font-semibold text-foreground">{r.slug}</span>
+              <span className="text-muted-foreground truncate">{r.name}</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

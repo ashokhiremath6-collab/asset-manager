@@ -7244,6 +7244,19 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Forecast company search (Screener.in autocomplete) ────────────────────
+  app.get("/api/forecast/search", async (req, res) => {
+    try {
+      const q = (req.query.q as string || "").trim();
+      if (!q || q.length < 2) return res.json([]);
+      const { searchScreenerAll } = await import("./financial-data");
+      const results = await searchScreenerAll(q);
+      res.json(results);
+    } catch (err: any) {
+      res.json([]);
+    }
+  });
+
   // ─── Stock Forecast ─────────────────────────────────────────────────────────
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {
