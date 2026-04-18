@@ -1324,16 +1324,14 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
     };
 
     let html = await fetchPage(`https://www.screener.in/company/${key}/consolidated/`);
-    // Fall back to standalone if consolidated page has no profit-loss section OR has empty data
-    const hasUsableData = (h: string) => {
-      if (!h || !h.includes('id="profit-loss"')) return false;
-      // Check that the table actually has numeric values (not just empty cells)
-      const plStart = h.indexOf('id="profit-loss"');
-      const plEnd = h.indexOf('</section>', plStart);
-      const plSection = h.substring(plStart, plEnd > 0 ? plEnd : plStart + 30000);
-      return /<td[^>]*>\s*-?\d/.test(plSection); // at least one cell with a number
-    };
-    if (!hasUsableData(html)) {
+    // Fall back to standalone if consolidated page has no data (empty cells)
+    // Strategy: parse the consolidated table; if no years found, use standalone
+    if (html && html.includes('id="profit-loss"')) {
+      const { years: testYears } = parseScreenerTableSection(html, 'profit-loss');
+      if (testYears.length === 0) {
+        html = await fetchPage(`https://www.screener.in/company/${key}/`);
+      }
+    } else {
       html = await fetchPage(`https://www.screener.in/company/${key}/`);
     }
     if (!html || !html.includes('id="profit-loss"')) return empty;
@@ -1746,15 +1744,13 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     if (screenerSlug) slug = screenerSlug;
 
     let html = await fetchPage(`https://www.screener.in/company/${slug}/consolidated/`);
-    // Fall back to standalone if consolidated has no profit-loss or empty data cells
-    const hasUsableForensicData = (h: string) => {
-      if (!h || !h.includes('id="profit-loss"')) return false;
-      const plStart = h.indexOf('id="profit-loss"');
-      const plEnd = h.indexOf('</section>', plStart);
-      const plSection = h.substring(plStart, plEnd > 0 ? plEnd : plStart + 30000);
-      return /<td[^>]*>\s*-?\d/.test(plSection);
-    };
-    if (!hasUsableForensicData(html)) {
+    // Fall back to standalone if consolidated has no actual data rows
+    if (html && html.includes('id="profit-loss"')) {
+      const { years: testYears } = parseScreenerTableSection(html, 'profit-loss');
+      if (testYears.length === 0) {
+        html = await fetchPage(`https://www.screener.in/company/${slug}/`);
+      }
+    } else {
       html = await fetchPage(`https://www.screener.in/company/${slug}/`);
     }
     if (!html || !html.includes('id="profit-loss"')) {
