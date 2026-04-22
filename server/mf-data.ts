@@ -537,6 +537,7 @@ interface MfApiResponse {
 interface MfSearchResult {
   schemeCode: number;
   schemeName: string;
+  fundHouse?: string;
 }
 
 const navCache = new Map<string, { data: MfApiResponse; ts: number }>();
@@ -636,7 +637,7 @@ export async function calculateBenchmarkReturns(sinceDate?: string | null): Prom
 }
 
 // ─── Full scheme list for local search ──────────────────────────────────────
-interface AllSchemeEntry { schemeCode: number; schemeName: string }
+interface AllSchemeEntry { schemeCode: number; schemeName: string; fundHouse?: string }
 let allSchemesCache: AllSchemeEntry[] | null = null;
 let allSchemesCacheTs = 0;
 const ALL_SCHEMES_TTL = 24 * 60 * 60 * 1000; // 24 hours
@@ -711,8 +712,7 @@ function localSearchSchemes(query: string, schemes: AllSchemeEntry[]): MfSearchR
 
   return scored
     .sort((a, b) => b.score - a.score)
-    .slice(0, 20)
-    .map(({ scheme }) => ({ schemeCode: scheme.schemeCode, schemeName: scheme.schemeName }));
+    .map(({ scheme }) => ({ schemeCode: scheme.schemeCode, schemeName: scheme.schemeName, fundHouse: scheme.fundHouse }));
 }
 
 const mfSearchCache = new Map<string, { results: MfSearchResult[]; ts: number }>();

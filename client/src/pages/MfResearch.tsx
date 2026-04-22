@@ -30,7 +30,7 @@ interface FundResearch {
   benchmarkReturns: { label: string; return6m: number | null; return1y: number | null; return3y: number | null; return5y: number | null } | null;
   risk: { sharpeRatio: number | null; sortinoRatio: number | null; stdDeviation: number | null; maxDrawdown: number | null };
   navHistory: { date: string; nav: number }[];
-  holdings: { companyName: string; percentage: number; sector?: string }[];
+  holdings: { companyName: string; percentage: number | null; sector?: string; instrument?: string }[];
   portfolioDate: string | null;
   score: {
     compositeScore: number;
@@ -108,6 +108,27 @@ function ScoreBar({ label, value, max = 5 }: { label: string; value: number; max
 }
 
 // ─── NAV chart ───────────────────────────────────────────────────────────────
+const MONTHS_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+// Dates from mfapi.in come as DD-MM-YYYY. Format to "Apr '26".
+function formatNavDate(d: string): string {
+  if (!d) return "";
+  const parts = d.split("-");
+  if (parts.length === 3 && parts[2].length === 4) {
+    // DD-MM-YYYY
+    const month = MONTHS_SHORT[parseInt(parts[1], 10) - 1] ?? parts[1];
+    const yr = parts[2].slice(2);
+    return `${month} '${yr}`;
+  }
+  // Fallback for YYYY-MM-DD
+  if (d.length >= 7 && d[4] === "-") {
+    const month = MONTHS_SHORT[parseInt(d.slice(5, 7), 10) - 1] ?? d.slice(5, 7);
+    const yr = d.slice(2, 4);
+    return `${month} '${yr}`;
+  }
+  return d.slice(0, 7);
+}
+
 function NavChart({ data }: { data: { date: string; nav: number }[] }) {
   const sampled = data.length > 200
     ? data.filter((_, i) => i % Math.floor(data.length / 200) === 0)
@@ -117,7 +138,7 @@ function NavChart({ data }: { data: { date: string; nav: number }[] }) {
     if (!active || !payload?.length) return null;
     return (
       <div className="bg-background border border-border rounded-lg px-3 py-2 text-xs shadow-xl">
-        <p className="text-muted-foreground">{label}</p>
+        <p className="text-muted-foreground">{label ? formatNavDate(label) : ""}</p>
         <p className="font-semibold text-foreground">₹{payload[0].value.toFixed(3)}</p>
       </div>
     );
@@ -131,7 +152,7 @@ function NavChart({ data }: { data: { date: string; nav: number }[] }) {
           tickLine={false}
           axisLine={false}
           tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-          tickFormatter={d => d?.slice(0, 7)}
+          tickFormatter={formatNavDate}
           interval="preserveStartEnd"
         />
         <YAxis
@@ -252,15 +273,15 @@ export default function MfResearch() {
             ref={dropdownRef}
             className="absolute z-50 top-full mt-1 w-full bg-background border border-border rounded-lg shadow-xl overflow-hidden"
           >
-            <div className="max-h-72 overflow-y-auto">
-              {searchQ.data.slice(0, 12).map(r => (
+            <div className="max-h-96 overflow-y-auto">
+              {searchQ.data.map(r => (
                 <button
                   key={r.schemeCode}
                   className="w-full px-4 py-3 text-left hover:bg-muted/60 transition-colors border-b border-border/40 last:border-0"
                   onClick={() => handleSelect(r)}
                 >
                   <p className="text-sm font-medium truncate">{r.schemeName}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{r.fundHouse} · {r.schemeCode}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">{r.fundHouse ? `${r.fundHouse} · ` : ""}{r.schemeCode}</p>
                 </button>
               ))}
             </div>
@@ -489,12 +510,15 @@ export default function MfResearch() {
               </Card>
             )}
 
-            {/* Top Holdings */}
+            {/* All Holdings */}
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-base flex items-center gap-2">
-                    <BarChart3 className="size-4 text-muted-foreground" /> Top Holdings
+                    <BarChart3 className="size-4 text-muted-foreground" /> Holdings
+                    {d.holdings.length > 0 && (
+                      <span className="text-xs font-normal text-muted-foreground">({d.holdings.length})</span>
+                    )}
                   </CardTitle>
                   {d.portfolioDate && <span className="text-xs text-muted-foreground">{d.portfolioDate}</span>}
                 </div>
@@ -503,21 +527,25 @@ export default function MfResearch() {
                 {d.holdings.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
                     {d.holdings.map((h, i) => (
                       <div key={i} className="flex items-center gap-3">
-                        <span className="text-xs text-muted-foreground w-5 shrink-0">{i + 1}</span>
+                        <span className="text-xs text-muted-foreground w-5 shrink-0 tabular-nums">{i + 1}</span>
                         <div className="flex-1 min-w-0">
                           <div className="flex justify-between items-center mb-0.5">
                             <span className="text-sm truncate">{h.companyName}</span>
-                            <span className="text-sm font-medium ml-2 shrink-0">{h.percentage?.toFixed(1)}%</span>
+                            <span className="text-sm font-medium ml-2 shrink-0 tabular-nums">
+                              {h.percentage != null ? `${h.percentage.toFixed(2)}%` : "—"}
+                            </span>
                           </div>
-                          <div className="h-1 bg-muted rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-primary/60 rounded-full"
-                              style={{ width: `${Math.min(h.percentage * 3, 100)}%` }}
-                            />
-                          </div>
+                          {h.percentage != null && h.percentage > 0 && (
+                            <div className="h-1 bg-muted rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-primary/60 rounded-full"
+                                style={{ width: `${Math.min(h.percentage * 5, 100)}%` }}
+                              />
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}

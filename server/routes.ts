@@ -2744,14 +2744,14 @@ export async function registerRoutes(
     const allResultArrays = await Promise.all([...searchQueries].map(sq => searchMutualFunds(sq)));
 
     // Merge and deduplicate by schemeCode
-    const seen = new Map<string, { schemeCode: string; schemeName: string; score: number }>();
+    const seen = new Map<string, { schemeCode: string; schemeName: string; fundHouse?: string; score: number }>();
     for (const results of allResultArrays) {
       for (const r of results) {
         const sc = String(r.schemeCode);
         const score = scoreResult(r.schemeName, keywords);
         const existing = seen.get(sc);
         if (!existing || score > existing.score) {
-          seen.set(sc, { ...r, score });
+          seen.set(sc, { schemeCode: String(r.schemeCode), schemeName: r.schemeName, fundHouse: (r as any).fundHouse, score });
         }
       }
     }
@@ -2759,8 +2759,8 @@ export async function registerRoutes(
     // Sort by score descending, then alphabetically
     const sorted = [...seen.values()]
       .sort((a, b) => b.score - a.score || a.schemeName.localeCompare(b.schemeName))
-      .slice(0, 20)
-      .map(({ schemeCode, schemeName }) => ({ schemeCode, schemeName }));
+      .slice(0, 200)
+      .map(({ schemeCode, schemeName, fundHouse }) => ({ schemeCode, schemeName, fundHouse: fundHouse ?? null }));
 
     res.json(sorted);
   });
@@ -2846,7 +2846,12 @@ export async function registerRoutes(
           maxDrawdown: perf.maxDrawdown,
         },
         navHistory: perf.navHistory,
-        holdings: holdings?.holdings?.slice(0, 15) || [],
+        holdings: (holdings?.holdings || []).map(h => ({
+          companyName: h.companyName,
+          percentage: h.corpusPct,
+          sector: h.sector ?? undefined,
+          instrument: h.instrument,
+        })),
         portfolioDate: holdings?.portfolioDate || null,
         score: scoreResult ? {
           compositeScore: scoreResult.compositeScore,
