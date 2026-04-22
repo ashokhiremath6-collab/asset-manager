@@ -400,6 +400,21 @@ export default function MfResearch() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
+                {(() => {
+                  // Show stale-fund notice when NAV hasn't updated in >365 days
+                  if (!d.navDate) return null;
+                  const parts = d.navDate.split("-");
+                  const navMs = parts.length === 3 && parts[2].length === 4
+                    ? new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime()
+                    : new Date(d.navDate).getTime();
+                  const stale = (Date.now() - navMs) > 365 * 24 * 60 * 60 * 1000;
+                  if (!stale) return null;
+                  return (
+                    <p className="text-xs text-amber-500/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1 mb-3">
+                      Discontinued / merged fund — returns shown are historical, computed to last available NAV ({d.navDate})
+                    </p>
+                  );
+                })()}
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-xs text-muted-foreground border-b border-border">

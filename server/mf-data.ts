@@ -911,8 +911,12 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
     return3y = calcReturn(nav3y, 3);
     return5y = calcReturn(nav5y, 5);
   } else {
+    // Fund is stale (discontinued/merged) — compute returns relative to its last available date
     const fundStart = parseNavDate(entries[entries.length - 1].date);
     const totalYears = (latestParsed.getTime() - fundStart.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (totalYears >= 0.5) return6m = nav6m ? ((latestNav - nav6m) / nav6m) * 100 : null;
+    if (totalYears >= 1)   return1y = calcReturn(nav1y, 1);
+    if (totalYears >= 3)   return3y = calcReturn(nav3y, 3);
     if (totalYears >= 5) {
       const nav5yFromEnd = getNavOnOrBefore(entries, new Date(latestParsed.getTime() - 5 * 365.25 * 24 * 60 * 60 * 1000));
       return5y = calcReturn(nav5yFromEnd, 5);
@@ -980,12 +984,25 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
     fundAge = ageYears > 0 ? `${ageYears}y ${ageMonths}m` : `${ageMonths}m`;
   }
 
+  // Inception return: CAGR from first NAV to latest
+  let returnSinceInception: number | null = null;
+  if (inceptionDate && entries.length > 1) {
+    const inceptionNav = parseFloat(entries[entries.length - 1].nav);
+    const inception = parseNavDate(inceptionDate);
+    const totalYrs = (latestParsed.getTime() - inception.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+    if (totalYrs >= 0.08 && inceptionNav > 0) {
+      returnSinceInception = totalYrs <= 1
+        ? ((latestNav - inceptionNav) / inceptionNav) * 100
+        : (Math.pow(latestNav / inceptionNav, 1 / totalYrs) - 1) * 100;
+    }
+  }
+
   return {
     return6m,
     return1y,
     return3y,
     return5y,
-    returnSinceInception: null,
+    returnSinceInception,
     navLatest: latestNav,
     navDate: latestDate,
     sharpeRatio,
