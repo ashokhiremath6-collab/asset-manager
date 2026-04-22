@@ -2879,6 +2879,83 @@ export async function registerRoutes(
     }
   });
 
+  // ── Thematic Screener: search + rank all matching funds by performance ──
+  const screenerCache = new Map<string, { ts: number; data: any }>();
+  const SCREENER_TTL = 30 * 60 * 1000;
+
+  app.get("/api/mf/screener", async (req: Request, res: Response) => {
+    const q = ((req.query.q as string) || "").trim();
+    const limit = Math.min(parseInt((req.query.limit as string) || "30"), 50);
+    if (!q || q.length < 2) { res.status(400).json({ message: "Query must be at least 2 characters" }); return; }
+
+    const cacheKey = `${q.toLowerCase()}:${limit}`;
+    const cached = screenerCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < SCREENER_TTL) { res.json(cached.data); return; }
+
+    try {
+      const allMatches = await searchMutualFunds(q);
+
+      // Prefer Direct + Growth plans; fall back progressively
+      let candidates = allMatches.filter(s => /direct/i.test(s.schemeName) && /growth/i.test(s.schemeName));
+      if (candidates.length === 0) candidates = allMatches.filter(s => /direct/i.test(s.schemeName));
+      if (candidates.length === 0) candidates = allMatches;
+      candidates = candidates.slice(0, limit);
+
+      if (candidates.length === 0) { res.json({ query: q, funds: [], total: 0 }); return; }
+
+      // Fetch performance in parallel with concurrency=6 batches
+      const CONCURRENCY = 6;
+      const results: any[] = [];
+
+      for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+        const batch = candidates.slice(i, i + CONCURRENCY);
+        const settled = await Promise.allSettled(
+          batch.map(async (scheme) => {
+            const [perf, growwDetails] = await Promise.allSettled([
+              calculateMfPerformance(scheme.schemeCode),
+              fetchGrowwFundDetails(scheme.schemeName, scheme.schemeCode).catch(() => null),
+            ]);
+            const p = perf.status === "fulfilled" ? perf.value : null;
+            const g = growwDetails.status === "fulfilled" ? growwDetails.value : null;
+            if (!p) return null;
+            return {
+              schemeCode: scheme.schemeCode,
+              schemeName: scheme.schemeName,
+              fundHouse: scheme.fundHouse || p.fundHouse || null,
+              category: p.category || null,
+              fundAge: p.fundAge || null,
+              navDate: p.navDate || null,
+              aum: (g as any)?.aum ?? null,
+              expenseRatio: (g as any)?.expenseRatio ?? null,
+              return6m: p.return6m,
+              return1y: p.return1y,
+              return3y: p.return3y,
+              return5y: p.return5y,
+              returnSinceInception: p.returnSinceInception,
+              sharpeRatio: p.sharpeRatio,
+              sortinoRatio: p.sortinoRatio,
+              stdDeviation: p.stdDeviation,
+              maxDrawdown: p.maxDrawdown,
+            };
+          })
+        );
+        for (const r of settled) {
+          if (r.status === "fulfilled" && r.value) results.push(r.value);
+        }
+      }
+
+      // Default sort: 1Y return descending
+      results.sort((a, b) => (b.return1y ?? -999) - (a.return1y ?? -999));
+
+      const payload = { query: q, funds: results, total: results.length };
+      screenerCache.set(cacheKey, { ts: Date.now(), data: payload });
+      res.json(payload);
+    } catch (err: any) {
+      console.error("[mf-screener]", err.message);
+      res.status(500).json({ message: err.message || "Screener failed" });
+    }
+  });
+
   app.post("/api/mf/research-add", async (req: Request, res: Response) => {
     try {
       const { schemeName, schemeCode } = req.body;

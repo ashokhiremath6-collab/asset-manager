@@ -5,8 +5,11 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Search, TrendingUp, TrendingDown, BarChart3, Star, Users, Calendar, DollarSign, Percent, Activity, ChevronRight, RefreshCw } from "lucide-react";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
+import {
+  Search, TrendingUp, BarChart3, Star, Activity,
+  ChevronUp, ChevronDown, ChevronsUpDown, Filter, Layers,
+} from "lucide-react";
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
 
 // ─── types ──────────────────────────────────────────────────────────────────
@@ -53,6 +56,32 @@ interface FundResearch {
   } | null;
 }
 
+interface ScreenerFund {
+  schemeCode: string;
+  schemeName: string;
+  fundHouse: string | null;
+  category: string | null;
+  fundAge: string | null;
+  navDate: string | null;
+  aum: number | null;
+  expenseRatio: number | null;
+  return6m: number | null;
+  return1y: number | null;
+  return3y: number | null;
+  return5y: number | null;
+  returnSinceInception: number | null;
+  sharpeRatio: number | null;
+  sortinoRatio: number | null;
+  stdDeviation: number | null;
+  maxDrawdown: number | null;
+}
+
+interface ScreenerResult {
+  query: string;
+  funds: ScreenerFund[];
+  total: number;
+}
+
 // ─── helpers ─────────────────────────────────────────────────────────────────
 function fmt(v: number | null | undefined, dec = 1) {
   if (v == null) return "—";
@@ -95,6 +124,13 @@ function ReturnCell({ val, bm }: { val: number | null; bm: number | null }) {
   );
 }
 
+function RCell({ v }: { v: number | null }) {
+  if (v == null) return <span className="text-muted-foreground text-xs">—</span>;
+  return <span className={cn("font-mono text-xs tabular-nums", v >= 0 ? "text-emerald-400" : "text-red-400")}>
+    {v >= 0 ? "+" : ""}{v.toFixed(1)}%
+  </span>;
+}
+
 function ScoreBar({ label, value, max = 5 }: { label: string; value: number; max?: number }) {
   const pct = Math.min((value / max) * 100, 100);
   const color = pct >= 70 ? "bg-emerald-500" : pct >= 40 ? "bg-amber-500" : "bg-red-500";
@@ -114,17 +150,14 @@ function ScoreBar({ label, value, max = 5 }: { label: string; value: number; max
 // ─── NAV chart ───────────────────────────────────────────────────────────────
 const MONTHS_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-// Dates from mfapi.in come as DD-MM-YYYY. Format to "Apr '26".
 function formatNavDate(d: string): string {
   if (!d) return "";
   const parts = d.split("-");
   if (parts.length === 3 && parts[2].length === 4) {
-    // DD-MM-YYYY
     const month = MONTHS_SHORT[parseInt(parts[1], 10) - 1] ?? parts[1];
     const yr = parts[2].slice(2);
     return `${month} '${yr}`;
   }
-  // Fallback for YYYY-MM-DD
   if (d.length >= 7 && d[4] === "-") {
     const month = MONTHS_SHORT[parseInt(d.slice(5, 7), 10) - 1] ?? d.slice(5, 7);
     const yr = d.slice(2, 4);
@@ -174,8 +207,35 @@ function NavChart({ data }: { data: { date: string; nav: number }[] }) {
   );
 }
 
+// ─── Sortable column header ───────────────────────────────────────────────────
+type SortKey = "return1y" | "return3y" | "return5y" | "sharpeRatio" | "sortinoRatio" | "maxDrawdown" | "aum";
+
+function SortHeader({ label, col, sortBy, sortDir, onSort }: {
+  label: string; col: SortKey; sortBy: SortKey; sortDir: "asc" | "desc";
+  onSort: (c: SortKey) => void;
+}) {
+  const active = sortBy === col;
+  return (
+    <th
+      className="text-right pb-2 pr-2 font-normal text-xs text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap"
+      onClick={() => onSort(col)}
+    >
+      <span className="inline-flex items-center gap-0.5">
+        {label}
+        {active
+          ? sortDir === "desc" ? <ChevronDown className="size-3" /> : <ChevronUp className="size-3" />
+          : <ChevronsUpDown className="size-3 opacity-30" />}
+      </span>
+    </th>
+  );
+}
+
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function MfResearch() {
+  // Tabs
+  const [activeTab, setActiveTab] = useState<"research" | "screener">("research");
+
+  // Research tab state
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<SearchResult | null>(null);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -183,7 +243,13 @@ export default function MfResearch() {
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Search suggestions
+  // Screener tab state
+  const [screenerInput, setScreenerInput] = useState("");
+  const [screenerQuery, setScreenerQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortKey>("return1y");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  // Search suggestions (research tab)
   const searchQ = useQuery<SearchResult[]>({
     queryKey: ["mf-search", query],
     queryFn: () => fetch(`/api/mf/search?q=${encodeURIComponent(query)}`).then(r => r.json()),
@@ -198,6 +264,14 @@ export default function MfResearch() {
       fetch(`/api/mf/research?schemeCode=${selected!.schemeCode}&fundName=${encodeURIComponent(selected!.schemeName)}`).then(r => r.json()),
     enabled: !!selected,
     staleTime: 300000,
+  });
+
+  // Screener data
+  const screenerQ = useQuery<ScreenerResult>({
+    queryKey: ["mf-screener", screenerQuery],
+    queryFn: () => fetch(`/api/mf/screener?q=${encodeURIComponent(screenerQuery)}`).then(r => r.json()),
+    enabled: screenerQuery.length >= 2,
+    staleTime: 1800000,
   });
 
   // Close dropdown on outside click
@@ -226,6 +300,33 @@ export default function MfResearch() {
     setTimeout(() => inputRef.current?.focus(), 50);
   };
 
+  // Navigate from screener row → research tab
+  const openInResearch = (f: ScreenerFund) => {
+    setActiveTab("research");
+    setSelected({ schemeCode: f.schemeCode, schemeName: f.schemeName, fundHouse: f.fundHouse || "" });
+    setQuery(f.schemeName);
+    setNavRange("3Y");
+  };
+
+  const runScreener = () => {
+    const q = screenerInput.trim();
+    if (q.length >= 2) setScreenerQuery(q);
+  };
+
+  const handleSort = (col: SortKey) => {
+    if (sortBy === col) setSortDir(d => d === "desc" ? "asc" : "desc");
+    else { setSortBy(col); setSortDir("desc"); }
+  };
+
+  // Sorted screener results
+  const sortedFunds = screenerQ.data?.funds
+    ? [...screenerQ.data.funds].sort((a, b) => {
+        const av = (a as any)[sortBy] ?? (sortDir === "desc" ? -999 : 999);
+        const bv = (b as any)[sortBy] ?? (sortDir === "desc" ? -999 : 999);
+        return sortDir === "desc" ? bv - av : av - bv;
+      })
+    : [];
+
   // Nav chart range filter
   const filteredNav = (() => {
     const data = researchQ.data?.navHistory || [];
@@ -246,337 +347,514 @@ export default function MfResearch() {
     <div className="space-y-6 animate-in fade-in duration-300">
       <div>
         <h2 className="text-3xl font-bold tracking-tight">MF Research</h2>
-        <p className="text-muted-foreground">Search any mutual fund to view returns, risk metrics, holdings, and composite score.</p>
+        <p className="text-muted-foreground">Deep-dive any mutual fund, or screen a theme to compare all funds side by side.</p>
       </div>
 
-      {/* ── Search bar ── */}
-      <div className="relative max-w-2xl">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-        <Input
-          ref={inputRef}
-          value={query}
-          placeholder="Type fund name, e.g. Parag Parikh Flexi Cap Direct Growth…"
-          className="pl-9 pr-10 h-11 text-base"
-          onChange={e => {
-            setQuery(e.target.value);
-            setSelected(null);
-            setShowDropdown(true);
-          }}
-          onFocus={() => query.length >= 2 && setShowDropdown(true)}
-        />
-        {query && (
+      {/* ── Tabs ── */}
+      <div className="flex gap-1 border-b border-border">
+        {([
+          { key: "research", label: "Fund Research", icon: <Search className="size-3.5" /> },
+          { key: "screener", label: "Thematic Screener", icon: <Filter className="size-3.5" /> },
+        ] as const).map(t => (
           <button
-            onClick={handleClear}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-lg leading-none"
-          >×</button>
-        )}
-
-        {/* Dropdown */}
-        {showDropdown && searchQ.data && searchQ.data.length > 0 && (
-          <div
-            ref={dropdownRef}
-            className="absolute z-50 top-full mt-1 w-full bg-background border border-border rounded-lg shadow-xl overflow-hidden"
+            key={t.key}
+            onClick={() => setActiveTab(t.key)}
+            className={cn(
+              "flex items-center gap-1.5 px-4 py-2 text-sm font-medium border-b-2 transition-colors",
+              activeTab === t.key
+                ? "border-primary text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground hover:border-border"
+            )}
           >
-            <div className="max-h-96 overflow-y-auto">
-              {searchQ.data.map(r => (
-                <button
-                  key={r.schemeCode}
-                  className="w-full px-4 py-3 text-left hover:bg-muted/60 transition-colors border-b border-border/40 last:border-0"
-                  onClick={() => handleSelect(r)}
-                >
-                  <p className="text-sm font-medium truncate">{r.schemeName}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{r.fundHouse ? `${r.fundHouse} · ` : ""}{r.schemeCode}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {showDropdown && searchQ.isLoading && query.length >= 2 && (
-          <div className="absolute z-50 top-full mt-1 w-full bg-background border border-border rounded-lg shadow-xl p-4">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <div className="size-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-              Searching…
-            </div>
-          </div>
-        )}
+            {t.icon}{t.label}
+          </button>
+        ))}
       </div>
 
-      {/* ── Empty state ── */}
-      {!selected && !researchQ.data && (
-        <Card className="border-dashed">
-          <CardContent className="py-20 text-center space-y-3">
-            <BarChart3 className="size-12 mx-auto text-muted-foreground/20" />
-            <p className="text-muted-foreground">Search for any mutual fund to view a full research profile.</p>
-            <p className="text-xs text-muted-foreground/60">Covers returns, risk, portfolio holdings, and quality score.</p>
-          </CardContent>
-        </Card>
-      )}
+      {/* ══════════════════════════════════════════════════════ RESEARCH TAB */}
+      {activeTab === "research" && (
+        <div className="space-y-5">
+          {/* Search bar */}
+          <div className="relative max-w-2xl">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
+            <Input
+              ref={inputRef}
+              value={query}
+              placeholder="Type fund name, e.g. Parag Parikh Flexi Cap Direct Growth…"
+              className="pl-9 pr-10 h-11 text-base"
+              onChange={e => {
+                setQuery(e.target.value);
+                setSelected(null);
+                setShowDropdown(true);
+              }}
+              onFocus={() => query.length >= 2 && setShowDropdown(true)}
+            />
+            {query && (
+              <button
+                onClick={handleClear}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-lg leading-none"
+              >×</button>
+            )}
 
-      {/* ── Loading skeleton ── */}
-      {researchQ.isLoading && (
-        <div className="space-y-4">
-          <Skeleton className="h-28 w-full" />
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-20" />)}
+            {/* Dropdown */}
+            {showDropdown && searchQ.data && searchQ.data.length > 0 && (
+              <div
+                ref={dropdownRef}
+                className="absolute z-50 top-full mt-1 w-full bg-background border border-border rounded-lg shadow-xl overflow-hidden"
+              >
+                <div className="max-h-96 overflow-y-auto">
+                  {searchQ.data.map(r => (
+                    <button
+                      key={r.schemeCode}
+                      className="w-full px-4 py-3 text-left hover:bg-muted/60 transition-colors border-b border-border/40 last:border-0"
+                      onClick={() => handleSelect(r)}
+                    >
+                      <p className="text-sm font-medium truncate">{r.schemeName}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{r.fundHouse ? `${r.fundHouse} · ` : ""}{r.schemeCode}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {showDropdown && searchQ.isLoading && query.length >= 2 && (
+              <div className="absolute z-50 top-full mt-1 w-full bg-background border border-border rounded-lg shadow-xl p-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <div className="size-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+                  Searching…
+                </div>
+              </div>
+            )}
           </div>
-          <Skeleton className="h-56 w-full" />
+
+          {/* Empty state */}
+          {!selected && !researchQ.data && (
+            <Card className="border-dashed">
+              <CardContent className="py-20 text-center space-y-3">
+                <BarChart3 className="size-12 mx-auto text-muted-foreground/20" />
+                <p className="text-muted-foreground">Search for any mutual fund to view a full research profile.</p>
+                <p className="text-xs text-muted-foreground/60">Covers returns, risk, portfolio holdings, and quality score.</p>
+                <p className="text-xs text-muted-foreground/50 pt-2">
+                  Want to compare funds in a theme?{" "}
+                  <button className="underline underline-offset-2 hover:text-foreground" onClick={() => setActiveTab("screener")}>
+                    Try the Thematic Screener →
+                  </button>
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Loading skeleton */}
+          {researchQ.isLoading && (
+            <div className="space-y-4">
+              <Skeleton className="h-28 w-full" />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-16" />)}
+              </div>
+              <div className="grid md:grid-cols-2 gap-5">
+                <Skeleton className="h-60" /><Skeleton className="h-60" />
+              </div>
+            </div>
+          )}
+
+          {/* Error */}
+          {researchQ.isError && (
+            <Card className="border-destructive/30">
+              <CardContent className="py-8 text-center text-destructive text-sm">
+                Failed to load fund data. Please try again.
+              </CardContent>
+            </Card>
+          )}
+
+          {/* ── Fund data ── */}
+          {d && (
+            <>
+              {/* Fund header */}
+              <Card>
+                <CardContent className="pt-5 pb-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-lg font-bold leading-snug">{d.schemeName || selected?.schemeName}</h3>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {d.fundHouse && <Badge variant="outline" className="text-xs">{d.fundHouse}</Badge>}
+                        {d.category && <Badge variant="secondary" className="text-xs">{d.category}</Badge>}
+                        {d.fundAge && <Badge variant="outline" className="text-xs text-muted-foreground">{d.fundAge} old</Badge>}
+                      </div>
+                    </div>
+                    {score && decCfg && (
+                      <div className={cn("rounded-xl border px-4 py-3 text-center shrink-0 min-w-[90px]", decCfg.bg)}>
+                        <p className={cn("text-3xl font-bold tabular-nums", decCfg.color)}>{score.compositeScore.toFixed(2)}</p>
+                        <p className={cn("text-xs font-semibold mt-0.5", decCfg.color)}>{score.decisionLabel}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-3 mt-4 pt-4 border-t border-border/40">
+                    <div>
+                      <p className="text-xs text-muted-foreground">Current NAV</p>
+                      <p className="font-semibold">{d.navLatest != null ? `₹${d.navLatest.toFixed(2)}` : "—"}</p>
+                      {d.navDate && <p className="text-xs text-muted-foreground">{d.navDate}</p>}
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">AUM</p>
+                      <p className="font-semibold">{fmtAum(d.aum)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Expense Ratio</p>
+                      <p className="font-semibold">{d.expenseRatio != null ? `${d.expenseRatio.toFixed(2)}%` : "—"}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Fund Manager</p>
+                      <p className="font-semibold text-sm">{d.fundManager || "—"}</p>
+                      {d.managerSince && <p className="text-xs text-muted-foreground">Since {d.managerSince}</p>}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Returns + Risk */}
+              <div className="grid md:grid-cols-2 gap-5">
+                {/* Returns table */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <TrendingUp className="size-4 text-muted-foreground" /> Returns
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {(() => {
+                      if (!d.navDate) return null;
+                      const parts = d.navDate.split("-");
+                      const navMs = parts.length === 3 && parts[2].length === 4
+                        ? new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime()
+                        : new Date(d.navDate).getTime();
+                      const stale = (Date.now() - navMs) > 365 * 24 * 60 * 60 * 1000;
+                      if (!stale) return null;
+                      return (
+                        <p className="text-xs text-amber-500/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1 mb-3">
+                          Discontinued / merged fund — returns shown are historical, computed to last available NAV ({d.navDate})
+                        </p>
+                      );
+                    })()}
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-xs text-muted-foreground border-b border-border">
+                          <th className="text-left pb-2 font-normal">Period</th>
+                          <th className="text-right pb-2 font-normal">Fund</th>
+                          <th className="text-right pb-2 font-normal">Benchmark</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/40">
+                        {[
+                          ["6 Months", d.returns.return6m, d.benchmarkReturns?.return6m],
+                          ["1 Year",   d.returns.return1y, d.benchmarkReturns?.return1y],
+                          ["3 Years",  d.returns.return3y, d.benchmarkReturns?.return3y],
+                          ["5 Years",  d.returns.return5y, d.benchmarkReturns?.return5y],
+                          ["Inception",d.returns.returnSinceInception, null],
+                        ].map(([label, val, bm]) => (
+                          <tr key={label as string} className="py-1">
+                            <td className="py-2.5 text-muted-foreground">{label as string}</td>
+                            <td className="py-2.5 text-right"><ReturnCell val={val as number | null} bm={null} /></td>
+                            <td className="py-2.5 text-right text-muted-foreground text-xs">
+                              {bm != null ? `${(bm as number) >= 0 ? "+" : ""}${(bm as number).toFixed(1)}%` : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </CardContent>
+                </Card>
+
+                {/* Risk metrics */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Activity className="size-4 text-muted-foreground" /> Risk Metrics
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 gap-4">
+                      {[
+                        { label: "Sharpe Ratio",  val: fmtPlain(d.risk.sharpeRatio) },
+                        { label: "Sortino Ratio", val: fmtPlain(d.risk.sortinoRatio) },
+                        { label: "Std Deviation", val: d.risk.stdDeviation != null ? `${d.risk.stdDeviation.toFixed(1)}%` : "—" },
+                        { label: "Max Drawdown",  val: d.risk.maxDrawdown != null ? `${d.risk.maxDrawdown.toFixed(1)}%` : "—" },
+                      ].map(m => (
+                        <div key={m.label} className="rounded-lg bg-muted/30 p-3 border border-border/40">
+                          <p className="text-xs text-muted-foreground">{m.label}</p>
+                          <p className={cn("text-xl font-bold mt-0.5",
+                            m.label === "Max Drawdown" && d.risk.maxDrawdown != null && d.risk.maxDrawdown < 0 ? "text-red-400" :
+                            m.label !== "Max Drawdown" && m.val !== "—" && parseFloat(m.val) > 0 ? "text-foreground" : ""
+                          )}>{m.val}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* NAV Chart */}
+              {filteredNav.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <div className="flex items-center justify-between">
+                      <CardTitle className="text-base">NAV History</CardTitle>
+                      <div className="flex gap-1">
+                        {(["1Y", "3Y", "5Y", "ALL"] as const).map(r => (
+                          <button
+                            key={r}
+                            onClick={() => setNavRange(r)}
+                            className={cn(
+                              "px-2.5 py-1 text-xs rounded-md font-medium transition-colors",
+                              navRange === r ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                            )}
+                          >{r}</button>
+                        ))}
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    <NavChart data={filteredNav} />
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Score breakdown — full width */}
+              {score && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Star className="size-4 text-muted-foreground" /> Quality Score Breakdown
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
+                      <ScoreBar label="Returns Quality"    value={score.scoreReturns} />
+                      <ScoreBar label="Sortino (Downside)" value={score.scoreSortino} />
+                      <ScoreBar label="Sharpe (Total Risk)"value={score.scoreSharpe} />
+                      <ScoreBar label="Drawdown Resilience"value={score.scoreDrawdown} />
+                      <ScoreBar label="Diversification"   value={score.scoreDiversification} />
+                      <ScoreBar label="Cost Efficiency"   value={score.scoreCost} />
+                      <ScoreBar label="Fund Scale (AUM)"  value={score.scoreAUM} />
+                      <ScoreBar label="Fund Age / Track"  value={score.scoreFundAge} />
+                      <ScoreBar label="Concentration Risk" value={score.scoreConcentration} />
+                    </div>
+                    <div className="pt-3 border-t border-border mt-3">
+                      <div className="flex justify-between text-sm font-medium">
+                        <span>Composite Score</span>
+                        <span className={cn(decCfg?.color)}>{score.compositeScore.toFixed(2)} / 5.00</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{score.decisionReason}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Portfolio Holdings — full-width, decision-engine style */}
+              <Card>
+                <CardContent className="pt-4 pb-4">
+                  <div className="flex items-center gap-4 mb-3">
+                    <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                      <BarChart3 className="size-3.5" /> Portfolio Holdings
+                    </span>
+                    {d.portfolioDate && (
+                      <span className="text-xs text-muted-foreground">as of {d.portfolioDate}</span>
+                    )}
+                    <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
+                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
+                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
+                      {d.totalHoldings != null && <span>{d.totalHoldings} stocks</span>}
+                    </div>
+                  </div>
+
+                  {d.holdings.length === 0 ? (
+                    <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0 max-h-80 overflow-y-auto">
+                        {d.holdings.map((h, i) => (
+                          <div key={i} className="flex items-center justify-between text-xs py-0.5">
+                            <span className="truncate mr-2 text-foreground" title={h.companyName}>{h.companyName}</span>
+                            <span className="font-mono text-muted-foreground shrink-0">
+                              {h.percentage != null ? `${h.percentage.toFixed(1)}%` : "—"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {d.topSectors && d.topSectors.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-border/50">
+                          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
+                          <div className="flex flex-wrap gap-2 mt-1.5">
+                            {d.topSectors.map((s, i) => (
+                              <Badge key={i} variant="outline" className="text-xs font-mono">
+                                {s.sector} {s.pct.toFixed(1)}%
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </>
+          )}
         </div>
       )}
 
-      {/* ── Error state ── */}
-      {researchQ.isError && (
-        <Card className="border-destructive/40">
-          <CardContent className="py-8 text-center text-sm text-destructive">
-            Failed to load fund data. Please try again.
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ── Fund data ── */}
-      {d && !researchQ.isLoading && (
+      {/* ══════════════════════════════════════════════════════ SCREENER TAB */}
+      {activeTab === "screener" && (
         <div className="space-y-5">
-          {/* Fund header */}
+          {/* Screener input */}
           <Card>
             <CardContent className="pt-5 pb-4">
-              <div className="flex flex-wrap items-start gap-4 justify-between">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start gap-2">
-                    <h3 className="text-xl font-bold leading-tight flex-1">{d.schemeName}</h3>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="shrink-0 mt-0.5 h-7 w-7 text-muted-foreground hover:text-foreground"
-                      onClick={() => researchQ.refetch()}
-                      disabled={researchQ.isFetching}
-                      title="Refresh fund data"
-                    >
-                      <RefreshCw className={cn("size-4", researchQ.isFetching && "animate-spin")} />
-                    </Button>
-                  </div>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {d.fundHouse && <Badge variant="outline" className="text-xs">{d.fundHouse}</Badge>}
-                    {d.category && <Badge variant="secondary" className="text-xs">{d.category}</Badge>}
-                    {d.fundAge && <Badge variant="outline" className="text-xs">{d.fundAge} old</Badge>}
-                    {d.benchmark && <span className="text-xs text-muted-foreground self-center">vs {d.benchmark}</span>}
+              <div className="flex gap-3 items-end">
+                <div className="flex-1">
+                  <p className="text-xs text-muted-foreground mb-1.5 font-medium">Theme / keyword</p>
+                  <div className="relative">
+                    <Layers className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
+                    <Input
+                      value={screenerInput}
+                      placeholder="e.g. renewable energy, pharma, midcap, infrastructure…"
+                      className="pl-9 h-10"
+                      onChange={e => setScreenerInput(e.target.value)}
+                      onKeyDown={e => e.key === "Enter" && runScreener()}
+                    />
                   </div>
                 </div>
-                {score && decCfg && (
-                  <div className={cn("rounded-xl border px-5 py-3 text-center min-w-[120px]", decCfg.bg)}>
-                    <p className={cn("text-2xl font-bold", decCfg.color)}>{score.compositeScore.toFixed(2)}</p>
-                    <p className={cn("text-xs font-medium mt-0.5", decCfg.color)}>{score.decisionLabel}</p>
-                  </div>
-                )}
+                <Button onClick={runScreener} disabled={screenerInput.trim().length < 2 || screenerQ.isFetching} className="h-10 px-5">
+                  {screenerQ.isFetching
+                    ? <><div className="size-4 border-2 border-current/30 border-t-current rounded-full animate-spin mr-2" />Screening…</>
+                    : <><Filter className="size-4 mr-1.5" />Run Screener</>}
+                </Button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-4 border-t border-border">
-                <div>
-                  <p className="text-xs text-muted-foreground">Current NAV</p>
-                  <p className="font-bold text-lg">₹{d.navLatest?.toFixed(2) ?? "—"}</p>
-                  {d.navDate && <p className="text-xs text-muted-foreground">{d.navDate}</p>}
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">AUM</p>
-                  <p className="font-semibold">{fmtAum(d.aum)}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Expense Ratio</p>
-                  <p className="font-semibold">{d.expenseRatio != null ? `${d.expenseRatio.toFixed(2)}%` : "—"}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Fund Manager</p>
-                  <p className="font-semibold text-sm">{d.fundManager || "—"}</p>
-                  {d.managerSince && <p className="text-xs text-muted-foreground">Since {d.managerSince}</p>}
-                </div>
-              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                Returns all matching Direct Plan – Growth funds, ranked by performance. Click a fund to open its full profile.
+              </p>
             </CardContent>
           </Card>
 
-          {/* Returns + Risk — two column */}
-          <div className="grid md:grid-cols-2 gap-5">
-            {/* Returns table */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <TrendingUp className="size-4 text-muted-foreground" /> Returns
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {(() => {
-                  // Show stale-fund notice when NAV hasn't updated in >365 days
-                  if (!d.navDate) return null;
-                  const parts = d.navDate.split("-");
-                  const navMs = parts.length === 3 && parts[2].length === 4
-                    ? new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime()
-                    : new Date(d.navDate).getTime();
-                  const stale = (Date.now() - navMs) > 365 * 24 * 60 * 60 * 1000;
-                  if (!stale) return null;
-                  return (
-                    <p className="text-xs text-amber-500/80 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1 mb-3">
-                      Discontinued / merged fund — returns shown are historical, computed to last available NAV ({d.navDate})
-                    </p>
-                  );
-                })()}
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-xs text-muted-foreground border-b border-border">
-                      <th className="text-left pb-2 font-normal">Period</th>
-                      <th className="text-right pb-2 font-normal">Fund</th>
-                      <th className="text-right pb-2 font-normal">Benchmark</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40">
-                    {[
-                      ["6 Months", d.returns.return6m, d.benchmarkReturns?.return6m],
-                      ["1 Year",   d.returns.return1y, d.benchmarkReturns?.return1y],
-                      ["3 Years",  d.returns.return3y, d.benchmarkReturns?.return3y],
-                      ["5 Years",  d.returns.return5y, d.benchmarkReturns?.return5y],
-                      ["Inception",d.returns.returnSinceInception, null],
-                    ].map(([label, val, bm]) => (
-                      <tr key={label as string} className="py-1">
-                        <td className="py-2.5 text-muted-foreground">{label as string}</td>
-                        <td className="py-2.5 text-right"><ReturnCell val={val as number | null} bm={null} /></td>
-                        <td className="py-2.5 text-right text-muted-foreground text-xs">
-                          {bm != null ? `${(bm as number) >= 0 ? "+" : ""}${(bm as number).toFixed(1)}%` : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {/* Screener loading skeleton */}
+          {screenerQ.isFetching && (
+            <div className="space-y-2">
+              {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+            </div>
+          )}
+
+          {/* Screener error */}
+          {screenerQ.isError && (
+            <Card className="border-destructive/30">
+              <CardContent className="py-6 text-center text-destructive text-sm">
+                Screener failed. Please try again.
               </CardContent>
             </Card>
+          )}
 
-            {/* Risk metrics */}
+          {/* Screener empty */}
+          {screenerQ.data && screenerQ.data.funds.length === 0 && (
+            <Card className="border-dashed">
+              <CardContent className="py-12 text-center text-muted-foreground text-sm">
+                No matching funds found for "{screenerQ.data.query}". Try a different keyword.
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Screener results table */}
+          {!screenerQ.isFetching && sortedFunds.length > 0 && (
             <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Activity className="size-4 text-muted-foreground" /> Risk Metrics
-                </CardTitle>
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Filter className="size-4 text-muted-foreground" />
+                    {sortedFunds.length} funds matching "{screenerQ.data?.query}"
+                  </CardTitle>
+                  <p className="text-xs text-muted-foreground">Click any column header to sort · Click a fund row to open full profile</p>
+                </div>
               </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 gap-4">
-                  {[
-                    { label: "Sharpe Ratio",   val: fmtPlain(d.risk.sharpeRatio),    tip: "Risk-adjusted return per unit of total risk" },
-                    { label: "Sortino Ratio",  val: fmtPlain(d.risk.sortinoRatio),   tip: "Risk-adjusted return per unit of downside risk" },
-                    { label: "Std Deviation",  val: d.risk.stdDeviation != null ? `${d.risk.stdDeviation.toFixed(1)}%` : "—", tip: "Annualized volatility" },
-                    { label: "Max Drawdown",   val: d.risk.maxDrawdown != null ? `${d.risk.maxDrawdown.toFixed(1)}%` : "—", tip: "Worst peak-to-trough decline" },
-                  ].map(m => (
-                    <div key={m.label} className="rounded-lg bg-muted/30 p-3 border border-border/40">
-                      <p className="text-xs text-muted-foreground">{m.label}</p>
-                      <p className={cn("text-xl font-bold mt-0.5",
-                        m.label === "Max Drawdown" && d.risk.maxDrawdown != null && d.risk.maxDrawdown < 0 ? "text-red-400" :
-                        m.label !== "Max Drawdown" && m.val !== "—" && parseFloat(m.val) > 0 ? "text-foreground" : ""
-                      )}>{m.val}</p>
-                    </div>
+              <CardContent className="px-0 pb-0">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="border-b border-border">
+                      <tr>
+                        <th className="text-left pb-2 pl-4 pr-2 font-normal text-xs text-muted-foreground w-8">#</th>
+                        <th className="text-left pb-2 pr-4 font-normal text-xs text-muted-foreground">Fund</th>
+                        <SortHeader label="AUM"    col="aum"        sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="1Y"     col="return1y"   sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="3Y"     col="return3y"   sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="5Y"     col="return5y"   sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="Sharpe" col="sharpeRatio"  sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="Sortino" col="sortinoRatio" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <SortHeader label="Max DD" col="maxDrawdown"  sortBy={sortBy} sortDir={sortDir} onSort={handleSort} />
+                        <th className="text-right pb-2 pr-4 font-normal text-xs text-muted-foreground">ER</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/30">
+                      {sortedFunds.map((f, idx) => (
+                        <tr
+                          key={f.schemeCode}
+                          className="hover:bg-muted/40 cursor-pointer transition-colors group"
+                          onClick={() => openInResearch(f)}
+                        >
+                          <td className="py-2.5 pl-4 pr-2 text-xs text-muted-foreground tabular-nums">{idx + 1}</td>
+                          <td className="py-2.5 pr-4 max-w-[260px]">
+                            <p className="text-sm font-medium truncate group-hover:text-primary transition-colors" title={f.schemeName}>
+                              {f.schemeName}
+                            </p>
+                            <p className="text-xs text-muted-foreground truncate">{f.fundHouse}{f.category ? ` · ${f.category}` : ""}</p>
+                          </td>
+                          <td className="py-2.5 pr-2 text-right">
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">{fmtAum(f.aum)}</span>
+                          </td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return1y} /></td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return3y} /></td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return5y} /></td>
+                          <td className="py-2.5 pr-2 text-right">
+                            <span className={cn("font-mono text-xs tabular-nums", f.sharpeRatio != null && f.sharpeRatio > 0 ? "text-foreground" : "text-muted-foreground")}>
+                              {f.sharpeRatio != null ? f.sharpeRatio.toFixed(2) : "—"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-2 text-right">
+                            <span className={cn("font-mono text-xs tabular-nums", f.sortinoRatio != null && f.sortinoRatio > 0 ? "text-foreground" : "text-muted-foreground")}>
+                              {f.sortinoRatio != null ? f.sortinoRatio.toFixed(2) : "—"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-2 text-right">
+                            <span className={cn("font-mono text-xs tabular-nums", f.maxDrawdown != null && f.maxDrawdown < -15 ? "text-red-400" : "text-muted-foreground")}>
+                              {f.maxDrawdown != null ? `${f.maxDrawdown.toFixed(1)}%` : "—"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-4 text-right">
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                              {f.expenseRatio != null ? `${f.expenseRatio.toFixed(2)}%` : "—"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Screener empty start state */}
+          {!screenerQuery && (
+            <Card className="border-dashed">
+              <CardContent className="py-16 text-center space-y-3">
+                <Filter className="size-10 mx-auto text-muted-foreground/20" />
+                <p className="text-muted-foreground">Enter a theme or keyword above and click Run Screener.</p>
+                <div className="flex flex-wrap gap-2 justify-center pt-2">
+                  {["renewable energy", "pharma", "infrastructure", "consumption", "banking", "midcap", "PSU", "defence"].map(s => (
+                    <button
+                      key={s}
+                      className="px-3 py-1 text-xs rounded-full border border-border hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                      onClick={() => { setScreenerInput(s); setScreenerQuery(s); }}
+                    >{s}</button>
                   ))}
                 </div>
               </CardContent>
             </Card>
-          </div>
-
-          {/* NAV Chart */}
-          {filteredNav.length > 0 && (
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">NAV History</CardTitle>
-                  <div className="flex gap-1">
-                    {(["1Y", "3Y", "5Y", "ALL"] as const).map(r => (
-                      <button
-                        key={r}
-                        onClick={() => setNavRange(r)}
-                        className={cn(
-                          "px-2.5 py-1 text-xs rounded-md font-medium transition-colors",
-                          navRange === r ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted"
-                        )}
-                      >{r}</button>
-                    ))}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <NavChart data={filteredNav} />
-              </CardContent>
-            </Card>
           )}
-
-          {/* Score breakdown — full row if no score, otherwise left column */}
-          {score && (
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Star className="size-4 text-muted-foreground" /> Quality Score Breakdown
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
-                  <ScoreBar label="Returns Quality"    value={score.scoreReturns} />
-                  <ScoreBar label="Sortino (Downside)" value={score.scoreSortino} />
-                  <ScoreBar label="Sharpe (Total Risk)"value={score.scoreSharpe} />
-                  <ScoreBar label="Drawdown Resilience"value={score.scoreDrawdown} />
-                  <ScoreBar label="Diversification"   value={score.scoreDiversification} />
-                  <ScoreBar label="Cost Efficiency"   value={score.scoreCost} />
-                  <ScoreBar label="Fund Scale (AUM)"  value={score.scoreAUM} />
-                  <ScoreBar label="Fund Age / Track"  value={score.scoreFundAge} />
-                  <ScoreBar label="Concentration Risk" value={score.scoreConcentration} />
-                </div>
-                <div className="pt-3 border-t border-border mt-3">
-                  <div className="flex justify-between text-sm font-medium">
-                    <span>Composite Score</span>
-                    <span className={cn(decCfg?.color)}>{score.compositeScore.toFixed(2)} / 5.00</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{score.decisionReason}</p>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Portfolio Holdings — full-width, decision-engine style */}
-          <Card>
-            <CardContent className="pt-4 pb-4">
-              <div className="flex items-center gap-4 mb-3">
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
-                  <BarChart3 className="size-3.5" /> Portfolio Holdings
-                </span>
-                {d.portfolioDate && (
-                  <span className="text-xs text-muted-foreground">as of {d.portfolioDate}</span>
-                )}
-                <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
-                  {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
-                  {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
-                  {d.totalHoldings != null && <span>{d.totalHoldings} stocks</span>}
-                </div>
-              </div>
-
-              {d.holdings.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0 max-h-80 overflow-y-auto">
-                    {d.holdings.map((h, i) => (
-                      <div key={i} className="flex items-center justify-between text-xs py-0.5">
-                        <span className="truncate mr-2 text-foreground" title={h.companyName}>{h.companyName}</span>
-                        <span className="font-mono text-muted-foreground shrink-0">
-                          {h.percentage != null ? `${h.percentage.toFixed(1)}%` : "—"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {d.topSectors && d.topSectors.length > 0 && (
-                    <div className="mt-3 pt-3 border-t border-border/50">
-                      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
-                      <div className="flex flex-wrap gap-2 mt-1.5">
-                        {d.topSectors.map((s, i) => (
-                          <Badge key={i} variant="outline" className="text-xs font-mono">
-                            {s.sector} {s.pct.toFixed(1)}%
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </CardContent>
-          </Card>
         </div>
       )}
     </div>
