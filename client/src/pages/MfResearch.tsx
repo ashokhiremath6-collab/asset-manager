@@ -6,8 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Search, TrendingUp, BarChart3, Star, Activity,
-  ChevronUp, ChevronDown, ChevronsUpDown, Filter, Layers,
+  ChevronUp, ChevronDown, ChevronsUpDown, Filter, Layers, Maximize2,
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
@@ -248,6 +251,9 @@ export default function MfResearch() {
   const [screenerQuery, setScreenerQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("return1y");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  // Holdings modal state
+  const [holdingsOpen, setHoldingsOpen] = useState(false);
 
   // Search suggestions (research tab)
   const searchQ = useQuery<SearchResult[]>({
@@ -649,8 +655,11 @@ export default function MfResearch() {
                 </Card>
               )}
 
-              {/* Portfolio Holdings — full-width, decision-engine style */}
-              <Card>
+              {/* Portfolio Holdings — clickable card, opens full dialog */}
+              <Card
+                className={cn(d.holdings.length > 0 && "cursor-pointer hover:border-primary/50 transition-colors")}
+                onClick={() => d.holdings.length > 0 && setHoldingsOpen(true)}
+              >
                 <CardContent className="pt-4 pb-4">
                   <div className="flex items-center gap-4 mb-3">
                     <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
@@ -659,10 +668,15 @@ export default function MfResearch() {
                     {d.portfolioDate && (
                       <span className="text-xs text-muted-foreground">as of {d.portfolioDate}</span>
                     )}
-                    <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
+                    <div className="flex gap-3 text-xs text-muted-foreground ml-auto items-center">
                       {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
                       {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
                       {d.totalHoldings != null && <span>{d.totalHoldings} stocks</span>}
+                      {d.holdings.length > 0 && (
+                        <span className="flex items-center gap-1 text-primary/70">
+                          <Maximize2 className="size-3" /> View all
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -670,8 +684,9 @@ export default function MfResearch() {
                     <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
                   ) : (
                     <>
-                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0 max-h-80 overflow-y-auto">
-                        {d.holdings.map((h, i) => (
+                      {/* Preview: first 8 holdings in compact grid */}
+                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0">
+                        {d.holdings.slice(0, 8).map((h, i) => (
                           <div key={i} className="flex items-center justify-between text-xs py-0.5">
                             <span className="truncate mr-2 text-foreground" title={h.companyName}>{h.companyName}</span>
                             <span className="font-mono text-muted-foreground shrink-0">
@@ -680,6 +695,11 @@ export default function MfResearch() {
                           </div>
                         ))}
                       </div>
+                      {d.holdings.length > 8 && (
+                        <p className="text-xs text-muted-foreground mt-2 text-center">
+                          + {d.holdings.length - 8} more — click to view all
+                        </p>
+                      )}
 
                       {d.topSectors && d.topSectors.length > 0 && (
                         <div className="mt-3 pt-3 border-t border-border/50">
@@ -697,6 +717,79 @@ export default function MfResearch() {
                   )}
                 </CardContent>
               </Card>
+
+              {/* Full holdings dialog */}
+              <Dialog open={holdingsOpen} onOpenChange={setHoldingsOpen}>
+                <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col">
+                  <DialogHeader className="shrink-0 pb-3 border-b border-border">
+                    <DialogTitle className="flex items-center gap-2">
+                      <BarChart3 className="size-4 text-muted-foreground" />
+                      Portfolio Holdings — {d.schemeName || selected?.schemeName}
+                    </DialogTitle>
+                    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground mt-1">
+                      {d.portfolioDate && <span>as of {d.portfolioDate}</span>}
+                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
+                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
+                      <span className="font-medium text-foreground">{d.holdings.length} holdings shown</span>
+                      {d.totalHoldings != null && d.totalHoldings > d.holdings.length && (
+                        <span>({d.totalHoldings} total in portfolio)</span>
+                      )}
+                    </div>
+                  </DialogHeader>
+
+                  <div className="flex-1 overflow-y-auto min-h-0">
+                    <table className="w-full text-sm">
+                      <thead className="sticky top-0 bg-background z-10 border-b border-border">
+                        <tr>
+                          <th className="text-left py-2.5 pl-1 font-normal text-xs text-muted-foreground w-8">#</th>
+                          <th className="text-left py-2.5 font-normal text-xs text-muted-foreground">Company</th>
+                          <th className="text-left py-2.5 font-normal text-xs text-muted-foreground hidden sm:table-cell">Sector</th>
+                          <th className="text-right py-2.5 pr-1 font-normal text-xs text-muted-foreground">Allocation</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/30">
+                        {d.holdings.map((h, i) => (
+                          <tr key={i} className="hover:bg-muted/30 transition-colors">
+                            <td className="py-2 pl-1 text-xs text-muted-foreground tabular-nums">{i + 1}</td>
+                            <td className="py-2 font-medium text-sm">{h.companyName}</td>
+                            <td className="py-2 text-xs text-muted-foreground hidden sm:table-cell">
+                              {h.sector || "—"}
+                            </td>
+                            <td className="py-2 pr-1 text-right">
+                              {h.percentage != null ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <div className="w-16 h-1.5 bg-muted rounded-full overflow-hidden hidden sm:block">
+                                    <div
+                                      className="h-full bg-primary/60 rounded-full"
+                                      style={{ width: `${Math.min(h.percentage * 2, 100)}%` }}
+                                    />
+                                  </div>
+                                  <span className="font-mono tabular-nums text-sm font-medium">
+                                    {h.percentage.toFixed(2)}%
+                                  </span>
+                                </div>
+                              ) : <span className="text-muted-foreground">—</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {d.topSectors && d.topSectors.length > 0 && (
+                    <div className="shrink-0 pt-3 border-t border-border mt-2">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Sector Allocation</p>
+                      <div className="flex flex-wrap gap-2">
+                        {d.topSectors.map((s, i) => (
+                          <Badge key={i} variant="outline" className="text-xs font-mono">
+                            {s.sector} {s.pct.toFixed(1)}%
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </DialogContent>
+              </Dialog>
             </>
           )}
         </div>
