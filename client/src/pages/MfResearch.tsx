@@ -32,6 +32,10 @@ interface FundResearch {
   navHistory: { date: string; nav: number }[];
   holdings: { companyName: string; percentage: number | null; sector?: string; instrument?: string }[];
   portfolioDate: string | null;
+  equityPct: number | null;
+  debtPct: number | null;
+  totalHoldings: number | null;
+  topSectors: { sector: string; pct: number }[];
   score: {
     compositeScore: number;
     decision: "SELL" | "REDUCE" | "HOLD_WATCH" | "HOLD_ACCUMULATE" | "BUY";
@@ -479,81 +483,85 @@ export default function MfResearch() {
             </Card>
           )}
 
-          {/* Score breakdown + Holdings — two column */}
-          <div className="grid md:grid-cols-2 gap-5">
-            {/* Score breakdown */}
-            {score && (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Star className="size-4 text-muted-foreground" /> Quality Score Breakdown
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <ScoreBar label="Returns Quality"   value={score.scoreReturns} />
+          {/* Score breakdown — full row if no score, otherwise left column */}
+          {score && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Star className="size-4 text-muted-foreground" /> Quality Score Breakdown
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3">
+                  <ScoreBar label="Returns Quality"    value={score.scoreReturns} />
                   <ScoreBar label="Sortino (Downside)" value={score.scoreSortino} />
-                  <ScoreBar label="Sharpe (Total Risk)" value={score.scoreSharpe} />
-                  <ScoreBar label="Drawdown Resilience" value={score.scoreDrawdown} />
+                  <ScoreBar label="Sharpe (Total Risk)"value={score.scoreSharpe} />
+                  <ScoreBar label="Drawdown Resilience"value={score.scoreDrawdown} />
                   <ScoreBar label="Diversification"   value={score.scoreDiversification} />
                   <ScoreBar label="Cost Efficiency"   value={score.scoreCost} />
                   <ScoreBar label="Fund Scale (AUM)"  value={score.scoreAUM} />
                   <ScoreBar label="Fund Age / Track"  value={score.scoreFundAge} />
                   <ScoreBar label="Concentration Risk" value={score.scoreConcentration} />
-                  <div className="pt-2 border-t border-border mt-3">
-                    <div className="flex justify-between text-sm font-medium">
-                      <span>Composite Score</span>
-                      <span className={cn(decCfg?.color)}>{score.compositeScore.toFixed(2)} / 5.00</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{score.decisionReason}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* All Holdings */}
-            <Card>
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <BarChart3 className="size-4 text-muted-foreground" /> Holdings
-                    {d.holdings.length > 0 && (
-                      <span className="text-xs font-normal text-muted-foreground">({d.holdings.length})</span>
-                    )}
-                  </CardTitle>
-                  {d.portfolioDate && <span className="text-xs text-muted-foreground">{d.portfolioDate}</span>}
                 </div>
-              </CardHeader>
-              <CardContent>
-                {d.holdings.length === 0 ? (
-                  <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
-                ) : (
-                  <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+                <div className="pt-3 border-t border-border mt-3">
+                  <div className="flex justify-between text-sm font-medium">
+                    <span>Composite Score</span>
+                    <span className={cn(decCfg?.color)}>{score.compositeScore.toFixed(2)} / 5.00</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{score.decisionReason}</p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Portfolio Holdings — full-width, decision-engine style */}
+          <Card>
+            <CardContent className="pt-4 pb-4">
+              <div className="flex items-center gap-4 mb-3">
+                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                  <BarChart3 className="size-3.5" /> Portfolio Holdings
+                </span>
+                {d.portfolioDate && (
+                  <span className="text-xs text-muted-foreground">as of {d.portfolioDate}</span>
+                )}
+                <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
+                  {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
+                  {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
+                  {d.totalHoldings != null && <span>{d.totalHoldings} stocks</span>}
+                </div>
+              </div>
+
+              {d.holdings.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4 text-center">Holdings data not available.</p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0 max-h-80 overflow-y-auto">
                     {d.holdings.map((h, i) => (
-                      <div key={i} className="flex items-center gap-3">
-                        <span className="text-xs text-muted-foreground w-5 shrink-0 tabular-nums">{i + 1}</span>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between items-center mb-0.5">
-                            <span className="text-sm truncate">{h.companyName}</span>
-                            <span className="text-sm font-medium ml-2 shrink-0 tabular-nums">
-                              {h.percentage != null ? `${h.percentage.toFixed(2)}%` : "—"}
-                            </span>
-                          </div>
-                          {h.percentage != null && h.percentage > 0 && (
-                            <div className="h-1 bg-muted rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-primary/60 rounded-full"
-                                style={{ width: `${Math.min(h.percentage * 5, 100)}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
+                      <div key={i} className="flex items-center justify-between text-xs py-0.5">
+                        <span className="truncate mr-2 text-foreground" title={h.companyName}>{h.companyName}</span>
+                        <span className="font-mono text-muted-foreground shrink-0">
+                          {h.percentage != null ? `${h.percentage.toFixed(1)}%` : "—"}
+                        </span>
                       </div>
                     ))}
                   </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+
+                  {d.topSectors && d.topSectors.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-border/50">
+                      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
+                      <div className="flex flex-wrap gap-2 mt-1.5">
+                        {d.topSectors.map((s, i) => (
+                          <Badge key={i} variant="outline" className="text-xs font-mono">
+                            {s.sector} {s.pct.toFixed(1)}%
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
     </div>

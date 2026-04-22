@@ -2853,6 +2853,10 @@ export async function registerRoutes(
           instrument: h.instrument,
         })),
         portfolioDate: holdings?.portfolioDate || null,
+        equityPct: holdings?.equityPct ?? null,
+        debtPct: holdings?.debtPct ?? null,
+        totalHoldings: holdings?.totalHoldings ?? null,
+        topSectors: holdings?.topSectors ?? [],
         score: scoreResult ? {
           compositeScore: scoreResult.compositeScore,
           decision: scoreResult.decision,
