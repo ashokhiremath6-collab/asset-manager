@@ -814,6 +814,25 @@ function getNavOnOrBefore(entries: NavEntry[], targetDate: Date): number | null 
   return null;
 }
 
+// Returns [nav, actualDate] so callers can check proximity to targetDate.
+function getNavOnOrBeforeWithDate(entries: NavEntry[], targetDate: Date): { nav: number; date: Date } | null {
+  for (const entry of entries) {
+    const d = parseNavDate(entry.date);
+    if (d <= targetDate) return { nav: parseFloat(entry.nav), date: d };
+  }
+  return null;
+}
+
+// Max gap (days) allowed between target date and the NAV found.
+// Beyond this, the period return is suppressed (shown as —) to avoid
+// inflated figures from overseas FoF NAV suspension windows.
+const NAV_GAP_TOLERANCE_DAYS: Record<string, number> = {
+  "6m": 30,   // 6-month lookback: ≤30 days drift allowed
+  "1y": 45,   // 1-year:  ≤45 days
+  "3y": 75,   // 3-year:  ≤75 days (older data thinner)
+  "5y": 90,   // 5-year:  ≤90 days
+};
+
 export interface MfPerformance {
   return6m: number | null;
   return1y: number | null;
@@ -889,10 +908,23 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
   const threeYearsAgo = new Date(refDate); threeYearsAgo.setFullYear(refDate.getFullYear() - 3);
   const fiveYearsAgo = new Date(refDate); fiveYearsAgo.setFullYear(refDate.getFullYear() - 5);
 
-  const nav6m = getNavOnOrBefore(entries, sixMonthsAgo);
-  const nav1y = getNavOnOrBefore(entries, oneYearAgo);
-  const nav3y = getNavOnOrBefore(entries, threeYearsAgo);
-  const nav5y = getNavOnOrBefore(entries, fiveYearsAgo);
+  // Use tolerance-gated lookups so that NAV gaps (e.g. overseas FoF suspensions)
+  // don't silently inflate returns by snapping to a much older reference date.
+  const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+  function navWithTolerance(targetDate: Date, toleranceKey: string): number | null {
+    const hit = getNavOnOrBeforeWithDate(entries, targetDate);
+    if (!hit) return null;
+    const gapDays = Math.round((targetDate.getTime() - hit.date.getTime()) / MS_PER_DAY);
+    const maxGap = NAV_GAP_TOLERANCE_DAYS[toleranceKey] ?? 60;
+    if (gapDays > maxGap) return null;
+    return hit.nav;
+  }
+
+  const nav6m = navWithTolerance(sixMonthsAgo, "6m");
+  const nav1y = navWithTolerance(oneYearAgo, "1y");
+  const nav3y = navWithTolerance(threeYearsAgo, "3y");
+  const nav5y = navWithTolerance(fiveYearsAgo, "5y");
 
   const calcReturn = (oldNav: number | null, years: number) => {
     if (!oldNav || oldNav <= 0) return null;
@@ -918,8 +950,7 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
     if (totalYears >= 1)   return1y = calcReturn(nav1y, 1);
     if (totalYears >= 3)   return3y = calcReturn(nav3y, 3);
     if (totalYears >= 5) {
-      const nav5yFromEnd = getNavOnOrBefore(entries, new Date(latestParsed.getTime() - 5 * 365.25 * 24 * 60 * 60 * 1000));
-      return5y = calcReturn(nav5yFromEnd, 5);
+      return5y = calcReturn(nav5y, 5);
     }
   }
 
