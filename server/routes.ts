@@ -3026,6 +3026,64 @@ export async function registerRoutes(
     }
   });
 
+  // ETF compare: lightweight multi-ticker summary (no chart history, fast)
+  const etfCompareCache = new Map<string, { ts: number; data: any }>();
+  const ETF_COMPARE_TTL = 15 * 60 * 1000;
+
+  app.get("/api/etf/compare", async (req: Request, res: Response) => {
+    const tickers = ((req.query.tickers as string) || "")
+      .split(",").map(t => t.trim().toUpperCase()).filter(Boolean).slice(0, 12);
+    if (tickers.length === 0) { res.status(400).json({ message: "tickers required" }); return; }
+
+    const cacheKey = tickers.join(",");
+    const cached = etfCompareCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < ETF_COMPARE_TTL) { res.json(cached.data); return; }
+
+    try {
+      const settled = await Promise.allSettled(tickers.map(ticker =>
+        yahooFinanceRoutes.quoteSummary(ticker, {
+          modules: ["price", "summaryDetail", "fundProfile", "defaultKeyStatistics"] as any,
+        }).then((s: any) => {
+          const price = s.price || {};
+          const sd = s.summaryDetail || {};
+          const fp = s.fundProfile || {};
+          const ks = s.defaultKeyStatistics || {};
+          return {
+            ticker,
+            name: price.longName || price.shortName || ticker,
+            exchange: price.exchangeName || null,
+            currency: price.currency || "USD",
+            currentPrice: price.regularMarketPrice ?? null,
+            dayChangePct: price.regularMarketChangePercent != null
+              ? price.regularMarketChangePercent * 100 : null,
+            aum: sd.totalAssets ?? fp.totalNetAssets ?? null,
+            expenseRatio: fp.annualReportExpenseRatio ?? null,
+            yieldPct: sd.yield != null ? sd.yield * 100 : null,
+            category: fp.categoryName ?? null,
+            // Pre-computed returns from Yahoo (annualised)
+            returnYtd: ks.ytdReturn != null ? ks.ytdReturn * 100 : null,
+            return1y: ks.oneYearReturn != null ? ks.oneYearReturn * 100 : null,
+            return3y: ks.threeYearAverageReturn != null ? ks.threeYearAverageReturn * 100 : null,
+            return5y: ks.fiveYearAverageReturn != null ? ks.fiveYearAverageReturn * 100 : null,
+            week52High: sd.fiftyTwoWeekHigh ?? null,
+            week52Low: sd.fiftyTwoWeekLow ?? null,
+          };
+        })
+      ));
+
+      const funds = settled
+        .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
+        .map(r => r.value);
+
+      const payload = { funds };
+      etfCompareCache.set(cacheKey, { ts: Date.now(), data: payload });
+      res.json(payload);
+    } catch (err: any) {
+      console.error("[etf-compare]", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // ── Thematic Screener: search + rank all matching funds by performance ──
   const screenerCache = new Map<string, { ts: number; data: any }>();
   const SCREENER_TTL = 30 * 60 * 1000;
