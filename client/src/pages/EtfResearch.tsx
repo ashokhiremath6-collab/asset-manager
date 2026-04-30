@@ -513,6 +513,7 @@ type TabId = "research" | "regional";
 
 export default function EtfResearch() {
   const [activeTab, setActiveTab] = useState<TabId>("research");
+  const [prevTab, setPrevTab] = useState<TabId | null>(null);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<EtfSearchResult | null>(null);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -550,6 +551,7 @@ export default function EtfResearch() {
   }, []);
 
   const handleSelect = (r: EtfSearchResult) => {
+    setPrevTab(activeTab !== "research" ? activeTab : null);
     setSelected(r);
     setQuery(`${r.ticker} – ${r.name}`);
     setShowDropdown(false);
@@ -632,11 +634,18 @@ export default function EtfResearch() {
           {/* Back button */}
           {selected && (
             <button
-              onClick={() => window.history.back()}
+              onClick={() => {
+                if (prevTab) {
+                  setActiveTab(prevTab);
+                  setPrevTab(null);
+                } else {
+                  window.history.back();
+                }
+              }}
               className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowRight className="size-3.5 rotate-180" />
-              Back
+              {prevTab === "regional" ? "Back to Regional Explorer" : "Back"}
             </button>
           )}
 
