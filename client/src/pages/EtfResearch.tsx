@@ -188,6 +188,23 @@ const REGIONS: RegionDef[] = [
       { ticker: "PDBC", label: "Commodities" },
     ],
   },
+  {
+    id: "multiregion",
+    label: "Multi-Geography",
+    flag: "🗺️",
+    description: "Cross-regional & blended international",
+    color: "from-violet-500/10 to-fuchsia-500/5",
+    etfs: [
+      { ticker: "VT",   label: "Total World (All Countries)" },
+      { ticker: "ACWI", label: "MSCI ACWI" },
+      { ticker: "VXUS", label: "Total International (ex-US)" },
+      { ticker: "EFA",  label: "MSCI EAFE (Dev ex-US)" },
+      { ticker: "VEA",  label: "FTSE Developed Markets" },
+      { ticker: "IXUS", label: "Core MSCI Total Intl" },
+      { ticker: "IDEV", label: "Core MSCI Intl Developed" },
+      { ticker: "BNDX", label: "Total Intl Bond" },
+    ],
+  },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -368,7 +385,7 @@ function RegionalExplorer({ onSelectEtf }: { onSelectEtf: (r: EtfSearchResult) =
   return (
     <div className="space-y-5">
       {/* Region tiles */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         {REGIONS.map(r => (
           <button
             key={r.id}
