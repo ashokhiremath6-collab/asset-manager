@@ -3030,6 +3030,22 @@ export async function registerRoutes(
   const etfCompareCache = new Map<string, { ts: number; data: any }>();
   const ETF_COMPARE_TTL = 15 * 60 * 1000;
 
+  // Helper: compute point-in-time return from an array of {date,close} closes
+  function etfChartReturn(closes: { date: Date; close: number }[], cutoff: Date): number | null {
+    if (closes.length === 0) return null;
+    const latest = closes[closes.length - 1];
+    // find the last close ON or BEFORE cutoff
+    const ref = [...closes].reverse().find(c => c.date <= cutoff);
+    if (!ref || ref.close === 0) return null;
+    return ((latest.close - ref.close) / ref.close) * 100;
+  }
+
+  // Helper: annualised CAGR between two closes
+  function etfCagr(from: number, to: number, years: number): number | null {
+    if (from <= 0 || years <= 0) return null;
+    return (Math.pow(to / from, 1 / years) - 1) * 100;
+  }
+
   app.get("/api/etf/compare", async (req: Request, res: Response) => {
     const tickers = ((req.query.tickers as string) || "")
       .split(",").map(t => t.trim().toUpperCase()).filter(Boolean).slice(0, 12);
@@ -3040,36 +3056,86 @@ export async function registerRoutes(
     if (cached && Date.now() - cached.ts < ETF_COMPARE_TTL) { res.json(cached.data); return; }
 
     try {
-      const settled = await Promise.allSettled(tickers.map(ticker =>
-        yahooFinanceRoutes.quoteSummary(ticker, {
+      const settled = await Promise.allSettled(tickers.map(async ticker => {
+        const s = await yahooFinanceRoutes.quoteSummary(ticker, {
           modules: ["price", "summaryDetail", "fundProfile", "defaultKeyStatistics"] as any,
-        }).then((s: any) => {
-          const price = s.price || {};
-          const sd = s.summaryDetail || {};
-          const fp = s.fundProfile || {};
-          const ks = s.defaultKeyStatistics || {};
-          return {
-            ticker,
-            name: price.longName || price.shortName || ticker,
-            exchange: price.exchangeName || null,
-            currency: price.currency || "USD",
-            currentPrice: price.regularMarketPrice ?? null,
-            dayChangePct: price.regularMarketChangePercent != null
-              ? price.regularMarketChangePercent * 100 : null,
-            aum: sd.totalAssets ?? fp.totalNetAssets ?? null,
-            expenseRatio: fp.annualReportExpenseRatio ?? null,
-            yieldPct: sd.yield != null ? sd.yield * 100 : null,
-            category: fp.categoryName ?? null,
-            // Pre-computed returns from Yahoo (annualised)
-            returnYtd: ks.ytdReturn != null ? ks.ytdReturn * 100 : null,
-            return1y: ks.oneYearReturn != null ? ks.oneYearReturn * 100 : null,
-            return3y: ks.threeYearAverageReturn != null ? ks.threeYearAverageReturn * 100 : null,
-            return5y: ks.fiveYearAverageReturn != null ? ks.fiveYearAverageReturn * 100 : null,
-            week52High: sd.fiftyTwoWeekHigh ?? null,
-            week52Low: sd.fiftyTwoWeekLow ?? null,
-          };
-        })
-      ));
+        }) as any;
+
+        const price = s.price || {};
+        const sd = s.summaryDetail || {};
+        const fp = s.fundProfile || {};
+        const ks = s.defaultKeyStatistics || {};
+
+        let returnYtd: number | null   = ks.ytdReturn != null ? ks.ytdReturn * 100 : null;
+        let return1y: number | null    = ks.oneYearReturn != null ? ks.oneYearReturn * 100 : null;
+        let return3y: number | null    = ks.threeYearAverageReturn != null ? ks.threeYearAverageReturn * 100 : null;
+        let return5y: number | null    = ks.fiveYearAverageReturn != null ? ks.fiveYearAverageReturn * 100 : null;
+
+        // Pre-computed stats are often absent for Indian / non-US ETFs.
+        // Fall back to computing from 5-year weekly chart data.
+        if (returnYtd == null && return1y == null && return3y == null && return5y == null) {
+          try {
+            const fiveYearsAgo = new Date();
+            fiveYearsAgo.setFullYear(fiveYearsAgo.getFullYear() - 5);
+            const chart = await yahooFinanceRoutes.chart(ticker, {
+              period1: fiveYearsAgo,
+              interval: "1wk" as any,
+            }) as any;
+
+            const closes: { date: Date; close: number }[] = (chart.quotes || [])
+              .filter((q: any) => q.close != null)
+              .map((q: any) => ({ date: new Date(q.date), close: q.close as number }));
+
+            if (closes.length > 0) {
+              const now = new Date();
+              const latest = closes[closes.length - 1];
+
+              // YTD: from Jan 1 of current year
+              const jan1 = new Date(now.getFullYear(), 0, 1);
+              returnYtd = etfChartReturn(closes, jan1);
+
+              // 1Y: 1 year ago
+              const oneYearAgo = new Date(now);
+              oneYearAgo.setFullYear(now.getFullYear() - 1);
+              return1y = etfChartReturn(closes, oneYearAgo);
+
+              // 3Y annualised CAGR
+              const threeYearsAgo = new Date(now);
+              threeYearsAgo.setFullYear(now.getFullYear() - 3);
+              const ref3y = [...closes].reverse().find(c => c.date <= threeYearsAgo);
+              if (ref3y) return3y = etfCagr(ref3y.close, latest.close, 3);
+
+              // 5Y annualised CAGR
+              const fiveYrsAgo2 = new Date(now);
+              fiveYrsAgo2.setFullYear(now.getFullYear() - 5);
+              const ref5y = [...closes].reverse().find(c => c.date <= fiveYrsAgo2);
+              if (ref5y) return5y = etfCagr(ref5y.close, latest.close, 5);
+            }
+          } catch (chartErr: any) {
+            console.warn(`[etf-compare] chart fallback failed for ${ticker}:`, chartErr.message);
+          }
+        }
+
+        return {
+          ticker,
+          name: price.longName || price.shortName || ticker,
+          exchange: price.exchangeName || null,
+          currency: price.currency || "USD",
+          currentPrice: price.regularMarketPrice ?? null,
+          dayChangePct: price.regularMarketChangePercent != null
+            ? price.regularMarketChangePercent * 100 : null,
+          aum: sd.totalAssets ?? fp.totalNetAssets ?? null,
+          expenseRatio: fp.annualReportExpenseRatio ?? null,
+          yieldPct: sd.yield != null ? sd.yield * 100 : null,
+          category: fp.categoryName ?? null,
+          returnYtd,
+          return1y,
+          return3y,
+          return5y,
+          week52High: sd.fiftyTwoWeekHigh ?? null,
+          week52Low: sd.fiftyTwoWeekLow ?? null,
+        };
+      }));
 
       const funds = settled
         .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
