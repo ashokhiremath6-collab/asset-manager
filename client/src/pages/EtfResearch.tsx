@@ -639,13 +639,13 @@ export default function EtfResearch() {
                   setActiveTab(prevTab);
                   setPrevTab(null);
                 } else {
-                  window.history.back();
+                  handleClear();
                 }
               }}
               className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowRight className="size-3.5 rotate-180" />
-              {prevTab === "regional" ? "Back to Regional Explorer" : "Back"}
+              {prevTab === "regional" ? "Back to Regional Explorer" : "Clear search"}
             </button>
           )}
 
