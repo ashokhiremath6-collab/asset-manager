@@ -629,14 +629,14 @@ export default function EtfResearch() {
       {/* ── Fund Research ── */}
       {activeTab === "research" && (
         <>
-          {/* Back to Regional Explorer button */}
+          {/* Back button */}
           {selected && (
             <button
-              onClick={() => setActiveTab("regional")}
+              onClick={() => window.history.back()}
               className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowRight className="size-3.5 rotate-180" />
-              Back to Regional Explorer
+              Back
             </button>
           )}
 
