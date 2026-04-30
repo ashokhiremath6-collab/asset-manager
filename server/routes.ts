@@ -2879,6 +2879,153 @@ export async function registerRoutes(
     }
   });
 
+  // ─── ETF Research endpoints ────────────────────────────────────────────────
+  const etfResearchCache = new Map<string, { ts: number; data: any }>();
+  const ETF_TTL = 10 * 60 * 1000; // 10-minute cache
+
+  // ETF search: returns matching ETFs from Yahoo Finance
+  app.get("/api/etf/search", async (req: Request, res: Response) => {
+    const q = ((req.query.q as string) || "").trim();
+    if (!q) { res.status(400).json({ message: "q required" }); return; }
+    try {
+      const result: any = await yahooFinanceRoutes.search(q, { newsCount: 0, quotesCount: 20 } as any);
+      const etfs = (result.quotes || [])
+        .filter((r: any) => r.quoteType === "ETF" || r.typeDisp === "ETF")
+        .slice(0, 15)
+        .map((r: any) => ({
+          ticker: r.symbol,
+          name: r.shortname || r.longname || r.symbol,
+          exchange: r.exchDisp || r.exchange || null,
+        }));
+      res.json(etfs);
+    } catch (err: any) {
+      console.error("[etf-search]", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ETF research: full profile from Yahoo Finance
+  app.get("/api/etf/research", async (req: Request, res: Response) => {
+    const ticker = ((req.query.ticker as string) || "").trim().toUpperCase();
+    if (!ticker) { res.status(400).json({ message: "ticker required" }); return; }
+
+    const cached = etfResearchCache.get(ticker);
+    if (cached && Date.now() - cached.ts < ETF_TTL) { res.json(cached.data); return; }
+
+    try {
+      const sixYearsAgo = new Date(Date.now() - 6 * 365.25 * 24 * 60 * 60 * 1000);
+      const [summaryResult, chartResult] = await Promise.allSettled([
+        yahooFinanceRoutes.quoteSummary(ticker, {
+          modules: ["price", "summaryDetail", "fundProfile", "topHoldings", "defaultKeyStatistics"] as any,
+        }),
+        yahooFinanceRoutes.chart(ticker, {
+          period1: sixYearsAgo,
+          period2: new Date(),
+          interval: "1wk" as any,
+        }),
+      ]);
+
+      const s: any = summaryResult.status === "fulfilled" ? summaryResult.value : null;
+      const c: any = chartResult.status === "fulfilled" ? chartResult.value : null;
+      if (!s) { res.status(404).json({ message: "ETF not found on Yahoo Finance" }); return; }
+
+      const price = s.price || {};
+      const sd = s.summaryDetail || {};
+      const fp = s.fundProfile || {};
+      const th = s.topHoldings || {};
+      const ks = s.defaultKeyStatistics || {};
+
+      const quotes: any[] = (c?.quotes || []).filter((q: any) => q.close != null);
+      const currentPrice: number = price.regularMarketPrice ?? (quotes.at(-1)?.close ?? null);
+
+      // Compute return from chart data for a given number of days back (with ≤45-day gap tolerance)
+      function chartReturn(daysBack: number): number | null {
+        if (!quotes.length || !currentPrice) return null;
+        const targetMs = Date.now() - daysBack * 24 * 60 * 60 * 1000;
+        let best: any = null;
+        for (const q of quotes) {
+          const qms = typeof q.date === "number" ? q.date * 1000 : new Date(q.date).getTime();
+          if (qms <= targetMs) best = { ...q, ms: qms };
+          else break;
+        }
+        if (!best || !best.close) return null;
+        const gapDays = (targetMs - best.ms) / (24 * 60 * 60 * 1000);
+        if (gapDays > 45) return null;
+        return ((currentPrice - best.close) / best.close) * 100;
+      }
+
+      const ytdDays = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / (24 * 60 * 60 * 1000));
+
+      // Price history for chart (weekly, sampled)
+      const priceHistory = quotes.map((q: any) => ({
+        date: typeof q.date === "number" ? new Date(q.date * 1000).toISOString().slice(0, 10) : q.date,
+        close: q.close,
+      }));
+
+      // Holdings
+      const holdings = (th.holdings || []).slice(0, 25).map((h: any) => ({
+        ticker: h.symbol || null,
+        name: h.holdingName || h.symbol || "—",
+        pct: h.holdingPercent != null ? h.holdingPercent * 100 : null,
+      }));
+
+      // Sector weights
+      const sectorWeights = (th.sectorWeightings || [])
+        .map((sw: any) => {
+          const entries = Object.entries(sw).filter(([k]) => k !== "realestate" || true);
+          const [sector, pct] = entries[0] || [];
+          return { sector: sector as string, pct: pct != null ? (pct as number) * 100 : null };
+        })
+        .filter((s: any) => s.sector && s.pct != null && s.pct > 0)
+        .sort((a: any, b: any) => b.pct - a.pct);
+
+      // Also try pre-computed returns from Yahoo if chart data is thin
+      const return1y = chartReturn(365) ?? (ks.oneYearReturn != null ? ks.oneYearReturn * 100 : null);
+      const return3y = chartReturn(365 * 3) ?? (ks.threeYearAverageReturn != null ? ks.threeYearAverageReturn * 100 : null);
+      const return5y = chartReturn(365 * 5) ?? (ks.fiveYearAverageReturn != null ? ks.fiveYearAverageReturn * 100 : null);
+
+      const payload = {
+        ticker,
+        name: price.longName || price.shortName || ticker,
+        exchange: price.exchangeName || null,
+        currency: price.currency || "USD",
+        currentPrice,
+        previousClose: price.regularMarketPreviousClose ?? null,
+        dayChange: price.regularMarketChange ?? null,
+        dayChangePct: price.regularMarketChangePercent != null ? price.regularMarketChangePercent * 100 : null,
+        dayHigh: price.regularMarketDayHigh ?? null,
+        dayLow: price.regularMarketDayLow ?? null,
+        week52High: sd.fiftyTwoWeekHigh ?? null,
+        week52Low: sd.fiftyTwoWeekLow ?? null,
+        volume: price.regularMarketVolume ?? null,
+        aum: sd.totalAssets ?? fp.totalNetAssets ?? null,
+        expenseRatio: fp.annualReportExpenseRatio ?? null,
+        yieldPct: sd.yield != null ? sd.yield * 100 : null,
+        category: fp.categoryName ?? null,
+        fundFamily: fp.family ?? null,
+        inceptionDate: fp.fundInceptionDate ?? null,
+        beta: sd.beta ?? ks.beta3Year ?? null,
+        returns: {
+          return1m: chartReturn(30),
+          return6m: chartReturn(182),
+          returnYtd: chartReturn(ytdDays),
+          return1y,
+          return3y,
+          return5y,
+        },
+        holdings,
+        sectorWeights,
+        priceHistory,
+      };
+
+      etfResearchCache.set(ticker, { ts: Date.now(), data: payload });
+      res.json(payload);
+    } catch (err: any) {
+      console.error("[etf-research]", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // ── Thematic Screener: search + rank all matching funds by performance ──
   const screenerCache = new Map<string, { ts: number; data: any }>();
   const SCREENER_TTL = 30 * 60 * 1000;

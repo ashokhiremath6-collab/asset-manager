@@ -47,6 +47,7 @@ import ForecastTool from "@/pages/ForecastTool";
 import ForensicAnalysis from "@/pages/ForensicAnalysis";
 import BridgeAnalysis from "@/pages/BridgeAnalysis";
 import MfResearch from "@/pages/MfResearch";
+import EtfResearch from "@/pages/EtfResearch";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
@@ -75,6 +76,7 @@ function Router() {
         <Route path="/journal" component={Journal} />
         <Route path="/mf-decision-engine" component={MfDecisionEngine} />
         <Route path="/mf-research" component={MfResearch} />
+        <Route path="/etf-research" component={EtfResearch} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
         <Route path="/pe-league-table" component={PeLeagueTable} />
         <Route path="/forecast" component={ForecastTool} />

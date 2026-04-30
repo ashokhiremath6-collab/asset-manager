@@ -73,6 +73,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
   { label: "MF Research", icon: BookMarked, href: "/mf-research" },
+  { label: "ETF Research", icon: Globe, href: "/etf-research" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },
   { label: "Stock Forecasting", icon: Zap, href: "/forecast" },
