@@ -629,6 +629,17 @@ export default function EtfResearch() {
       {/* ── Fund Research ── */}
       {activeTab === "research" && (
         <>
+          {/* Back to Regional Explorer button */}
+          {selected && (
+            <button
+              onClick={() => setActiveTab("regional")}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowRight className="size-3.5 rotate-180" />
+              Back to Regional Explorer
+            </button>
+          )}
+
           {/* Search bar */}
           <div className="relative max-w-2xl">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
