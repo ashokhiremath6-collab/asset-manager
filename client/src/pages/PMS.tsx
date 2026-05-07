@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee,
+  Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -59,6 +59,10 @@ export default function PMS() {
 
   // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Edit entity dialog
+  const [editEntityPms, setEditEntityPms] = useState<PmsItem | null>(null);
+  const [editEntityId, setEditEntityId] = useState<string>("");
 
   // Add PMS dialog
   const [showCreate, setShowCreate] = useState(false);
@@ -142,6 +146,22 @@ export default function PMS() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "PMS portfolio deleted" });
     },
+  });
+
+  const updateEntityMutation = useMutation({
+    mutationFn: ({ id, entityId }: { id: string; entityId: string }) =>
+      fetch(`/api/portfolios/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entityId: entityId || null }),
+      }).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      setEditEntityPms(null);
+      toast({ title: "Entity updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
   const SortTh = ({ label, k, right }: { label: string; k: SortKey; right?: boolean }) => (
@@ -396,8 +416,9 @@ export default function PMS() {
                   {filtered.map(pms => (
                     <tr
                       key={pms.id}
-                      className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group"
+                      className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
                       data-testid={`row-pms-${pms.id}`}
+                      onClick={() => window.location.href = `/pms/${pms.id}`}
                     >
                       {/* Fund name */}
                       <td className="px-4 py-3">
@@ -418,7 +439,7 @@ export default function PMS() {
                       <td className="px-4 py-3">
                         {pms.entityName
                           ? <Badge variant="outline" className="text-xs font-normal">{pms.entityName}</Badge>
-                          : <span className="text-muted-foreground">—</span>}
+                          : <Badge variant="outline" className="text-xs font-normal border-amber-500/50 text-amber-500 bg-amber-500/10">Not linked</Badge>}
                       </td>
 
                       {/* Manager */}
@@ -446,21 +467,30 @@ export default function PMS() {
                       </td>
 
                       {/* Actions */}
-                      <td className="pr-3 py-3">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             onClick={e => { e.stopPropagation(); setConfirmDeleteId(pms.id); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
                             data-testid={`button-delete-pms-${pms.id}`}
                           >
                             <Trash2 className="size-3.5" />
                           </button>
+                          <button
+                            onClick={e => { e.stopPropagation(); setEditEntityPms(pms); setEditEntityId(pms.entityId || ""); }}
+                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors opacity-0 group-hover:opacity-100"
+                            data-testid={`button-edit-entity-pms-${pms.id}`}
+                            title="Change entity"
+                          >
+                            <Pencil className="size-3.5" />
+                          </button>
                           <Link href={`/pms/${pms.id}`}>
                             <button
-                              className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-colors whitespace-nowrap"
                               data-testid={`button-view-pms-${pms.id}`}
+                              onClick={e => e.stopPropagation()}
                             >
-                              <ArrowRight className="size-3.5" />
+                              View <ArrowRight className="size-3" />
                             </button>
                           </Link>
                         </div>
@@ -497,6 +527,43 @@ export default function PMS() {
         confirmLabel="Delete Portfolio"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
+
+      {/* Edit Entity Dialog */}
+      <Dialog open={!!editEntityPms} onOpenChange={open => { if (!open) setEditEntityPms(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Change Entity</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div>
+              <p className="text-sm text-muted-foreground mb-3">
+                Reassign <span className="font-medium text-foreground">{editEntityPms?.name}</span> to a different entity.
+              </p>
+              <Label className="mb-2 block">Entity</Label>
+              <Select value={editEntityId} onValueChange={setEditEntityId}>
+                <SelectTrigger data-testid="select-edit-entity">
+                  <SelectValue placeholder="Select entity…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(entities || []).map((e: any) => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" onClick={() => setEditEntityPms(null)}>Cancel</Button>
+              <Button
+                disabled={!editEntityId || updateEntityMutation.isPending}
+                onClick={() => editEntityPms && updateEntityMutation.mutate({ id: editEntityPms.id, entityId: editEntityId })}
+                data-testid="button-confirm-edit-entity"
+              >
+                {updateEntityMutation.isPending ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
