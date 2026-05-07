@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,26 +11,66 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Briefcase, ArrowRight, Trash2, TrendingUp, Building2, IndianRupee } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee,
+} from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { cn } from "@/lib/utils";
 
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface PmsItem {
+  id: string;
+  name: string;
+  manager: string | null;
+  description: string | null;
+  currency: string;
+  market: string;
+  entityId: string | null;
+  entityName: string | null;
+  latestValue: number;
+  holdingsCount: number;
+  asOfDate: string | null;
+}
+
+type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "asOfDate";
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function fmtValue(val: number, currency = "INR") {
+  if (!val) return "—";
+  const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
+  if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(2)} Cr`;
+  if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(2)} L`;
+  return `${sym}${val.toLocaleString("en-IN")}`;
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
 export default function PMS() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [showCreate, setShowCreate] = useState(false);
+
+  // Filters
+  const [entityFilter, setEntityFilter] = useState<string>("all");
+  const [fundSearch, setFundSearch] = useState("");
+
+  // Sort
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Add PMS dialog
+  const [showCreate, setShowCreate] = useState(false);
   const [newPms, setNewPms] = useState({
-    name: "",
-    manager: "",
-    description: "",
-    market: "India",
-    currency: "INR",
-    entityId: "",
+    name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
   });
 
-  const { data: allPortfolios, isLoading } = useQuery({
-    queryKey: ["/api/portfolios"],
-    queryFn: api.getPortfolios,
+  // Data
+  const { data: pmsList, isLoading } = useQuery<PmsItem[]>({
+    queryKey: ["pms-list"],
+    queryFn: () => fetch("/api/portfolios/pms-list").then(r => r.json()),
+    staleTime: 60000,
   });
 
   const { data: entities } = useQuery({
@@ -38,30 +78,55 @@ export default function PMS() {
     queryFn: api.getEntities,
   });
 
-  const pmsPortfolios = (allPortfolios || []).filter((p: any) => p.type === "PMS");
+  // Summary stats
+  const totalValue = (pmsList || []).reduce((s, p) => s + p.latestValue, 0);
+  const totalStocks = (pmsList || []).reduce((s, p) => s + p.holdingsCount, 0);
 
-  const isConsolidated = (name: string) => {
-    const n = (name || "").trim().toUpperCase();
-    return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+  // Unique entities for filter pills
+  const entityOptions = useMemo(() => {
+    const names = [...new Set((pmsList || []).map(p => p.entityName).filter(Boolean))] as string[];
+    return names.sort();
+  }, [pmsList]);
+
+  // Unique fund/manager names for fund filter
+  const fundOptions = useMemo(() => {
+    const names = [...new Set((pmsList || []).map(p => p.manager).filter(Boolean))] as string[];
+    return names.sort();
+  }, [pmsList]);
+
+  // Filter + sort
+  const filtered = useMemo(() => {
+    let rows = pmsList || [];
+    if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
+    if (fundSearch.trim()) {
+      const q = fundSearch.trim().toLowerCase();
+      rows = rows.filter(p =>
+        p.name.toLowerCase().includes(q) ||
+        (p.manager || "").toLowerCase().includes(q)
+      );
+    }
+    return [...rows].sort((a, b) => {
+      let av: any = a[sortKey];
+      let bv: any = b[sortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "string") av = av.toLowerCase();
+      if (typeof bv === "string") bv = bv.toLowerCase();
+      return sortDir === "asc" ? (av < bv ? -1 : av > bv ? 1 : 0) : (av > bv ? -1 : av < bv ? 1 : 0);
+    });
+  }, [pmsList, entityFilter, fundSearch, sortKey, sortDir]);
+
+  const handleSort = (k: SortKey) => {
+    if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(k); setSortDir("asc"); }
   };
-  const activePms = pmsPortfolios.filter((p: any) => !isConsolidated(p.name));
 
-  const { data: pmsSummary } = useQuery({
-    queryKey: ["pms-summary"],
-    queryFn: api.getPmsSummary,
-    staleTime: 60000,
-    enabled: activePms.length > 0,
-  });
-
-  const fmtCr = (val: number) => {
-    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
-    return `₹${val.toLocaleString("en-IN")}`;
-  };
-
+  // Mutations
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "PMS" }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
       setNewPms({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
@@ -73,17 +138,40 @@ export default function PMS() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deletePortfolio(id),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       toast({ title: "PMS portfolio deleted" });
     },
   });
 
+  const SortTh = ({ label, k, right }: { label: string; k: SortKey; right?: boolean }) => (
+    <th
+      className={cn(
+        "px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wide cursor-pointer select-none hover:text-foreground transition-colors whitespace-nowrap",
+        right ? "text-right" : "text-left"
+      )}
+      onClick={() => handleSort(k)}
+    >
+      <span className={cn("inline-flex items-center gap-0.5", right && "justify-end w-full")}>
+        {label}
+        {sortKey === k
+          ? sortDir === "asc" ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />
+          : <span className="size-3" />}
+      </span>
+    </th>
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 animate-in fade-in duration-300">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight" data-testid="text-pms-title">Portfolio Management Services</h1>
-          <p className="text-muted-foreground text-sm mt-1">Track and analyze your PMS investments</p>
+          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-pms-title">
+            PMS Portfolios
+          </h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            All your Portfolio Management Service investments in one view
+          </p>
         </div>
         <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
@@ -102,12 +190,12 @@ export default function PMS() {
                   data-testid="input-pms-name"
                   placeholder="e.g., Marcellus CCP, Alchemy High Growth"
                   value={newPms.name}
-                  onChange={(e) => setNewPms({ ...newPms, name: e.target.value })}
+                  onChange={e => setNewPms({ ...newPms, name: e.target.value })}
                 />
               </div>
               <div>
                 <Label>Investing Entity *</Label>
-                <Select value={newPms.entityId} onValueChange={(v) => setNewPms({ ...newPms, entityId: v })}>
+                <Select value={newPms.entityId} onValueChange={v => setNewPms({ ...newPms, entityId: v })}>
                   <SelectTrigger data-testid="select-pms-entity">
                     <SelectValue placeholder="Select entity..." />
                   </SelectTrigger>
@@ -124,7 +212,7 @@ export default function PMS() {
                   data-testid="input-pms-manager"
                   placeholder="e.g., Marcellus Investment Managers"
                   value={newPms.manager}
-                  onChange={(e) => setNewPms({ ...newPms, manager: e.target.value })}
+                  onChange={e => setNewPms({ ...newPms, manager: e.target.value })}
                 />
               </div>
               <div>
@@ -133,17 +221,15 @@ export default function PMS() {
                   data-testid="input-pms-description"
                   placeholder="Brief description of the PMS strategy"
                   value={newPms.description}
-                  onChange={(e) => setNewPms({ ...newPms, description: e.target.value })}
+                  onChange={e => setNewPms({ ...newPms, description: e.target.value })}
                   rows={2}
                 />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label>Market</Label>
-                  <Select value={newPms.market} onValueChange={(v) => setNewPms({ ...newPms, market: v })}>
-                    <SelectTrigger data-testid="select-pms-market">
-                      <SelectValue />
-                    </SelectTrigger>
+                  <Select value={newPms.market} onValueChange={v => setNewPms({ ...newPms, market: v })}>
+                    <SelectTrigger data-testid="select-pms-market"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="India">India</SelectItem>
                       <SelectItem value="US">US</SelectItem>
@@ -153,10 +239,8 @@ export default function PMS() {
                 </div>
                 <div>
                   <Label>Currency</Label>
-                  <Select value={newPms.currency} onValueChange={(v) => setNewPms({ ...newPms, currency: v })}>
-                    <SelectTrigger data-testid="select-pms-currency">
-                      <SelectValue />
-                    </SelectTrigger>
+                  <Select value={newPms.currency} onValueChange={v => setNewPms({ ...newPms, currency: v })}>
+                    <SelectTrigger data-testid="select-pms-currency"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="INR">INR</SelectItem>
                       <SelectItem value="USD">USD</SelectItem>
@@ -179,140 +263,240 @@ export default function PMS() {
         </Dialog>
       </div>
 
-      {pmsSummary && pmsSummary.totalValue > 0 && (
+      {/* Summary stats */}
+      {!isLoading && (pmsList?.length ?? 0) > 0 && (
         <div className="grid grid-cols-3 gap-4" data-testid="pms-summary-banner">
           <Card>
             <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total PMS Value</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-value">{fmtCr(pmsSummary.totalValue)}</p>
-              <p className="text-xs text-muted-foreground mt-1">Across {pmsSummary.pmsCount} PMS portfolios</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total AUM</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-value">
+                {fmtValue(totalValue)}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">Across {pmsList?.length} portfolios</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Stocks</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-stocks">{pmsSummary.totalStocks}</p>
-              <p className="text-xs text-muted-foreground mt-1">Holdings across all PMS</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Holdings</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-stocks">{totalStocks}</p>
+              <p className="text-xs text-muted-foreground mt-1">Stock positions across all PMS</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">PMS Count</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-count">{pmsSummary.portfolioCount}</p>
-              <p className="text-xs text-muted-foreground mt-1">Active portfolios</p>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Entities</p>
+              <p className="text-2xl font-bold tracking-tight">{entityOptions.length}</p>
+              <p className="text-xs text-muted-foreground mt-1">{entityOptions.join(" · ") || "—"}</p>
             </CardContent>
           </Card>
         </div>
       )}
 
+      {/* Filter bar */}
+      {(pmsList?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Entity pills */}
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={() => setEntityFilter("all")}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
+                entityFilter === "all"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "border-border text-muted-foreground hover:text-foreground hover:border-border"
+              )}
+            >
+              All Entities
+            </button>
+            {entityOptions.map(name => (
+              <button
+                key={name}
+                onClick={() => setEntityFilter(entityFilter === name ? "all" : name)}
+                className={cn(
+                  "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
+                  entityFilter === name
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "border-border text-muted-foreground hover:text-foreground hover:border-border"
+                )}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+
+          {/* Fund search */}
+          <div className="relative ml-auto">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+            <Input
+              placeholder="Search fund or manager…"
+              value={fundSearch}
+              onChange={e => setFundSearch(e.target.value)}
+              className="pl-8 h-8 text-xs w-56"
+            />
+            {fundSearch && (
+              <button
+                onClick={() => setFundSearch("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >×</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Table */}
       {isLoading ? (
-        <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
-      ) : activePms.length === 0 ? (
+        <Card>
+          <CardContent className="p-0">
+            {[...Array(5)].map((_, i) => (
+              <div key={i} className="flex items-center gap-4 px-4 py-3 border-b border-border/40 last:border-0">
+                <Skeleton className="h-4 w-48" />
+                <Skeleton className="h-4 w-24 ml-auto" />
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : (pmsList?.length ?? 0) === 0 ? (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Briefcase className="size-12 text-muted-foreground/40 mb-4" />
             <h3 className="text-lg font-semibold mb-2">No PMS portfolios yet</h3>
             <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
-              Add your Portfolio Management Service holdings to track them alongside your direct equity portfolio. 
-              You can import holdings from Excel just like your direct equity.
+              Add your Portfolio Management Service holdings to track them alongside your direct equity portfolio.
             </p>
             <Button data-testid="button-add-pms-empty" onClick={() => setShowCreate(true)}>
               <Plus className="size-4 mr-2" /> Add Your First PMS
             </Button>
           </CardContent>
         </Card>
+      ) : filtered.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-muted-foreground text-sm">
+            No portfolios match the current filters.
+          </CardContent>
+        </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {activePms.map((pms: any) => (
-            <PMSCard key={pms.id} pms={pms} onDelete={() => setConfirmDeleteId(pms.id)} />
-          ))}
-        </div>
+        <Card>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/60">
+                    <SortTh label="Fund Name" k="name" />
+                    <SortTh label="Entity" k="entityName" />
+                    <SortTh label="Manager / Provider" k="manager" />
+                    <SortTh label="Current Value" k="latestValue" right />
+                    <SortTh label="Holdings" k="holdingsCount" right />
+                    <SortTh label="As of Date" k="asOfDate" right />
+                    <th className="w-10" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map(pms => (
+                    <tr
+                      key={pms.id}
+                      className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group"
+                      data-testid={`row-pms-${pms.id}`}
+                    >
+                      {/* Fund name */}
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="size-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <Briefcase className="size-3.5 text-primary" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm truncate max-w-[200px]">{pms.name}</div>
+                            {pms.description && (
+                              <div className="text-xs text-muted-foreground truncate max-w-[200px]">{pms.description}</div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Entity */}
+                      <td className="px-4 py-3">
+                        {pms.entityName
+                          ? <Badge variant="outline" className="text-xs font-normal">{pms.entityName}</Badge>
+                          : <span className="text-muted-foreground">—</span>}
+                      </td>
+
+                      {/* Manager */}
+                      <td className="px-4 py-3 text-sm text-muted-foreground">
+                        {pms.manager || <span className="text-muted-foreground/50">—</span>}
+                      </td>
+
+                      {/* Value */}
+                      <td className="px-4 py-3 text-right">
+                        <span className="font-mono font-semibold text-sm" data-testid={`text-pms-value-${pms.id}`}>
+                          {fmtValue(pms.latestValue, pms.currency)}
+                        </span>
+                      </td>
+
+                      {/* Holdings */}
+                      <td className="px-4 py-3 text-right">
+                        <span className="text-sm tabular-nums" data-testid={`text-pms-stocks-${pms.id}`}>
+                          {pms.holdingsCount > 0 ? pms.holdingsCount : <span className="text-muted-foreground">—</span>}
+                        </span>
+                      </td>
+
+                      {/* As of date */}
+                      <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
+                        {pms.asOfDate || "—"}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="pr-3 py-3">
+                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={e => { e.stopPropagation(); setConfirmDeleteId(pms.id); }}
+                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                            data-testid={`button-delete-pms-${pms.id}`}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                          <Link href={`/pms/${pms.id}`}>
+                            <button
+                              className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              data-testid={`button-view-pms-${pms.id}`}
+                            >
+                              <ArrowRight className="size-3.5" />
+                            </button>
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-2.5 border-t border-border/40 flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                {filtered.length} of {pmsList?.length} portfolio{pmsList?.length !== 1 ? "s" : ""}
+                {entityFilter !== "all" && ` · ${entityFilter}`}
+              </span>
+              {totalValue > 0 && (
+                <span className="font-mono font-medium text-foreground">
+                  Total: {fmtValue(
+                    filtered.reduce((s, p) => s + p.latestValue, 0)
+                  )}
+                </span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       <ConfirmDialog
         open={!!confirmDeleteId}
-        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
-        title="Are you sure you want to delete this portfolio?"
+        onOpenChange={open => { if (!open) setConfirmDeleteId(null); }}
+        title="Delete this portfolio?"
         description="This will permanently remove this PMS portfolio and all its snapshots and holdings. This action cannot be undone."
         confirmLabel="Delete Portfolio"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
     </div>
-  );
-}
-
-function PMSCard({ pms, onDelete }: { pms: any; onDelete: () => void }) {
-  const { data: summary } = useQuery({
-    queryKey: ["/api/portfolios", pms.id, "summary"],
-    queryFn: () => api.getPortfolioSummary(pms.id),
-    staleTime: 60000,
-  });
-
-  const formatCurrency = (val: number) => {
-    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
-    return val.toLocaleString("en-IN");
-  };
-
-  return (
-    <Card className="group hover:border-primary/30 transition-colors" data-testid={`card-pms-${pms.id}`}>
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-2">
-            <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Briefcase className="size-4 text-primary" />
-            </div>
-            <div>
-              <CardTitle className="text-base">{pms.name}</CardTitle>
-              {pms.entityName && <p className="text-xs text-muted-foreground">{pms.entityName}</p>}
-              {pms.manager && <p className="text-[10px] text-muted-foreground/70">{pms.manager}</p>}
-            </div>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 opacity-0 group-hover:opacity-100 transition-opacity"
-            onClick={(e) => { e.preventDefault(); onDelete(); }}
-            data-testid={`button-delete-pms-${pms.id}`}
-          >
-            <Trash2 className="size-3.5 text-destructive" />
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {pms.description && (
-          <p className="text-xs text-muted-foreground line-clamp-2">{pms.description}</p>
-        )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-muted/50 rounded-md p-2">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
-            <p className="text-sm font-semibold" data-testid={`text-pms-value-${pms.id}`}>
-              {summary?.totalValue ? `${pms.currency === "INR" ? "₹" : "$"}${formatCurrency(summary.totalValue)}` : "--"}
-            </p>
-          </div>
-          <div className="bg-muted/50 rounded-md p-2">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Stocks</p>
-            <p className="text-sm font-semibold" data-testid={`text-pms-stocks-${pms.id}`}>
-              {summary?.uniqueCompanies || 0}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="bg-muted px-1.5 py-0.5 rounded">{pms.market || "India"}</span>
-          <span className="bg-muted px-1.5 py-0.5 rounded">{pms.currency || "INR"}</span>
-          {summary?.latestSnapshot && (
-            <span className="ml-auto">as of {summary.latestSnapshot.asOfDate}</span>
-          )}
-        </div>
-
-        <Link href={`/pms/${pms.id}`}>
-          <Button variant="outline" size="sm" className="w-full mt-2" data-testid={`button-view-pms-${pms.id}`}>
-            View Portfolio <ArrowRight className="size-3.5 ml-2" />
-          </Button>
-        </Link>
-      </CardContent>
-    </Card>
   );
 }

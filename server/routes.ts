@@ -512,6 +512,48 @@ export async function registerRoutes(
     }
   });
 
+  // Batch: all active PMS portfolios with their latest snapshot in one call
+  app.get("/api/portfolios/pms-list", async (req: Request, res: Response) => {
+    try {
+      const userIds = await getVisibleUserIds(req);
+      const allPortfolios = await storage.getPortfolios(userIds);
+      const isConsolidated = (name: string) => {
+        const n = (name || "").trim().toUpperCase();
+        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+      };
+      const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS" && !isConsolidated(p.name));
+      const results = await Promise.all(pmsPortfolios.map(async (pms: any) => {
+        const snaps = await storage.getSnapshotsByPortfolio(pms.id);
+        const latest = snaps[0] || null;
+        let latestValue = 0;
+        let holdingsCount = 0;
+        let asOfDate: string | null = null;
+        if (latest) {
+          latestValue = latest.totalValue || 0;
+          const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          holdingsCount = holdings.length;
+          asOfDate = latest.asOfDate || null;
+        }
+        return {
+          id: pms.id,
+          name: pms.name,
+          manager: pms.manager || null,
+          description: pms.description || null,
+          currency: pms.currency || "INR",
+          market: pms.market || "India",
+          entityId: pms.entityId || null,
+          entityName: pms.entityName || null,
+          latestValue,
+          holdingsCount,
+          asOfDate,
+        };
+      }));
+      res.json(results);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
     try {
       const userIds = await getVisibleUserIds(req);
