@@ -521,7 +521,7 @@ export async function registerRoutes(
         const n = (name || "").trim().toUpperCase();
         return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
       };
-      const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS" && !isConsolidated(p.name));
+      const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS");
       const results = await Promise.all(pmsPortfolios.map(async (pms: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(pms.id);
         const latest = snaps[0] || null;
