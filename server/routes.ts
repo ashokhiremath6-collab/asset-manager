@@ -512,15 +512,18 @@ export async function registerRoutes(
     }
   });
 
-  // Batch: all active PMS portfolios with their latest snapshot in one call
+  // Batch: all PMS portfolios with entity names and latest snapshot in one call
   app.get("/api/portfolios/pms-list", async (req: Request, res: Response) => {
     try {
       const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
-      const isConsolidated = (name: string) => {
-        const n = (name || "").trim().toUpperCase();
-        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
-      };
+      const [allPortfolios, allEntities] = await Promise.all([
+        storage.getPortfolios(userIds),
+        storage.getEntities(userIds),
+      ]);
+      // Build entity lookup
+      const entityMap: Record<string, string> = {};
+      for (const e of allEntities) entityMap[e.id] = e.name;
+
       const pmsPortfolios = allPortfolios.filter((p: any) => p.type === "PMS");
       const results = await Promise.all(pmsPortfolios.map(async (pms: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(pms.id);
@@ -542,7 +545,7 @@ export async function registerRoutes(
           currency: pms.currency || "INR",
           market: pms.market || "India",
           entityId: pms.entityId || null,
-          entityName: pms.entityName || null,
+          entityName: pms.entityId ? (entityMap[pms.entityId] || null) : null,
           latestValue,
           holdingsCount,
           asOfDate,
