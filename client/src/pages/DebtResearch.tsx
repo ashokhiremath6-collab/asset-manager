@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,10 +9,32 @@ import { cn } from "@/lib/utils";
 import {
   Clock, IndianRupee, Info, ChevronRight, Layers, Zap,
   AlertTriangle, CheckCircle2, ShieldAlert, BarChart2,
-  Users, Star, TrendingUp,
+  Users, Star, TrendingUp, Loader2, Radio,
 } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
+interface LiveFund {
+  schemeCode: string;
+  schemeName: string;
+  fundHouse: string | null;
+  navLatest: number | null;
+  navDate: string | null;
+  return1y: number | null;
+  return3y: number | null;
+  return5y: number | null;
+  aum: number | null;
+  expenseRatio: number | null;
+  ytm: number | null;
+  modifiedDuration: number | null;
+  averageMaturity: number | null;
+  categoryAvgReturn1y: number | null;
+}
+
+const LIVE_DATA_CATEGORIES = new Set([
+  "liquid", "ultra-short", "short-duration",
+  "medium-duration", "corporate-bond", "banking-psu", "gilt", "credit-risk",
+]);
+
 interface TaxComponent {
   name: string;
   proportion: number;
@@ -634,6 +657,101 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   );
 }
 
+// ─── Live Funds Section ───────────────────────────────────────────────────────
+function fmtReturn(v: number | null) {
+  if (v == null) return <span className="text-muted-foreground">—</span>;
+  return <span className={cn("font-mono font-semibold", v >= 0 ? "text-emerald-400" : "text-red-400")}>{v >= 0 ? "+" : ""}{v.toFixed(2)}%</span>;
+}
+function fmtNum(v: number | null, suffix = "", decimals = 1) {
+  if (v == null) return <span className="text-muted-foreground">—</span>;
+  return <span>{v.toFixed(decimals)}{suffix}</span>;
+}
+function fmtAum(v: number | null) {
+  if (v == null) return <span className="text-muted-foreground">—</span>;
+  if (v >= 100000) return <span>{(v / 100000).toFixed(1)}L Cr</span>;
+  if (v >= 1000) return <span>{(v / 1000).toFixed(1)}k Cr</span>;
+  return <span>{v.toFixed(0)} Cr</span>;
+}
+
+function LiveFundsSection({ categoryId, fetchedAt }: { categoryId: string; fetchedAt: string }) {
+  const { data, isLoading, isError } = useQuery<{ funds: LiveFund[]; fetchedAt: string }>({
+    queryKey: ["debt-category-funds", categoryId],
+    queryFn: () => fetch(`/api/debt-research/category-funds?categoryId=${categoryId}`).then(r => r.json()),
+    staleTime: 2 * 60 * 60 * 1000,
+    retry: 1,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center gap-2 py-6 text-muted-foreground text-sm">
+        <Loader2 className="size-4 animate-spin" />
+        Fetching live fund data from mfapi.in…
+      </div>
+    );
+  }
+  if (isError || !data?.funds?.length) {
+    return <p className="text-xs text-muted-foreground py-2">Live data unavailable — mfapi.in may be slow. Try again shortly.</p>;
+  }
+
+  const catAvg1y = data.funds.find(f => f.categoryAvgReturn1y != null)?.categoryAvgReturn1y ?? null;
+  const as = data.fetchedAt ? new Date(data.fetchedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between flex-wrap gap-1">
+        <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+          <Radio className="size-3" />
+          Live data · {data.funds.length} funds · Source: mfapi.in
+        </div>
+        {as && <span className="text-[10px] text-muted-foreground">As of {as}</span>}
+      </div>
+      {catAvg1y != null && (
+        <div className="text-xs text-muted-foreground px-1">
+          Category avg 1Y return: <span className="font-semibold text-foreground">{catAvg1y.toFixed(2)}%</span>
+        </div>
+      )}
+      <div className="rounded-lg border border-border/50 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-muted/40 text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Fund</th>
+                <th className="px-2 py-2 text-right font-medium">1Y</th>
+                <th className="px-2 py-2 text-right font-medium">3Y</th>
+                <th className="px-2 py-2 text-right font-medium">5Y</th>
+                <th className="px-2 py-2 text-right font-medium">YTM</th>
+                <th className="px-2 py-2 text-right font-medium">Dur</th>
+                <th className="px-2 py-2 text-right font-medium">AUM</th>
+                <th className="px-2 py-2 text-right font-medium">ER</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.funds.map((f, i) => (
+                <tr key={f.schemeCode} className={cn("border-t border-border/30", i % 2 === 0 ? "" : "bg-muted/20")}>
+                  <td className="px-3 py-2 max-w-[160px]">
+                    <div className="font-medium leading-tight truncate" title={f.schemeName}>
+                      {f.schemeName.replace(/\s*(Direct|Dir)\s*(Plan|Growth|Plan\s*[-–]\s*Growth)\s*$/i, "").replace(/\s*-\s*Growth\s*$/i, "")}
+                    </div>
+                    {f.fundHouse && <div className="text-muted-foreground text-[10px] truncate">{f.fundHouse}</div>}
+                  </td>
+                  <td className="px-2 py-2 text-right">{fmtReturn(f.return1y)}</td>
+                  <td className="px-2 py-2 text-right">{fmtReturn(f.return3y)}</td>
+                  <td className="px-2 py-2 text-right">{fmtReturn(f.return5y)}</td>
+                  <td className="px-2 py-2 text-right">{f.ytm != null ? <span className="font-mono">{f.ytm.toFixed(2)}%</span> : <span className="text-muted-foreground">—</span>}</td>
+                  <td className="px-2 py-2 text-right">{fmtNum(f.modifiedDuration, "y")}</td>
+                  <td className="px-2 py-2 text-right">{fmtAum(f.aum)}</td>
+                  <td className="px-2 py-2 text-right">{fmtNum(f.expenseRatio, "%", 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p className="text-[10px] text-muted-foreground">Returns are CAGR for 3Y/5Y, absolute for 1Y. Duration in years. Data from mfapi.in + Groww.</p>
+    </div>
+  );
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function DebtResearch() {
   const [tab, setTab] = useState<"plain" | "alternative">("plain");
@@ -876,6 +994,17 @@ export default function DebtResearch() {
                             })}
                           </tbody>
                         </table>
+                      </div>
+                    </>
+                  )}
+
+                  {/* ── Live Fund Data (MF categories only) ── */}
+                  {LIVE_DATA_CATEGORIES.has(selected.id) && (
+                    <>
+                      <Separator />
+                      <div>
+                        <SectionHeading><TrendingUp className="size-3 inline mr-1" />Live Fund Data — Top Funds in This Category</SectionHeading>
+                        <LiveFundsSection categoryId={selected.id} fetchedAt="" />
                       </div>
                     </>
                   )}

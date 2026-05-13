@@ -3195,6 +3195,87 @@ export async function registerRoutes(
     }
   });
 
+  // ── Debt Research: live fund data per debt MF category ──────────────────
+  const debtCategoryCache = new Map<string, { data: any; ts: number }>();
+  const DEBT_CATEGORY_TTL = 2 * 60 * 60 * 1000; // 2 hours
+
+  const DEBT_CATEGORY_QUERIES: Record<string, string> = {
+    "liquid":          "liquid direct growth",
+    "ultra-short":     "ultra short duration direct growth",
+    "short-duration":  "short duration debt direct growth",
+    "medium-duration": "medium duration direct growth",
+    "corporate-bond":  "corporate bond direct growth",
+    "banking-psu":     "banking psu debt direct growth",
+    "gilt":            "gilt direct growth",
+    "credit-risk":     "credit risk fund direct growth",
+  };
+
+  app.get("/api/debt-research/category-funds", async (req: Request, res: Response) => {
+    const categoryId = ((req.query.categoryId as string) || "").trim();
+    if (!categoryId || !DEBT_CATEGORY_QUERIES[categoryId]) {
+      res.status(400).json({ message: "Invalid categoryId" }); return;
+    }
+
+    const cached = debtCategoryCache.get(categoryId);
+    if (cached && Date.now() - cached.ts < DEBT_CATEGORY_TTL) { res.json(cached.data); return; }
+
+    const query = DEBT_CATEGORY_QUERIES[categoryId];
+    try {
+      const allMatches = await searchMutualFunds(query);
+      let candidates = allMatches.filter(s => /direct/i.test(s.schemeName) && /growth/i.test(s.schemeName));
+      if (candidates.length === 0) candidates = allMatches;
+      candidates = candidates.slice(0, 10);
+
+      const CONCURRENCY = 4;
+      const results: any[] = [];
+      for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+        const batch = candidates.slice(i, i + CONCURRENCY);
+        const settled = await Promise.allSettled(
+          batch.map(async (scheme) => {
+            const [perfRes, growwRes] = await Promise.allSettled([
+              calculateMfPerformance(String(scheme.schemeCode), 0),
+              fetchGrowwFundDetails(scheme.schemeName, String(scheme.schemeCode)).catch(() => null),
+            ]);
+            const p = perfRes.status === "fulfilled" ? perfRes.value : null;
+            const g = growwRes.status === "fulfilled" ? growwRes.value : null;
+            if (!p) return null;
+            return {
+              schemeCode: String(scheme.schemeCode),
+              schemeName: scheme.schemeName,
+              fundHouse: scheme.fundHouse || p.fundHouse || null,
+              navLatest: p.navLatest,
+              navDate: p.navDate,
+              return1y: p.return1y,
+              return3y: p.return3y,
+              return5y: p.return5y,
+              returnSinceInception: p.returnSinceInception,
+              aum: g?.aum ?? null,
+              expenseRatio: g?.expenseRatio ?? null,
+              ytm: g?.ytm ?? null,
+              modifiedDuration: g?.modifiedDuration ?? null,
+              averageMaturity: g?.averageMaturity ?? null,
+              categoryAvgReturn1y: g?.categoryAvgReturn1y ?? null,
+              categoryAvgReturn3y: g?.categoryAvgReturn3y ?? null,
+            };
+          })
+        );
+        for (const r of settled) {
+          if (r.status === "fulfilled" && r.value) results.push(r.value);
+        }
+      }
+
+      // Sort by AUM descending (largest, most established funds first)
+      results.sort((a, b) => (b.aum ?? 0) - (a.aum ?? 0));
+
+      const payload = { categoryId, funds: results, fetchedAt: new Date().toISOString() };
+      debtCategoryCache.set(categoryId, { data: payload, ts: Date.now() });
+      res.json(payload);
+    } catch (err: any) {
+      console.error("[debt-category-funds]", err.message);
+      res.status(500).json({ message: err.message || "Failed to fetch category funds" });
+    }
+  });
+
   // ── Thematic Screener: search + rank all matching funds by performance ──
   const screenerCache = new Map<string, { ts: number; data: any }>();
   const SCREENER_TTL = 30 * 60 * 1000;
