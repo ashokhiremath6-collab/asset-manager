@@ -195,6 +195,7 @@ export default function ManualPortfolio() {
   const [stockSearchLoading, setStockSearchLoading] = useState(false);
   const [priceLoading, setPriceLoading] = useState(false);
   const [selectedStock, setSelectedStock] = useState<StockSearchResult | null>(null);
+  const [brokerageMode, setBrokerageMode] = useState<"flat" | "pct">("flat");
   const autoFetchRef = useRef(false);
 
   // ── MF state ──
@@ -420,7 +421,9 @@ export default function ManualPortfolio() {
       exchange: txForm.exchange,
       quantity: Number(txForm.quantity),
       pricePerUnit: Number(txForm.pricePerUnit),
-      brokerage: Number(txForm.brokerage) || 0,
+      brokerage: brokerageMode === "pct"
+        ? (Number(txForm.brokerage) / 100) * (Number(txForm.quantity) * Number(txForm.pricePerUnit))
+        : Number(txForm.brokerage) || 0,
       notes: txForm.notes || undefined,
     });
   }
@@ -1163,8 +1166,38 @@ export default function ManualPortfolio() {
               <p className="text-xs text-muted-foreground mt-1">Type your actual buy/sell price — or use the button above to fill in the day's closing price.</p>
             </div>
             <div>
-              <Label>Brokerage / Charges (₹)</Label>
-              <Input data-testid="input-brokerage" type="number" min="0" step="any" placeholder="0" value={txForm.brokerage} onChange={e => setTxForm(f => ({ ...f, brokerage: e.target.value }))} className="mt-1" />
+              <div className="flex items-center justify-between mb-1">
+                <Label>Brokerage / Charges</Label>
+                <div className="flex items-center bg-muted rounded-md p-0.5 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setBrokerageMode("flat")}
+                    className={`px-2 py-0.5 rounded transition-colors ${brokerageMode === "flat" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >₹</button>
+                  <button
+                    type="button"
+                    onClick={() => setBrokerageMode("pct")}
+                    className={`px-2 py-0.5 rounded transition-colors ${brokerageMode === "pct" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  >%</button>
+                </div>
+              </div>
+              <div className="relative">
+                <Input
+                  data-testid="input-brokerage"
+                  type="number" min="0" step="any" placeholder="0"
+                  value={txForm.brokerage}
+                  onChange={e => setTxForm(f => ({ ...f, brokerage: e.target.value }))}
+                  className={brokerageMode === "pct" ? "pr-8" : ""}
+                />
+                {brokerageMode === "pct" && (
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+                )}
+              </div>
+              {brokerageMode === "pct" && txForm.brokerage && txForm.quantity && txForm.pricePerUnit && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  = ₹{((Number(txForm.brokerage) / 100) * Number(txForm.quantity) * Number(txForm.pricePerUnit)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                </p>
+              )}
             </div>
             <div>
               <Label>Notes (optional)</Label>
@@ -1173,7 +1206,13 @@ export default function ManualPortfolio() {
             {txForm.quantity && txForm.pricePerUnit && (
               <div className="bg-muted/50 rounded-lg px-4 py-3 text-sm">
                 <p className="text-muted-foreground">Total Amount</p>
-                <p className="font-mono font-semibold mt-0.5">₹{(Number(txForm.quantity) * Number(txForm.pricePerUnit) + Number(txForm.brokerage || 0)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}</p>
+                <p className="font-mono font-semibold mt-0.5">₹{(() => {
+                  const tradeValue = Number(txForm.quantity) * Number(txForm.pricePerUnit);
+                  const brok = brokerageMode === "pct"
+                    ? (Number(txForm.brokerage || 0) / 100) * tradeValue
+                    : Number(txForm.brokerage || 0);
+                  return (tradeValue + brok).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+                })()}</p>
               </div>
             )}
             <Button data-testid="button-submit-equity-tx" className="w-full" onClick={handleSubmitTx} disabled={addTransactionMutation.isPending}>
