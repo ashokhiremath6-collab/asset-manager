@@ -152,11 +152,11 @@ function XirrBadge({ value }: { value?: number | null }) {
 
 function SummaryCard({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
   return (
-    <Card>
-      <CardContent className="pt-4 pb-4">
-        <p className="text-xs text-muted-foreground uppercase tracking-wide">{label}</p>
-        <p className={cn("text-xl font-bold font-mono mt-1", color)}>{value}</p>
-        {sub && <p className={cn("text-xs mt-0.5", color ?? "text-muted-foreground")}>{sub}</p>}
+    <Card className="border-border/60 bg-card">
+      <CardContent className="pt-4 pb-4 px-5">
+        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{label}</p>
+        <p className={cn("text-2xl font-bold font-mono mt-1.5 tracking-tight", color ?? "text-foreground")}>{value}</p>
+        {sub && <p className={cn("text-xs font-medium mt-0.5", color ?? "text-muted-foreground")}>{sub}</p>}
       </CardContent>
     </Card>
   );
@@ -620,30 +620,29 @@ export default function ManualPortfolio() {
                   {/* Per-class mini cards */}
                   {(totalSummary.equity.totalInvested > 0 || totalSummary.mf.totalInvested > 0) && (
                     <div className="grid grid-cols-2 gap-3">
-                      <Card className="border-border/60">
-                        <CardContent className="pt-3 pb-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Direct Equity</span>
-                            <XirrBadge value={totalSummary.equity.xirr} />
-                          </div>
-                          <div className="flex items-center gap-4 mt-2 text-sm">
-                            <span className="text-muted-foreground">Invested: <span className="font-mono text-foreground">{fmtCr(totalSummary.equity.totalInvested)}</span></span>
-                            <span className="text-muted-foreground">Value: <span className="font-mono text-foreground">{fmtCr(totalSummary.equity.currentValue)}</span></span>
-                          </div>
-                        </CardContent>
-                      </Card>
-                      <Card className="border-border/60">
-                        <CardContent className="pt-3 pb-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-muted-foreground uppercase tracking-wide font-medium">Mutual Funds</span>
-                            <XirrBadge value={totalSummary.mf.xirr} />
-                          </div>
-                          <div className="flex items-center gap-4 mt-2 text-sm">
-                            <span className="text-muted-foreground">Invested: <span className="font-mono text-foreground">{fmtCr(totalSummary.mf.totalInvested)}</span></span>
-                            <span className="text-muted-foreground">Value: <span className="font-mono text-foreground">{fmtCr(totalSummary.mf.currentValue)}</span></span>
-                          </div>
-                        </CardContent>
-                      </Card>
+                      {[
+                        { label: "Direct Equity", data: totalSummary.equity },
+                        { label: "Mutual Funds", data: totalSummary.mf },
+                      ].map(({ label, data }) => (
+                        <Card key={label} className="border-border/60">
+                          <CardContent className="pt-3.5 pb-3.5 px-5">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{label}</span>
+                              <XirrBadge value={data.xirr} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 text-xs">
+                              <div>
+                                <p className="text-muted-foreground">Invested</p>
+                                <p className="font-mono font-semibold text-foreground mt-0.5">{fmtCr(data.totalInvested)}</p>
+                              </div>
+                              <div>
+                                <p className="text-muted-foreground">Mkt Value</p>
+                                <p className="font-mono font-semibold text-foreground mt-0.5">{fmtCr(data.currentValue)}</p>
+                              </div>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))}
                     </div>
                   )}
                 </>
@@ -690,135 +689,123 @@ export default function ManualPortfolio() {
                   <>
                     {/* Equity P&L Summary Bar */}
                     {equitySummary && (
-                      <div className="grid grid-cols-3 gap-3">
-                        <Card className="border-border/60">
-                          <CardContent className="pt-3 pb-3">
-                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Unrealised P&amp;L</p>
-                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalUnrealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                              {equitySummary.totalUnrealizedPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalUnrealizedPnl)}
-                            </p>
-                            <p className="text-xs text-muted-foreground mt-0.5">On open positions</p>
-                          </CardContent>
-                        </Card>
-                        <Card className="border-border/60">
-                          <CardContent className="pt-3 pb-3">
-                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Realised P&amp;L</p>
-                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalRealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                              {equitySummary.totalRealizedPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalRealizedPnl)}
-                            </p>
-                            <p className="text-xs text-muted-foreground mt-0.5">Booked (avg cost basis)</p>
-                          </CardContent>
-                        </Card>
-                        <Card className="border-border/60">
-                          <CardContent className="pt-3 pb-3">
-                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Total P&amp;L</p>
-                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                              {equitySummary.totalPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalPnl)}
-                            </p>
-                            <p className="text-xs text-muted-foreground mt-0.5">Realised + Unrealised</p>
-                          </CardContent>
-                        </Card>
-                      </div>
+                      <Card className="border-border/60">
+                        <CardContent className="p-0">
+                          <div className="grid grid-cols-3 divide-x divide-border/60">
+                            {[
+                              { label: "Unrealised P&L", value: equitySummary.totalUnrealizedPnl, sub: "Open positions" },
+                              { label: "Realised P&L", value: equitySummary.totalRealizedPnl, sub: "Avg cost basis" },
+                              { label: "Total P&L", value: equitySummary.totalPnl, sub: "Realised + Unrealised" },
+                            ].map(({ label, value, sub }) => (
+                              <div key={label} className="px-5 py-3.5">
+                                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{label}</p>
+                                <p className={cn("text-lg font-bold font-mono mt-1 tracking-tight", value >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                  {value >= 0 ? "+" : ""}{fmtCr(value)}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground mt-0.5">{sub}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </CardContent>
+                      </Card>
                     )}
 
                     {/* Open Positions Table */}
                     {openHoldings.length > 0 && (
-                      <Card>
+                      <Card className="border-border/60 overflow-hidden">
+                        <div className="px-5 py-3 border-b border-border/60 flex items-center justify-between">
+                          <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Open Positions</p>
+                          <span className="text-xs text-muted-foreground">{openHoldings.length} stock{openHoldings.length !== 1 ? "s" : ""}</span>
+                        </div>
                         <div className="overflow-x-auto">
                           <table className="w-full text-sm">
                             <thead>
-                              <tr className="border-b border-border text-xs text-muted-foreground">
-                                <th className="text-left px-4 py-3 font-medium">Stock</th>
-                                <th className="text-right px-4 py-3 font-medium">Qty</th>
-                                <th className="text-right px-4 py-3 font-medium">Avg Cost</th>
-                                <th className="text-right px-4 py-3 font-medium">LTP</th>
-                                <th className="text-right px-4 py-3 font-medium">Invested</th>
-                                <th className="text-right px-4 py-3 font-medium">Value</th>
-                                <th className="text-right px-4 py-3 font-medium">Unrealised P&amp;L</th>
-                                <th className="text-right px-4 py-3 font-medium">Realised P&amp;L</th>
-                                <th className="text-right px-4 py-3 font-medium">XIRR</th>
-                                <th className="px-4 py-3"></th>
+                              <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                                <th className="text-left px-5 py-2.5 font-semibold">Stock</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Qty</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Avg Cost</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">LTP</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Mkt Value</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Unrealised P&amp;L</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">Realised P&amp;L</th>
+                                <th className="text-right px-4 py-2.5 font-semibold">XIRR</th>
+                                <th className="px-4 py-2.5"></th>
                               </tr>
                             </thead>
                             <tbody>
-                              {openHoldings.map(h => {
+                              {openHoldings.map((h, idx) => {
                                 const unrPos = h.unrealizedPnl >= 0;
                                 const realPos = h.realizedPnl >= 0;
+                                const isExpanded = expandedTicker === h.ticker;
                                 return (
                                   <Fragment key={h.ticker}>
                                     <tr
-                                      className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
-                                      onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
+                                      className={cn(
+                                        "border-b border-border/40 hover:bg-muted/40 transition-colors cursor-pointer",
+                                        idx % 2 === 1 ? "bg-muted/10" : "",
+                                        isExpanded ? "bg-muted/30" : ""
+                                      )}
+                                      onClick={() => setExpandedTicker(isExpanded ? null : h.ticker)}
                                       data-testid={`row-holding-${h.ticker}`}
                                     >
-                                      <td className="px-4 py-3">
-                                        <div className="flex items-center gap-2">
-                                          {expandedTicker === h.ticker ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                                      <td className="px-5 py-3">
+                                        <div className="flex items-center gap-2.5">
+                                          <div className={cn("w-0.5 h-8 rounded-full shrink-0", isExpanded ? "bg-primary" : "bg-transparent")} />
+                                          {isExpanded ? <ChevronDown className="size-3.5 text-primary shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
                                           <div>
-                                            <p className="font-medium leading-none">{h.name}</p>
-                                            <p className="text-xs text-muted-foreground mt-0.5">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
+                                            <p className="font-semibold text-sm leading-tight">{h.name}</p>
+                                            <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
                                           </div>
                                         </div>
                                       </td>
-                                      <td className="px-4 py-3 text-right font-mono">{fmt(h.netQty, 0)}</td>
-                                      <td className="px-4 py-3 text-right font-mono">{fmt(h.avgCost)}</td>
-                                      <td className="px-4 py-3 text-right font-mono">{h.currentPrice != null ? fmt(h.currentPrice) : <span className="text-muted-foreground">—</span>}</td>
-                                      <td className="px-4 py-3 text-right font-mono">{fmtCr(h.investedValue)}</td>
-                                      <td className="px-4 py-3 text-right font-mono">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
+                                      <td className="px-4 py-3 text-right font-mono text-sm">{fmt(h.netQty, 0)}</td>
+                                      <td className="px-4 py-3 text-right font-mono text-sm">{fmt(h.avgCost)}</td>
+                                      <td className="px-4 py-3 text-right font-mono text-sm">
+                                        {h.currentPrice != null ? (
+                                          <span className={cn(h.currentPrice >= h.avgCost ? "text-emerald-500" : "text-red-500")}>{fmt(h.currentPrice)}</span>
+                                        ) : <span className="text-muted-foreground">—</span>}
+                                      </td>
+                                      <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(h.investedValue)}</td>
+                                      <td className="px-4 py-3 text-right font-mono text-sm font-medium">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
                                       <td className="px-4 py-3 text-right">
                                         {h.currentValue != null ? (
-                                          <div className={cn("font-mono text-xs", unrPos ? "text-emerald-500" : "text-red-500")}>
-                                            <div>{unrPos ? "+" : ""}{fmtCr(h.unrealizedPnl)}</div>
-                                            <div className="opacity-75">{fmtPct(h.pnlPct)}</div>
+                                          <div className={cn("font-mono", unrPos ? "text-emerald-500" : "text-red-500")}>
+                                            <div className="text-sm font-semibold">{unrPos ? "+" : ""}{fmtCr(h.unrealizedPnl)}</div>
+                                            <div className="text-[11px] opacity-80">{fmtPct(h.pnlPct)}</div>
                                           </div>
                                         ) : <span className="text-muted-foreground text-xs">—</span>}
                                       </td>
                                       <td className="px-4 py-3 text-right">
                                         {h.realizedPnl !== 0 ? (
-                                          <span className={cn("font-mono text-xs", realPos ? "text-emerald-500" : "text-red-500")}>
+                                          <span className={cn("font-mono text-sm font-semibold", realPos ? "text-emerald-500" : "text-red-500")}>
                                             {realPos ? "+" : ""}{fmtCr(h.realizedPnl)}
                                           </span>
                                         ) : <span className="text-muted-foreground text-xs">—</span>}
                                       </td>
                                       <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
                                       <td className="px-4 py-3">
-                                        <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2">
+                                        <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
                                           History
                                         </Button>
                                       </td>
                                     </tr>
-                                    {expandedTicker === h.ticker && (
-                                      <tr key={`${h.ticker}-expanded`} className="bg-muted/20">
-                                        <td colSpan={10} className="px-8 py-3">
-                                          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
-                                            <div>
-                                              <p className="text-muted-foreground">Transactions</p>
-                                              <p className="font-medium">{h.transactions.length}</p>
-                                            </div>
-                                            <div>
-                                              <p className="text-muted-foreground">Unrealised P&amp;L</p>
-                                              <p className={cn("font-semibold font-mono", h.unrealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                                {h.currentValue != null ? `${h.unrealizedPnl >= 0 ? "+" : ""}${fmtCr(h.unrealizedPnl)}` : "—"}
-                                              </p>
-                                            </div>
-                                            <div>
-                                              <p className="text-muted-foreground">Realised P&amp;L</p>
-                                              <p className={cn("font-semibold font-mono", h.realizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                                {h.realizedPnl !== 0 ? `${h.realizedPnl >= 0 ? "+" : ""}${fmtCr(h.realizedPnl)}` : "₹0"}
-                                              </p>
-                                            </div>
-                                            <div>
-                                              <p className="text-muted-foreground">Total P&amp;L</p>
-                                              <p className={cn("font-semibold font-mono", h.totalPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                                {h.totalPnl >= 0 ? "+" : ""}{fmtCr(h.totalPnl)}
-                                              </p>
-                                            </div>
-                                            <div>
-                                              <p className="text-muted-foreground">XIRR (annualised)</p>
-                                              <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                                {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
-                                              </p>
-                                            </div>
+                                    {isExpanded && (
+                                      <tr key={`${h.ticker}-expanded`} className="bg-muted/20 border-b border-border/40">
+                                        <td colSpan={10} className="px-10 py-4">
+                                          <div className="grid grid-cols-2 md:grid-cols-5 gap-6 text-xs">
+                                            {[
+                                              { label: "Transactions", val: String(h.transactions.length), color: "" },
+                                              { label: "Unrealised P&L", val: h.currentValue != null ? `${h.unrealizedPnl >= 0 ? "+" : ""}${fmtCr(h.unrealizedPnl)}` : "—", color: h.unrealizedPnl >= 0 ? "text-emerald-500" : "text-red-500" },
+                                              { label: "Realised P&L", val: h.realizedPnl !== 0 ? `${h.realizedPnl >= 0 ? "+" : ""}${fmtCr(h.realizedPnl)}` : "₹0", color: h.realizedPnl >= 0 ? "text-emerald-500" : "text-red-500" },
+                                              { label: "Total P&L", val: `${h.totalPnl >= 0 ? "+" : ""}${fmtCr(h.totalPnl)}`, color: h.totalPnl >= 0 ? "text-emerald-500" : "text-red-500" },
+                                              { label: "XIRR", val: h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A", color: (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500" },
+                                            ].map(({ label, val, color }) => (
+                                              <div key={label}>
+                                                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+                                                <p className={cn("font-semibold font-mono mt-1", color || "text-foreground")}>{val}</p>
+                                              </div>
+                                            ))}
                                           </div>
                                         </td>
                                       </tr>
@@ -836,26 +823,26 @@ export default function ManualPortfolio() {
                     {closedHoldings.length > 0 && (
                       <div>
                         <button
-                          className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-2"
+                          className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground hover:text-foreground transition-colors mb-2 px-1"
                           onClick={() => setShowClosedPositions(v => !v)}
                           data-testid="button-toggle-closed-positions"
                         >
-                          {showClosedPositions ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                          Closed Positions ({closedHoldings.length})
+                          {showClosedPositions ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                          Closed Positions <span className="ml-1 px-1.5 py-0.5 rounded bg-muted text-muted-foreground normal-case font-medium tracking-normal">{closedHoldings.length}</span>
                         </button>
                         {showClosedPositions && (
-                          <Card>
+                          <Card className="border-border/60 overflow-hidden">
                             <div className="overflow-x-auto">
                               <table className="w-full text-sm">
                                 <thead>
-                                  <tr className="border-b border-border text-xs text-muted-foreground">
-                                    <th className="text-left px-4 py-3 font-medium">Stock</th>
-                                    <th className="text-right px-4 py-3 font-medium">Total Invested</th>
-                                    <th className="text-right px-4 py-3 font-medium">Proceeds</th>
-                                    <th className="text-right px-4 py-3 font-medium">Realised P&amp;L</th>
-                                    <th className="text-right px-4 py-3 font-medium">Return %</th>
-                                    <th className="text-right px-4 py-3 font-medium">XIRR</th>
-                                    <th className="px-4 py-3"></th>
+                                  <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                                    <th className="text-left px-5 py-2.5 font-semibold">Stock</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">Proceeds</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">Realised P&amp;L</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">Return</th>
+                                    <th className="text-right px-4 py-2.5 font-semibold">XIRR</th>
+                                    <th className="px-4 py-2.5"></th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -863,62 +850,63 @@ export default function ManualPortfolio() {
                                     const realPos = h.realizedPnl >= 0;
                                     const proceeds = h.totalBuyCost + h.realizedPnl;
                                     const returnPct = h.totalBuyCost > 0 ? h.realizedPnl / h.totalBuyCost : 0;
+                                    const isClosedExpanded = expandedTicker === h.ticker;
                                     return (
                                       <Fragment key={h.ticker}>
                                         <tr
-                                          className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
-                                          onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
+                                          className={cn(
+                                            "border-b border-border/40 hover:bg-muted/40 transition-colors cursor-pointer",
+                                            isClosedExpanded ? "bg-muted/30" : ""
+                                          )}
+                                          onClick={() => setExpandedTicker(isClosedExpanded ? null : h.ticker)}
                                           data-testid={`row-closed-${h.ticker}`}
                                         >
-                                          <td className="px-4 py-3">
-                                            <div className="flex items-center gap-2">
-                                              {expandedTicker === h.ticker ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                                          <td className="px-5 py-3">
+                                            <div className="flex items-center gap-2.5">
+                                              <div className={cn("w-0.5 h-8 rounded-full shrink-0", isClosedExpanded ? "bg-primary" : "bg-transparent")} />
+                                              {isClosedExpanded ? <ChevronDown className="size-3.5 text-primary shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
                                               <div>
                                                 <div className="flex items-center gap-1.5">
-                                                  <p className="font-medium leading-none">{h.name}</p>
-                                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">CLOSED</span>
+                                                  <p className="font-semibold text-sm leading-tight">{h.name}</p>
+                                                  <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-muted/80 text-muted-foreground uppercase tracking-wider">Exited</span>
                                                 </div>
-                                                <p className="text-xs text-muted-foreground mt-0.5">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
+                                                <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
                                               </div>
                                             </div>
                                           </td>
-                                          <td className="px-4 py-3 text-right font-mono">{fmtCr(h.totalBuyCost)}</td>
-                                          <td className="px-4 py-3 text-right font-mono">{fmtCr(proceeds)}</td>
-                                          <td className={cn("px-4 py-3 text-right font-mono font-semibold", realPos ? "text-emerald-500" : "text-red-500")}>
-                                            {realPos ? "+" : ""}{fmtCr(h.realizedPnl)}
+                                          <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(h.totalBuyCost)}</td>
+                                          <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(proceeds)}</td>
+                                          <td className="px-4 py-3 text-right">
+                                            <div className={cn("font-mono", realPos ? "text-emerald-500" : "text-red-500")}>
+                                              <div className="text-sm font-semibold">{realPos ? "+" : ""}{fmtCr(h.realizedPnl)}</div>
+                                              <div className="text-[11px] opacity-80">{fmtPct(returnPct)}</div>
+                                            </div>
                                           </td>
-                                          <td className={cn("px-4 py-3 text-right text-xs", realPos ? "text-emerald-500" : "text-red-500")}>
+                                          <td className={cn("px-4 py-3 text-right text-sm font-mono", realPos ? "text-emerald-500" : "text-red-500")}>
                                             {fmtPct(returnPct)}
                                           </td>
                                           <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
                                           <td className="px-4 py-3">
-                                            <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-closed-history-${h.ticker}`} className="text-xs h-7 px-2">
+                                            <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-closed-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
                                               History
                                             </Button>
                                           </td>
                                         </tr>
-                                        {expandedTicker === h.ticker && (
-                                          <tr key={`${h.ticker}-closed-expanded`} className="bg-muted/20">
-                                            <td colSpan={7} className="px-8 py-3">
-                                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                                                <div>
-                                                  <p className="text-muted-foreground">Transactions</p>
-                                                  <p className="font-medium">{h.transactions.length}</p>
-                                                </div>
-                                                <div>
-                                                  <p className="text-muted-foreground">Total Invested</p>
-                                                  <p className="font-mono font-medium">{fmtCr(h.totalBuyCost)}</p>
-                                                </div>
-                                                <div>
-                                                  <p className="text-muted-foreground">Total Proceeds</p>
-                                                  <p className="font-mono font-medium">{fmtCr(proceeds)}</p>
-                                                </div>
-                                                <div>
-                                                  <p className="text-muted-foreground">XIRR (annualised)</p>
-                                                  <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                                    {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
-                                                  </p>
-                                                </div>
+                                        {isClosedExpanded && (
+                                          <tr key={`${h.ticker}-closed-expanded`} className="bg-muted/20 border-b border-border/40">
+                                            <td colSpan={7} className="px-10 py-4">
+                                              <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-xs">
+                                                {[
+                                                  { label: "Transactions", val: String(h.transactions.length), color: "" },
+                                                  { label: "Total Invested", val: fmtCr(h.totalBuyCost), color: "" },
+                                                  { label: "Total Proceeds", val: fmtCr(proceeds), color: "" },
+                                                  { label: "XIRR", val: h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A", color: (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500" },
+                                                ].map(({ label, val, color }) => (
+                                                  <div key={label}>
+                                                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+                                                    <p className={cn("font-semibold font-mono mt-1", color || "text-foreground")}>{val}</p>
+                                                  </div>
+                                                ))}
                                               </div>
                                             </td>
                                           </tr>
@@ -951,84 +939,91 @@ export default function ManualPortfolio() {
                     </CardContent>
                   </Card>
                 ) : (
-                  <Card>
+                  <Card className="border-border/60 overflow-hidden">
+                    <div className="px-5 py-3 border-b border-border/60 flex items-center justify-between">
+                      <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Mutual Fund Holdings</p>
+                      <span className="text-xs text-muted-foreground">{mfHoldings.length} fund{mfHoldings.length !== 1 ? "s" : ""}</span>
+                    </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="border-b border-border text-xs text-muted-foreground">
-                            <th className="text-left px-4 py-3 font-medium">Fund</th>
-                            <th className="text-right px-4 py-3 font-medium">Units</th>
-                            <th className="text-right px-4 py-3 font-medium">Avg NAV</th>
-                            <th className="text-right px-4 py-3 font-medium">Curr NAV</th>
-                            <th className="text-right px-4 py-3 font-medium">Invested</th>
-                            <th className="text-right px-4 py-3 font-medium">Value</th>
-                            <th className="text-right px-4 py-3 font-medium">P&amp;L</th>
-                            <th className="text-right px-4 py-3 font-medium">XIRR</th>
-                            <th className="px-4 py-3"></th>
+                          <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                            <th className="text-left px-5 py-2.5 font-semibold">Fund</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Units</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Avg NAV</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Curr NAV</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">Mkt Value</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">P&amp;L</th>
+                            <th className="text-right px-4 py-2.5 font-semibold">XIRR</th>
+                            <th className="px-4 py-2.5"></th>
                           </tr>
                         </thead>
                         <tbody>
-                          {mfHoldings.map(h => {
+                          {mfHoldings.map((h, idx) => {
                             const pnlPos = (h.pnl ?? 0) >= 0;
                             const key = h.schemeCode;
+                            const isExpanded = expandedScheme === key;
                             return (
                               <Fragment key={key}>
                                 <tr
-                                  className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
-                                  onClick={() => setExpandedScheme(expandedScheme === key ? null : key)}
+                                  className={cn(
+                                    "border-b border-border/40 hover:bg-muted/40 transition-colors cursor-pointer",
+                                    idx % 2 === 1 ? "bg-muted/10" : "",
+                                    isExpanded ? "bg-muted/30" : ""
+                                  )}
+                                  onClick={() => setExpandedScheme(isExpanded ? null : key)}
                                   data-testid={`row-mf-${key}`}
                                 >
-                                  <td className="px-4 py-3">
-                                    <div className="flex items-center gap-2">
-                                      {expandedScheme === key ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
-                                      <div>
-                                        <p className="font-medium leading-none text-xs">{h.name}</p>
-                                        {h.fundHouse && <p className="text-xs text-muted-foreground mt-0.5">{h.fundHouse}</p>}
+                                  <td className="px-5 py-3">
+                                    <div className="flex items-center gap-2.5">
+                                      <div className={cn("w-0.5 h-8 rounded-full shrink-0", isExpanded ? "bg-primary" : "bg-transparent")} />
+                                      {isExpanded ? <ChevronDown className="size-3.5 text-primary shrink-0" /> : <ChevronRight className="size-3.5 text-muted-foreground shrink-0" />}
+                                      <div className="min-w-0">
+                                        <p className="font-semibold text-sm leading-tight truncate max-w-[260px]">{h.name}</p>
+                                        {h.fundHouse && <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{h.fundHouse}</p>}
                                       </div>
                                     </div>
                                   </td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmt(h.netUnits, 3)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmt(h.avgNav, 2)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{h.currentNav != null ? fmt(h.currentNav, 2) : <span className="text-muted-foreground">—</span>}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmtCr(h.investedValue)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
+                                  <td className="px-4 py-3 text-right font-mono text-sm">{fmt(h.netUnits, 3)}</td>
+                                  <td className="px-4 py-3 text-right font-mono text-sm">{fmt(h.avgNav, 2)}</td>
+                                  <td className="px-4 py-3 text-right font-mono text-sm">
+                                    {h.currentNav != null ? (
+                                      <span className={cn(h.currentNav >= h.avgNav ? "text-emerald-500" : "text-red-500")}>{fmt(h.currentNav, 2)}</span>
+                                    ) : <span className="text-muted-foreground">—</span>}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono text-sm">{fmtCr(h.investedValue)}</td>
+                                  <td className="px-4 py-3 text-right font-mono text-sm font-medium">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
                                   <td className="px-4 py-3 text-right">
                                     {h.pnl != null ? (
-                                      <div className={cn("text-right", pnlPos ? "text-emerald-500" : "text-red-500")}>
-                                        <div className="font-mono text-xs">{pnlPos ? "+" : ""}{fmtCr(h.pnl)}</div>
-                                        <div className="text-xs opacity-75">{fmtPct(h.pnlPct)}</div>
+                                      <div className={cn("font-mono", pnlPos ? "text-emerald-500" : "text-red-500")}>
+                                        <div className="text-sm font-semibold">{pnlPos ? "+" : ""}{fmtCr(h.pnl)}</div>
+                                        <div className="text-[11px] opacity-80">{fmtPct(h.pnlPct)}</div>
                                       </div>
-                                    ) : "—"}
+                                    ) : <span className="text-muted-foreground text-xs">—</span>}
                                   </td>
                                   <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
                                   <td className="px-4 py-3">
-                                    <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowMfTxHistory(key); }} data-testid={`button-mf-history-${key}`} className="text-xs h-7 px-2">
+                                    <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowMfTxHistory(key); }} data-testid={`button-mf-history-${key}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
                                       History
                                     </Button>
                                   </td>
                                 </tr>
-                                {expandedScheme === key && (
-                                  <tr key={`${key}-expanded`} className="bg-muted/20">
-                                    <td colSpan={9} className="px-8 py-3">
-                                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                                        <div>
-                                          <p className="text-muted-foreground">Transactions</p>
-                                          <p className="font-medium">{h.transactions.length}</p>
-                                        </div>
-                                        <div>
-                                          <p className="text-muted-foreground">Units Held</p>
-                                          <p className="font-medium font-mono">{fmt(h.netUnits, 3)}</p>
-                                        </div>
-                                        <div>
-                                          <p className="text-muted-foreground">Avg NAV Paid</p>
-                                          <p className="font-medium font-mono">₹{fmt(h.avgNav, 4)}</p>
-                                        </div>
-                                        <div>
-                                          <p className="text-muted-foreground">XIRR (annualised)</p>
-                                          <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                            {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
-                                          </p>
-                                        </div>
+                                {isExpanded && (
+                                  <tr key={`${key}-expanded`} className="bg-muted/20 border-b border-border/40">
+                                    <td colSpan={9} className="px-10 py-4">
+                                      <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-xs">
+                                        {[
+                                          { label: "Transactions", val: String(h.transactions.length), color: "" },
+                                          { label: "Units Held", val: fmt(h.netUnits, 3), color: "" },
+                                          { label: "Avg NAV Paid", val: `₹${fmt(h.avgNav, 4)}`, color: "" },
+                                          { label: "XIRR", val: h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A", color: (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500" },
+                                        ].map(({ label, val, color }) => (
+                                          <div key={label}>
+                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+                                            <p className={cn("font-semibold font-mono mt-1", color || "text-foreground")}>{val}</p>
+                                          </div>
+                                        ))}
                                       </div>
                                     </td>
                                   </tr>
