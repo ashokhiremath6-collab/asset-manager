@@ -40,6 +40,8 @@ import {
   researchedEquities,
   mfManagerHistory, type MfManagerHistory, type InsertMfManagerHistory,
   appSettings,
+  manualPortfolios, type ManualPortfolio, type InsertManualPortfolio,
+  manualTransactions, type ManualTransaction, type InsertManualTransaction,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -212,6 +214,13 @@ export interface IStorage {
   getAiInsightsByType(type: string, userId?: UserIdFilter): Promise<AiInsight[]>;
   createAiInsight(data: InsertAiInsight): Promise<AiInsight>;
   deleteAiInsight(id: string): Promise<void>;
+  getManualPortfolios(userId: string): Promise<ManualPortfolio[]>;
+  getManualPortfolio(id: string): Promise<ManualPortfolio | undefined>;
+  createManualPortfolio(data: InsertManualPortfolio): Promise<ManualPortfolio>;
+  deleteManualPortfolio(id: string): Promise<void>;
+  getManualTransactions(portfolioId: string): Promise<ManualTransaction[]>;
+  createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction>;
+  deleteManualTransaction(id: string): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
 }
 
@@ -1030,6 +1039,33 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteMfPerformanceCheckpoint(id: string): Promise<void> {
     await db.delete(mfPerformanceCheckpoints).where(eq(mfPerformanceCheckpoints.id, id));
+  }
+
+  // ─── Manual Portfolios ──────────────────────────────────
+  async getManualPortfolios(userId: string): Promise<ManualPortfolio[]> {
+    return db.select().from(manualPortfolios).where(eq(manualPortfolios.userId, userId)).orderBy(desc(manualPortfolios.createdAt));
+  }
+  async getManualPortfolio(id: string): Promise<ManualPortfolio | undefined> {
+    const [row] = await db.select().from(manualPortfolios).where(eq(manualPortfolios.id, id));
+    return row;
+  }
+  async createManualPortfolio(data: InsertManualPortfolio): Promise<ManualPortfolio> {
+    const [row] = await db.insert(manualPortfolios).values(data).returning();
+    return row;
+  }
+  async deleteManualPortfolio(id: string): Promise<void> {
+    await db.delete(manualPortfolios).where(eq(manualPortfolios.id, id));
+  }
+  // ─── Manual Transactions ─────────────────────────────────
+  async getManualTransactions(portfolioId: string): Promise<ManualTransaction[]> {
+    return db.select().from(manualTransactions).where(eq(manualTransactions.portfolioId, portfolioId)).orderBy(manualTransactions.date);
+  }
+  async createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction> {
+    const [row] = await db.insert(manualTransactions).values(data).returning();
+    return row;
+  }
+  async deleteManualTransaction(id: string): Promise<void> {
+    await db.delete(manualTransactions).where(eq(manualTransactions.id, id));
   }
 
   async migrateNullUserIds(userId: string): Promise<void> {

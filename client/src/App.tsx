@@ -49,6 +49,7 @@ import BridgeAnalysis from "@/pages/BridgeAnalysis";
 import MfResearch from "@/pages/MfResearch";
 import EtfResearch from "@/pages/EtfResearch";
 import DebtResearch from "@/pages/DebtResearch";
+import ManualPortfolio from "@/pages/ManualPortfolio";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
@@ -100,6 +101,7 @@ function Router() {
         <Route path="/debt-funds" component={DebtFunds} />
         <Route path="/fixed-income" component={FixedIncome} />
         <Route path="/insurance-policies" component={InsurancePolicies} />
+        <Route path="/manual-portfolio" component={ManualPortfolio} />
         <Route path="/cas-import" component={CasImport} />
         <Route path="/groups" component={GroupsPage} />
         <Route path="/settings" component={Settings} />

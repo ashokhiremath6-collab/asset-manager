@@ -846,3 +846,40 @@ export const appSettings = pgTable("app_settings", {
   valueJson: text("value_json").notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// ─── Manual Portfolios ──────────────────────────────────
+export const manualPortfolios = pgTable("manual_portfolios", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  currency: text("currency").default("INR"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const insertManualPortfolioSchema = createInsertSchema(manualPortfolios).omit({ id: true, createdAt: true, updatedAt: true });
+export type ManualPortfolio = typeof manualPortfolios.$inferSelect;
+export type InsertManualPortfolio = z.infer<typeof insertManualPortfolioSchema>;
+
+// ─── Manual Transactions ─────────────────────────────────
+export const manualTransactions = pgTable("manual_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  portfolioId: varchar("portfolio_id").notNull().references(() => manualPortfolios.id, { onDelete: "cascade" }),
+  assetType: text("asset_type").notNull().default("equity"),
+  transactionType: text("transaction_type").notNull(),
+  date: text("date").notNull(),
+  ticker: text("ticker"),
+  name: text("name").notNull(),
+  quantity: real("quantity").notNull(),
+  pricePerUnit: real("price_per_unit").notNull(),
+  brokerage: real("brokerage").default(0),
+  currency: text("currency").default("INR"),
+  notes: text("notes"),
+  exchange: text("exchange"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertManualTransactionSchema = createInsertSchema(manualTransactions).omit({ id: true, createdAt: true });
+export type ManualTransaction = typeof manualTransactions.$inferSelect;
+export type InsertManualTransaction = z.infer<typeof insertManualTransactionSchema>;

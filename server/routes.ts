@@ -8016,6 +8016,226 @@ Respond with ONLY valid JSON:
     });
   });
 
+  // ─── Manual Portfolios ─────────────────────────────────────────────────
+  app.get("/api/manual-portfolios", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const data = await storage.getManualPortfolios(userId);
+    res.json(data);
+  });
+
+  app.post("/api/manual-portfolios", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const { name, description, currency } = req.body;
+    if (!name) { res.status(400).json({ message: "Name is required" }); return; }
+    const portfolio = await storage.createManualPortfolio({ userId, name, description, currency: currency || "INR" });
+    res.json(portfolio);
+  });
+
+  app.delete("/api/manual-portfolios/:id", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    await storage.deleteManualPortfolio(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // ─── Manual Transactions ───────────────────────────────────────────────
+  app.get("/api/manual-portfolios/:id/transactions", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const txs = await storage.getManualTransactions(req.params.id);
+    res.json(txs);
+  });
+
+  app.post("/api/manual-portfolios/:id/transactions", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const { assetType, transactionType, date, ticker, name, quantity, pricePerUnit, brokerage, currency, notes, exchange } = req.body;
+    if (!transactionType || !date || !name || quantity == null || pricePerUnit == null) {
+      res.status(400).json({ message: "transactionType, date, name, quantity, pricePerUnit are required" }); return;
+    }
+    const tx = await storage.createManualTransaction({
+      portfolioId: req.params.id,
+      assetType: assetType || "equity",
+      transactionType,
+      date,
+      ticker,
+      name,
+      quantity: Number(quantity),
+      pricePerUnit: Number(pricePerUnit),
+      brokerage: Number(brokerage) || 0,
+      currency: currency || portfolio.currency || "INR",
+      notes,
+      exchange,
+    });
+    res.json(tx);
+  });
+
+  app.delete("/api/manual-portfolios/:id/transactions/:txId", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    await storage.deleteManualTransaction(req.params.txId);
+    res.json({ message: "Deleted" });
+  });
+
+  // ─── Manual Portfolio Equity Summary (with live prices & XIRR) ─────────
+  app.get("/api/manual-portfolios/:id/equity-summary", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+
+    const allTxs = await storage.getManualTransactions(req.params.id);
+    const equityTxs = allTxs.filter(t => t.assetType === "equity");
+
+    const grouped: Record<string, typeof equityTxs> = {};
+    for (const tx of equityTxs) {
+      const key = tx.ticker || tx.name;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(tx);
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const holdingSummaries: any[] = [];
+    let totalInvested = 0;
+    let totalCurrentValue = 0;
+    const portfolioCashflows: { date: Date; amount: number }[] = [];
+
+    await Promise.all(Object.entries(grouped).map(async ([key, txs]) => {
+      const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
+
+      let netQty = 0;
+      let totalCost = 0;
+      let totalSellProceeds = 0;
+      const cashflows: { date: Date; amount: number }[] = [];
+
+      for (const tx of sorted) {
+        const txDate = new Date(tx.date);
+        const cost = tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0);
+        if (tx.transactionType === "buy") {
+          netQty += tx.quantity;
+          totalCost += cost;
+          cashflows.push({ date: txDate, amount: -cost });
+        } else if (tx.transactionType === "sell") {
+          netQty -= tx.quantity;
+          const proceeds = tx.quantity * tx.pricePerUnit - (tx.brokerage ?? 0);
+          totalSellProceeds += proceeds;
+          cashflows.push({ date: txDate, amount: proceeds });
+        }
+      }
+
+      const avgCost = netQty > 0 ? (totalCost - totalSellProceeds) / netQty : 0;
+      const investedValue = netQty > 0 ? netQty * avgCost : 0;
+
+      let currentPrice: number | undefined;
+      let currentValue: number | undefined;
+      let pnl: number | undefined;
+      let pnlPct: number | undefined;
+      let xirr: number | null = null;
+
+      if (netQty > 0 && sorted[0].ticker) {
+        try {
+          const ticker = sorted[0].ticker;
+          const quote = await yahooFinanceRoutes.quote(ticker, { fields: ["regularMarketPrice"] } as any);
+          currentPrice = quote?.regularMarketPrice ?? undefined;
+          if (currentPrice != null) {
+            currentValue = netQty * currentPrice;
+            pnl = currentValue - investedValue;
+            pnlPct = investedValue > 0 ? pnl / investedValue : 0;
+            const allCfs = [...cashflows, { date: today, amount: currentValue }];
+            const { calculateXIRR } = await import("./xirr");
+            xirr = calculateXIRR(allCfs);
+            allCfs.forEach(cf => portfolioCashflows.push(cf));
+          }
+        } catch { /* live price unavailable */ }
+      } else if (netQty <= 0 && cashflows.length > 0) {
+        const { calculateXIRR } = await import("./xirr");
+        xirr = calculateXIRR(cashflows);
+      }
+
+      if (netQty > 0) {
+        totalInvested += investedValue;
+        if (currentValue != null) totalCurrentValue += currentValue;
+      }
+
+      holdingSummaries.push({
+        ticker: key,
+        name: sorted[0].name,
+        exchange: sorted[0].exchange,
+        netQty: Math.round(netQty * 1e6) / 1e6,
+        avgCost: Math.round(avgCost * 100) / 100,
+        investedValue: Math.round(investedValue * 100) / 100,
+        currentPrice: currentPrice != null ? Math.round(currentPrice * 100) / 100 : undefined,
+        currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
+        pnl: pnl != null ? Math.round(pnl * 100) / 100 : undefined,
+        pnlPct,
+        xirr,
+        transactions: sorted,
+      });
+    }));
+
+    holdingSummaries.sort((a, b) => (b.investedValue ?? 0) - (a.investedValue ?? 0));
+
+    const pnl = totalCurrentValue - totalInvested;
+    const pnlPct = totalInvested > 0 ? pnl / totalInvested : 0;
+
+    let portfolioXirr: number | null = null;
+    if (portfolioCashflows.length >= 2) {
+      const deduped = portfolioCashflows.reduce((acc, cf) => {
+        const key = cf.date.toISOString();
+        const existing = acc.find(a => a.date.toISOString() === key);
+        if (existing) existing.amount += cf.amount;
+        else acc.push({ ...cf });
+        return acc;
+      }, [] as { date: Date; amount: number }[]);
+      deduped.sort((a, b) => a.date.getTime() - b.date.getTime());
+      const { calculateXIRR } = await import("./xirr");
+      portfolioXirr = calculateXIRR(deduped);
+    }
+
+    res.json({
+      totalInvested: Math.round(totalInvested * 100) / 100,
+      currentValue: Math.round(totalCurrentValue * 100) / 100,
+      pnl: Math.round(pnl * 100) / 100,
+      pnlPct,
+      xirr: portfolioXirr,
+      holdings: holdingSummaries,
+    });
+  });
+
+  // ─── Historical price lookup ───────────────────────────────────────────
+  app.get("/api/historical-price", async (req: Request, res: Response) => {
+    const { ticker, date } = req.query as { ticker?: string; date?: string };
+    if (!ticker || !date) { res.status(400).json({ message: "ticker and date required" }); return; }
+    try {
+      const from = new Date(date as string);
+      const to = new Date(date as string);
+      to.setDate(to.getDate() + 5);
+      const result = await yahooFinanceRoutes.chart(ticker as string, {
+        period1: from,
+        period2: to,
+        interval: "1d" as any,
+      });
+      const quotes = result?.quotes ?? [];
+      if (quotes.length === 0) { res.json({ price: null }); return; }
+      const q = quotes[0];
+      const price = q.close ?? q.adjclose ?? null;
+      res.json({ price, date: q.date });
+    } catch (e: any) {
+      console.error("[historical-price]", e.message);
+      res.json({ price: null });
+    }
+  });
+
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
   app.get("/api/version", (_req, res) => {
     res.json({ buildTime: SERVER_BUILD_TIME });
