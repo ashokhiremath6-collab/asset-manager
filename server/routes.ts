@@ -8320,28 +8320,56 @@ Respond with ONLY valid JSON:
     })));
   });
 
-  // ─── NAV on a specific date ────────────────────────────────────────────
+  // ─── NAV on a specific date (binary search on cached NAV history) ──────
   app.get("/api/mf-nav-on-date", async (req: Request, res: Response) => {
     const { schemeCode, date } = req.query as { schemeCode?: string; date?: string };
     if (!schemeCode || !date) { res.status(400).json({ message: "schemeCode and date required" }); return; }
     try {
       const data = await fetchNavHistory(schemeCode);
       if (!data?.data?.length) { res.json({ nav: null, date: null }); return; }
-      const targetDate = new Date(date);
-      for (const entry of data.data) {
-        const parts = entry.date.split("-");
-        let d: Date;
+
+      // mfapi returns dates in DD-MM-YYYY descending order; normalise to timestamps
+      // for binary search (ascending index = ascending time after reversal)
+      const parseNavDateMs = (d: string): number => {
+        const parts = d.split("-");
         if (parts.length === 3 && parts[2].length === 4) {
-          d = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
-        } else {
-          d = new Date(entry.date);
+          return new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0])).getTime();
         }
-        if (d <= targetDate) {
-          res.json({ nav: parseFloat(entry.nav), date: entry.date, schemeCode, schemeName: data.meta?.scheme_name, fundHouse: data.meta?.fund_house });
-          return;
+        return new Date(d).getTime();
+      };
+
+      const targetMs = new Date(date).getTime();
+      const entries = data.data; // descending: entries[0] is the most recent date
+
+      // Binary search for the last entry whose date <= targetDate.
+      // Since array is descending we search for the first index whose parsed ms <= targetMs.
+      let lo = 0, hi = entries.length - 1, found = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const midMs = parseNavDateMs(entries[mid].date);
+        if (midMs <= targetMs) {
+          found = mid;
+          hi = mid - 1; // try to find an earlier index (closer in time, still ≤ target)
+        } else {
+          lo = mid + 1;
         }
       }
-      res.json({ nav: null, date: null });
+
+      if (found === -1) { res.json({ nav: null, date: null }); return; }
+
+      // Sanity: reject if the found date is more than 7 days before target
+      const foundMs = parseNavDateMs(entries[found].date);
+      if (targetMs - foundMs > 7 * 24 * 60 * 60 * 1000) {
+        res.json({ nav: null, date: null }); return;
+      }
+
+      res.json({
+        nav: parseFloat(entries[found].nav),
+        date: entries[found].date,
+        schemeCode,
+        schemeName: data.meta?.scheme_name,
+        fundHouse: data.meta?.fund_house,
+      });
     } catch (e: any) {
       console.error("[mf-nav-on-date]", e.message);
       res.json({ nav: null, date: null });

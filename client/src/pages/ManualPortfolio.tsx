@@ -533,10 +533,12 @@ export default function ManualPortfolio() {
   const equityHoldings = equitySummary?.holdings ?? [];
   const mfHoldings = mfSummary?.holdings ?? [];
 
-  // Calculated MF buy units preview
-  const mfCalcUnits = mfTxForm.transactionType === "buy" && mfTxForm.amountInvested && mfTxForm.nav
-    ? Number(mfTxForm.amountInvested) / Number(mfTxForm.nav)
-    : null;
+  // Calculated MF buy units/amount preview
+  const mfCalcUnits = mfTxForm.transactionType === "buy" && mfTxForm.units
+    ? Number(mfTxForm.units)
+    : (mfTxForm.transactionType === "buy" && mfTxForm.amountInvested && mfTxForm.nav
+      ? Number(mfTxForm.amountInvested) / Number(mfTxForm.nav)
+      : null);
   const mfCalcProceeds = mfTxForm.transactionType === "redeem" && mfTxForm.units && mfTxForm.nav
     ? Number(mfTxForm.units) * Number(mfTxForm.nav)
     : null;
@@ -1080,24 +1082,47 @@ export default function ManualPortfolio() {
             </div>
 
             {mfTxForm.transactionType === "buy" ? (
-              <div>
-                <Label>Amount Invested (₹)</Label>
-                <Input
-                  data-testid="input-mf-amount"
-                  type="number" min="0" step="any"
-                  placeholder="e.g. 5000"
-                  value={mfTxForm.amountInvested}
-                  onChange={e => {
-                    const amt = e.target.value;
-                    setMfTxForm(f => {
-                      const newF = { ...f, amountInvested: amt };
-                      if (f.nav && amt) newF.units = (Number(amt) / Number(f.nav)).toFixed(4);
-                      return newF;
-                    });
-                  }}
-                  className="mt-1"
-                />
-              </div>
+              <>
+                <div>
+                  <Label>Amount Invested (₹)</Label>
+                  <Input
+                    data-testid="input-mf-amount"
+                    type="number" min="0" step="any"
+                    placeholder="e.g. 5000"
+                    value={mfTxForm.amountInvested}
+                    onChange={e => {
+                      const amt = e.target.value;
+                      setMfTxForm(f => {
+                        const newF = { ...f, amountInvested: amt };
+                        if (f.nav && amt) newF.units = (Number(amt) / Number(f.nav)).toFixed(4);
+                        return newF;
+                      });
+                    }}
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <Label>Units Allotted</Label>
+                    <span className="text-xs text-muted-foreground">Auto-calculated or enter manually</span>
+                  </div>
+                  <Input
+                    data-testid="input-mf-units-buy"
+                    type="number" min="0" step="any"
+                    placeholder="e.g. 76.543 (auto-filled from amount ÷ NAV)"
+                    value={mfTxForm.units}
+                    onChange={e => {
+                      const units = e.target.value;
+                      setMfTxForm(f => {
+                        const newF = { ...f, units };
+                        if (f.nav && units) newF.amountInvested = (Number(units) * Number(f.nav)).toFixed(2);
+                        return newF;
+                      });
+                    }}
+                    className="mt-1"
+                  />
+                </div>
+              </>
             ) : (
               <div>
                 <Label>Units to Redeem</Label>
