@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -713,9 +713,8 @@ export default function ManualPortfolio() {
                           {equityHoldings.map(h => {
                             const pnlPos = (h.pnl ?? 0) >= 0;
                             return (
-                              <>
+                              <Fragment key={h.ticker}>
                                 <tr
-                                  key={h.ticker}
                                   className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
                                   onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
                                   data-testid={`row-holding-${h.ticker}`}
@@ -775,7 +774,7 @@ export default function ManualPortfolio() {
                                     </td>
                                   </tr>
                                 )}
-                              </>
+                              </Fragment>
                             );
                           })}
                         </tbody>
@@ -820,9 +819,8 @@ export default function ManualPortfolio() {
                             const pnlPos = (h.pnl ?? 0) >= 0;
                             const key = h.schemeCode;
                             return (
-                              <>
+                              <Fragment key={key}>
                                 <tr
-                                  key={key}
                                   className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
                                   onClick={() => setExpandedScheme(expandedScheme === key ? null : key)}
                                   data-testid={`row-mf-${key}`}
@@ -882,7 +880,7 @@ export default function ManualPortfolio() {
                                     </td>
                                   </tr>
                                 )}
-                              </>
+                              </Fragment>
                             );
                           })}
                         </tbody>
