@@ -3200,12 +3200,19 @@ export async function registerRoutes(
   const DEBT_CATEGORY_TTL = 2 * 60 * 60 * 1000; // 2 hours
 
   const DEBT_CATEGORY_QUERIES: Record<string, string> = {
+    "overnight":       "overnight fund direct growth",
     "liquid":          "liquid direct growth",
+    "money-market":    "money market fund direct growth",
     "ultra-short":     "ultra short duration direct growth",
+    "low-duration":    "low duration direct growth",
     "short-duration":  "short duration debt direct growth",
     "medium-duration": "medium duration direct growth",
+    "medium-long":     "medium to long duration direct growth",
+    "long-duration":   "long duration fund direct growth",
+    "dynamic-bond":    "dynamic bond fund direct growth",
     "corporate-bond":  "corporate bond direct growth",
     "banking-psu":     "banking psu debt direct growth",
+    "floater":         "floater fund direct growth",
     "gilt":            "gilt direct growth",
     "credit-risk":     "credit risk fund direct growth",
   };
