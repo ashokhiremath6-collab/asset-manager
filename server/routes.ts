@@ -8169,6 +8169,8 @@ Respond with ONLY valid JSON:
     const holdingSummaries: any[] = [];
     let totalInvested = 0;
     let totalCurrentValue = 0;
+    let totalRealizedPnl = 0;
+    let totalUnrealizedPnl = 0;
     const portfolioCashflows: { date: Date; amount: number }[] = [];
 
     await Promise.all(Object.entries(grouped).map(async ([key, txs]) => {
@@ -8176,6 +8178,8 @@ Respond with ONLY valid JSON:
 
       let netQty = 0;
       let costBasis = 0;
+      let realizedPnl = 0;
+      let totalBuyCost = 0;
       const cashflows: { date: Date; amount: number }[] = [];
 
       for (const tx of sorted) {
@@ -8183,29 +8187,33 @@ Respond with ONLY valid JSON:
         if (tx.transactionType === "buy") {
           const cost = tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0);
           costBasis += cost;
+          totalBuyCost += cost;
           netQty += tx.quantity;
           cashflows.push({ date: txDate, amount: -cost });
         } else if (tx.transactionType === "sell") {
           const avgBeforeSell = netQty > 0 ? costBasis / netQty : 0;
-          costBasis -= tx.quantity * avgBeforeSell;
-          netQty -= tx.quantity;
+          const costOfSoldShares = tx.quantity * avgBeforeSell;
           const proceeds = tx.quantity * tx.pricePerUnit - (tx.brokerage ?? 0);
+          realizedPnl += proceeds - costOfSoldShares;
+          costBasis -= costOfSoldShares;
+          netQty -= tx.quantity;
           cashflows.push({ date: txDate, amount: proceeds });
         }
       }
 
       netQty = Math.max(0, Math.round(netQty * 1e8) / 1e8);
       costBasis = Math.max(0, costBasis);
+      const isClosed = netQty < 1e-6;
       const avgCost = netQty > 0 ? costBasis / netQty : 0;
-      const investedValue = costBasis;
+      const investedValue = costBasis; // remaining cost basis (open positions only)
 
       let currentPrice: number | undefined;
       let currentValue: number | undefined;
-      let pnl: number | undefined;
+      let unrealizedPnl = 0;
       let pnlPct: number | undefined;
       let xirr: number | null = null;
 
-      if (netQty > 0 && sorted[0].ticker) {
+      if (!isClosed && sorted[0].ticker) {
         try {
           const ticker = sorted[0].ticker;
           const quote = await yahooFinanceRoutes.quote(ticker, { fields: ["regularMarketPrice"] } as any);
@@ -8214,25 +8222,25 @@ Respond with ONLY valid JSON:
 
         if (currentPrice != null) {
           currentValue = netQty * currentPrice;
-          pnl = currentValue - investedValue;
-          pnlPct = investedValue > 0 ? pnl / investedValue : 0;
+          unrealizedPnl = currentValue - investedValue;
+          pnlPct = investedValue > 0 ? unrealizedPnl / investedValue : 0;
           totalCurrentValue += currentValue;
         }
         totalInvested += investedValue;
       }
 
-      // Build per-holding XIRR cashflows: always include historical cashflows;
-      // for open positions add today's current value as terminal inflow.
+      const totalPnl = realizedPnl + unrealizedPnl;
+      totalRealizedPnl += realizedPnl;
+      totalUnrealizedPnl += unrealizedPnl;
+
+      // Build per-holding XIRR cashflows
       const holdingCfsForXirr = [...cashflows];
-      if (netQty > 0 && currentValue != null) {
+      if (!isClosed && currentValue != null) {
         holdingCfsForXirr.push({ date: today, amount: currentValue });
       }
       const { calculateXIRR } = await import("./xirr");
       xirr = calculateXIRR(holdingCfsForXirr);
 
-      // Always add this holding's cashflows to the portfolio-level aggregation.
-      // For open holdings: include the current value terminal cashflow (if available).
-      // For closed holdings: just the historical buy/sell cashflows.
       holdingCfsForXirr.forEach(cf => portfolioCashflows.push({ date: cf.date, amount: cf.amount }));
 
       holdingSummaries.push({
@@ -8242,16 +8250,25 @@ Respond with ONLY valid JSON:
         netQty: Math.round(netQty * 1e6) / 1e6,
         avgCost: Math.round(avgCost * 100) / 100,
         investedValue: Math.round(investedValue * 100) / 100,
+        totalBuyCost: Math.round(totalBuyCost * 100) / 100,
+        isClosed,
+        realizedPnl: Math.round(realizedPnl * 100) / 100,
+        unrealizedPnl: Math.round(unrealizedPnl * 100) / 100,
+        totalPnl: Math.round(totalPnl * 100) / 100,
         currentPrice: currentPrice != null ? Math.round(currentPrice * 100) / 100 : undefined,
         currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
-        pnl: pnl != null ? Math.round(pnl * 100) / 100 : undefined,
+        pnl: unrealizedPnl !== 0 ? Math.round(unrealizedPnl * 100) / 100 : undefined,
         pnlPct,
         xirr,
         transactions: sorted,
       });
     }));
 
-    holdingSummaries.sort((a, b) => (b.investedValue ?? 0) - (a.investedValue ?? 0));
+    // Open positions first (by invested value desc), then closed (by realized P&L desc)
+    holdingSummaries.sort((a, b) => {
+      if (a.isClosed !== b.isClosed) return a.isClosed ? 1 : -1;
+      return (b.investedValue ?? 0) - (a.investedValue ?? 0);
+    });
 
     const pnl = totalCurrentValue - totalInvested;
     const pnlPct = totalInvested > 0 ? pnl / totalInvested : 0;
@@ -8276,6 +8293,9 @@ Respond with ONLY valid JSON:
       pnl: Math.round(pnl * 100) / 100,
       pnlPct,
       xirr: portfolioXirr,
+      totalRealizedPnl: Math.round(totalRealizedPnl * 100) / 100,
+      totalUnrealizedPnl: Math.round(totalUnrealizedPnl * 100) / 100,
+      totalPnl: Math.round((totalRealizedPnl + totalUnrealizedPnl) * 100) / 100,
       holdings: holdingSummaries,
     });
   });

@@ -64,6 +64,11 @@ interface HoldingSummary {
   netQty: number;
   avgCost: number;
   investedValue: number;
+  totalBuyCost: number;
+  isClosed: boolean;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  totalPnl: number;
   currentPrice?: number;
   currentValue?: number;
   pnl?: number;
@@ -78,6 +83,9 @@ interface PortfolioSummary {
   pnl: number;
   pnlPct: number;
   xirr?: number | null;
+  totalRealizedPnl: number;
+  totalUnrealizedPnl: number;
+  totalPnl: number;
   holdings: HoldingSummary[];
 }
 
@@ -170,6 +178,7 @@ export default function ManualPortfolio() {
   const [showAddTx, setShowAddTx] = useState(false);
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [showTxHistory, setShowTxHistory] = useState<string | null>(null);
+  const [showClosedPositions, setShowClosedPositions] = useState(false);
   const [txForm, setTxForm] = useState({
     transactionType: "buy",
     date: new Date().toISOString().slice(0, 10),
@@ -511,6 +520,8 @@ export default function ManualPortfolio() {
 
   const selectedPortfolio = portfolios.find(p => p.id === selectedPortfolioId);
   const equityHoldings = equitySummary?.holdings ?? [];
+  const openHoldings = equityHoldings.filter(h => !h.isClosed);
+  const closedHoldings = equityHoldings.filter(h => h.isClosed);
   const mfHoldings = mfSummary?.holdings ?? [];
 
   // Calculated MF buy units/amount preview
@@ -673,94 +684,253 @@ export default function ManualPortfolio() {
                     </CardContent>
                   </Card>
                 ) : (
-                  <Card>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b border-border text-xs text-muted-foreground">
-                            <th className="text-left px-4 py-3 font-medium">Stock</th>
-                            <th className="text-right px-4 py-3 font-medium">Qty</th>
-                            <th className="text-right px-4 py-3 font-medium">Avg Cost</th>
-                            <th className="text-right px-4 py-3 font-medium">LTP</th>
-                            <th className="text-right px-4 py-3 font-medium">Invested</th>
-                            <th className="text-right px-4 py-3 font-medium">Value</th>
-                            <th className="text-right px-4 py-3 font-medium">P&amp;L</th>
-                            <th className="text-right px-4 py-3 font-medium">XIRR</th>
-                            <th className="px-4 py-3"></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {equityHoldings.map(h => {
-                            const pnlPos = (h.pnl ?? 0) >= 0;
-                            return (
-                              <Fragment key={h.ticker}>
-                                <tr
-                                  className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
-                                  onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
-                                  data-testid={`row-holding-${h.ticker}`}
-                                >
-                                  <td className="px-4 py-3">
-                                    <div className="flex items-center gap-2">
-                                      {expandedTicker === h.ticker ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
-                                      <div>
-                                        <p className="font-medium leading-none">{h.name}</p>
-                                        <p className="text-xs text-muted-foreground mt-0.5">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmt(h.netQty, 0)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmt(h.avgCost)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{h.currentPrice != null ? fmt(h.currentPrice) : <span className="text-muted-foreground">—</span>}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{fmtCr(h.investedValue)}</td>
-                                  <td className="px-4 py-3 text-right font-mono">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
-                                  <td className="px-4 py-3 text-right">
-                                    {h.pnl != null ? (
-                                      <div className={cn("text-right", pnlPos ? "text-emerald-500" : "text-red-500")}>
-                                        <div className="font-mono text-xs">{pnlPos ? "+" : ""}{fmtCr(h.pnl)}</div>
-                                        <div className="text-xs opacity-75">{fmtPct(h.pnlPct)}</div>
-                                      </div>
-                                    ) : "—"}
-                                  </td>
-                                  <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
-                                  <td className="px-4 py-3">
-                                    <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2">
-                                      History
-                                    </Button>
-                                  </td>
-                                </tr>
-                                {expandedTicker === h.ticker && (
-                                  <tr key={`${h.ticker}-expanded`} className="bg-muted/20">
-                                    <td colSpan={9} className="px-8 py-3">
-                                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-                                        <div>
-                                          <p className="text-muted-foreground">Transactions</p>
-                                          <p className="font-medium">{h.transactions.length}</p>
+                  <>
+                    {/* Equity P&L Summary Bar */}
+                    {equitySummary && (
+                      <div className="grid grid-cols-3 gap-3">
+                        <Card className="border-border/60">
+                          <CardContent className="pt-3 pb-3">
+                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Unrealised P&amp;L</p>
+                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalUnrealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                              {equitySummary.totalUnrealizedPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalUnrealizedPnl)}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5">On open positions</p>
+                          </CardContent>
+                        </Card>
+                        <Card className="border-border/60">
+                          <CardContent className="pt-3 pb-3">
+                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Realised P&amp;L</p>
+                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalRealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                              {equitySummary.totalRealizedPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalRealizedPnl)}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5">Booked (avg cost basis)</p>
+                          </CardContent>
+                        </Card>
+                        <Card className="border-border/60">
+                          <CardContent className="pt-3 pb-3">
+                            <p className="text-xs text-muted-foreground uppercase tracking-wide">Total P&amp;L</p>
+                            <p className={cn("text-base font-bold font-mono mt-0.5", equitySummary.totalPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                              {equitySummary.totalPnl >= 0 ? "+" : ""}{fmtCr(equitySummary.totalPnl)}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5">Realised + Unrealised</p>
+                          </CardContent>
+                        </Card>
+                      </div>
+                    )}
+
+                    {/* Open Positions Table */}
+                    {openHoldings.length > 0 && (
+                      <Card>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead>
+                              <tr className="border-b border-border text-xs text-muted-foreground">
+                                <th className="text-left px-4 py-3 font-medium">Stock</th>
+                                <th className="text-right px-4 py-3 font-medium">Qty</th>
+                                <th className="text-right px-4 py-3 font-medium">Avg Cost</th>
+                                <th className="text-right px-4 py-3 font-medium">LTP</th>
+                                <th className="text-right px-4 py-3 font-medium">Invested</th>
+                                <th className="text-right px-4 py-3 font-medium">Value</th>
+                                <th className="text-right px-4 py-3 font-medium">Unrealised P&amp;L</th>
+                                <th className="text-right px-4 py-3 font-medium">Realised P&amp;L</th>
+                                <th className="text-right px-4 py-3 font-medium">XIRR</th>
+                                <th className="px-4 py-3"></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {openHoldings.map(h => {
+                                const unrPos = h.unrealizedPnl >= 0;
+                                const realPos = h.realizedPnl >= 0;
+                                return (
+                                  <Fragment key={h.ticker}>
+                                    <tr
+                                      className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
+                                      onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
+                                      data-testid={`row-holding-${h.ticker}`}
+                                    >
+                                      <td className="px-4 py-3">
+                                        <div className="flex items-center gap-2">
+                                          {expandedTicker === h.ticker ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                                          <div>
+                                            <p className="font-medium leading-none">{h.name}</p>
+                                            <p className="text-xs text-muted-foreground mt-0.5">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
+                                          </div>
                                         </div>
-                                        <div>
-                                          <p className="text-muted-foreground">Net Qty</p>
-                                          <p className="font-medium">{fmt(h.netQty, 2)}</p>
-                                        </div>
-                                        <div>
-                                          <p className="text-muted-foreground">Avg Cost</p>
-                                          <p className="font-medium font-mono">₹{fmt(h.avgCost)}</p>
-                                        </div>
-                                        <div>
-                                          <p className="text-muted-foreground">XIRR (annualised)</p>
-                                          <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
-                                            {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
-                                          </p>
-                                        </div>
-                                      </div>
-                                    </td>
+                                      </td>
+                                      <td className="px-4 py-3 text-right font-mono">{fmt(h.netQty, 0)}</td>
+                                      <td className="px-4 py-3 text-right font-mono">{fmt(h.avgCost)}</td>
+                                      <td className="px-4 py-3 text-right font-mono">{h.currentPrice != null ? fmt(h.currentPrice) : <span className="text-muted-foreground">—</span>}</td>
+                                      <td className="px-4 py-3 text-right font-mono">{fmtCr(h.investedValue)}</td>
+                                      <td className="px-4 py-3 text-right font-mono">{h.currentValue != null ? fmtCr(h.currentValue) : <span className="text-muted-foreground">—</span>}</td>
+                                      <td className="px-4 py-3 text-right">
+                                        {h.currentValue != null ? (
+                                          <div className={cn("font-mono text-xs", unrPos ? "text-emerald-500" : "text-red-500")}>
+                                            <div>{unrPos ? "+" : ""}{fmtCr(h.unrealizedPnl)}</div>
+                                            <div className="opacity-75">{fmtPct(h.pnlPct)}</div>
+                                          </div>
+                                        ) : <span className="text-muted-foreground text-xs">—</span>}
+                                      </td>
+                                      <td className="px-4 py-3 text-right">
+                                        {h.realizedPnl !== 0 ? (
+                                          <span className={cn("font-mono text-xs", realPos ? "text-emerald-500" : "text-red-500")}>
+                                            {realPos ? "+" : ""}{fmtCr(h.realizedPnl)}
+                                          </span>
+                                        ) : <span className="text-muted-foreground text-xs">—</span>}
+                                      </td>
+                                      <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
+                                      <td className="px-4 py-3">
+                                        <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2">
+                                          History
+                                        </Button>
+                                      </td>
+                                    </tr>
+                                    {expandedTicker === h.ticker && (
+                                      <tr key={`${h.ticker}-expanded`} className="bg-muted/20">
+                                        <td colSpan={10} className="px-8 py-3">
+                                          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
+                                            <div>
+                                              <p className="text-muted-foreground">Transactions</p>
+                                              <p className="font-medium">{h.transactions.length}</p>
+                                            </div>
+                                            <div>
+                                              <p className="text-muted-foreground">Unrealised P&amp;L</p>
+                                              <p className={cn("font-semibold font-mono", h.unrealizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                                {h.currentValue != null ? `${h.unrealizedPnl >= 0 ? "+" : ""}${fmtCr(h.unrealizedPnl)}` : "—"}
+                                              </p>
+                                            </div>
+                                            <div>
+                                              <p className="text-muted-foreground">Realised P&amp;L</p>
+                                              <p className={cn("font-semibold font-mono", h.realizedPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                                {h.realizedPnl !== 0 ? `${h.realizedPnl >= 0 ? "+" : ""}${fmtCr(h.realizedPnl)}` : "₹0"}
+                                              </p>
+                                            </div>
+                                            <div>
+                                              <p className="text-muted-foreground">Total P&amp;L</p>
+                                              <p className={cn("font-semibold font-mono", h.totalPnl >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                                {h.totalPnl >= 0 ? "+" : ""}{fmtCr(h.totalPnl)}
+                                              </p>
+                                            </div>
+                                            <div>
+                                              <p className="text-muted-foreground">XIRR (annualised)</p>
+                                              <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                                {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </Fragment>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </Card>
+                    )}
+
+                    {/* Closed Positions */}
+                    {closedHoldings.length > 0 && (
+                      <div>
+                        <button
+                          className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-2"
+                          onClick={() => setShowClosedPositions(v => !v)}
+                          data-testid="button-toggle-closed-positions"
+                        >
+                          {showClosedPositions ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                          Closed Positions ({closedHoldings.length})
+                        </button>
+                        {showClosedPositions && (
+                          <Card>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-sm">
+                                <thead>
+                                  <tr className="border-b border-border text-xs text-muted-foreground">
+                                    <th className="text-left px-4 py-3 font-medium">Stock</th>
+                                    <th className="text-right px-4 py-3 font-medium">Total Invested</th>
+                                    <th className="text-right px-4 py-3 font-medium">Proceeds</th>
+                                    <th className="text-right px-4 py-3 font-medium">Realised P&amp;L</th>
+                                    <th className="text-right px-4 py-3 font-medium">Return %</th>
+                                    <th className="text-right px-4 py-3 font-medium">XIRR</th>
+                                    <th className="px-4 py-3"></th>
                                   </tr>
-                                )}
-                              </Fragment>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
+                                </thead>
+                                <tbody>
+                                  {closedHoldings.map(h => {
+                                    const realPos = h.realizedPnl >= 0;
+                                    const proceeds = h.totalBuyCost + h.realizedPnl;
+                                    const returnPct = h.totalBuyCost > 0 ? h.realizedPnl / h.totalBuyCost : 0;
+                                    return (
+                                      <Fragment key={h.ticker}>
+                                        <tr
+                                          className="border-b border-border/50 hover:bg-muted/30 transition-colors cursor-pointer"
+                                          onClick={() => setExpandedTicker(expandedTicker === h.ticker ? null : h.ticker)}
+                                          data-testid={`row-closed-${h.ticker}`}
+                                        >
+                                          <td className="px-4 py-3">
+                                            <div className="flex items-center gap-2">
+                                              {expandedTicker === h.ticker ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+                                              <div>
+                                                <div className="flex items-center gap-1.5">
+                                                  <p className="font-medium leading-none">{h.name}</p>
+                                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">CLOSED</span>
+                                                </div>
+                                                <p className="text-xs text-muted-foreground mt-0.5">{h.ticker}{h.exchange ? ` · ${h.exchange}` : ""}</p>
+                                              </div>
+                                            </div>
+                                          </td>
+                                          <td className="px-4 py-3 text-right font-mono">{fmtCr(h.totalBuyCost)}</td>
+                                          <td className="px-4 py-3 text-right font-mono">{fmtCr(proceeds)}</td>
+                                          <td className={cn("px-4 py-3 text-right font-mono font-semibold", realPos ? "text-emerald-500" : "text-red-500")}>
+                                            {realPos ? "+" : ""}{fmtCr(h.realizedPnl)}
+                                          </td>
+                                          <td className={cn("px-4 py-3 text-right text-xs", realPos ? "text-emerald-500" : "text-red-500")}>
+                                            {fmtPct(returnPct)}
+                                          </td>
+                                          <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
+                                          <td className="px-4 py-3">
+                                            <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-closed-history-${h.ticker}`} className="text-xs h-7 px-2">
+                                              History
+                                            </Button>
+                                          </td>
+                                        </tr>
+                                        {expandedTicker === h.ticker && (
+                                          <tr key={`${h.ticker}-closed-expanded`} className="bg-muted/20">
+                                            <td colSpan={7} className="px-8 py-3">
+                                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                                                <div>
+                                                  <p className="text-muted-foreground">Transactions</p>
+                                                  <p className="font-medium">{h.transactions.length}</p>
+                                                </div>
+                                                <div>
+                                                  <p className="text-muted-foreground">Total Invested</p>
+                                                  <p className="font-mono font-medium">{fmtCr(h.totalBuyCost)}</p>
+                                                </div>
+                                                <div>
+                                                  <p className="text-muted-foreground">Total Proceeds</p>
+                                                  <p className="font-mono font-medium">{fmtCr(proceeds)}</p>
+                                                </div>
+                                                <div>
+                                                  <p className="text-muted-foreground">XIRR (annualised)</p>
+                                                  <p className={cn("font-semibold", (h.xirr ?? 0) >= 0 ? "text-emerald-500" : "text-red-500")}>
+                                                    {h.xirr != null ? `${(h.xirr * 100).toFixed(2)}%` : "N/A"}
+                                                  </p>
+                                                </div>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </Card>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )
               )}
 
