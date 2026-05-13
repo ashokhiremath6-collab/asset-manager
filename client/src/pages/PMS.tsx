@@ -286,27 +286,27 @@ export default function PMS() {
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (
         <div className="grid grid-cols-3 gap-4" data-testid="pms-summary-banner">
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total AUM</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-value">
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
+              <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value">
                 {fmtValue(totalValue)}
               </p>
-              <p className="text-xs text-muted-foreground mt-1">Across {pmsList?.length} portfolios</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Across {pmsList?.length} portfolios</p>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Holdings</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-pms-total-stocks">{totalStocks}</p>
-              <p className="text-xs text-muted-foreground mt-1">Stock positions across all PMS</p>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Holdings</p>
+              <p className="text-2xl font-bold tracking-tight mt-1.5" data-testid="text-pms-total-stocks">{totalStocks}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Stock positions across all PMS</p>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Entities</p>
-              <p className="text-2xl font-bold tracking-tight">{entityOptions.length}</p>
-              <p className="text-xs text-muted-foreground mt-1">{entityOptions.join(" · ") || "—"}</p>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Entities</p>
+              <p className="text-2xl font-bold tracking-tight mt-1.5">{entityOptions.length}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">{entityOptions.join(" · ") || "—"}</p>
             </CardContent>
           </Card>
         </div>

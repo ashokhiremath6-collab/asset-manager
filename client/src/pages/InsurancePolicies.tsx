@@ -72,23 +72,23 @@ export default function InsurancePolicies() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-sm text-muted-foreground">Total Policies</div>
-            <div className="text-2xl font-bold" data-testid="text-total-policies">{policies.length}</div>
-            <div className="text-xs text-muted-foreground">{activePolicies.length} active</div>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Policies</p>
+            <p className="text-2xl font-bold tracking-tight mt-1.5" data-testid="text-total-policies">{policies.length}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">{activePolicies.length} active</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-sm text-muted-foreground">Current Value (ULIP/Fund)</div>
-            <div className="text-2xl font-bold" data-testid="text-total-value">{fmtINR(totalValue)}</div>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (ULIP/Fund)</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-value">{fmtINR(totalValue)}</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <div className="text-sm text-muted-foreground">Total Sum Assured</div>
-            <div className="text-2xl font-bold" data-testid="text-sum-assured">{fmtINR(totalSumAssured)}</div>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Sum Assured</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-sum-assured">{fmtINR(totalSumAssured)}</p>
           </CardContent>
         </Card>
       </div>

@@ -450,52 +450,54 @@ export default function DebtFunds() {
 
       <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
         {!noCostBasisTotal && (
-          <Card data-testid="card-total-invested">
-            <CardContent className="p-3">
-              <div className="text-xs text-muted-foreground mb-0.5">Total Invested</div>
-              <div className="text-sm font-bold font-mono">{fmtCurrency(totalInvested)}</div>
+          <Card data-testid="card-total-invested" className="border-border/60">
+            <CardContent className="px-4 py-3">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
+              <p className="text-lg font-bold font-mono tracking-tight mt-1">{fmtCurrency(totalInvested)}</p>
             </CardContent>
           </Card>
         )}
-        <Card data-testid="card-current-value">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Current Value</div>
-            <div className="text-sm font-bold font-mono">{fmtCurrency(totalCurrent)}</div>
+        <Card data-testid="card-current-value" className="border-border/60">
+          <CardContent className="px-4 py-3">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
+            <p className="text-lg font-bold font-mono tracking-tight mt-1">{fmtCurrency(totalCurrent)}</p>
           </CardContent>
         </Card>
         {!noCostBasisTotal && (
-          <Card data-testid="card-total-returns">
-            <CardContent className="p-3">
-              <div className="text-xs text-muted-foreground mb-0.5">Total Returns</div>
-              <div className={`text-sm font-bold font-mono ${totalGain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
+          <Card data-testid="card-total-returns" className="border-border/60">
+            <CardContent className="px-4 py-3">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Returns</p>
+              <p className={`text-lg font-bold font-mono tracking-tight mt-1 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
                 {fmtCurrency(totalGain)}
-                <span className="text-xs ml-1">({totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%)</span>
-              </div>
+              </p>
+              <p className={`text-[11px] font-medium mt-0.5 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                {totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%
+              </p>
             </CardContent>
           </Card>
         )}
-        <Card data-testid="card-avg-ytm">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Wtd. Avg YTM</div>
-            <div className="text-sm font-bold font-mono text-blue-600">
+        <Card data-testid="card-avg-ytm" className="border-border/60">
+          <CardContent className="px-4 py-3">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg YTM</p>
+            <p className="text-lg font-bold font-mono tracking-tight mt-1 text-blue-600">
               {weightedYtm != null ? `${weightedYtm.toFixed(2)}%` : "—"}
-            </div>
+            </p>
           </CardContent>
         </Card>
-        <Card data-testid="card-avg-duration">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Wtd. Avg Duration</div>
-            <div className="text-sm font-bold font-mono">
+        <Card data-testid="card-avg-duration" className="border-border/60">
+          <CardContent className="px-4 py-3">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg Duration</p>
+            <p className="text-lg font-bold font-mono tracking-tight mt-1">
               {weightedDuration != null ? `${weightedDuration.toFixed(2)} yrs` : "—"}
-            </div>
+            </p>
           </CardContent>
         </Card>
-        <Card data-testid="card-avg-maturity">
-          <CardContent className="p-3">
-            <div className="text-xs text-muted-foreground mb-0.5">Wtd. Avg Maturity</div>
-            <div className="text-sm font-bold font-mono">
+        <Card data-testid="card-avg-maturity" className="border-border/60">
+          <CardContent className="px-4 py-3">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Wtd. Avg Maturity</p>
+            <p className="text-lg font-bold font-mono tracking-tight mt-1">
               {weightedMaturity != null ? `${weightedMaturity.toFixed(2)} yrs` : "—"}
-            </div>
+            </p>
           </CardContent>
         </Card>
       </div>

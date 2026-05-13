@@ -603,75 +603,75 @@ export default function PrivateInvestments() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Total Invested</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pi-total-invested">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-total-invested">
                   {fmtCurrency(summary?.totalInvested)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">{summary?.totalInvestments || 0} investments</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{summary?.totalInvestments || 0} investments</p>
               </div>
-              <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                <IndianRupee className="size-5 text-primary" />
+              <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <IndianRupee className="size-4 text-primary" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Current Value (Active)</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pi-current-value">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (Active)</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-current-value">
                   {fmtCurrency(summary?.totalCurrentValue)}
                 </p>
                 {totalUnrealizedGainPct !== 0 && (
-                  <p className={`text-xs mt-1 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
+                  <p className={`text-xs mt-0.5 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600 font-semibold" : "text-red-600"}`}>
                     {totalUnrealizedGainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
                     {Math.abs(totalUnrealizedGainPct).toFixed(1)}% unrealized
                   </p>
                 )}
               </div>
-              <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <TrendingUp className="size-5 text-emerald-700 font-semibold" />
+              <div className="size-9 rounded-lg bg-emerald-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <TrendingUp className="size-4 text-emerald-600" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Overall MOIC</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pi-moic">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Overall MOIC</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-moic">
                   {fmtMoic(summary?.overallMoic)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">{summary?.activeCount || 0} active</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{summary?.activeCount || 0} active</p>
               </div>
-              <div className="size-10 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                <CircleDollarSign className="size-5 text-violet-600" />
+              <div className="size-9 rounded-lg bg-violet-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <CircleDollarSign className="size-4 text-violet-600" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Exits / Write-offs</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pi-exits">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Exits / Write-offs</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-exits">
                   {summary?.exitedCount || 0} / {summary?.writtenOffCount || 0}
                 </p>
                 {(summary?.totalExitProceeds || 0) > 0 && (
-                  <p className="text-xs text-muted-foreground mt-1">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     Proceeds: {fmtCurrency(summary.totalExitProceeds)}
                   </p>
                 )}
               </div>
-              <div className="size-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                <Landmark className="size-5 text-amber-600" />
+              <div className="size-9 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <Landmark className="size-4 text-amber-600" />
               </div>
             </div>
           </CardContent>

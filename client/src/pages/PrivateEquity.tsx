@@ -607,77 +607,73 @@ export default function PrivateEquity() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Total Committed</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pe-committed">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Committed</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-committed">
                   {fmtCurrency(summary?.totalCommitted)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">{summary?.totalFunds || 0} funds</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{summary?.totalFunds || 0} funds</p>
               </div>
-              <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                <Briefcase className="size-5 text-primary" />
+              <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <Briefcase className="size-4 text-primary" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Current NAV</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pe-nav">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current NAV</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-nav">
                   {fmtCurrency(summary?.totalNav)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Called: {fmtCurrency(summary?.totalCalled)}
+                  {calledPct > 0 && <span className="ml-1.5 text-blue-600">{calledPct.toFixed(0)}% drawn</span>}
                 </p>
-                {calledPct > 0 && (
-                  <p className="text-xs text-blue-600 mt-0.5">
-                    {calledPct.toFixed(0)}% drawn
-                  </p>
-                )}
               </div>
-              <div className="size-10 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <IndianRupee className="size-5 text-emerald-700 font-semibold" />
+              <div className="size-9 rounded-lg bg-emerald-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <IndianRupee className="size-4 text-emerald-600" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">TVPI / DPI</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pe-tvpi">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">TVPI / DPI</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-tvpi">
                   {fmtMultiple(summary?.overallTvpi)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   DPI: {fmtMultiple(summary?.overallDpi)}
                 </p>
               </div>
-              <div className="size-10 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                <CircleDollarSign className="size-5 text-violet-600" />
+              <div className="size-9 rounded-lg bg-violet-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <CircleDollarSign className="size-4 text-violet-600" />
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-6">
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Uncalled Capital</p>
-                <p className="text-2xl font-bold mt-1" data-testid="text-pe-uncalled">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Uncalled Capital</p>
+                <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-uncalled">
                   {fmtCurrency(summary?.uncalledCapital)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Distributed: {fmtCurrency(summary?.totalDistributed)}
                 </p>
               </div>
-              <div className="size-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                <ArrowUpRight className="size-5 text-amber-600" />
+              <div className="size-9 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0 ml-3">
+                <ArrowUpRight className="size-4 text-amber-600" />
               </div>
             </div>
           </CardContent>

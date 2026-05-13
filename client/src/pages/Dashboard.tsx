@@ -183,38 +183,38 @@ export default function Dashboard() {
           </DialogContent>
         </Dialog>
 
-        <Card data-testid="card-portfolios">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Portfolios</CardTitle>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" />
+        <Card data-testid="card-portfolios" className="border-border/60">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1 px-5 pt-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Portfolios</p>
+            <TrendingUp className="h-3.5 w-3.5 text-muted-foreground" />
           </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{data.portfolioCount || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">
+          <CardContent className="px-5 pb-4">
+            <div className="text-2xl font-bold tracking-tight">{data.portfolioCount || 0}</div>
+            <p className="text-xs text-muted-foreground mt-0.5">
               {Object.keys(data.typeBreakdown || {}).join(", ")}
             </p>
           </CardContent>
         </Card>
 
-        <Card data-testid="card-watchlist">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Watchlist</CardTitle>
-            <Eye className="h-4 w-4 text-muted-foreground" />
+        <Card data-testid="card-watchlist" className="border-border/60">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1 px-5 pt-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Watchlist</p>
+            <Eye className="h-3.5 w-3.5 text-muted-foreground" />
           </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{data.watchlistCount || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">Companies being tracked</p>
+          <CardContent className="px-5 pb-4">
+            <div className="text-2xl font-bold tracking-tight">{data.watchlistCount || 0}</div>
+            <p className="text-xs text-muted-foreground mt-0.5">Companies being tracked</p>
           </CardContent>
         </Card>
 
-        <Card data-testid="card-themes">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Active Themes</CardTitle>
-            <Layers className="h-4 w-4 text-muted-foreground" />
+        <Card data-testid="card-themes" className="border-border/60">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1 px-5 pt-4">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Active Themes</p>
+            <Layers className="h-3.5 w-3.5 text-muted-foreground" />
           </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{data.themesCount || 0}</div>
-            <p className="text-xs text-muted-foreground mt-1">Opportunity explorations</p>
+          <CardContent className="px-5 pb-4">
+            <div className="text-2xl font-bold tracking-tight">{data.themesCount || 0}</div>
+            <p className="text-xs text-muted-foreground mt-0.5">Opportunity explorations</p>
           </CardContent>
         </Card>
       </div>

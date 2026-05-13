@@ -310,28 +310,28 @@ export default function FixedIncome() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground">Total Holdings</p>
-            <p className="text-xl font-bold" data-testid="text-fi-count">{holdings.length}</p>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-3.5">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Holdings</p>
+            <p className="text-2xl font-bold tracking-tight mt-1" data-testid="text-fi-count">{holdings.length}</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground">Current Value</p>
-            <p className="text-xl font-bold text-green-600" data-testid="text-fi-value">{fmtINR(totalValue)}</p>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-3.5">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1 text-emerald-600" data-testid="text-fi-value">{fmtINR(totalValue)}</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground">Face Value</p>
-            <p className="text-xl font-bold" data-testid="text-fi-facevalue">{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-3.5">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Face Value</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1" data-testid="text-fi-facevalue">{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <p className="text-xs text-muted-foreground">Instrument Types</p>
-            <p className="text-xl font-bold" data-testid="text-fi-types">{Object.keys(typeGroups).length}</p>
+        <Card className="border-border/60">
+          <CardContent className="px-5 py-3.5">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Instrument Types</p>
+            <p className="text-2xl font-bold tracking-tight mt-1" data-testid="text-fi-types">{Object.keys(typeGroups).length}</p>
           </CardContent>
         </Card>
       </div>
