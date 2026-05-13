@@ -209,27 +209,7 @@ export default function ManualPortfolio() {
   const [mfNavLoading, setMfNavLoading] = useState(false);
   const [selectedMfFund, setSelectedMfFund] = useState<MfFundResult | null>(null);
 
-  // ── Auto-fetch historical price when stock + date are set (equity) ──
-  useEffect(() => {
-    if (!txForm.ticker || !txForm.date || txForm.pricePerUnit) return;
-    if (autoFetchRef.current) return;
-    autoFetchRef.current = true;
-    const run = async () => {
-      setPriceLoading(true);
-      try {
-        const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(txForm.ticker)}&date=${txForm.date}`, { credentials: "include" });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.price) setTxForm(f => ({ ...f, pricePerUnit: String(data.price.toFixed(2)) }));
-        }
-      } finally {
-        setPriceLoading(false);
-        autoFetchRef.current = false;
-      }
-    };
-    const timer = setTimeout(run, 400);
-    return () => clearTimeout(timer);
-  }, [txForm.ticker, txForm.date]);
+  // autoFetchRef kept for fetch button de-bounce only (no silent auto-fetch)
 
   // ── Queries ──
   const { data: portfolios = [], isLoading: portfoliosLoading } = useQuery<ManualPortfolio[]>({
@@ -1006,10 +986,11 @@ export default function ManualPortfolio() {
                 <Label>Price per Share (₹)</Label>
                 <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchHistoricalPrice} disabled={!txForm.ticker || !txForm.date || priceLoading} data-testid="button-fetch-price">
                   {priceLoading ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
-                  Fetch historical price
+                  Use closing price on this date
                 </Button>
               </div>
-              <Input data-testid="input-price" type="number" min="0" step="any" placeholder="Price per share" value={txForm.pricePerUnit} onChange={e => setTxForm(f => ({ ...f, pricePerUnit: e.target.value }))} className="mt-1" />
+              <Input data-testid="input-price" type="number" min="0" step="any" placeholder="Enter your execution price" value={txForm.pricePerUnit} onChange={e => setTxForm(f => ({ ...f, pricePerUnit: e.target.value }))} className="mt-1" />
+              <p className="text-xs text-muted-foreground mt-1">Type your actual buy/sell price — or use the button above to fill in the day's closing price.</p>
             </div>
             <div>
               <Label>Brokerage / Charges (₹)</Label>
