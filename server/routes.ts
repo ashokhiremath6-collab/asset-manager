@@ -8077,6 +8077,21 @@ Respond with ONLY valid JSON:
       res.status(400).json({ message: `Invalid transaction type '${transactionType}' for equity. Allowed: buy, sell` }); return;
     }
     const qty = Number(quantity);
+
+    // For sells, verify sufficient quantity is held for this ticker
+    if (transactionType === "sell" && ticker) {
+      const existingTxs = await storage.getManualTransactions(req.params.id);
+      const symbolTxs = existingTxs.filter(t => t.assetType === "equity" && (t.ticker || t.name) === (ticker || name));
+      let heldQty = 0;
+      for (const t of symbolTxs) {
+        if (t.transactionType === "buy") heldQty += t.quantity;
+        else if (t.transactionType === "sell") heldQty -= t.quantity;
+      }
+      if (qty > heldQty + 1e-6) {
+        res.status(400).json({ message: `Cannot sell ${qty} shares — only ${heldQty.toFixed(4)} held` });
+        return;
+      }
+    }
     const price = Number(pricePerUnit);
     const brok = Number(brokerage) || 0;
     const computedAmount = transactionType === "buy" ? qty * price + brok : qty * price - brok;
@@ -8174,25 +8189,30 @@ Respond with ONLY valid JSON:
           const ticker = sorted[0].ticker;
           const quote = await yahooFinanceRoutes.quote(ticker, { fields: ["regularMarketPrice"] } as any);
           currentPrice = quote?.regularMarketPrice ?? undefined;
-          if (currentPrice != null) {
-            currentValue = netQty * currentPrice;
-            pnl = currentValue - investedValue;
-            pnlPct = investedValue > 0 ? pnl / investedValue : 0;
-            const allCfs = [...cashflows, { date: today, amount: currentValue }];
-            const { calculateXIRR } = await import("./xirr");
-            xirr = calculateXIRR(allCfs);
-            allCfs.forEach(cf => portfolioCashflows.push(cf));
-          }
         } catch { /* live price unavailable */ }
-      } else if (netQty <= 0 && cashflows.length > 0) {
-        const { calculateXIRR } = await import("./xirr");
-        xirr = calculateXIRR(cashflows);
+
+        if (currentPrice != null) {
+          currentValue = netQty * currentPrice;
+          pnl = currentValue - investedValue;
+          pnlPct = investedValue > 0 ? pnl / investedValue : 0;
+          totalCurrentValue += currentValue;
+        }
+        totalInvested += investedValue;
       }
 
-      if (netQty > 0) {
-        totalInvested += investedValue;
-        if (currentValue != null) totalCurrentValue += currentValue;
+      // Build per-holding XIRR cashflows: always include historical cashflows;
+      // for open positions add today's current value as terminal inflow.
+      const holdingCfsForXirr = [...cashflows];
+      if (netQty > 0 && currentValue != null) {
+        holdingCfsForXirr.push({ date: today, amount: currentValue });
       }
+      const { calculateXIRR } = await import("./xirr");
+      xirr = calculateXIRR(holdingCfsForXirr);
+
+      // Always add this holding's cashflows to the portfolio-level aggregation.
+      // For open holdings: include the current value terminal cashflow (if available).
+      // For closed holdings: just the historical buy/sell cashflows.
+      holdingCfsForXirr.forEach(cf => portfolioCashflows.push({ date: cf.date, amount: cf.amount }));
 
       holdingSummaries.push({
         ticker: key,
