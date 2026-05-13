@@ -1129,24 +1129,24 @@ export default function DebtResearch() {
       {/* Notice banners */}
       {tab === "plain" && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-500/10 border border-amber-500/25">
-          <Info className="size-4 text-amber-400 mt-0.5 shrink-0" />
-          <p className="text-amber-100 text-xs leading-relaxed">
-            <strong className="text-amber-300">Post April 1, 2023:</strong> All debt mutual fund gains are taxed at the investor's income slab rate — LTCG and indexation benefits have been removed. Click any row for risk profile, borrower quality, and live fund data.
+          <Info className="size-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+          <p className="text-amber-900 dark:text-amber-100 text-xs leading-relaxed">
+            <strong className="text-amber-700 dark:text-amber-300">Post April 1, 2023:</strong> All debt mutual fund gains are taxed at the investor's income slab rate — LTCG and indexation benefits have been removed. Click any row for risk profile, borrower quality, and live fund data.
           </p>
         </div>
       )}
       {tab === "small-savings" && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
-          <Info className="size-4 text-emerald-400 mt-0.5 shrink-0" />
-          <p className="text-emerald-100 text-xs leading-relaxed">
-            Small savings rates are declared by the Ministry of Finance quarterly. Rates shown are current as of Q1 FY2025–26. <strong className="text-emerald-300">PPF and SSY are EEE</strong> — fully tax-free at all stages.
+          <Info className="size-4 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+          <p className="text-emerald-900 dark:text-emerald-100 text-xs leading-relaxed">
+            Small savings rates are declared by the Ministry of Finance quarterly. Rates shown are current as of Q1 FY2025–26. <strong className="text-emerald-700 dark:text-emerald-300">PPF and SSY are EEE</strong> — fully tax-free at all stages.
           </p>
         </div>
       )}
       {tab === "alternative" && (
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-500/10 border border-blue-500/25">
-          <Info className="size-4 text-blue-300 mt-0.5 shrink-0" />
-          <p className="text-blue-100 text-xs leading-relaxed">
+          <Info className="size-4 text-blue-600 dark:text-blue-300 mt-0.5 shrink-0" />
+          <p className="text-blue-900 dark:text-blue-100 text-xs leading-relaxed">
             Alternative products have complex tax structures and higher risk. IRR figures are indicative. Click any row for full strategy, borrower profile, and credit rating breakdown.
           </p>
         </div>
