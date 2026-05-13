@@ -589,7 +589,6 @@ export default function ManualPortfolio() {
                 <SelectContent>
                   <SelectItem value="buy">Buy</SelectItem>
                   <SelectItem value="sell">Sell</SelectItem>
-                  <SelectItem value="dividend">Dividend</SelectItem>
                 </SelectContent>
               </Select>
             </div>

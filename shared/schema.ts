@@ -873,10 +873,12 @@ export const manualTransactions = pgTable("manual_transactions", {
   name: text("name").notNull(),
   quantity: real("quantity").notNull(),
   pricePerUnit: real("price_per_unit").notNull(),
+  amount: real("amount"),
   brokerage: real("brokerage").default(0),
   currency: text("currency").default("INR"),
   notes: text("notes"),
   exchange: text("exchange"),
+  schemeCode: text("scheme_code"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -219,6 +219,7 @@ export interface IStorage {
   createManualPortfolio(data: InsertManualPortfolio): Promise<ManualPortfolio>;
   deleteManualPortfolio(id: string): Promise<void>;
   getManualTransactions(portfolioId: string): Promise<ManualTransaction[]>;
+  getManualTransaction(id: string): Promise<ManualTransaction | undefined>;
   createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction>;
   deleteManualTransaction(id: string): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
@@ -1059,6 +1060,10 @@ export class DatabaseStorage implements IStorage {
   // ─── Manual Transactions ─────────────────────────────────
   async getManualTransactions(portfolioId: string): Promise<ManualTransaction[]> {
     return db.select().from(manualTransactions).where(eq(manualTransactions.portfolioId, portfolioId)).orderBy(manualTransactions.date);
+  }
+  async getManualTransaction(id: string): Promise<ManualTransaction | undefined> {
+    const [row] = await db.select().from(manualTransactions).where(eq(manualTransactions.id, id));
+    return row;
   }
   async createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction> {
     const [row] = await db.insert(manualTransactions).values(data).returning();

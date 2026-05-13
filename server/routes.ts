@@ -8016,6 +8016,19 @@ Respond with ONLY valid JSON:
     });
   });
 
+  // ─── Stock search for manual portfolio ────────────────────────────────
+  app.get("/api/stock-search", async (req: Request, res: Response) => {
+    const q = (req.query.q as string || "").trim();
+    if (!q) { res.json([]); return; }
+    try {
+      const results = await searchYahooFinance(q);
+      res.json(results);
+    } catch (err: any) {
+      console.error("[stock-search]", err.message);
+      res.json([]);
+    }
+  });
+
   // ─── Manual Portfolios ─────────────────────────────────────────────────
   app.get("/api/manual-portfolios", async (req: Request, res: Response) => {
     const userId = getUserId(req);
@@ -8059,6 +8072,14 @@ Respond with ONLY valid JSON:
     if (!transactionType || !date || !name || quantity == null || pricePerUnit == null) {
       res.status(400).json({ message: "transactionType, date, name, quantity, pricePerUnit are required" }); return;
     }
+    const validEquityTypes = ["buy", "sell"];
+    if ((assetType || "equity") === "equity" && !validEquityTypes.includes(transactionType)) {
+      res.status(400).json({ message: `Invalid transaction type '${transactionType}' for equity. Allowed: buy, sell` }); return;
+    }
+    const qty = Number(quantity);
+    const price = Number(pricePerUnit);
+    const brok = Number(brokerage) || 0;
+    const computedAmount = transactionType === "buy" ? qty * price + brok : qty * price - brok;
     const tx = await storage.createManualTransaction({
       portfolioId: req.params.id,
       assetType: assetType || "equity",
@@ -8066,9 +8087,10 @@ Respond with ONLY valid JSON:
       date,
       ticker,
       name,
-      quantity: Number(quantity),
-      pricePerUnit: Number(pricePerUnit),
-      brokerage: Number(brokerage) || 0,
+      quantity: qty,
+      pricePerUnit: price,
+      amount: computedAmount,
+      brokerage: brok,
       currency: currency || portfolio.currency || "INR",
       notes,
       exchange,
@@ -8081,6 +8103,9 @@ Respond with ONLY valid JSON:
     const portfolio = await storage.getManualPortfolio(req.params.id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const tx = await storage.getManualTransaction(req.params.txId);
+    if (!tx) { res.status(404).json({ message: "Transaction not found" }); return; }
+    if (tx.portfolioId !== req.params.id) { res.status(403).json({ message: "Transaction does not belong to this portfolio" }); return; }
     await storage.deleteManualTransaction(req.params.txId);
     res.json({ message: "Deleted" });
   });
@@ -8114,27 +8139,29 @@ Respond with ONLY valid JSON:
       const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
 
       let netQty = 0;
-      let totalCost = 0;
-      let totalSellProceeds = 0;
+      let costBasis = 0;
       const cashflows: { date: Date; amount: number }[] = [];
 
       for (const tx of sorted) {
         const txDate = new Date(tx.date);
-        const cost = tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0);
         if (tx.transactionType === "buy") {
+          const cost = tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0);
+          costBasis += cost;
           netQty += tx.quantity;
-          totalCost += cost;
           cashflows.push({ date: txDate, amount: -cost });
         } else if (tx.transactionType === "sell") {
+          const avgBeforeSell = netQty > 0 ? costBasis / netQty : 0;
+          costBasis -= tx.quantity * avgBeforeSell;
           netQty -= tx.quantity;
           const proceeds = tx.quantity * tx.pricePerUnit - (tx.brokerage ?? 0);
-          totalSellProceeds += proceeds;
           cashflows.push({ date: txDate, amount: proceeds });
         }
       }
 
-      const avgCost = netQty > 0 ? (totalCost - totalSellProceeds) / netQty : 0;
-      const investedValue = netQty > 0 ? netQty * avgCost : 0;
+      netQty = Math.max(0, Math.round(netQty * 1e8) / 1e8);
+      costBasis = Math.max(0, costBasis);
+      const avgCost = netQty > 0 ? costBasis / netQty : 0;
+      const investedValue = costBasis;
 
       let currentPrice: number | undefined;
       let currentValue: number | undefined;
