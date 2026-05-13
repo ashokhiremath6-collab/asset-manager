@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -121,6 +121,28 @@ export default function ManualPortfolio() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [priceLoading, setPriceLoading] = useState(false);
   const [selectedStock, setSelectedStock] = useState<StockSearchResult | null>(null);
+  const autoFetchRef = useRef(false);
+
+  useEffect(() => {
+    if (!txForm.ticker || !txForm.date || txForm.pricePerUnit) return;
+    if (autoFetchRef.current) return;
+    autoFetchRef.current = true;
+    const run = async () => {
+      setPriceLoading(true);
+      try {
+        const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(txForm.ticker)}&date=${txForm.date}`, { credentials: "include" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.price) setTxForm(f => ({ ...f, pricePerUnit: String(data.price.toFixed(2)) }));
+        }
+      } finally {
+        setPriceLoading(false);
+        autoFetchRef.current = false;
+      }
+    };
+    const timer = setTimeout(run, 400);
+    return () => clearTimeout(timer);
+  }, [txForm.ticker, txForm.date]);
 
   const { data: portfolios = [], isLoading: portfoliosLoading } = useQuery<ManualPortfolio[]>({
     queryKey: ["/api/manual-portfolios"],

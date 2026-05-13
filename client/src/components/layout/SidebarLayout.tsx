@@ -41,7 +41,6 @@ import {
   GitCompare,
   RefreshCw,
   BookMarked,
-  Edit2,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -56,7 +55,7 @@ interface SidebarLayoutProps {
 
 const PORTFOLIO_TYPES = [
   { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
-  { type: "MANUAL_PORTFOLIO", label: "Manual Portfolio", icon: Edit2, href: "/manual-portfolio" },
+  { type: "MANUAL_PORTFOLIO", label: "My Portfolio", icon: BookOpen, href: "/manual-portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
