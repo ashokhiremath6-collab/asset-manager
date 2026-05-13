@@ -67,7 +67,6 @@ const PORTFOLIO_TYPES = [
 ];
 
 const OTHER_NAV_ITEMS = [
-  { label: "Groups", icon: Users, href: "/groups" },
   { label: "AI Insights", icon: Sparkles, href: "/ai-insights" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
@@ -96,6 +95,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },
   { label: "CAS Import", icon: Upload, href: "/cas-import" },
+  { label: "Groups", icon: Users, href: "/groups" },
   { label: "Settings", icon: Settings, href: "/settings" },
 ];
 
