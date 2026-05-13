@@ -1242,7 +1242,7 @@ export default function ManualPortfolio() {
               <div className="relative mt-1">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-                  <Input data-testid="input-mf-search" placeholder="Search fund name…" value={mfSearch} onChange={e => handleMfSearch(e.target.value)} className="pl-9 pr-8" />
+                  <Input data-testid="input-mf-search" placeholder="Search fund name…" value={mfSearch} onChange={e => handleMfSearch(e.target.value)} onBlur={() => setTimeout(() => setMfSearchResults([]), 150)} className="pl-9 pr-8" />
                   {mfSearchLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 size-4 animate-spin text-muted-foreground" />}
                   {!mfSearchLoading && mfSearch && (
                     <button onClick={() => { setMfSearch(""); setMfSearchResults([]); setSelectedMfFund(null); setMfTxForm(f => ({ ...f, schemeCode: "", name: "", fundHouse: "" })); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
