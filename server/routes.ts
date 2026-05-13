@@ -8467,7 +8467,7 @@ Respond with ONLY valid JSON:
         name: schemeName || sorted[0].name,
         fundHouse,
         netUnits: Math.round(netUnits * 1e6) / 1e6,
-        avgNav: Math.round(avgNav * 4) / 4,
+        avgNav: Math.round(avgNav * 10000) / 10000,
         investedValue: Math.round(investedAmount * 100) / 100,
         currentNav: currentNav != null ? Math.round(currentNav * 100) / 100 : undefined,
         currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
