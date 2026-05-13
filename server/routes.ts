@@ -14,7 +14,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, type ScreenerPeer } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
+import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import YahooFinanceDefault from "yahoo-finance2";
 const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
@@ -8068,18 +8068,23 @@ Respond with ONLY valid JSON:
     const portfolio = await storage.getManualPortfolio(req.params.id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
-    const { assetType, transactionType, date, ticker, name, quantity, pricePerUnit, brokerage, currency, notes, exchange } = req.body;
+    const { assetType, transactionType, date, ticker, name, quantity, pricePerUnit, brokerage, currency, notes, exchange, schemeCode } = req.body;
     if (!transactionType || !date || !name || quantity == null || pricePerUnit == null) {
       res.status(400).json({ message: "transactionType, date, name, quantity, pricePerUnit are required" }); return;
     }
+    const assetTypeCurrent = assetType || "equity";
     const validEquityTypes = ["buy", "sell"];
-    if ((assetType || "equity") === "equity" && !validEquityTypes.includes(transactionType)) {
+    const validMfTypes = ["buy", "redeem"];
+    if (assetTypeCurrent === "equity" && !validEquityTypes.includes(transactionType)) {
       res.status(400).json({ message: `Invalid transaction type '${transactionType}' for equity. Allowed: buy, sell` }); return;
+    }
+    if (assetTypeCurrent === "mutual_fund" && !validMfTypes.includes(transactionType)) {
+      res.status(400).json({ message: `Invalid transaction type '${transactionType}' for mutual_fund. Allowed: buy, redeem` }); return;
     }
     const qty = Number(quantity);
 
-    // For sells, verify sufficient quantity is held for this ticker
-    if (transactionType === "sell" && ticker) {
+    // For equity sells: verify sufficient shares held for this ticker
+    if (assetTypeCurrent === "equity" && transactionType === "sell" && ticker) {
       const existingTxs = await storage.getManualTransactions(req.params.id);
       const symbolTxs = existingTxs.filter(t => t.assetType === "equity" && (t.ticker || t.name) === (ticker || name));
       let heldQty = 0;
@@ -8092,15 +8097,30 @@ Respond with ONLY valid JSON:
         return;
       }
     }
+    // For MF redeems: verify sufficient units held for this fund
+    if (assetTypeCurrent === "mutual_fund" && transactionType === "redeem") {
+      const existingTxs = await storage.getManualTransactions(req.params.id);
+      const fundKey = schemeCode || name;
+      const fundTxs = existingTxs.filter(t => t.assetType === "mutual_fund" && (t.schemeCode || t.name) === fundKey);
+      let heldUnits = 0;
+      for (const t of fundTxs) {
+        if (t.transactionType === "buy") heldUnits += t.quantity;
+        else if (t.transactionType === "redeem") heldUnits -= t.quantity;
+      }
+      if (qty > heldUnits + 1e-6) {
+        res.status(400).json({ message: `Cannot redeem ${qty} units — only ${heldUnits.toFixed(4)} held` });
+        return;
+      }
+    }
     const price = Number(pricePerUnit);
     const brok = Number(brokerage) || 0;
     const computedAmount = transactionType === "buy" ? qty * price + brok : qty * price - brok;
     const tx = await storage.createManualTransaction({
       portfolioId: req.params.id,
-      assetType: assetType || "equity",
+      assetType: assetTypeCurrent,
       transactionType,
       date,
-      ticker,
+      ticker: ticker || null,
       name,
       quantity: qty,
       pricePerUnit: price,
@@ -8108,7 +8128,8 @@ Respond with ONLY valid JSON:
       brokerage: brok,
       currency: currency || portfolio.currency || "INR",
       notes,
-      exchange,
+      exchange: exchange || null,
+      schemeCode: schemeCode || null,
     });
     res.json(tx);
   });
@@ -8281,6 +8302,319 @@ Respond with ONLY valid JSON:
       console.error("[historical-price]", e.message);
       res.json({ price: null });
     }
+  });
+
+  // ─── MF fund search for manual portfolio ────────────────────────────────
+  app.get("/api/mf-search", async (req: Request, res: Response) => {
+    const { q } = req.query as { q?: string };
+    if (!q || q.trim().length < 2) { res.json([]); return; }
+    const all = await searchMutualFunds(q.trim());
+    const directGrowth = all.filter(r =>
+      /direct/i.test(r.schemeName) && /growth/i.test(r.schemeName)
+    );
+    const toReturn = directGrowth.length >= 5 ? directGrowth : all;
+    res.json(toReturn.slice(0, 15).map(r => ({
+      schemeCode: String(r.schemeCode),
+      schemeName: r.schemeName,
+      fundHouse: r.fundHouse || null,
+    })));
+  });
+
+  // ─── NAV on a specific date ────────────────────────────────────────────
+  app.get("/api/mf-nav-on-date", async (req: Request, res: Response) => {
+    const { schemeCode, date } = req.query as { schemeCode?: string; date?: string };
+    if (!schemeCode || !date) { res.status(400).json({ message: "schemeCode and date required" }); return; }
+    try {
+      const data = await fetchNavHistory(schemeCode);
+      if (!data?.data?.length) { res.json({ nav: null, date: null }); return; }
+      const targetDate = new Date(date);
+      for (const entry of data.data) {
+        const parts = entry.date.split("-");
+        let d: Date;
+        if (parts.length === 3 && parts[2].length === 4) {
+          d = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
+        } else {
+          d = new Date(entry.date);
+        }
+        if (d <= targetDate) {
+          res.json({ nav: parseFloat(entry.nav), date: entry.date, schemeCode, schemeName: data.meta?.scheme_name, fundHouse: data.meta?.fund_house });
+          return;
+        }
+      }
+      res.json({ nav: null, date: null });
+    } catch (e: any) {
+      console.error("[mf-nav-on-date]", e.message);
+      res.json({ nav: null, date: null });
+    }
+  });
+
+  // ─── Manual Portfolio MF Summary (with live NAVs & XIRR) ───────────────
+  app.get("/api/manual-portfolios/:id/mf-summary", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+
+    const allTxs = await storage.getManualTransactions(req.params.id);
+    const mfTxs = allTxs.filter(t => t.assetType === "mutual_fund");
+
+    const grouped: Record<string, typeof mfTxs> = {};
+    for (const tx of mfTxs) {
+      const key = tx.schemeCode || tx.name;
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(tx);
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const holdingSummaries: any[] = [];
+    let totalInvested = 0;
+    let totalCurrentValue = 0;
+    const portfolioCashflows: { date: Date; amount: number }[] = [];
+
+    await Promise.all(Object.entries(grouped).map(async ([key, txs]) => {
+      const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
+      const schemeCode = sorted[0].schemeCode || null;
+
+      let netUnits = 0;
+      let investedAmount = 0;
+      const cashflows: { date: Date; amount: number }[] = [];
+
+      for (const tx of sorted) {
+        const txDate = new Date(tx.date);
+        if (tx.transactionType === "buy") {
+          const amt = tx.amount ?? tx.quantity * tx.pricePerUnit;
+          netUnits += tx.quantity;
+          investedAmount += amt;
+          cashflows.push({ date: txDate, amount: -amt });
+        } else if (tx.transactionType === "redeem") {
+          const avgCostPerUnit = netUnits > 0 ? investedAmount / netUnits : 0;
+          investedAmount -= tx.quantity * avgCostPerUnit;
+          netUnits -= tx.quantity;
+          const proceeds = tx.amount ?? tx.quantity * tx.pricePerUnit;
+          cashflows.push({ date: txDate, amount: proceeds });
+        }
+      }
+
+      netUnits = Math.max(0, Math.round(netUnits * 1e8) / 1e8);
+      investedAmount = Math.max(0, investedAmount);
+      const avgNav = netUnits > 0 ? investedAmount / netUnits : (sorted[sorted.length - 1]?.pricePerUnit ?? 0);
+
+      let currentNav: number | undefined;
+      let fundHouse: string | null = null;
+      let schemeName: string | null = null;
+      if (schemeCode) {
+        try {
+          const navData = await fetchNavHistory(schemeCode);
+          if (navData?.data?.length) {
+            currentNav = parseFloat(navData.data[0].nav);
+            fundHouse = navData.meta?.fund_house ?? null;
+            schemeName = navData.meta?.scheme_name ?? null;
+          }
+        } catch { /* live NAV unavailable */ }
+      }
+
+      let currentValue: number | undefined;
+      let pnl: number | undefined;
+      let pnlPct: number | undefined;
+      if (netUnits > 0 && currentNav != null) {
+        currentValue = netUnits * currentNav;
+        pnl = currentValue - investedAmount;
+        pnlPct = investedAmount > 0 ? pnl / investedAmount : 0;
+        totalCurrentValue += currentValue;
+      }
+      totalInvested += investedAmount;
+
+      const holdingCfs = [...cashflows];
+      if (netUnits > 0 && currentValue != null) {
+        holdingCfs.push({ date: today, amount: currentValue });
+      }
+      const { calculateXIRR } = await import("./xirr");
+      const xirr = calculateXIRR(holdingCfs);
+      holdingCfs.forEach(cf => portfolioCashflows.push({ date: cf.date, amount: cf.amount }));
+
+      holdingSummaries.push({
+        schemeCode: key,
+        name: schemeName || sorted[0].name,
+        fundHouse,
+        netUnits: Math.round(netUnits * 1e6) / 1e6,
+        avgNav: Math.round(avgNav * 4) / 4,
+        investedValue: Math.round(investedAmount * 100) / 100,
+        currentNav: currentNav != null ? Math.round(currentNav * 100) / 100 : undefined,
+        currentValue: currentValue != null ? Math.round(currentValue * 100) / 100 : undefined,
+        pnl: pnl != null ? Math.round(pnl * 100) / 100 : undefined,
+        pnlPct,
+        xirr,
+        transactions: sorted,
+      });
+    }));
+
+    holdingSummaries.sort((a, b) => (b.investedValue ?? 0) - (a.investedValue ?? 0));
+    const pnl = totalCurrentValue - totalInvested;
+    const pnlPct = totalInvested > 0 ? pnl / totalInvested : 0;
+
+    let mfXirr: number | null = null;
+    if (portfolioCashflows.length >= 2) {
+      const { calculateXIRR } = await import("./xirr");
+      mfXirr = calculateXIRR(portfolioCashflows);
+    }
+
+    res.json({
+      totalInvested: Math.round(totalInvested * 100) / 100,
+      currentValue: Math.round(totalCurrentValue * 100) / 100,
+      pnl: Math.round(pnl * 100) / 100,
+      pnlPct,
+      xirr: mfXirr,
+      holdings: holdingSummaries,
+    });
+  });
+
+  // ─── Manual Portfolio Total Summary (equity + MF combined XIRR) ─────────
+  app.get("/api/manual-portfolios/:id/total-summary", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+
+    const allTxs = await storage.getManualTransactions(req.params.id);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // ── Equity ──
+    const equityTxs = allTxs.filter(t => t.assetType === "equity");
+    const equityGrouped: Record<string, typeof equityTxs> = {};
+    for (const tx of equityTxs) {
+      const k = tx.ticker || tx.name;
+      if (!equityGrouped[k]) equityGrouped[k] = [];
+      equityGrouped[k].push(tx);
+    }
+    let equityInvested = 0;
+    let equityCurrentValue = 0;
+    const equityCfs: { date: Date; amount: number }[] = [];
+
+    await Promise.all(Object.entries(equityGrouped).map(async ([, txs]) => {
+      const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
+      let netQty = 0; let costBasis = 0;
+      const cfs: { date: Date; amount: number }[] = [];
+      for (const tx of sorted) {
+        const d = new Date(tx.date);
+        if (tx.transactionType === "buy") {
+          const cost = tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0);
+          costBasis += cost; netQty += tx.quantity;
+          cfs.push({ date: d, amount: -cost });
+        } else if (tx.transactionType === "sell") {
+          const avg = netQty > 0 ? costBasis / netQty : 0;
+          costBasis -= tx.quantity * avg; netQty -= tx.quantity;
+          cfs.push({ date: d, amount: tx.quantity * tx.pricePerUnit - (tx.brokerage ?? 0) });
+        }
+      }
+      netQty = Math.max(0, netQty);
+      costBasis = Math.max(0, costBasis);
+      equityInvested += costBasis;
+      if (netQty > 0 && sorted[0].ticker) {
+        try {
+          const q = await yahooFinanceRoutes.quote(sorted[0].ticker, { fields: ["regularMarketPrice"] } as any);
+          const p = q?.regularMarketPrice;
+          if (p != null) {
+            const cv = netQty * p;
+            equityCurrentValue += cv;
+            cfs.push({ date: today, amount: cv });
+          }
+        } catch { /* skip */ }
+      }
+      cfs.forEach(cf => equityCfs.push(cf));
+    }));
+
+    // ── Mutual Funds ──
+    const mfTxs = allTxs.filter(t => t.assetType === "mutual_fund");
+    const mfGrouped: Record<string, typeof mfTxs> = {};
+    for (const tx of mfTxs) {
+      const k = tx.schemeCode || tx.name;
+      if (!mfGrouped[k]) mfGrouped[k] = [];
+      mfGrouped[k].push(tx);
+    }
+    let mfInvested = 0;
+    let mfCurrentValue = 0;
+    const mfCfs: { date: Date; amount: number }[] = [];
+
+    await Promise.all(Object.entries(mfGrouped).map(async ([, txs]) => {
+      const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date));
+      const schemeCode = sorted[0].schemeCode;
+      let netUnits = 0; let investedAmt = 0;
+      const cfs: { date: Date; amount: number }[] = [];
+      for (const tx of sorted) {
+        const d = new Date(tx.date);
+        if (tx.transactionType === "buy") {
+          const amt = tx.amount ?? tx.quantity * tx.pricePerUnit;
+          netUnits += tx.quantity; investedAmt += amt;
+          cfs.push({ date: d, amount: -amt });
+        } else if (tx.transactionType === "redeem") {
+          const avg = netUnits > 0 ? investedAmt / netUnits : 0;
+          investedAmt -= tx.quantity * avg; netUnits -= tx.quantity;
+          cfs.push({ date: d, amount: tx.amount ?? tx.quantity * tx.pricePerUnit });
+        }
+      }
+      netUnits = Math.max(0, netUnits);
+      investedAmt = Math.max(0, investedAmt);
+      mfInvested += investedAmt;
+      if (netUnits > 0 && schemeCode) {
+        try {
+          const navData = await fetchNavHistory(schemeCode);
+          if (navData?.data?.length) {
+            const nav = parseFloat(navData.data[0].nav);
+            const cv = netUnits * nav;
+            mfCurrentValue += cv;
+            cfs.push({ date: today, amount: cv });
+          }
+        } catch { /* skip */ }
+      }
+      cfs.forEach(cf => mfCfs.push(cf));
+    }));
+
+    const { calculateXIRR } = await import("./xirr");
+    const equityXirr = equityCfs.length >= 2 ? calculateXIRR(equityCfs) : null;
+    const mfXirr = mfCfs.length >= 2 ? calculateXIRR(mfCfs) : null;
+
+    const allCfs = [...equityCfs, ...mfCfs];
+    let totalXirr: number | null = null;
+    if (allCfs.length >= 2) {
+      const deduped = allCfs.reduce((acc, cf) => {
+        const k = cf.date.toISOString();
+        const existing = acc.find(a => a.date.toISOString() === k);
+        if (existing) existing.amount += cf.amount;
+        else acc.push({ ...cf });
+        return acc;
+      }, [] as { date: Date; amount: number }[]);
+      deduped.sort((a, b) => a.date.getTime() - b.date.getTime());
+      totalXirr = calculateXIRR(deduped);
+    }
+
+    const totalInvested = equityInvested + mfInvested;
+    const totalCurrentValue = equityCurrentValue + mfCurrentValue;
+    const totalPnl = totalCurrentValue - totalInvested;
+
+    res.json({
+      totalInvested: Math.round(totalInvested * 100) / 100,
+      currentValue: Math.round(totalCurrentValue * 100) / 100,
+      pnl: Math.round(totalPnl * 100) / 100,
+      pnlPct: totalInvested > 0 ? totalPnl / totalInvested : 0,
+      xirr: totalXirr,
+      equity: {
+        totalInvested: Math.round(equityInvested * 100) / 100,
+        currentValue: Math.round(equityCurrentValue * 100) / 100,
+        pnl: Math.round((equityCurrentValue - equityInvested) * 100) / 100,
+        pnlPct: equityInvested > 0 ? (equityCurrentValue - equityInvested) / equityInvested : 0,
+        xirr: equityXirr,
+      },
+      mf: {
+        totalInvested: Math.round(mfInvested * 100) / 100,
+        currentValue: Math.round(mfCurrentValue * 100) / 100,
+        pnl: Math.round((mfCurrentValue - mfInvested) * 100) / 100,
+        pnlPct: mfInvested > 0 ? (mfCurrentValue - mfInvested) / mfInvested : 0,
+        xirr: mfXirr,
+      },
+    });
   });
 
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
