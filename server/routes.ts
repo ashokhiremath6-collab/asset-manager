@@ -8021,8 +8021,37 @@ Respond with ONLY valid JSON:
     const q = (req.query.q as string || "").trim();
     if (!q) { res.json([]); return; }
     try {
-      const results = await searchYahooFinance(q);
-      res.json(results);
+      const { searchScreenerAll } = await import("./financial-data");
+      const [screenerRaw, yahooResults] = await Promise.allSettled([
+        searchScreenerAll(q),
+        searchYahooFinance(q),
+      ]);
+
+      const combined: Array<{ name: string; ticker: string; exchange: string; market: string; currency: string }> = [];
+      const seen = new Set<string>();
+
+      // Screener.in results — Indian stocks by name (slug becomes NSE ticker)
+      if (screenerRaw.status === "fulfilled") {
+        for (const s of screenerRaw.value) {
+          const ticker = `${s.slug}.NS`;
+          if (!seen.has(ticker)) {
+            seen.add(ticker);
+            combined.push({ name: s.name, ticker, exchange: "NSE", market: "NSE", currency: "INR" });
+          }
+        }
+      }
+
+      // Yahoo Finance results — international + any Indian not already in list
+      if (yahooResults.status === "fulfilled") {
+        for (const y of yahooResults.value) {
+          if (!seen.has(y.ticker)) {
+            seen.add(y.ticker);
+            combined.push(y);
+          }
+        }
+      }
+
+      res.json(combined.slice(0, 15));
     } catch (err: any) {
       console.error("[stock-search]", err.message);
       res.json([]);
