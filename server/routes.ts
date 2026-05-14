@@ -1833,6 +1833,9 @@ export async function registerRoutes(
     }));
   }
 
+  const BULK_METRICS_DB_CACHE_KEY = "bulk_metrics_result";
+  const BULK_METRICS_DB_CACHE_TTL = 2 * 60 * 60 * 1000; // 2 hours
+
   app.get("/api/companies/bulk-metrics", async (req: Request, res: Response) => {
     try {
       const force = req.query.force === "1";
@@ -1843,13 +1846,15 @@ export async function registerRoutes(
         return res.json(bulkMetricsResultCache!.data);
       }
 
+      // Stale in-memory cache: serve stale and refresh in background
       if (!force && bulkMetricsResultCache && !cacheValid && !bulkMetricsRefreshing) {
         const staleData = bulkMetricsResultCache.data;
         bulkMetricsRefreshing = true;
-        getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(data => {
+        getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(async data => {
           bulkMetricsResultCache = { data, timestamp: Date.now() };
           bulkMetricsRefreshing = false;
-          console.log("[bulk-metrics] Background refresh complete.");
+          await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(data)).catch(() => {});
+          console.log("[bulk-metrics] Background refresh complete, DB cache updated.");
         }).catch(err => {
           bulkMetricsRefreshing = false;
           console.error("[bulk-metrics] Background refresh failed:", err.message);
@@ -1857,10 +1862,37 @@ export async function registerRoutes(
         return res.json(staleData);
       }
 
+      // Cold start: check DB cache first
+      if (!force && !bulkMetricsResultCache) {
+        const dbCache = await storage.getSystemCache(BULK_METRICS_DB_CACHE_KEY).catch(() => undefined);
+        if (dbCache) {
+          const age = now - new Date(dbCache.updatedAt).getTime();
+          const parsed = JSON.parse(dbCache.value);
+          bulkMetricsResultCache = { data: parsed, timestamp: Date.now() - age };
+          console.log(`[bulk-metrics] Served from DB cache (age: ${Math.round(age / 60000)}m), refreshing in background...`);
+          // Always kick off a background refresh to keep metrics fresh
+          if (!bulkMetricsRefreshing) {
+            bulkMetricsRefreshing = true;
+            getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(async data => {
+              bulkMetricsResultCache = { data, timestamp: Date.now() };
+              bulkMetricsRefreshing = false;
+              await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(data)).catch(() => {});
+              console.log("[bulk-metrics] Background refresh after DB warm-up complete.");
+            }).catch(err => {
+              bulkMetricsRefreshing = false;
+              console.error("[bulk-metrics] Background refresh failed:", err.message);
+            });
+          }
+          return res.json(parsed);
+        }
+      }
+
+      // True cold start: no cache at all, fetch synchronously
       const visibleUserIds = await getVisibleUserIds(req);
       const result = await runBulkMetricsFetch(visibleUserIds);
       bulkMetricsResultCache = { data: result, timestamp: Date.now() };
       bulkMetricsRefreshing = false;
+      await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(result)).catch(() => {});
       res.json(result);
     } catch (err: any) {
       console.error("[bulk-metrics] Error:", err.message);

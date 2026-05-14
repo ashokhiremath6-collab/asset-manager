@@ -42,6 +42,7 @@ import {
   appSettings,
   manualPortfolios, type ManualPortfolio, type InsertManualPortfolio,
   manualTransactions, type ManualTransaction, type InsertManualTransaction,
+  systemCache,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -224,6 +225,8 @@ export interface IStorage {
   deleteManualTransaction(id: string): Promise<void>;
   deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
+  getSystemCache(key: string): Promise<{ value: string; updatedAt: Date } | undefined>;
+  setSystemCache(key: string, value: string): Promise<void>;
 }
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
@@ -1109,6 +1112,17 @@ export class DatabaseStorage implements IStorage {
     for (const { table, col } of tables) {
       await db.update(table).set({ userId }).where(isNull(col));
     }
+  }
+
+  async getSystemCache(key: string): Promise<{ value: string; updatedAt: Date } | undefined> {
+    const rows = await db.select().from(systemCache).where(eq(systemCache.key, key));
+    return rows[0] ? { value: rows[0].value, updatedAt: rows[0].updatedAt } : undefined;
+  }
+
+  async setSystemCache(key: string, value: string): Promise<void> {
+    await db.insert(systemCache)
+      .values({ key, value, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: systemCache.key, set: { value, updatedAt: new Date() } });
   }
 }
 

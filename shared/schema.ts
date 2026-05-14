@@ -885,3 +885,10 @@ export const manualTransactions = pgTable("manual_transactions", {
 export const insertManualTransactionSchema = createInsertSchema(manualTransactions).omit({ id: true, createdAt: true });
 export type ManualTransaction = typeof manualTransactions.$inferSelect;
 export type InsertManualTransaction = z.infer<typeof insertManualTransactionSchema>;
+
+// ─── System Cache (survives server restarts) ────────────
+export const systemCache = pgTable("system_cache", {
+  key: varchar("key", { length: 255 }).primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
