@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
-import { formatCurrencyPlain, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
+import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
 import MutualFundDossier from "@/components/MutualFundDossier";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
@@ -2014,7 +2014,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
                   <TableHead>Classification</TableHead>
                   <TableHead>Sector</TableHead>
                   <TableHead className="text-right">Market Cap</TableHead>
-                  <TableHead className="text-right">Value</TableHead>
+                  <TableHead className="text-right">Value (₹)</TableHead>
                   <TableHead className="text-right">% Port.</TableHead>
                 </TableRow>
               </TableHeader>
@@ -2032,7 +2032,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{item.sector}</TableCell>
                     <TableCell className="text-right font-mono text-sm">{formatMarketCap(item.marketCap)}</TableCell>
-                    <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(item.value)}</TableCell>
+                    <TableCell className="text-right font-mono text-sm">{formatNumberOnly(item.value)}</TableCell>
                     <TableCell className="text-right font-mono text-sm">{item.portfolioPct?.toFixed(2)}%</TableCell>
                   </TableRow>
                 ))}
@@ -2190,7 +2190,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                           <TableHead className="pl-10">Stock</TableHead>
                           <TableHead>Cap Size</TableHead>
                           <TableHead className="text-right">Market Cap</TableHead>
-                          <TableHead className="text-right">Value</TableHead>
+                          <TableHead className="text-right">Value (₹)</TableHead>
                           <TableHead className="text-right">% Port.</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -2207,7 +2207,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                               </Badge>
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm">{formatMarketCap(stock.marketCap)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(stock.value)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatNumberOnly(stock.value)}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{stock.portfolioPct?.toFixed(2)}%</TableCell>
                           </TableRow>
                         ))}

@@ -30,6 +30,14 @@ export function formatCurrencyPlain(value: number | null | undefined, currency: 
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
+export function formatNumberOnly(value: number | null | undefined, currency: CurrencyCode = "INR"): string {
+  if (value === null || value === undefined) return "---";
+  if (currency === "INR") {
+    return value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  }
+  return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+}
+
 export function formatMarketCap(value: number | null | undefined, currency: CurrencyCode = "INR"): string {
   if (!value) return "—";
   if (currency === "INR") {

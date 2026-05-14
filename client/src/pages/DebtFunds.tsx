@@ -56,6 +56,11 @@ function fmtCurrency(val: number | null | undefined) {
   return formatCurrency(val, "INR" as CurrencyCode);
 }
 
+function fmtAmt(val: number | null | undefined) {
+  if (val == null) return "—";
+  return formatCurrency(val, "INR" as CurrencyCode).replace(/^₹/, "");
+}
+
 function fmtPct(val: number | null | undefined, decimals = 2) {
   if (val == null) return "—";
   return `${val >= 0 ? "+" : ""}${val.toFixed(decimals)}%`;
@@ -615,10 +620,10 @@ export default function DebtFunds() {
                         <TableHead>Fund Name</TableHead>
                         <TableHead>Holder</TableHead>
                         <TableHead className="text-right">Units</TableHead>
-                        <TableHead className="text-right">Avg NAV</TableHead>
-                        <TableHead className="text-right">Invested</TableHead>
-                        <TableHead className="text-right">Current Value</TableHead>
-                        <TableHead className="text-right">Gain/Loss</TableHead>
+                        <TableHead className="text-right">Avg NAV (₹)</TableHead>
+                        <TableHead className="text-right">Invested (₹)</TableHead>
+                        <TableHead className="text-right">Current Value (₹)</TableHead>
+                        <TableHead className="text-right">Gain/Loss (₹)</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -635,11 +640,11 @@ export default function DebtFunds() {
                             </TableCell>
                             <TableCell className="text-sm">{h.entityName || "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{h.quantity ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{h.avgCost ? fmtCurrency(h.avgCost) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{invested > 0 ? fmtCurrency(invested) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm font-semibold">{fmtCurrency(current)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{h.avgCost ? fmtAmt(h.avgCost) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{invested > 0 ? fmtAmt(invested) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm font-semibold">{fmtAmt(current)}</TableCell>
                             <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
-                              {fmtCurrency(gain)}
+                              {fmtAmt(gain)}
                               <div className="text-xs">{gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%</div>
                             </TableCell>
                           </TableRow>
@@ -678,9 +683,9 @@ export default function DebtFunds() {
                       <TableHead className="w-8"></TableHead>
                       <TableHead>Fund Name</TableHead>
                       <TableHead>Category</TableHead>
-                      {!noCostBasisTotal && <TableHead className="text-right">Invested</TableHead>}
-                      <TableHead className="text-right">Current</TableHead>
-                      {!noCostBasisTotal && <TableHead className="text-right">Returns</TableHead>}
+                      {!noCostBasisTotal && <TableHead className="text-right">Invested (₹)</TableHead>}
+                      <TableHead className="text-right">Current (₹)</TableHead>
+                      {!noCostBasisTotal && <TableHead className="text-right">Returns (₹)</TableHead>}
                       {!noCostBasisTotal && <TableHead className="text-right">IRR p.a.</TableHead>}
                       <TableHead className="text-right">YTM</TableHead>
                       <TableHead className="text-right">Mod. Dur.</TableHead>
@@ -707,12 +712,12 @@ export default function DebtFunds() {
                               {f.fundHouse && <div className="text-xs text-muted-foreground">{f.fundHouse}</div>}
                             </TableCell>
                             <TableCell>{categoryBadge(f.category)}</TableCell>
-                            {!noCostBasisTotal && <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>}
-                            <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
+                            {!noCostBasisTotal && <TableCell className="text-right font-mono text-sm">{fmtAmt(f.investedAmount)}</TableCell>}
+                            <TableCell className="text-right font-mono text-sm">{fmtAmt(f.currentValue)}</TableCell>
                             {!noCostBasisTotal && (
                               <TableCell className={`text-right font-mono text-sm ${noCostBasis ? "text-muted-foreground" : gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                                 {noCostBasis ? <span className="text-muted-foreground">—</span> : <>
-                                  {fmtCurrency(gain)}
+                                  {fmtAmt(gain)}
                                   <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
                                 </>}
                               </TableCell>
@@ -1126,8 +1131,8 @@ export default function DebtFunds() {
                         <TableHeader>
                           <TableRow>
                             <TableHead>Fund Name</TableHead>
-                            {!catNoCostBasis && <TableHead className="text-right">Invested</TableHead>}
-                            <TableHead className="text-right">Current</TableHead>
+                            {!catNoCostBasis && <TableHead className="text-right">Invested (₹)</TableHead>}
+                            <TableHead className="text-right">Current (₹)</TableHead>
                             <TableHead className="text-right">YTM</TableHead>
                             <TableHead className="text-right">Duration</TableHead>
                             <TableHead className="text-right">Expense</TableHead>
@@ -1139,8 +1144,8 @@ export default function DebtFunds() {
                           {catFunds.map((f: any) => (
                             <TableRow key={f.id}>
                               <TableCell className="text-sm">{f.fundName}</TableCell>
-                              {!catNoCostBasis && <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.investedAmount)}</TableCell>}
-                              <TableCell className="text-right font-mono text-sm">{fmtCurrency(f.currentValue)}</TableCell>
+                              {!catNoCostBasis && <TableCell className="text-right font-mono text-sm">{fmtAmt(f.investedAmount)}</TableCell>}
+                              <TableCell className="text-right font-mono text-sm">{fmtAmt(f.currentValue)}</TableCell>
                               <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{f.modifiedDuration ? `${f.modifiedDuration.toFixed(2)}` : "—"}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{f.expenseRatio ? `${f.expenseRatio.toFixed(2)}%` : "—"}</TableCell>

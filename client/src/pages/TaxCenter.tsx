@@ -84,6 +84,13 @@ function formatInr(value: number): string {
   return `${sign}₹${abs.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
+function formatInrNum(value: number): string {
+  if (value === 0) return "0";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  return `${sign}${abs.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+}
+
 const QUARTER_OPTIONS = [
   { value: "Q1", label: "Q1 (Apr–Jun)" },
   { value: "Q2", label: "Q2 (Jul–Sep)" },
@@ -499,12 +506,12 @@ export default function TaxCenter() {
                       <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground min-w-[180px] bg-background">Company</th>
                       <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background">Ticker</th>
                       <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background">Portfolio</th>
-                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Purchase Value</th>
-                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Current Value</th>
-                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Gain/Loss</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Purchase Value (₹)</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Current Value (₹)</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Gain/Loss (₹)</th>
                       <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Gain %</th>
                       <th className="h-10 px-2 text-center align-middle font-medium text-muted-foreground bg-background">Classification</th>
-                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Tax Impact</th>
+                      <th className="h-10 px-2 text-right align-middle font-medium text-muted-foreground bg-background">Tax Impact (₹)</th>
                     </tr>
                   </thead>
                   <tbody className="[&_tr:last-child]:border-0">
@@ -515,10 +522,10 @@ export default function TaxCenter() {
                         <td className="p-2 align-middle text-xs text-muted-foreground">
                           {p.portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel(p.portfolioType)}
                         </td>
-                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInr(p.purchaseValue)}</td>
-                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInr(p.currentValue)}</td>
+                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInrNum(p.purchaseValue)}</td>
+                        <td className="p-2 align-middle text-right font-mono text-sm">{formatInrNum(p.currentValue)}</td>
                         <td className={`p-2 align-middle text-right font-mono text-sm ${p.gainLoss >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                          {formatInr(p.gainLoss)}
+                          {formatInrNum(p.gainLoss)}
                         </td>
                         <td className={`p-2 align-middle text-right font-mono text-sm ${p.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                           {p.gainPct.toFixed(1)}%
@@ -534,7 +541,7 @@ export default function TaxCenter() {
                           </Badge>
                         </td>
                         <td className="p-2 align-middle text-right font-mono text-sm font-semibold">
-                          {p.taxImpact > 0 ? formatInr(p.taxImpact) : "—"}
+                          {p.taxImpact > 0 ? formatInrNum(p.taxImpact) : "—"}
                         </td>
                       </tr>
                     ))}
@@ -624,12 +631,12 @@ export default function TaxCenter() {
                         <TableHead className="min-w-[180px]">Company</TableHead>
                         <TableHead>Ticker</TableHead>
                         <TableHead>Portfolio</TableHead>
-                        <TableHead className="text-right">Avg Cost</TableHead>
-                        <TableHead className="text-right">Current Price</TableHead>
-                        <TableHead className="text-right">Unrealized Loss</TableHead>
+                        <TableHead className="text-right">Avg Cost (₹)</TableHead>
+                        <TableHead className="text-right">Current Price (₹)</TableHead>
+                        <TableHead className="text-right">Unrealized Loss (₹)</TableHead>
                         <TableHead className="text-right">Loss %</TableHead>
                         <TableHead className="text-center">Type</TableHead>
-                        <TableHead className="text-right">Tax Saving</TableHead>
+                        <TableHead className="text-right">Tax Saving (₹)</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -653,10 +660,10 @@ export default function TaxCenter() {
                             <TableCell className="text-xs text-muted-foreground">
                               {(p as any).portfolioType === "PMS" ? p.portfolioName : portfolioTypeLabel((p as any).portfolioType || "")}
                             </TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatInr(p.avgCost)}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{formatInr(p.currentPrice)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatInrNum(p.avgCost)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{formatInrNum(p.currentPrice)}</TableCell>
                             <TableCell className="text-right font-mono text-sm text-red-600 dark:text-red-400 font-semibold">
-                              {formatInr(p.unrealizedLoss)}
+                              {formatInrNum(p.unrealizedLoss)}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm text-red-600 dark:text-red-400">
                               {p.lossPct.toFixed(1)}%
@@ -672,7 +679,7 @@ export default function TaxCenter() {
                               </Badge>
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm text-emerald-700 dark:text-emerald-700 font-semibold">
-                              {formatInr(saving)}
+                              {formatInrNum(saving)}
                             </TableCell>
                           </TableRow>
                         );
@@ -804,9 +811,9 @@ export default function TaxCenter() {
                       <TableRow>
                         <TableHead className="min-w-[140px]">PMS</TableHead>
                         <TableHead>Quarter</TableHead>
-                        <TableHead className="text-right">Realized STCG</TableHead>
-                        <TableHead className="text-right">Realized LTCG</TableHead>
-                        <TableHead className="text-right">Turnover</TableHead>
+                        <TableHead className="text-right">Realized STCG (₹)</TableHead>
+                        <TableHead className="text-right">Realized LTCG (₹)</TableHead>
+                        <TableHead className="text-right">Turnover (₹)</TableHead>
                         <TableHead className="text-right">Trades</TableHead>
                         <TableHead className="min-w-[120px]">Notes</TableHead>
                         <TableHead className="w-[80px]"></TableHead>
@@ -821,13 +828,13 @@ export default function TaxCenter() {
                               <Badge variant="outline">{c.quarter}</Badge>
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm">
-                              {c.realizedStcg ? formatInr(c.realizedStcg) : "—"}
+                              {c.realizedStcg ? formatInrNum(c.realizedStcg) : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm">
-                              {c.realizedLtcg ? formatInr(c.realizedLtcg) : "—"}
+                              {c.realizedLtcg ? formatInrNum(c.realizedLtcg) : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm">
-                              {c.turnover ? formatInr(c.turnover) : "—"}
+                              {c.turnover ? formatInrNum(c.turnover) : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm">
                               {c.tradesCount || "—"}

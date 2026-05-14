@@ -15,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
-import { formatCurrency, formatCurrencyPlain, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
+import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -338,15 +338,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
                           <TableHead className="text-right w-[60px]">Qty</TableHead>
                           {isCasSnapshot ? (
-                            <TableHead className="text-right">NAV / Price</TableHead>
+                            <TableHead className="text-right">NAV/Price ({currencySymbol(portfolioCurrency)})</TableHead>
                           ) : (
                             <>
-                              <TableHead className="text-right w-[72px]">Avg Cost</TableHead>
-                              <TableHead className="text-right w-[72px]">CMP</TableHead>
-                              <TableHead className="text-right w-[90px]">Cost Basis</TableHead>
+                              <TableHead className="text-right w-[72px]">Avg Cost ({currencySymbol(portfolioCurrency)})</TableHead>
+                              <TableHead className="text-right w-[72px]">CMP ({currencySymbol(portfolioCurrency)})</TableHead>
+                              <TableHead className="text-right w-[90px]">Cost Basis ({currencySymbol(portfolioCurrency)})</TableHead>
                             </>
                           )}
-                          <TableHead className="text-right w-[90px]">Cur. Value</TableHead>
+                          <TableHead className="text-right w-[90px]">Value ({currencySymbol(portfolioCurrency)})</TableHead>
                           {isCasSnapshot ? (
                             <>
                               <TableHead className="text-right">Alloc</TableHead>
@@ -355,7 +355,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             </>
                           ) : (
                             <>
-                              <TableHead className="text-right w-[80px]">Gain</TableHead>
+                              <TableHead className="text-right w-[80px]">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right w-[60px]">Gain%</TableHead>
                               <TableHead className="text-right w-[55px]">IRR</TableHead>
                               <TableHead className="text-right w-[50px]">Alloc</TableHead>
@@ -392,15 +392,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               </TableCell>
                               <TableCell className="text-right font-mono text-sm">{isCash ? "—" : h.quantity?.toLocaleString()}</TableCell>
                               {isCasSnapshot ? (
-                                <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
+                                <TableCell className="text-right font-mono text-sm">{isCash ? "—" : formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>
                               ) : (
                                 <>
-                                  <TableCell className="text-right font-mono text-xs">{isCash ? "—" : formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
-                                  <TableCell className="text-right font-mono text-xs">{isCash ? "—" : formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
-                                  <TableCell className="text-right font-mono text-xs">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
+                                  <TableCell className="text-right font-mono text-xs">{isCash ? "—" : formatNumberOnly(h.avgCost, portfolioCurrency)}</TableCell>
+                                  <TableCell className="text-right font-mono text-xs">{isCash ? "—" : formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>
+                                  <TableCell className="text-right font-mono text-xs">{formatNumberOnly(h.purchaseValue, portfolioCurrency)}</TableCell>
                                 </>
                               )}
-                              <TableCell className="text-right font-mono text-xs">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{formatNumberOnly(h.currentValue, portfolioCurrency)}</TableCell>
                               {isCasSnapshot ? (() => {
                                 const perf = performance?.[h.id];
                                 const alloc = (h.allocationPct != null) ? h.allocationPct : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
@@ -421,7 +421,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               })() : (
                                 <>
                                   <TableCell className={`text-right font-mono text-xs ${(h.gainValue || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                    {isCash ? "—" : formatCurrencyPlain(h.gainValue, portfolioCurrency)}
+                                    {isCash ? "—" : formatNumberOnly(h.gainValue, portfolioCurrency)}
                                   </TableCell>
                                   <TableCell className={`text-right font-mono text-xs ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                                     {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
@@ -475,10 +475,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableCell /><TableCell />
                               <TableCell className="text-right font-mono text-xs">
-                                {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0), portfolioCurrency)}
+                                {formatNumberOnly(filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0), portfolioCurrency)}
                               </TableCell>
                               <TableCell className="text-right font-mono text-xs">
-                                {formatCurrencyPlain(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
+                                {formatNumberOnly(filteredHoldings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0), portfolioCurrency)}
                               </TableCell>
                               {(() => {
                                 const totalPurchase = filteredHoldings.reduce((s: number, h: any) => s + (h.purchaseValue || 0), 0);
@@ -488,7 +488,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 return (
                                   <>
                                     <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
-                                      {formatCurrencyPlain(totalGain, portfolioCurrency)}
+                                      {formatNumberOnly(totalGain, portfolioCurrency)}
                                     </TableCell>
                                     <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
                                       {totalGainPct.toFixed(1)}%
@@ -612,10 +612,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableHead>Company</TableHead>
                       {!isSubPortfolio && <TableHead>Entity</TableHead>}
                       <TableHead className="text-right">Qty</TableHead>
-                      <TableHead className="text-right">Avg Cost</TableHead>
-                      <TableHead className="text-right">Mkt Price</TableHead>
-                      <TableHead className="text-right">Purchase Value</TableHead>
-                      <TableHead className="text-right">Current Value</TableHead>
+                      <TableHead className="text-right">Avg Cost ({currencySymbol(portfolioCurrency)})</TableHead>
+                      <TableHead className="text-right">Mkt Price ({currencySymbol(portfolioCurrency)})</TableHead>
+                      <TableHead className="text-right">Purchase Value ({currencySymbol(portfolioCurrency)})</TableHead>
+                      <TableHead className="text-right">Current Value ({currencySymbol(portfolioCurrency)})</TableHead>
                       <TableHead className="text-right">Alloc %</TableHead>
                       {!isSubPortfolio && <TableHead>Status</TableHead>}
                     </TableRow>
@@ -626,10 +626,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
                         {!isSubPortfolio && <TableCell className="text-xs text-muted-foreground">{h.entityName || "—"}</TableCell>}
                         <TableCell className="text-right font-mono text-sm">{h.quantity?.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.avgCost, portfolioCurrency)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.marketPrice, portfolioCurrency)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.purchaseValue, portfolioCurrency)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{formatCurrencyPlain(h.currentValue, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.avgCost, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.marketPrice, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.purchaseValue, portfolioCurrency)}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.currentValue, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(1)}%` : "—"}
                         </TableCell>

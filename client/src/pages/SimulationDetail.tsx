@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { api } from "@/lib/api";
-import { formatCurrency, type CurrencyCode, cn } from "@/lib/utils";
+import { formatCurrency, currencySymbol, type CurrencyCode, cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,11 @@ import {
 function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
   if (val == null) return "—";
   return formatCurrency(val, currency as CurrencyCode);
+}
+
+function fmtAmt(val: number | null | undefined, currency: string = "INR") {
+  if (val == null) return "—";
+  return formatCurrency(val, currency as CurrencyCode).replace(/^(S\$|[₹$€£])/, "");
 }
 
 function fmtPct(val: number | null | undefined) {
@@ -272,11 +277,11 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                   <TableRow className="text-xs">
                     <TableHead>Company</TableHead>
                     <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right">Buy Price</TableHead>
-                    <TableHead className="text-right">Invested</TableHead>
-                    <TableHead className="text-right">Live Price</TableHead>
-                    <TableHead className="text-right">Current Value</TableHead>
-                    <TableHead className="text-right">P&L</TableHead>
+                    <TableHead className="text-right">Buy Price ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">Invested ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">Live Price ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">Value ({currencySymbol(currency)})</TableHead>
+                    <TableHead className="text-right">P&L ({currencySymbol(currency)})</TableHead>
                     <TableHead className="text-right">Return</TableHead>
                     <TableHead className="text-right">Day Chg</TableHead>
                     <TableHead className="w-16"></TableHead>
@@ -295,14 +300,14 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{fmtNum(h.quantity)}</TableCell>
-                      <TableCell className="text-right font-mono text-sm">{fmtCurrency(h.buyPrice, h.currency || currency)}</TableCell>
-                      <TableCell className="text-right font-mono text-sm">{fmtCurrency(h.invested, h.currency || currency)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{fmtAmt(h.buyPrice, h.currency || currency)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{fmtAmt(h.invested, h.currency || currency)}</TableCell>
                       <TableCell className="text-right font-mono text-sm">
-                        {h.livePrice ? fmtCurrency(h.livePrice, h.currency || currency) : <span className="text-muted-foreground text-xs">N/A</span>}
+                        {h.livePrice ? fmtAmt(h.livePrice, h.currency || currency) : <span className="text-muted-foreground text-xs">N/A</span>}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-sm font-semibold">{fmtCurrency(h.currentValue, h.currency || currency)}</TableCell>
+                      <TableCell className="text-right font-mono text-sm font-semibold">{fmtAmt(h.currentValue, h.currency || currency)}</TableCell>
                       <TableCell className={cn("text-right font-mono text-sm", h.gainValue >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
-                        {fmtCurrency(h.gainValue, h.currency || currency)}
+                        {fmtAmt(h.gainValue, h.currency || currency)}
                       </TableCell>
                       <TableCell className={cn("text-right font-mono text-sm font-semibold", h.gainPct >= 0 ? "text-emerald-700 font-semibold" : "text-red-600")}>
                         {fmtPct(h.gainPct)}
