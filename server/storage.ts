@@ -222,6 +222,7 @@ export interface IStorage {
   getManualTransaction(id: string): Promise<ManualTransaction | undefined>;
   createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction>;
   deleteManualTransaction(id: string): Promise<void>;
+  deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
 }
 
@@ -1071,6 +1072,15 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteManualTransaction(id: string): Promise<void> {
     await db.delete(manualTransactions).where(eq(manualTransactions.id, id));
+  }
+
+  async deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void> {
+    await db.delete(manualTransactions).where(
+      and(
+        eq(manualTransactions.portfolioId, portfolioId),
+        or(eq(manualTransactions.ticker, positionKey), eq(manualTransactions.name, positionKey))
+      )
+    );
   }
 
   async migrateNullUserIds(userId: string): Promise<void> {

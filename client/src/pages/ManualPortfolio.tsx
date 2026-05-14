@@ -366,6 +366,22 @@ export default function ManualPortfolio() {
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
+  const deletePositionMutation = useMutation({
+    mutationFn: async (positionKey: string) => {
+      const res = await fetch(`/api/manual-portfolios/${selectedPortfolioId}/positions/${encodeURIComponent(positionKey)}`, {
+        method: "DELETE", credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to delete position");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-portfolios", selectedPortfolioId, "equity-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-portfolios", selectedPortfolioId, "mf-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/manual-portfolios", selectedPortfolioId, "total-summary"] });
+      toast({ title: "Position deleted" });
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
   // ── Equity helpers ──
   function resetTxForm() {
     setTxForm({ transactionType: "buy", date: new Date().toISOString().slice(0, 10), ticker: "", name: "", exchange: "NSE", quantity: "", pricePerUnit: "", brokerage: "0", notes: "" });
@@ -574,17 +590,30 @@ export default function ManualPortfolio() {
           {/* Portfolio Selector */}
           <div className="flex items-center gap-3 flex-wrap">
             {portfolios.map(p => (
-              <button
-                key={p.id}
-                data-testid={`button-portfolio-${p.id}`}
-                onClick={() => setSelectedPortfolioId(p.id)}
-                className={cn(
-                  "px-4 py-1.5 rounded-full text-sm font-medium border transition-colors",
-                  selectedPortfolioId === p.id
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "border-border text-muted-foreground hover:border-primary hover:text-foreground"
-                )}
-              >{p.name}</button>
+              <div key={p.id} className="flex items-center gap-1 group">
+                <button
+                  data-testid={`button-portfolio-${p.id}`}
+                  onClick={() => setSelectedPortfolioId(p.id)}
+                  className={cn(
+                    "px-4 py-1.5 rounded-full text-sm font-medium border transition-colors",
+                    selectedPortfolioId === p.id
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "border-border text-muted-foreground hover:border-primary hover:text-foreground"
+                  )}
+                >{p.name}</button>
+                <button
+                  data-testid={`button-delete-portfolio-${p.id}`}
+                  title={`Delete "${p.name}"`}
+                  onClick={() => {
+                    if (confirm(`Delete portfolio "${p.name}"? This will delete all transactions.`)) {
+                      deletePortfolioMutation.mutate(p.id);
+                    }
+                  }}
+                  className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-red-500/10 text-muted-foreground hover:text-red-500"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
             ))}
           </div>
 
@@ -785,9 +814,25 @@ export default function ManualPortfolio() {
                                       </td>
                                       <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
                                       <td className="px-4 py-3">
-                                        <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
-                                          History
-                                        </Button>
+                                        <div className="flex items-center gap-1">
+                                          <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
+                                            History
+                                          </Button>
+                                          <Button
+                                            variant="ghost" size="icon"
+                                            className="size-7 text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
+                                            data-testid={`button-delete-position-${h.ticker}`}
+                                            onClick={e => {
+                                              e.stopPropagation();
+                                              const key = h.ticker || h.name;
+                                              if (confirm(`Delete all transactions for ${h.name}?`)) {
+                                                deletePositionMutation.mutate(key);
+                                              }
+                                            }}
+                                          >
+                                            <Trash2 className="size-3.5" />
+                                          </Button>
+                                        </div>
                                       </td>
                                     </tr>
                                     {isExpanded && (
@@ -1038,21 +1083,6 @@ export default function ManualPortfolio() {
                 )
               )}
 
-              {/* Delete Portfolio */}
-              <div className="flex justify-end">
-                <Button
-                  variant="outline" size="sm"
-                  className="text-red-500 border-red-500/30 hover:bg-red-500/10"
-                  onClick={() => {
-                    if (confirm(`Delete portfolio "${selectedPortfolio?.name}"? This will delete all transactions.`)) {
-                      deletePortfolioMutation.mutate(selectedPortfolioId!);
-                    }
-                  }}
-                  data-testid="button-delete-portfolio"
-                >
-                  <Trash2 className="size-3.5 mr-1" /> Delete Portfolio
-                </Button>
-              </div>
             </>
           )}
         </>

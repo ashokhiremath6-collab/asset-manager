@@ -8245,6 +8245,16 @@ Respond with ONLY valid JSON:
     res.json({ message: "Deleted" });
   });
 
+  app.delete("/api/manual-portfolios/:id/positions/:key", async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    const portfolio = await storage.getManualPortfolio(req.params.id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const positionKey = decodeURIComponent(req.params.key);
+    await storage.deleteManualTransactionsByPosition(req.params.id, positionKey);
+    res.json({ message: "Position deleted" });
+  });
+
   // ─── Manual Portfolio Equity Summary (with live prices & XIRR) ─────────
   app.get("/api/manual-portfolios/:id/equity-summary", async (req: Request, res: Response) => {
     const userId = getUserId(req);
