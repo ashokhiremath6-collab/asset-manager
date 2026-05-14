@@ -1213,10 +1213,30 @@ function MetricRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function CompanyDossier({ company, onBack }: { company: any; onBack: () => void }) {
+function CompanyDossier({ company: initialCompany, onBack }: { company: any; onBack: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [company, setCompany] = useState(initialCompany);
+  const [resolving, setResolving] = useState(false);
   const companyCurrency = detectCurrencyFromTicker(company.ticker, company.exchange);
+
+  const handleResolveTicker = async () => {
+    setResolving(true);
+    try {
+      const updated = await api.resolveCompanyTicker(company.id);
+      if (updated?.ticker) {
+        setCompany(updated);
+        queryClient.invalidateQueries({ queryKey: ["metrics", company.id] });
+        toast({ title: `Ticker resolved: ${updated.ticker}`, description: "Live metrics will now load." });
+      } else {
+        toast({ title: "Could not resolve ticker", description: updated?.message || "No match found on Yahoo Finance.", variant: "destructive" });
+      }
+    } catch {
+      toast({ title: "Resolution failed", variant: "destructive" });
+    } finally {
+      setResolving(false);
+    }
+  };
 
   const { data: metrics, isLoading: metricsLoading } = useQuery({
     queryKey: ["metrics", company.id],
@@ -1516,7 +1536,13 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
 
         <TabsContent value="metrics" className="mt-4">
           {!company.ticker ? (
-            <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">No ticker available — live metrics cannot be fetched for this instrument.</CardContent></Card>
+            <Card><CardContent className="py-10 flex flex-col items-center gap-3 text-center">
+              <p className="text-sm text-muted-foreground">No ticker linked — live metrics cannot be fetched for this instrument.</p>
+              <Button size="sm" variant="outline" onClick={handleResolveTicker} disabled={resolving}>
+                {resolving ? <><RefreshCw className="mr-2 h-3.5 w-3.5 animate-spin" />Resolving…</> : <><RefreshCw className="mr-2 h-3.5 w-3.5" />Resolve Ticker Automatically</>}
+              </Button>
+              <p className="text-xs text-muted-foreground">Searches Yahoo Finance by company name and saves the matched ticker.</p>
+            </CardContent></Card>
           ) : metricsLoading && !company.metrics ? (
             <div className="grid gap-4 md:grid-cols-3">
               {[1,2,3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-40" /></CardContent></Card>)}

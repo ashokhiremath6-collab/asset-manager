@@ -1927,6 +1927,28 @@ export async function registerRoutes(
     res.json(company);
   });
 
+  app.post("/api/companies/:id/resolve-ticker", async (req: Request, res: Response) => {
+    try {
+      const company = await storage.getCompany(param(req, "id"));
+      if (!company) { res.status(404).json({ message: "Company not found" }); return; }
+      const market = company.market || "US";
+      const resolved = await resolveYahooTicker(company.name, company.name, market);
+      if (!resolved) {
+        res.json({ ticker: null, message: "Could not resolve a ticker for this company" });
+        return;
+      }
+      const isIN = isIndianTicker(resolved);
+      const updated = await storage.updateCompany(company.id, {
+        ticker: resolved,
+        exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
+        market: isIN ? "India" : "US",
+      });
+      res.json(updated);
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   app.post("/api/companies", async (req: Request, res: Response) => {
     const created = await storage.createCompany(req.body);
     res.json(created);

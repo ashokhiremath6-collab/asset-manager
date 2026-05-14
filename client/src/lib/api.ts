@@ -79,6 +79,8 @@ export const api = {
   getCompanies: () => fetchAPI("/companies"),
   searchCompanies: (q: string) => fetchAPI(`/companies?q=${encodeURIComponent(q)}`),
   getCompany: (id: string) => fetchAPI(`/companies/${id}`),
+  resolveCompanyTicker: (id: string) =>
+    fetchAPI(`/companies/${id}/resolve-ticker`, { method: "POST" }),
   createCompany: (data: any) =>
     fetchAPI("/companies", { method: "POST", body: JSON.stringify(data) }),
   updateCompany: (id: string, data: any) =>
