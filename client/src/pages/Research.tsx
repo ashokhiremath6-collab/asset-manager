@@ -1259,9 +1259,12 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     staleTime: 30 * 60 * 1000,
   });
 
+  const isFundLike = !company.ticker && /\b(fund|etf|fof|scheme|folio|trust)\b/i.test(company.name);
+
   const { data: mfHoldings, isLoading: holdingsLoading } = useQuery({
     queryKey: ["mf-holdings-dossier", company.id],
     queryFn: () => api.getMfHoldings(company.id),
+    enabled: isFundLike,
     staleTime: 6 * 60 * 60 * 1000,
     retry: false,
   });
@@ -1414,18 +1417,18 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         </Button>
       </div>
 
-      <Tabs defaultValue={!company.ticker ? "holdings" : "metrics"} className="w-full">
-        <TabsList className={`grid w-full ${!company.ticker ? "grid-cols-4" : "grid-cols-7"}`}>
-          {!company.ticker && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
+      <Tabs defaultValue={isFundLike ? "holdings" : "metrics"} className="w-full">
+        <TabsList className={`grid w-full ${isFundLike ? "grid-cols-7" : "grid-cols-6"}`}>
+          {isFundLike && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
           <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
           <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
           <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
           <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
-          {company.ticker && <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>}
-          {company.ticker && <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>}
+          <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
+          <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
         </TabsList>
 
-        {!company.ticker && (
+        {isFundLike && (
           <TabsContent value="holdings" className="mt-4">
             {holdingsLoading ? (
               <Card><CardContent className="py-6 space-y-2">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-8 w-full" />)}</CardContent></Card>
