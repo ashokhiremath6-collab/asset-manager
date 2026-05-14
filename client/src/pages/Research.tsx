@@ -130,6 +130,17 @@ export default function Research() {
   useEffect(() => {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
+    const idParam = params.get("id");
+    if (idParam) {
+      api.getCompany(idParam).then((company: any) => {
+        if (company && !company.message) setSelectedCompany(company);
+      }).catch(() => {});
+    }
+  }, [searchString]);
+
+  useEffect(() => {
+    if (!searchString || selectedCompany) return;
+    const params = new URLSearchParams(searchString);
     const companyName = params.get("company");
     const tickerParam = params.get("ticker");
     if (companyName && (allCompanies.length > 0 || allMfCompanyDetails.length > 0)) {

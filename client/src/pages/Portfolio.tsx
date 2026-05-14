@@ -376,7 +376,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   ) : (
                                     <button
                                       className="text-left hover:text-primary hover:underline transition-colors"
-                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}&from=${encodeURIComponent(currentPath)}`)}
+                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`)}
                                       data-testid={`link-research-${h.id}`}
                                     >
                                       {h.companyName}
