@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, Fragment } from "react";
+import { useState, useRef, useEffect, useCallback, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,7 @@ import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
-  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X
+  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2
 } from "lucide-react";
 
 function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
@@ -71,6 +71,18 @@ function returnColor(val: number | null | undefined) {
   return val >= 0 ? "text-emerald-700 font-semibold" : "text-red-500";
 }
 
+function ratingBadgeStyle(ratingGroup: string) {
+  switch (ratingGroup) {
+    case "Sovereign": return "bg-emerald-600/10 text-emerald-700 border-emerald-600/30";
+    case "AAA": return "bg-emerald-500/10 text-emerald-600 border-emerald-500/30";
+    case "AA": return "bg-blue-500/10 text-blue-600 border-blue-500/30";
+    case "A": return "bg-amber-500/10 text-amber-600 border-amber-500/30";
+    case "BBB": return "bg-orange-500/10 text-orange-600 border-orange-500/30";
+    case "Cash": return "bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400";
+    default: return "bg-muted text-muted-foreground border-border";
+  }
+}
+
 function riskBadge(level: string | null | undefined) {
   if (!level) return null;
   const colors: Record<string, string> = {
@@ -103,6 +115,10 @@ export default function DebtFunds() {
   const [populatingId, setPopulatingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [rateChangeInput, setRateChangeInput] = useState("1.0");
+  const [borrowerFundId, setBorrowerFundId] = useState<string | "all">("all");
+  const [allBorrowersResult, setAllBorrowersResult] = useState<any[] | null>(null);
+  const [allBorrowersLoading, setAllBorrowersLoading] = useState(false);
+  const [allBorrowersDate, setAllBorrowersDate] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [importPreview, setImportPreview] = useState<any>(null);
   const [showImportPreview, setShowImportPreview] = useState(false);
@@ -136,6 +152,18 @@ export default function DebtFunds() {
   });
   const casHoldingsList: any[] = casHoldings?.holdings || [];
   const casTotalValue: number = casHoldings?.totalValue || 0;
+
+  const { data: singleFundBorrowers, isLoading: singleFundLoading } = useQuery({
+    queryKey: ["debt-fund-borrowers", borrowerFundId],
+    queryFn: async () => {
+      if (borrowerFundId === "all") return null;
+      const r = await fetch(`/api/debt-funds/${borrowerFundId}/borrowers`);
+      if (!r.ok) throw new Error("Failed to fetch borrowers");
+      return r.json();
+    },
+    enabled: borrowerFundId !== "all",
+    staleTime: 4 * 60 * 60 * 1000,
+  });
 
   const createMutation = useMutation({
     mutationFn: async (data: any) => { const r = await fetch("/api/debt-funds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }); if (!r.ok) { const e = await r.json().catch(() => ({ message: "Error" })); throw new Error(e.message); } return r.json(); },
@@ -407,6 +435,55 @@ export default function DebtFunds() {
 
   const rateChange = parseFloat(rateChangeInput) || 0;
 
+  const handleFetchAllBorrowers = useCallback(async () => {
+    if (funds.length === 0) return;
+    setAllBorrowersLoading(true);
+    try {
+      const results = await Promise.all(
+        funds.map((f: any) =>
+          fetch(`/api/debt-funds/${f.id}/borrowers`).then(r => r.ok ? r.json() : null).catch(() => null)
+        )
+      );
+      const issuerMap = new Map<string, any>();
+      let latestDate: string | null = null;
+      for (let i = 0; i < results.length; i++) {
+        const result = results[i];
+        if (!result?.holdings?.length) continue;
+        const fund = funds[i] as any;
+        if (result.portfolioDate && (!latestDate || result.portfolioDate > latestDate)) {
+          latestDate = result.portfolioDate;
+        }
+        const weight = totalCurrent > 0 ? (fund.currentValue || 0) / totalCurrent : 1 / funds.length;
+        for (const h of result.holdings) {
+          const key = h.companyName.trim().toLowerCase();
+          if (!issuerMap.has(key)) {
+            issuerMap.set(key, {
+              companyName: h.companyName,
+              rating: h.rating,
+              ratingGroup: h.ratingGroup,
+              instrument: h.instrument,
+              weightedPct: 0,
+              funds: [] as string[],
+            });
+          }
+          const entry = issuerMap.get(key)!;
+          entry.weightedPct += h.corpusPct * weight;
+          if (!entry.funds.includes(fund.fundName)) entry.funds.push(fund.fundName);
+          if (h.ratingGroup !== "Unrated" && h.ratingGroup !== "Cash" &&
+              (entry.ratingGroup === "Unrated")) {
+            entry.rating = h.rating;
+            entry.ratingGroup = h.ratingGroup;
+          }
+        }
+      }
+      const aggregated = Array.from(issuerMap.values()).sort((a, b) => b.weightedPct - a.weightedPct);
+      setAllBorrowersResult(aggregated);
+      setAllBorrowersDate(latestDate);
+    } finally {
+      setAllBorrowersLoading(false);
+    }
+  }, [funds, totalCurrent]);
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-4" data-testid="debt-funds-loading">
@@ -513,6 +590,7 @@ export default function DebtFunds() {
           <TabsTrigger value="credit" data-testid="tab-credit">Credit Quality</TabsTrigger>
           <TabsTrigger value="sensitivity" data-testid="tab-sensitivity">Rate Sensitivity</TabsTrigger>
           <TabsTrigger value="category" data-testid="tab-category">By Category</TabsTrigger>
+          <TabsTrigger value="borrowers" data-testid="tab-borrowers">Borrowers</TabsTrigger>
         </TabsList>
 
         <TabsContent value="cas">
@@ -1078,6 +1156,172 @@ export default function DebtFunds() {
               })}
             </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="borrowers">
+          <Card>
+            <CardContent className="p-0">
+              {/* Header + Fund Selector */}
+              <div className="px-5 py-3 border-b border-border/60 flex items-start justify-between gap-4 flex-wrap">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Credit Exposure — Underlying Borrowers</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Companies &amp; instruments each fund lends to, with credit ratings</p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    onClick={() => setBorrowerFundId("all")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${borrowerFundId === "all" ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"}`}
+                    data-testid="button-borrowers-all"
+                  >
+                    All Funds
+                  </button>
+                  {funds.map((f: any) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setBorrowerFundId(f.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${borrowerFundId === f.id ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"}`}
+                      data-testid={`button-borrowers-fund-${f.id}`}
+                    >
+                      {f.fundName.split(" ").slice(0, 4).join(" ")}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Single Fund View */}
+              {borrowerFundId !== "all" && (
+                <>
+                  {singleFundLoading ? (
+                    <div className="flex items-center justify-center py-14 gap-2.5 text-muted-foreground">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      <span className="text-sm">Fetching portfolio holdings from Groww…</span>
+                    </div>
+                  ) : !singleFundBorrowers?.holdings?.length ? (
+                    <div className="py-14 text-center text-muted-foreground">
+                      <Info className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                      <p className="text-sm">No portfolio holding data available for this fund.</p>
+                      <p className="text-xs mt-1 opacity-60">Try the Refresh button on the Holdings tab to populate fund data first.</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="px-4 py-2 border-b border-border/40 flex items-center gap-3 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">{singleFundBorrowers.fundName}</span>
+                        <span>·</span>
+                        <span>{singleFundBorrowers.holdings.length} instruments</span>
+                        {singleFundBorrowers.portfolioDate && (
+                          <Badge variant="outline" className="text-[10px] ml-auto">Portfolio as of {singleFundBorrowers.portfolioDate}</Badge>
+                        )}
+                      </div>
+                      <div className="overflow-auto max-h-[calc(100vh-300px)]">
+                        <Table data-testid="table-borrowers">
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="w-8">#</TableHead>
+                              <TableHead>Borrower / Issuer</TableHead>
+                              <TableHead>Instrument</TableHead>
+                              <TableHead>Credit Rating</TableHead>
+                              <TableHead className="text-right">% of Corpus</TableHead>
+                              <TableHead className="text-right">Mkt Value</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {singleFundBorrowers.holdings.map((h: any, idx: number) => (
+                              <TableRow key={idx} data-testid={`row-borrower-${idx}`}>
+                                <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
+                                <TableCell>
+                                  <span className="font-medium text-sm">{h.companyName}</span>
+                                  {h.sector && <span className="block text-xs text-muted-foreground mt-0.5">{h.sector}</span>}
+                                </TableCell>
+                                <TableCell className="text-xs text-muted-foreground max-w-[160px] truncate">{h.instrument}</TableCell>
+                                <TableCell>
+                                  <Badge variant="outline" className={`text-[10px] font-semibold ${ratingBadgeStyle(h.ratingGroup)}`}>
+                                    {h.rating}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="text-right font-mono text-sm">{h.corpusPct.toFixed(2)}%</TableCell>
+                                <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                                  {h.marketValueCr != null ? `₹${h.marketValueCr.toFixed(2)} Cr` : "—"}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* All Funds Consolidated View */}
+              {borrowerFundId === "all" && (
+                <>
+                  {allBorrowersLoading ? (
+                    <div className="flex items-center justify-center py-14 gap-2.5 text-muted-foreground">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      <span className="text-sm">Loading portfolio data for all {funds.length} funds…</span>
+                    </div>
+                  ) : !allBorrowersResult ? (
+                    <div className="py-14 text-center">
+                      <Building2 className="h-10 w-10 mx-auto mb-3 text-muted-foreground/30" />
+                      <p className="text-sm text-muted-foreground mb-1">See all underlying borrowers across your {funds.length} debt fund{funds.length !== 1 ? "s" : ""},</p>
+                      <p className="text-xs text-muted-foreground mb-5 opacity-70">weighted by each fund's current value.</p>
+                      <Button size="sm" onClick={handleFetchAllBorrowers} disabled={funds.length === 0} data-testid="button-load-all-borrowers">
+                        <Search className="h-3.5 w-3.5 mr-1.5" /> Load All Fund Portfolios
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="px-4 py-2 border-b border-border/40 flex items-center gap-3 text-xs text-muted-foreground">
+                        <span>{allBorrowersResult.length} unique issuers across {funds.length} fund{funds.length !== 1 ? "s" : ""}</span>
+                        {allBorrowersDate && (
+                          <Badge variant="outline" className="text-[10px]">Latest: {allBorrowersDate}</Badge>
+                        )}
+                        <Button size="sm" variant="ghost" className="ml-auto h-6 text-[10px] px-2" onClick={handleFetchAllBorrowers} data-testid="button-refresh-all-borrowers">
+                          <RefreshCw className="h-3 w-3 mr-1" /> Refresh
+                        </Button>
+                      </div>
+                      <div className="overflow-auto max-h-[calc(100vh-300px)]">
+                        <Table data-testid="table-all-borrowers">
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="w-8">#</TableHead>
+                              <TableHead>Borrower / Issuer</TableHead>
+                              <TableHead>Credit Rating</TableHead>
+                              <TableHead>Appears In</TableHead>
+                              <TableHead className="text-right">Weighted Exposure</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {allBorrowersResult.map((h: any, idx: number) => (
+                              <TableRow key={idx} data-testid={`row-all-borrower-${idx}`}>
+                                <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
+                                <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
+                                <TableCell>
+                                  <Badge variant="outline" className={`text-[10px] font-semibold ${ratingBadgeStyle(h.ratingGroup)}`}>
+                                    {h.rating}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell>
+                                  <div className="flex flex-wrap gap-1">
+                                    {(h.funds as string[]).map((fname) => (
+                                      <span key={fname} className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground leading-tight">
+                                        {fname.split(" ").slice(0, 3).join(" ")}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </TableCell>
+                                <TableCell className="text-right font-mono text-sm">{h.weightedPct.toFixed(2)}%</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
 

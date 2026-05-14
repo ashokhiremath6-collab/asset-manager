@@ -6957,6 +6957,76 @@ Respond with ONLY valid JSON:
     }
   });
 
+  app.get("/api/debt-funds/:id/borrowers", async (req: Request, res: Response) => {
+    try {
+      const fund = await storage.getDebtFund(param(req, "id"));
+      if (!fund) return res.status(404).json({ message: "Not found" });
+
+      const { fetchGrowwFundDetails, fetchMfHoldings } = await import("./mf-data");
+
+      const details = await fetchGrowwFundDetails(fund.fundName, fund.schemeCode || undefined);
+      if (!details?.searchId) {
+        return res.json({ holdings: [], portfolioDate: null, fundName: fund.fundName, fundId: fund.id });
+      }
+
+      const holdingsResult = await fetchMfHoldings(details.searchId);
+      if (!holdingsResult) {
+        return res.json({ holdings: [], portfolioDate: null, fundName: fund.fundName, fundId: fund.id });
+      }
+
+      function parseCreditRating(instrument: string): { rating: string; ratingGroup: string } {
+        const inst = instrument.toUpperCase();
+        if (inst.includes("SOV") || inst.includes("G-SEC") || inst.includes("GSEC") ||
+            inst.includes("GOI") || inst.includes("GOVERNMENT") || inst.includes("T-BILL") ||
+            inst.includes("TBILL") || inst.includes("TREASURY") || inst.includes("SDL") ||
+            inst.includes(" FRB") || inst.includes("GILT") || inst.includes("STATE DEV")) {
+          return { rating: "Sovereign", ratingGroup: "Sovereign" };
+        }
+        if (inst.includes("AAA")) return { rating: "AAA", ratingGroup: "AAA" };
+        if (inst.includes("AA+")) return { rating: "AA+", ratingGroup: "AA" };
+        if (inst.includes("AA-")) return { rating: "AA-", ratingGroup: "AA" };
+        if (inst.includes("AA")) return { rating: "AA", ratingGroup: "AA" };
+        if (inst.includes("A1+") || inst.includes("A1 PLUS")) return { rating: "A1+", ratingGroup: "AAA" };
+        if (inst.includes("A1")) return { rating: "A1", ratingGroup: "AA" };
+        if (inst.includes("A+")) return { rating: "A+", ratingGroup: "A" };
+        if (inst.includes("A-")) return { rating: "A-", ratingGroup: "A" };
+        if (inst.includes("BBB")) {
+          const r = inst.includes("BBB+") ? "BBB+" : inst.includes("BBB-") ? "BBB-" : "BBB";
+          return { rating: r, ratingGroup: "BBB" };
+        }
+        if (inst.includes("TREPS") || inst.includes("CBLO") || inst.includes("REVERSE REPO") ||
+            inst.includes("NET RECV") || inst.includes("CASH") || inst.includes("MARGIN")) {
+          return { rating: "Cash/Equiv", ratingGroup: "Cash" };
+        }
+        if (inst.includes("COMMERCIAL PAPER") || /\bCP\b/.test(inst)) {
+          return { rating: "A1+", ratingGroup: "AAA" };
+        }
+        if (inst.includes("CERTIFICATE OF DEPOSIT") || /\bCD\b/.test(inst)) {
+          return { rating: "A1+", ratingGroup: "AAA" };
+        }
+        if (inst.includes("NCD") || inst.includes("NON CONVERTIBLE") || inst.includes("DEBENTURE")) {
+          return { rating: "NCD", ratingGroup: "AAA" };
+        }
+        return { rating: instrument, ratingGroup: "Unrated" };
+      }
+
+      const enrichedHoldings = holdingsResult.holdings.map((h) => {
+        const { rating, ratingGroup } = parseCreditRating(h.instrument);
+        return { ...h, rating, ratingGroup };
+      });
+
+      return res.json({
+        holdings: enrichedHoldings,
+        portfolioDate: holdingsResult.portfolioDate,
+        fundName: fund.fundName,
+        fundId: fund.id,
+      });
+    } catch (err: any) {
+      console.error("[debt-funds-borrowers]", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/debt-funds-search", async (req: Request, res: Response) => {
     const q = (req.query.q as string) || "";
     if (!q.trim()) { res.json([]); return; }
