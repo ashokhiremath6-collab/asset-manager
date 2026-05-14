@@ -131,9 +131,24 @@ export default function Research() {
     if (!searchString || selectedCompany) return;
     const params = new URLSearchParams(searchString);
     const idParam = params.get("id");
+    const companyNameParam = params.get("company");
+    const tickerParam = params.get("ticker");
+
     if (idParam) {
+      // Fast path: direct DB lookup by ID
       api.getCompany(idParam).then((company: any) => {
         if (company && !company.message) setSelectedCompany(company);
+      }).catch(() => {});
+    } else if (companyNameParam) {
+      // Fallback: search by name immediately (no bulk-metrics needed)
+      api.searchCompanies(companyNameParam).then((results: any[]) => {
+        if (!results?.length) return;
+        const norm = (s: string) => s.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+        const target = norm(companyNameParam);
+        let match = results.find((c: any) => norm(c.name) === target);
+        if (!match && tickerParam) match = results.find((c: any) => c.ticker === tickerParam);
+        if (!match) match = results[0];
+        if (match) setSelectedCompany(match);
       }).catch(() => {});
     }
   }, [searchString]);
