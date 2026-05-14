@@ -1260,9 +1260,14 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
     if (!t) return;
     setSavingTicker(true);
     try {
-      const updated = await api.updateCompany(company.id, { ticker: t });
+      const isNSE = t.endsWith(".NS");
+      const isBSE = t.endsWith(".BO");
+      const isIndian = isNSE || isBSE;
+      const exchange = isBSE ? "BSE" : isNSE ? "NSE" : "US";
+      const market = isIndian ? "India" : "US";
+      const updated = await api.updateCompany(company.id, { ticker: t, exchange, market });
       if (updated) {
-        setCompany({ ...company, ticker: t });
+        setCompany({ ...company, ticker: t, exchange, market });
         queryClient.invalidateQueries({ queryKey: ["metrics", company.id] });
         setManualTicker("");
         toast({ title: `Ticker set: ${t}`, description: "Live metrics will now load." });

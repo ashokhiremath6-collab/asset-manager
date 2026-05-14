@@ -83,9 +83,9 @@ export function detectCurrencyFromTicker(ticker?: string | null, exchange?: stri
   if (!ticker.includes(".")) {
     if (exchange) {
       const ex = exchange.toUpperCase();
-      if (ex !== "NSE" && ex !== "BSE") return "USD";
+      if (ex === "NSE" || ex === "BSE") return "INR";
     }
-    return "INR";
+    return "USD";
   }
   return "USD";
 }

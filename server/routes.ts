@@ -2138,8 +2138,9 @@ export async function registerRoutes(
       }
       const screenerMap = getScreenerTickerMap();
       const screenerTicker = screenerMap[company.ticker] || undefined;
-      const companyMarket = company.market || "India";
-      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name, companyMarket);
+      const inferredMarket = company.market ||
+        (isIndianTicker(company.ticker) ? "India" : "US");
+      const metrics = await getStockMetrics(company.ticker, screenerTicker, company.name, inferredMarket);
       res.json(metrics);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
