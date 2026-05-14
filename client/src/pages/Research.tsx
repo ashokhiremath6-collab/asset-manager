@@ -1233,6 +1233,8 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
   const queryClient = useQueryClient();
   const [company, setCompany] = useState(initialCompany);
   const [resolving, setResolving] = useState(false);
+  const [manualTicker, setManualTicker] = useState("");
+  const [savingTicker, setSavingTicker] = useState(false);
   const companyCurrency = detectCurrencyFromTicker(company.ticker, company.exchange);
 
   const handleResolveTicker = async () => {
@@ -1250,6 +1252,25 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
       toast({ title: "Resolution failed", variant: "destructive" });
     } finally {
       setResolving(false);
+    }
+  };
+
+  const handleSaveManualTicker = async () => {
+    const t = manualTicker.trim().toUpperCase();
+    if (!t) return;
+    setSavingTicker(true);
+    try {
+      const updated = await api.updateCompany(company.id, { ticker: t });
+      if (updated) {
+        setCompany({ ...company, ticker: t });
+        queryClient.invalidateQueries({ queryKey: ["metrics", company.id] });
+        setManualTicker("");
+        toast({ title: `Ticker set: ${t}`, description: "Live metrics will now load." });
+      }
+    } catch {
+      toast({ title: "Failed to save ticker", variant: "destructive" });
+    } finally {
+      setSavingTicker(false);
     }
   };
 
@@ -1551,12 +1572,29 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
 
         <TabsContent value="metrics" className="mt-4">
           {!company.ticker ? (
-            <Card><CardContent className="py-10 flex flex-col items-center gap-3 text-center">
+            <Card><CardContent className="py-8 flex flex-col items-center gap-4 text-center max-w-sm mx-auto">
               <p className="text-sm text-muted-foreground">No ticker linked — live metrics cannot be fetched for this instrument.</p>
-              <Button size="sm" variant="outline" onClick={handleResolveTicker} disabled={resolving}>
-                {resolving ? <><RefreshCw className="mr-2 h-3.5 w-3.5 animate-spin" />Resolving…</> : <><RefreshCw className="mr-2 h-3.5 w-3.5" />Resolve Ticker Automatically</>}
-              </Button>
-              <p className="text-xs text-muted-foreground">Searches Yahoo Finance by company name and saves the matched ticker.</p>
+              <div className="w-full space-y-2">
+                <p className="text-xs font-medium text-left">Enter ticker manually (e.g. TSM, CRWD, NVDA)</p>
+                <div className="flex gap-2">
+                  <Input
+                    className="font-mono uppercase text-sm h-8"
+                    placeholder="e.g. TSM"
+                    value={manualTicker}
+                    onChange={(e) => setManualTicker(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => e.key === "Enter" && handleSaveManualTicker()}
+                  />
+                  <Button size="sm" onClick={handleSaveManualTicker} disabled={!manualTicker.trim() || savingTicker} className="shrink-0">
+                    {savingTicker ? "Saving…" : "Save"}
+                  </Button>
+                </div>
+              </div>
+              <div className="w-full border-t pt-3 flex flex-col items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={handleResolveTicker} disabled={resolving} className="text-xs text-muted-foreground">
+                  {resolving ? <><RefreshCw className="mr-1.5 h-3 w-3 animate-spin" />Searching Yahoo Finance…</> : <><RefreshCw className="mr-1.5 h-3 w-3" />Try Auto-Resolve</>}
+                </Button>
+                <p className="text-[11px] text-muted-foreground">Searches Yahoo Finance by company name</p>
+              </div>
             </CardContent></Card>
           ) : metricsLoading && !company.metrics ? (
             <div className="grid gap-4 md:grid-cols-3">
