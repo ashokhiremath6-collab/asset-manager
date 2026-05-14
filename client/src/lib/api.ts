@@ -135,7 +135,7 @@ export const api = {
 
   // Financial Data
   getCompaniesByPortfolio: () => fetchAPI("/companies/by-portfolio"),
-  getBulkMetrics: () => fetchAPI("/companies/bulk-metrics"),
+  getBulkMetrics: (force?: boolean) => fetchAPI(`/companies/bulk-metrics${force ? "?force=1" : ""}`),
   getCompanyMetrics: (companyId: string) => fetchAPI(`/companies/${companyId}/metrics`),
   getCompanyNews: (companyId: string) => fetchAPI(`/companies/${companyId}/news`),
   getCompanyPeers: (companyId: string) => fetchAPI(`/companies/${companyId}/peers`),

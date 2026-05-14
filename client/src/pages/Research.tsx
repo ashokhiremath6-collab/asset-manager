@@ -89,12 +89,17 @@ export default function Research() {
   const [deepLinkFilter, setDeepLinkFilter] = useState("");
   const [viewMode, setViewMode] = useState<"valuation" | "marketcap" | "industry">("valuation");
 
+  const [forceRefreshKey, setForceRefreshKey] = useState(0);
   const { data: bulkData, isLoading, isError, refetch } = useQuery({
-    queryKey: ["bulk-metrics"],
-    queryFn: api.getBulkMetrics,
+    queryKey: ["bulk-metrics", forceRefreshKey],
+    queryFn: () => api.getBulkMetrics(forceRefreshKey > 0),
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
+
+  function handleForceRefresh() {
+    setForceRefreshKey(k => k + 1);
+  }
 
   const { data: portfolioGroups } = useQuery<PortfolioGroup[]>({
     queryKey: ["companies-by-portfolio"],
@@ -147,7 +152,7 @@ export default function Research() {
         setSelectedCompany(match);
       } else if (!isLoading) {
         setDeepLinkFilter(companyName);
-        toast({ title: "Company not found in Research", description: `"${companyName}" is not yet tracked. Import holdings or add it manually.` });
+        if (topTabs.length > 0 && !activeTab) setActiveTab(topTabs[0].id);
       }
     }
   }, [searchString, allCompanies, allMfCompanyDetails.length, selectedCompany, isLoading]);
@@ -298,10 +303,21 @@ export default function Research() {
           <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
           <p className="text-sm text-muted-foreground">Live financial metrics by portfolio</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} data-testid="button-refresh-metrics">
+        <Button variant="outline" size="sm" onClick={handleForceRefresh} disabled={isLoading} data-testid="button-refresh-metrics">
           <RefreshCw className={`size-3.5 mr-1.5 ${isLoading ? "animate-spin" : ""}`} /> Refresh
         </Button>
       </div>
+
+      {deepLinkFilter && (
+        <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-4 py-3 text-sm">
+          <span className="mt-0.5 text-amber-600 dark:text-amber-400">⚠</span>
+          <div className="flex-1">
+            <span className="font-medium text-amber-800 dark:text-amber-300">&ldquo;{deepLinkFilter}&rdquo;</span>
+            <span className="text-amber-700 dark:text-amber-400"> is not tracked as a researchable security — it may be a fund, a bond, or a non-equity instrument. Showing all portfolios below.</span>
+          </div>
+          <button onClick={() => { setDeepLinkFilter(""); setLocation("/research"); }} className="text-amber-500 hover:text-amber-700 dark:hover:text-amber-300 font-bold leading-none" aria-label="Dismiss">✕</button>
+        </div>
+      )}
 
       {topTabs.length > 1 && (
         <div className="border-b">

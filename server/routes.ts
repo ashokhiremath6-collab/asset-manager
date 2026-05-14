@@ -23,6 +23,10 @@ const yahooFinanceRoutes = new YahooFinanceRoutes();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const SERVER_BUILD_TIME = Date.now().toString();
 
+let bulkMetricsResultCache: { data: any[]; timestamp: number } | null = null;
+const BULK_METRICS_RESULT_TTL = 5 * 60 * 1000;
+let bulkMetricsRefreshing = false;
+
 async function buildMfFundInputs(userId?: string | string[]): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
   const allPortfolios = await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
@@ -1740,102 +1744,123 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/companies/bulk-metrics", async (_req: Request, res: Response) => {
+  async function runBulkMetricsFetch(visibleUserIds: string[]): Promise<any[]> {
+    let allCompanies = await storage.getCompanies();
+    allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name));
+
+    const foreignCompanyIds = new Set<string>();
     try {
-      let allCompanies = await storage.getCompanies();
-
-      allCompanies = allCompanies.filter((c: any) => !isNonResearchable(c.name));
-
-      const foreignCompanyIds = new Set<string>();
-      try {
-        const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
-        const foreignPortfolioIds = allPortfolios
-          .filter((p: any) => p.type === "FOREIGN_STOCKS")
-          .map((p: any) => p.id);
-        if (foreignPortfolioIds.length > 0) {
-          for (const pid of foreignPortfolioIds) {
-            const snaps = await storage.getSnapshotsByPortfolio(pid);
-            for (const snap of snaps) {
-              const holdings = await storage.getHoldingsBySnapshot(snap.id);
-              for (const h of holdings) {
-                foreignCompanyIds.add(h.companyId);
-              }
-            }
-          }
-        }
-      } catch (err: any) {
-        console.warn("[bulk-metrics] Could not determine foreign portfolios:", err.message);
-      }
-
-      const noTicker = allCompanies.filter((c: any) => !c.ticker);
-      if (noTicker.length > 0) {
-        const tickerMap = getCompanyTickerMap();
-        const BATCH = 5;
-        for (let i = 0; i < noTicker.length; i += BATCH) {
-          const batch = noTicker.slice(i, i + BATCH);
-          await Promise.all(batch.map(async (c: any) => {
-            const fromMap = tickerMap[c.name];
-            const isForeign = foreignCompanyIds.has(c.id);
-            const companyMarket = c.market || (isForeign ? "US" : "India");
-            if (isForeign && !c.market) {
-              await storage.updateCompany(c.id, { market: "US", exchange: "US" });
-              c.market = "US";
-              c.exchange = "US";
-            }
-            const resolved = fromMap || await resolveYahooTicker(c.name, c.name, companyMarket);
-            if (resolved) {
-              const isIN = isIndianTicker(resolved);
-              await storage.updateCompany(c.id, { 
-                ticker: resolved, 
-                exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
-                market: isIN ? "India" : "US"
-              });
-              c.ticker = resolved;
-              c.market = isIN ? "India" : "US";
-              console.log(`[bulk-metrics] Resolved ${c.name} -> ${resolved} (${isIN ? "India" : "US"})`);
-            }
-          }));
-        }
-      }
-
-      const needSector = allCompanies.filter((c: any) => c.ticker && !c.sector);
-      if (needSector.length > 0) {
-        const companyNames: Record<string, string> = {};
-        const sectorMarketMap: Record<string, string> = {};
-        needSector.forEach((c: any) => { 
-          companyNames[c.ticker!] = c.name;
-          if (c.market) sectorMarketMap[c.ticker!] = c.market;
-        });
-        const profiles = await getMultipleStockProfiles(needSector.map((c: any) => c.ticker!), companyNames, null, sectorMarketMap);
-        for (const c of needSector) {
-          const profile = profiles[c.ticker!];
-          if (profile?.sector) {
-            await storage.updateCompany(c.id, { sector: profile.sector });
-            (c as any).sector = profile.sector;
-            console.log(`[bulk-metrics] Resolved sector for ${c.name} -> ${profile.sector}`);
+      const allPortfolios = await storage.getPortfolios(visibleUserIds);
+      const foreignPortfolioIds = allPortfolios
+        .filter((p: any) => p.type === "FOREIGN_STOCKS")
+        .map((p: any) => p.id);
+      if (foreignPortfolioIds.length > 0) {
+        for (const pid of foreignPortfolioIds) {
+          const snaps = await storage.getSnapshotsByPortfolio(pid);
+          for (const snap of snaps) {
+            const holdings = await storage.getHoldingsBySnapshot(snap.id);
+            for (const h of holdings) { foreignCompanyIds.add(h.companyId); }
           }
         }
       }
+    } catch (err: any) {
+      console.warn("[bulk-metrics] Could not determine foreign portfolios:", err.message);
+    }
 
-      const withTickers = allCompanies.filter((c: any) => c.ticker);
-      const tickers = withTickers.map((c: any) => c.ticker!);
-      const screenerMap = getScreenerTickerMap();
-      const companyNameMap: Record<string, string> = {};
-      const marketMap: Record<string, string> = {};
-      withTickers.forEach((c: any) => { 
-        if (c.ticker) {
-          companyNameMap[c.ticker] = c.name;
-          if (c.market) marketMap[c.ticker] = c.market;
-        }
+    const noTicker = allCompanies.filter((c: any) => !c.ticker);
+    if (noTicker.length > 0) {
+      const tickerMap = getCompanyTickerMap();
+      const BATCH = 5;
+      for (let i = 0; i < noTicker.length; i += BATCH) {
+        const batch = noTicker.slice(i, i + BATCH);
+        await Promise.all(batch.map(async (c: any) => {
+          const fromMap = tickerMap[c.name];
+          const isForeign = foreignCompanyIds.has(c.id);
+          const companyMarket = c.market || (isForeign ? "US" : "India");
+          if (isForeign && !c.market) {
+            await storage.updateCompany(c.id, { market: "US", exchange: "US" });
+            c.market = "US"; c.exchange = "US";
+          }
+          const resolved = fromMap || await resolveYahooTicker(c.name, c.name, companyMarket);
+          if (resolved) {
+            const isIN = isIndianTicker(resolved);
+            await storage.updateCompany(c.id, {
+              ticker: resolved,
+              exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
+              market: isIN ? "India" : "US"
+            });
+            c.ticker = resolved;
+            c.market = isIN ? "India" : "US";
+            console.log(`[bulk-metrics] Resolved ${c.name} -> ${resolved} (${isIN ? "India" : "US"})`);
+          }
+        }));
+      }
+    }
+
+    const needSector = allCompanies.filter((c: any) => c.ticker && !c.sector);
+    if (needSector.length > 0) {
+      const companyNames: Record<string, string> = {};
+      const sectorMarketMap: Record<string, string> = {};
+      needSector.forEach((c: any) => {
+        companyNames[c.ticker!] = c.name;
+        if (c.market) sectorMarketMap[c.ticker!] = c.market;
       });
-      const metricsMap = tickers.length > 0
-        ? await getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, marketMap)
-        : {};
-      const result = allCompanies.map((c: any) => ({
-        ...c,
-        metrics: c.ticker ? (metricsMap[c.ticker] || null) : null,
-        sectorPE: getSectorPE(c.sector),
-      }));
+      const profiles = await getMultipleStockProfiles(needSector.map((c: any) => c.ticker!), companyNames, null, sectorMarketMap);
+      for (const c of needSector) {
+        const profile = profiles[c.ticker!];
+        if (profile?.sector) {
+          await storage.updateCompany(c.id, { sector: profile.sector });
+          (c as any).sector = profile.sector;
+        }
+      }
+    }
+
+    const withTickers = allCompanies.filter((c: any) => c.ticker);
+    const tickers = withTickers.map((c: any) => c.ticker!);
+    const screenerMap = getScreenerTickerMap();
+    const companyNameMap: Record<string, string> = {};
+    const marketMap: Record<string, string> = {};
+    withTickers.forEach((c: any) => {
+      if (c.ticker) { companyNameMap[c.ticker] = c.name; if (c.market) marketMap[c.ticker] = c.market; }
+    });
+    const metricsMap = tickers.length > 0
+      ? await getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, marketMap)
+      : {};
+    return allCompanies.map((c: any) => ({
+      ...c,
+      metrics: c.ticker ? (metricsMap[c.ticker] || null) : null,
+      sectorPE: getSectorPE(c.sector),
+    }));
+  }
+
+  app.get("/api/companies/bulk-metrics", async (req: Request, res: Response) => {
+    try {
+      const force = req.query.force === "1";
+      const now = Date.now();
+      const cacheValid = bulkMetricsResultCache && (now - bulkMetricsResultCache.timestamp < BULK_METRICS_RESULT_TTL);
+
+      if (!force && cacheValid) {
+        return res.json(bulkMetricsResultCache!.data);
+      }
+
+      if (!force && bulkMetricsResultCache && !cacheValid && !bulkMetricsRefreshing) {
+        const staleData = bulkMetricsResultCache.data;
+        bulkMetricsRefreshing = true;
+        getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(data => {
+          bulkMetricsResultCache = { data, timestamp: Date.now() };
+          bulkMetricsRefreshing = false;
+          console.log("[bulk-metrics] Background refresh complete.");
+        }).catch(err => {
+          bulkMetricsRefreshing = false;
+          console.error("[bulk-metrics] Background refresh failed:", err.message);
+        });
+        return res.json(staleData);
+      }
+
+      const visibleUserIds = await getVisibleUserIds(req);
+      const result = await runBulkMetricsFetch(visibleUserIds);
+      bulkMetricsResultCache = { data: result, timestamp: Date.now() };
+      bulkMetricsRefreshing = false;
       res.json(result);
     } catch (err: any) {
       console.error("[bulk-metrics] Error:", err.message);
