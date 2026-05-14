@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
@@ -281,7 +281,11 @@ export default function Research() {
   };
 
   if (selectedCompany) {
-    const onBack = () => { setSelectedCompany(null); setLocation("/research"); };
+    const fromParam = new URLSearchParams(searchString || "").get("from");
+    const onBack = () => {
+      setSelectedCompany(null);
+      setLocation(fromParam || "/research");
+    };
     if (isMutualFundCompany(selectedCompany.id)) {
       return <MutualFundDossier company={selectedCompany} onBack={onBack} />;
     }
@@ -1255,6 +1259,13 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
     staleTime: 30 * 60 * 1000,
   });
 
+  const { data: mfHoldings, isLoading: holdingsLoading } = useQuery({
+    queryKey: ["mf-holdings-dossier", company.id],
+    queryFn: () => api.getMfHoldings(company.id),
+    staleTime: 6 * 60 * 60 * 1000,
+    retry: false,
+  });
+
   const [thesis, setThesis] = useState("");
   const [bullCase, setBullCase] = useState("");
   const [baseCase, setBaseCase] = useState("");
@@ -1403,19 +1414,95 @@ function CompanyDossier({ company, onBack }: { company: any; onBack: () => void 
         </Button>
       </div>
 
-      <Tabs defaultValue="metrics" className="w-full">
-        <TabsList className="grid w-full grid-cols-6">
+      <Tabs defaultValue={!company.ticker ? "holdings" : "metrics"} className="w-full">
+        <TabsList className={`grid w-full ${!company.ticker ? "grid-cols-4" : "grid-cols-7"}`}>
+          {!company.ticker && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
           <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
           <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
           <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
           <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
-          <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
-          <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
+          {company.ticker && <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>}
+          {company.ticker && <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>}
         </TabsList>
+
+        {!company.ticker && (
+          <TabsContent value="holdings" className="mt-4">
+            {holdingsLoading ? (
+              <Card><CardContent className="py-6 space-y-2">{[1,2,3,4,5].map(i => <Skeleton key={i} className="h-8 w-full" />)}</CardContent></Card>
+            ) : mfHoldings && !mfHoldings.error && mfHoldings.holdings?.length > 0 ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm text-muted-foreground">
+                    <span className="font-medium text-foreground">{mfHoldings.totalHoldings}</span> holdings
+                    {mfHoldings.portfolioDate && <span> · as of {mfHoldings.portfolioDate}</span>}
+                    {mfHoldings.holdingsSource === "approximate" && <span className="ml-1 text-amber-600">(approximate)</span>}
+                  </div>
+                  <div className="flex gap-3 text-xs text-muted-foreground">
+                    {mfHoldings.equityPct > 0 && <span>Equity {mfHoldings.equityPct.toFixed(1)}%</span>}
+                    {mfHoldings.debtPct > 0 && <span>Debt {mfHoldings.debtPct.toFixed(1)}%</span>}
+                    {mfHoldings.otherPct > 0 && <span>Other {mfHoldings.otherPct.toFixed(1)}%</span>}
+                  </div>
+                </div>
+                {mfHoldings.sourceNote && (
+                  <p className="text-xs text-amber-600 bg-amber-50 dark:bg-amber-950/30 rounded px-3 py-2">{mfHoldings.sourceNote}</p>
+                )}
+                <Card>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Company</TableHead>
+                        <TableHead>Sector</TableHead>
+                        <TableHead>Instrument</TableHead>
+                        <TableHead className="text-right">Allocation %</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {mfHoldings.holdings.map((h: any, i: number) => (
+                        <TableRow key={i}>
+                          <TableCell className="font-medium text-sm">{h.companyName}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{h.sector || "—"}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{h.instrument || "—"}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">{h.corpusPct?.toFixed(2)}%</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </Card>
+                {mfHoldings.topSectors?.length > 0 && (
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm">Top Sectors</CardTitle></CardHeader>
+                    <CardContent className="grid grid-cols-2 gap-2">
+                      {mfHoldings.topSectors.map((s: any) => (
+                        <div key={s.sector} className="flex justify-between text-sm">
+                          <span className="text-muted-foreground">{s.sector}</span>
+                          <span className="font-mono font-medium">{s.pct?.toFixed(1)}%</span>
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+            ) : (
+              <Card>
+                <CardContent className="py-8 text-center space-y-3">
+                  <p className="text-muted-foreground text-sm">
+                    {mfHoldings?.message || "This instrument is not listed as a public mutual fund — holdings data is not publicly available."}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    If this is an Indian mutual fund, try searching for it in MF Research to see full details and holdings.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => window.open(`/mf-research`, "_self")}>
+                    <Search className="size-3.5 mr-1.5" /> Search in MF Research
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+        )}
 
         <TabsContent value="metrics" className="mt-4">
           {!company.ticker ? (
-            <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">Add a ticker to this company to fetch live metrics.</CardContent></Card>
+            <Card><CardContent className="py-8 text-center text-muted-foreground text-sm">No ticker available — live metrics cannot be fetched for this instrument.</CardContent></Card>
           ) : metricsLoading && !company.metrics ? (
             <div className="grid gap-4 md:grid-cols-3">
               {[1,2,3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-40" /></CardContent></Card>)}

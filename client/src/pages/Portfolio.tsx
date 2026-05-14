@@ -43,7 +43,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [, navigate] = useLocation();
+  const [currentPath, navigate] = useLocation();
   const portfolioCurrency: CurrencyCode = (portfolioMeta?.currency as CurrencyCode) || detectCurrencyFromMarket(portfolioMeta?.market);
   
   const [showUpload, setShowUpload] = useState(false);
@@ -376,7 +376,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   ) : (
                                     <button
                                       className="text-left hover:text-primary hover:underline transition-colors"
-                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}`)}
+                                      onClick={() => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}&from=${encodeURIComponent(currentPath)}`)}
                                       data-testid={`link-research-${h.id}`}
                                     >
                                       {h.companyName}
