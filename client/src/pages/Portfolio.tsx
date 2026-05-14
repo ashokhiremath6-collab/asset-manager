@@ -330,12 +330,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             ) : filteredHoldings.length > 0 ? (
               <Card>
                 <CardContent className="p-0">
-                  <div className="overflow-auto max-h-[calc(100vh-280px)]">
+                  <div className="overflow-auto max-h-[calc(100vh-280px)] [&_th]:px-3 [&_th]:py-2 [&_td]:px-3 [&_td]:py-1.5">
                     <Table>
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[160px]">Company</TableHead>
-                          <TableHead className="w-[80px]">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
+                          <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
                           <TableHead className="text-right w-[60px]">Qty</TableHead>
                           {isCasSnapshot ? (
                             <TableHead className="text-right">NAV / Price</TableHead>
@@ -385,8 +385,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {!isSubPortfolio && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
-                              <TableCell className="w-[80px] max-w-[80px]">
-                                <span className="text-xs text-muted-foreground block truncate">
+                              <TableCell className="whitespace-nowrap">
+                                <span className="text-xs text-muted-foreground">
                                   {isCasSnapshot ? (performance?.[h.id]?.theme || h.sector || "—") : (h.sector || "—")}
                                 </span>
                               </TableCell>
