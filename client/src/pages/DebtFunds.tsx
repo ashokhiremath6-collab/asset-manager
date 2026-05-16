@@ -530,7 +530,7 @@ export default function DebtFunds() {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-3 md:grid-cols-6 gap-3" data-private>
         {!noCostBasisTotal && (
           <Card data-testid="card-total-invested" className="border-border/60">
             <CardContent className="px-4 py-3">

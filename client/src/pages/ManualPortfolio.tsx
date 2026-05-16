@@ -624,7 +624,7 @@ export default function ManualPortfolio() {
                 <div className="flex items-center gap-2 text-muted-foreground text-sm"><Loader2 className="size-4 animate-spin" /> Loading portfolio data…</div>
               ) : totalSummary ? (
                 <>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3" data-private>
                     <SummaryCard
                       label="Total Invested"
                       value={fmtCr(totalSummary.totalInvested)}
@@ -648,7 +648,7 @@ export default function ManualPortfolio() {
 
                   {/* Per-class mini cards */}
                   {(totalSummary.equity.totalInvested > 0 || totalSummary.mf.totalInvested > 0) && (
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-2 gap-3" data-private>
                       {[
                         { label: "Direct Equity", data: totalSummary.equity },
                         { label: "Mutual Funds", data: totalSummary.mf },

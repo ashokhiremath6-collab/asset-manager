@@ -372,7 +372,7 @@ export default function ForeignStocks() {
           <Card>
             <CardContent className="pt-5 pb-4">
               <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">Total Value (INR)</p>
-              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value">{fmtCr(foreignSummary.totalValueInr)}</p>
+              <p className="text-2xl font-bold tracking-tight" data-testid="text-foreign-total-value" data-private>{fmtCr(foreignSummary.totalValueInr)}</p>
               <p className="text-xs text-muted-foreground mt-1">Across {foreignSummary.portfolioCount} portfolios</p>
             </CardContent>
           </Card>
@@ -484,7 +484,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
-            <p className="text-sm font-semibold" data-testid={`text-foreign-value-${portfolio.id}`}>
+            <p className="text-sm font-semibold" data-testid={`text-foreign-value-${portfolio.id}`} data-private>
               {summary?.totalValue ? formatVal(summary.totalValue) : "--"}
             </p>
           </div>

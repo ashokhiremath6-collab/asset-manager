@@ -319,13 +319,13 @@ export default function FixedIncome() {
         <Card className="border-border/60">
           <CardContent className="px-5 py-3.5">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1 text-emerald-600" data-testid="text-fi-value">{fmtINR(totalValue)}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1 text-emerald-600" data-testid="text-fi-value" data-private>{fmtINR(totalValue)}</p>
           </CardContent>
         </Card>
         <Card className="border-border/60">
           <CardContent className="px-5 py-3.5">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Face Value</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1" data-testid="text-fi-facevalue">{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1" data-testid="text-fi-facevalue" data-private>{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
           </CardContent>
         </Card>
         <Card className="border-border/60">
@@ -365,7 +365,7 @@ export default function FixedIncome() {
                       <Badge className={getTypeColor(type)}>{typeLabel}</Badge>
                       <span className="text-muted-foreground font-normal text-sm">{items.length} holding{items.length > 1 ? "s" : ""}</span>
                     </CardTitle>
-                    <span className="font-semibold text-sm">{fmtINR(groupTotal)}</span>
+                    <span className="font-semibold text-sm" data-private>{fmtINR(groupTotal)}</span>
                   </div>
                 </CardHeader>
                 <CardContent>
@@ -384,7 +384,7 @@ export default function FixedIncome() {
                           <th className="p-2 w-20"></th>
                         </tr>
                       </thead>
-                      <tbody>
+                      <tbody data-private>
                         {items.map(h => (
                           <tr key={h.id} className="border-t hover:bg-muted/30" data-testid={`row-fi-${h.id}`}>
                             <td className="p-2 max-w-[220px]">

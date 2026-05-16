@@ -289,7 +289,7 @@ export default function PMS() {
           <Card className="border-border/60">
             <CardContent className="px-5 py-4">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
-              <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value">
+              <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value" data-private>
                 {fmtValue(totalValue)}
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">Across {pmsList?.length} portfolios</p>
@@ -448,7 +448,7 @@ export default function PMS() {
                       </td>
 
                       {/* Value */}
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right" data-private>
                         <span className="font-mono font-semibold text-sm" data-testid={`text-pms-value-${pms.id}`}>
                           {fmtValue(pms.latestValue, pms.currency)}
                         </span>

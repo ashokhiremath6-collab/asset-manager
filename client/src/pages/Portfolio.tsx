@@ -270,7 +270,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               </Select>
               {activeSnapshot && (
                 <>
-                  <Badge variant="outline" className="font-mono text-xs">
+                  <Badge variant="outline" className="font-mono text-xs" data-private>
                     {formatCurrencyPlain(activeSnapshot.totalValue, portfolioCurrency)} total
                   </Badge>
                   <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
@@ -363,7 +363,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           )}
                         </TableRow>
                       </TableHeader>
-                      <TableBody>
+                      <TableBody data-private>
                         {filteredHoldings.map((h: any) => {
                           const isCash = h.companyName?.toLowerCase() === "cash";
                           const isNonResearchable = /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || "");
@@ -453,7 +453,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         })}
                       </TableBody>
                       <TableFooter>
-                        <TableRow className="bg-muted/50 font-semibold">
+                        <TableRow className="bg-muted/50 font-semibold" data-private>
                           <TableCell>Total ({filteredHoldings.length} holdings)</TableCell>
                           <TableCell />
                           <TableCell />

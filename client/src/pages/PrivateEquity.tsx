@@ -606,7 +606,7 @@ export default function PrivateEquity() {
       </Dialog>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" data-private>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
@@ -723,7 +723,7 @@ export default function PrivateEquity() {
                 {isExpanded ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                 <span className="font-semibold text-sm">{entityLabel}</span>
                 <Badge variant="outline" className="text-[10px]">{funds.length}</Badge>
-                <div className="ml-auto flex items-center gap-6 text-xs text-muted-foreground">
+                <div className="ml-auto flex items-center gap-6 text-xs text-muted-foreground" data-private>
                   <span>Committed: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityCommitted, funds[0]?.currency)}</span></span>
                   <span>NAV: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityNav, funds[0]?.currency)}</span></span>
                 </div>
@@ -747,7 +747,7 @@ export default function PrivateEquity() {
                         <TableHead className="text-right pr-6">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody data-private>
                       {funds.map((fund: any) => (
                         <TableRow key={fund.id} data-testid={`row-pe-${fund.id}`}>
                           <TableCell className="pl-6">

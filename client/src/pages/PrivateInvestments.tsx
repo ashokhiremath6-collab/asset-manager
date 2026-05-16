@@ -602,7 +602,7 @@ export default function PrivateInvestments() {
       </Dialog>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4" data-private>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <div className="flex items-center justify-between">
@@ -725,7 +725,7 @@ export default function PrivateInvestments() {
                     <CardTitle className="text-base">{entityShortName(entityName)}</CardTitle>
                     <Badge variant="secondary" className="text-xs">{investments.length}</Badge>
                   </div>
-                  <div className="flex items-center gap-4 text-sm">
+                  <div className="flex items-center gap-4 text-sm" data-private>
                     <span className="text-muted-foreground">
                       Invested: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityTotal)}</span>
                     </span>
@@ -753,7 +753,7 @@ export default function PrivateInvestments() {
                         <TableHead className="text-right pr-6">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody data-private>
                       {investments.map((inv: any) => {
                         const gPct = gainPct(inv.amountInvested, inv.status === "Exited" ? inv.exitAmount : inv.currentValuation);
                         return (

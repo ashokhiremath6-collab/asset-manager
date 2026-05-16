@@ -82,13 +82,13 @@ export default function InsurancePolicies() {
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (ULIP/Fund)</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-value">{fmtINR(totalValue)}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-value" data-private>{fmtINR(totalValue)}</p>
           </CardContent>
         </Card>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Sum Assured</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-sum-assured">{fmtINR(totalSumAssured)}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-sum-assured" data-private>{fmtINR(totalSumAssured)}</p>
           </CardContent>
         </Card>
       </div>
@@ -125,7 +125,7 @@ export default function InsurancePolicies() {
                       {policy.insurer && <span>{policy.insurer}</span>}
                       {policy.policyNumber && <span className="ml-2 font-mono text-xs">#{policy.policyNumber}</span>}
                     </div>
-                    <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>
                       {policy.premiumAmount != null && (
                         <span>Premium: {fmtINR(policy.premiumAmount)}{policy.premiumFrequency ? ` / ${policy.premiumFrequency}` : ""}</span>
                       )}
@@ -135,7 +135,7 @@ export default function InsurancePolicies() {
                       {policy.source && <span className="italic">Source: {policy.source}</span>}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0" data-private>
                     <div className="text-lg font-bold" data-testid={`text-policy-value-${policy.id}`}>
                       {fmtINR(policy.currentValue)}
                     </div>

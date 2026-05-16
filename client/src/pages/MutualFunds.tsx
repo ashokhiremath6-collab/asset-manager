@@ -543,7 +543,7 @@ export default function MutualFunds() {
                             <p className="text-xs text-muted-foreground">{(holdings as any[]).length} schemes</p>
                           </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right" data-private>
                           <p className="font-semibold text-sm">{formatCurrency(totalValue)}</p>
                           <p className={`text-xs ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                             {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(1)}%)
@@ -567,7 +567,7 @@ export default function MutualFunds() {
                                   <TableHead className="text-right">Gain/Loss</TableHead>
                                 </TableRow>
                               </TableHeader>
-                              <TableBody>
+                              <TableBody data-private>
                                 {(holdings as any[]).map((h: any, i: number) => (
                                   <TableRow key={i} className="text-xs group">
                                     <TableCell className="p-1">
