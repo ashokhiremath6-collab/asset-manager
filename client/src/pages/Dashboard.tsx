@@ -123,7 +123,7 @@ export default function Dashboard() {
             <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-total-value">{formatCurrency(data.totalValue)}</div>
+            <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-total-value" data-private>{formatCurrency(data.totalValue)}</div>
             <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
             <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
           </CardContent>
@@ -137,7 +137,7 @@ export default function Dashboard() {
             <div className="space-y-4">
               <div className="flex items-center justify-between py-2 border-b">
                 <span className="text-sm font-medium">Grand Total</span>
-                <span className="text-lg font-bold font-mono" data-testid="text-breakup-grand-total">{formatCurrency(data.totalValue)}</span>
+                <span className="text-lg font-bold font-mono" data-testid="text-breakup-grand-total" data-private>{formatCurrency(data.totalValue)}</span>
               </div>
               <div className="space-y-2">
                 {Object.entries(data.typeBreakdown || {})
@@ -148,7 +148,7 @@ export default function Dashboard() {
                         <div className="size-3 rounded-sm" style={{ backgroundColor: TYPE_COLORS[type] || "#94a3b8" }} />
                         <span className="text-sm">{type}</span>
                       </div>
-                      <div className="text-right">
+                      <div className="text-right" data-private>
                         <span className="text-sm font-mono font-medium">{formatCurrency(value as number)}</span>
                         <span className="text-xs text-muted-foreground ml-2">
                           ({(((value as number) / (data.totalValue || 1)) * 100).toFixed(1)}%)
@@ -233,8 +233,8 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2">
                       <div className="size-3 rounded-sm" style={{ backgroundColor: t.fill }} />
                       <span className="text-sm font-medium">{t.name}</span>
-                      <span className="text-sm font-mono text-muted-foreground">{formatCurrency(t.value)}</span>
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-sm font-mono text-muted-foreground" data-private>{formatCurrency(t.value)}</span>
+                      <span className="text-xs text-muted-foreground" data-private>
                         ({((t.value / (data.totalValue || 1)) * 100).toFixed(1)}%)
                       </span>
                     </div>
@@ -264,7 +264,7 @@ export default function Dashboard() {
                       {p.date && <p className="text-xs text-muted-foreground">as of {p.date}</p>}
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right" data-private>
                     <p className="text-sm font-mono font-medium">
                       {p.currency !== "INR" ? (
                         <>
@@ -366,7 +366,7 @@ export default function Dashboard() {
                       <p className="text-xs text-muted-foreground mt-0.5">{h.portfolioName}</p>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right" data-private>
                     <p className="text-sm font-mono font-medium">{formatCurrency(h.currentValue)}</p>
                     {h.gainPct !== null && (
                       <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
@@ -398,7 +398,7 @@ export default function Dashboard() {
                       <p className="text-sm font-medium">{h.companyName}</p>
                       <p className="text-xs text-muted-foreground">{h.portfolioName}</p>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right" data-private>
                       <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
                       </div>
@@ -493,7 +493,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2 text-xs">
                       <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                       <span className="text-muted-foreground">{e.name}</span>
-                      <span className="font-mono text-muted-foreground">{formatCurrency(e.value)}</span>
+                      <span className="font-mono text-muted-foreground" data-private>{formatCurrency(e.value)}</span>
                     </div>
                   ))}
                 </div>

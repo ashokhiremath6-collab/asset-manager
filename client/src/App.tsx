@@ -53,6 +53,7 @@ import ManualPortfolio from "@/pages/ManualPortfolio";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
+import { PrivacyProvider } from "@/contexts/PrivacyContext";
 import { Loader2 } from "lucide-react";
 
 function Router() {
@@ -143,9 +144,11 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Toaster />
-        <AppContent />
-        <UpdateBanner />
+        <PrivacyProvider>
+          <Toaster />
+          <AppContent />
+          <UpdateBanner />
+        </PrivacyProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );

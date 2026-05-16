@@ -41,6 +41,7 @@ import {
   GitCompare,
   RefreshCw,
   BookMarked,
+  EyeOff,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,6 +49,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
+import { usePrivacy } from "@/contexts/PrivacyContext";
 
 interface SidebarLayoutProps {
   children: React.ReactNode;
@@ -105,6 +107,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const [portfolioExpanded, setPortfolioExpanded] = useState(true);
   const [pmsExpanded, setPmsExpanded] = useState(false);
   const queryClient = useQueryClient();
+  const { privacyMode, togglePrivacy } = usePrivacy();
 
   const { data: userData } = useQuery({
     queryKey: ["/api/user"],
@@ -426,6 +429,19 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
           <div className="overflow-hidden flex-1">
             <p className="text-sm font-medium text-sidebar-foreground truncate">{userData?.username || "User"}</p>
           </div>
+          <button
+            data-testid="button-privacy-toggle"
+            onClick={togglePrivacy}
+            className={cn(
+              "p-1.5 rounded transition-colors",
+              privacyMode
+                ? "text-amber-400 bg-amber-400/10 hover:bg-amber-400/20"
+                : "text-sidebar-foreground/50 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+            )}
+            title={privacyMode ? "Privacy mode ON — click to reveal" : "Privacy mode — hide portfolio values"}
+          >
+            <EyeOff className="size-4" />
+          </button>
           <button
             data-testid="button-reload-page"
             onClick={() => window.location.reload()}

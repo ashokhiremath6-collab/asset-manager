@@ -193,4 +193,12 @@
   .card-gradient {
     @apply bg-linear-to-b from-card to-card/95;
   }
+
+  /* Privacy Mode — blur sensitive financial values */
+  .privacy-mode [data-private] {
+    filter: blur(7px);
+    user-select: none;
+    transition: filter 0.2s ease;
+    border-radius: 4px;
+  }
 }
