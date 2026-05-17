@@ -5,7 +5,7 @@ import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassific
 import {
   forecastEPSValue, forecastBookValue, combineFinancialValuation,
   getNBFCScenarioDefaults, getBankScenarioDefaults, getJustifiedPBRange,
-  getNBFCRiskFlags,
+  getNBFCRiskFlags, getBankRiskFlags,
 } from "@/lib/financialForecast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -281,12 +281,17 @@ export default function ForecastTool() {
       ? getNBFCRiskFlags({ roe: roe ?? undefined })
       : null;
 
+    const bankRiskFlags = sectorType === 'BANK'
+      ? getBankRiskFlags({ roe: roe ?? undefined })
+      : null;
+
     return {
       sectorType,
       currentBVPS,
       currentPB,
       pbCheck,
       nbfcRiskFlags,
+      bankRiskFlags,
       hasPE: currentEPS != null && currentEPS > 0 && currentPE != null,
       hasPB: currentBVPS != null && currentBVPS > 0 && currentPB != null,
       rows: (['bear', 'base', 'bull'] as const).map(key => {
@@ -892,6 +897,36 @@ export default function ForecastTool() {
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     Current P/B is within the ROE-justified range.
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* Bank Risk Checks */}
+            {financialScenarios.bankRiskFlags != null && (
+              <div className="rounded-lg border bg-muted/20 px-4 py-3 text-xs space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-muted-foreground uppercase tracking-wide text-[11px]">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Bank Risk Checks
+                </div>
+                {financialScenarios.bankRiskFlags.length === 0 ? (
+                  <div className="flex items-center gap-1.5 text-emerald-500">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    No major bank risk flags detected from available data.
+                  </div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {financialScenarios.bankRiskFlags.map((flag, i) => (
+                      <li key={i} className={`flex items-start gap-1.5 ${flag.level === 'high' ? 'text-red-400' : 'text-amber-400'}`}>
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          <span className="font-semibold uppercase text-[10px] tracking-wide mr-1.5">
+                            {flag.level === 'high' ? 'High' : 'Medium'}
+                          </span>
+                          {flag.message}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}

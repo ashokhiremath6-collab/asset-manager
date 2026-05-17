@@ -180,6 +180,48 @@ export function getNBFCRiskFlags(metrics: NBFCRiskInput): RiskFlag[] {
   return flags;
 }
 
+export interface BankRiskInput {
+  casaRatio?: number | null;
+  creditDepositRatio?: number | null;
+  creditCost?: number | null;
+  gnpa?: number | null;
+  nnpa?: number | null;
+  provisionCoverage?: number | null;
+  roe?: number | null;
+  capitalAdequacy?: number | null;
+}
+
+export function getBankRiskFlags(metrics: BankRiskInput): RiskFlag[] {
+  const flags: RiskFlag[] = [];
+
+  if (metrics.casaRatio != null && metrics.casaRatio < 30) {
+    flags.push({ level: "medium", message: "CASA ratio below 30%. Cost of funds may be less competitive." });
+  }
+  if (metrics.creditDepositRatio != null && metrics.creditDepositRatio > 90) {
+    flags.push({ level: "medium", message: "Credit-deposit ratio above 90%. Loan growth may be constrained by deposit growth." });
+  }
+  if (metrics.creditCost != null && metrics.creditCost > 2) {
+    flags.push({ level: "high", message: "Credit cost above 2%. Earnings quality may be under pressure." });
+  }
+  if (metrics.gnpa != null && metrics.gnpa > 4) {
+    flags.push({ level: "high", message: "GNPA above 4%. Asset quality risk is elevated." });
+  }
+  if (metrics.nnpa != null && metrics.nnpa > 1.5) {
+    flags.push({ level: "medium", message: "NNPA above 1.5%. Watch provisioning risk." });
+  }
+  if (metrics.provisionCoverage != null && metrics.provisionCoverage < 65) {
+    flags.push({ level: "medium", message: "Provision coverage below 65%. Buffer against bad loans may be weak." });
+  }
+  if (metrics.roe != null && metrics.roe < 12) {
+    flags.push({ level: "medium", message: "ROE below 12%. High P/B valuation may not be justified." });
+  }
+  if (metrics.capitalAdequacy != null && metrics.capitalAdequacy < 13) {
+    flags.push({ level: "high", message: "Capital adequacy below 13%. Growth or dividend capacity may be constrained." });
+  }
+
+  return flags;
+}
+
 export function getJustifiedPBRange(
   roe: number,
   sectorType: FinancialSectorType,
