@@ -1393,15 +1393,14 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
   try {
     const result = await withTimeout(
       yahooFinance.quoteSummary(key, {
-        modules: ['incomeStatementHistory', 'price', 'defaultKeyStatistics', 'summaryDetail'] as any,
-      }),
+        modules: ['incomeStatementHistory', 'earnings', 'price', 'defaultKeyStatistics', 'summaryDetail'] as any,
+      }, { validateResult: false } as any),
       18000,
       `yahooHistoricals(${key})`
     );
     if (!result) return empty;
 
     const r = result as any;
-    const ish: any[] | undefined = r.incomeStatementHistory?.incomeStatementHistory;
     const companyName: string | null = r.price?.longName || r.price?.shortName || null;
     const currency: string = r.price?.currency || 'USD';
     const currentPrice: number | null = r.price?.regularMarketPrice ?? null;
@@ -1410,35 +1409,60 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
     const marketCap: number | null =
       r.summaryDetail?.marketCap ?? r.defaultKeyStatistics?.marketCap ?? null;
     const bookValue: number | null = r.defaultKeyStatistics?.bookValue ?? null;
+    const sharesOutstanding: number | null = r.defaultKeyStatistics?.sharesOutstanding ?? null;
+    const trailingEps: number | null = r.defaultKeyStatistics?.trailingEps ?? null;
 
-    if (!ish || ish.length < 2) {
+    // ── Build yearly map from all available sources ──────────────────────────
+    // Key: fiscal year number (e.g. 2024), value: { revenue, netIncome }
+    const yearMap: Map<number, { revenue: number | null; netIncome: number | null }> = new Map();
+
+    // Source 1: earnings.financialsChart.yearly (most reliable since Nov 2024)
+    const earningsYearly: any[] = r.earnings?.financialsChart?.yearly || [];
+    for (const y of earningsYearly) {
+      const yr = typeof y.date === 'number' ? y.date : null;
+      if (!yr) continue;
+      yearMap.set(yr, {
+        revenue: y.revenue != null ? Number(y.revenue) : null,
+        netIncome: y.earnings != null ? Number(y.earnings) : null,  // "earnings" field = net income
+      });
+    }
+
+    // Source 2: incomeStatementHistory (may add/override with endDate-based year)
+    const ish: any[] = r.incomeStatementHistory?.incomeStatementHistory || [];
+    for (const s of ish) {
+      const d: Date = s.endDate instanceof Date ? s.endDate : new Date(s.endDate);
+      const yr = d.getFullYear();
+      const existing = yearMap.get(yr);
+      yearMap.set(yr, {
+        revenue: existing?.revenue ?? (s.totalRevenue != null ? Number(s.totalRevenue) : null),
+        netIncome: existing?.netIncome ?? (s.netIncome != null ? Number(s.netIncome) : null),
+      });
+    }
+
+    if (yearMap.size < 2) {
       const partial = { ...empty, companyName, currency, currentPrice, currentPE, marketCap, bookValue };
       yahooHistCache[key] = { data: partial, ts: Date.now() };
       return partial;
     }
 
-    // Sort chronologically (oldest first — Yahoo returns newest first)
-    const sorted = [...ish].sort((a: any, b: any) => {
-      const da = a.endDate instanceof Date ? a.endDate.getTime() : new Date(a.endDate).getTime();
-      const db = b.endDate instanceof Date ? b.endDate.getTime() : new Date(b.endDate).getTime();
-      return da - db;
-    });
+    // Sort years chronologically
+    const sortedYears = [...yearMap.keys()].sort((a, b) => a - b);
 
-    const years = sorted.map((s: any) => {
-      const d: Date = s.endDate instanceof Date ? s.endDate : new Date(s.endDate);
-      return `FY ${d.getFullYear()}`;
-    });
-    const eps = sorted.map((s: any) => {
-      const v = s.dilutedEPS ?? s.basicEPS;
-      return v != null && !isNaN(Number(v)) ? Number(v) : null;
-    });
-    const sales = sorted.map((s: any) => {
-      const v = s.totalRevenue;
-      return v != null && !isNaN(Number(v)) ? Number(v) : null;
-    });
-    const netProfit = sorted.map((s: any) => {
-      const v = s.netIncome;
-      return v != null && !isNaN(Number(v)) ? Number(v) : null;
+    const years = sortedYears.map(yr => `FY ${yr}`);
+    const sales = sortedYears.map(yr => yearMap.get(yr)!.revenue);
+    const netProfit = sortedYears.map(yr => yearMap.get(yr)!.netIncome);
+
+    // ── Compute EPS: netIncome ÷ sharesOutstanding ───────────────────────────
+    // Yahoo no longer returns dilutedEPS in incomeStatementHistory (deprecated Nov 2024).
+    // We approximate using current sharesOutstanding — slight overstatement for older years
+    // due to buybacks, but directionally correct for regression.
+    const eps = sortedYears.map((yr, i) => {
+      const ni = netProfit[i];
+      if (ni == null) return null;
+      // For the most recent year, prefer trailingEps from defaultKeyStatistics
+      if (i === sortedYears.length - 1 && trailingEps != null && trailingEps > 0) return trailingEps;
+      if (sharesOutstanding && sharesOutstanding > 0) return ni / sharesOutstanding;
+      return null;
     });
 
     const data: ScreenerHistoricals = {
@@ -1458,7 +1482,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
     };
 
     yahooHistCache[key] = { data, ts: Date.now() };
-    console.log(`[yahoo-hist] ${key}: ${years.length} years, EPS=[${eps.map(v => v?.toFixed(2) ?? 'null').join(',')}], currency=${currency}`);
+    console.log(`[yahoo-hist] ${key}: ${years.length} years, EPS=[${eps.map(v => v?.toFixed(2) ?? 'null').join(',')}], currency=${currency}, trailingEps=${trailingEps}`);
     return data;
   } catch (err: any) {
     console.error(`[yahoo-hist] Error fetching ${key}: ${err.message}`);

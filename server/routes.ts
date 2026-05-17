@@ -7983,8 +7983,23 @@ Respond with ONLY valid JSON:
       }
 
       // ── Path B: US bare ticker (no suffix, looks like US stock: all alpha, ≤5 chars) ──
-      // Treat bare uppercase 1-5 char all-alpha tickers as potentially US after Screener miss
+      // For these, try Yahoo Finance FIRST — Screener may have a random Indian company with the same slug
       const looksLikeUSTicker = !looksLikeName && /^[A-Z]{1,5}$/.test(raw) && !isIndian;
+
+      if (looksLikeUSTicker) {
+        console.log(`[forecast] Bare US-style ticker "${upperTicker}" — trying Yahoo Finance first`);
+        const [yahooHist, yahooPeerPE] = await Promise.all([
+          getYahooHistoricals(upperTicker),
+          getYahooPeerMedianPE(upperTicker),
+        ]);
+        if (yahooHist.companyName && yahooHist.currency && yahooHist.currency !== 'INR') {
+          const longRun = getForecastLongRunCAGR(upperTicker, yahooHist.currency);
+          const forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
+          console.log(`[forecast] Yahoo first result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
+          return res.json({ ...forecast, resolvedTicker: yahooHist.ticker });
+        }
+        console.log(`[forecast] Yahoo first miss for "${upperTicker}" (no company or INR currency) — falling back to Screener`);
+      }
 
       // Resolve ticker: Screener search → Yahoo Finance fallback (Indian)
       const resolveSlug = async (query: string): Promise<string | null> => {
@@ -8060,21 +8075,6 @@ Respond with ONLY valid JSON:
           historicals = retryHist;
           forecast = computeStockForecast(historicals, retryPeerMedianPE, INDIA_LONG_RUN_EPS_CAGR);
           console.log(`[forecast] Screener retry for ${resolved}: status=${forecast.status}, company=${forecast.companyName}`);
-        }
-
-        // ── Path C: Screener miss for a bare ticker that looks like US → try Yahoo Finance ──
-        if (!historicals.companyName && looksLikeUSTicker) {
-          console.log(`[forecast] Screener miss for "${screenerTicker}" — looks like US ticker, trying Yahoo Finance…`);
-          const [yahooHist, yahooPeerPE] = await Promise.all([
-            getYahooHistoricals(screenerTicker),
-            getYahooPeerMedianPE(screenerTicker),
-          ]);
-          if (yahooHist.companyName) {
-            const longRun = getForecastLongRunCAGR(screenerTicker, yahooHist.currency);
-            historicals = yahooHist;
-            forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
-            console.log(`[forecast] Yahoo fallback result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
-          }
         }
       }
 
