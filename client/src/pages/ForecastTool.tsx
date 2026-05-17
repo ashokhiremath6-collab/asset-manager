@@ -2,6 +2,10 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassification";
+import {
+  forecastEPSValue, forecastBookValue, combineFinancialValuation,
+  getNBFCScenarioDefaults, getBankScenarioDefaults,
+} from "@/lib/financialForecast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -241,6 +245,70 @@ export default function ForecastTool() {
       targets: projections.map((p: any) => getEffectiveEPS(p.year, p.projectedEPS) * assumptions.basePE * mult),
     }));
   }, [forecast, customEPS]);
+
+  const financialScenarios = useMemo(() => {
+    if (!forecast || forecast.status !== 'ok') return null;
+    const sectorType = classifyFinancialSector(forecast.companyName || '');
+    if (sectorType === 'OTHER') return null;
+
+    const currentEPS = forecast.currentEPS;
+    const currentBVPS = (forecast as any).bookValue as number | null ?? null;
+    const currentPE = forecast.currentPE;
+    const currentPB = (currentBVPS && currentBVPS > 0 && forecast.currentPrice)
+      ? forecast.currentPrice / currentBVPS : null;
+
+    const defaults = sectorType === 'BANK'
+      ? getBankScenarioDefaults(currentPE, currentPB)
+      : getNBFCScenarioDefaults(currentPE, currentPB);
+
+    const YEARS = 3;
+
+    return {
+      sectorType,
+      currentBVPS,
+      currentPB,
+      hasPE: currentEPS != null && currentEPS > 0 && currentPE != null,
+      hasPB: currentBVPS != null && currentBVPS > 0 && currentPB != null,
+      rows: (['bear', 'base', 'bull'] as const).map(key => {
+        const sc = defaults[key];
+
+        const peResult = (currentEPS != null && currentEPS > 0 && sc.exitPE != null)
+          ? forecastEPSValue(currentEPS, sc.epsGrowth, YEARS, sc.exitPE)
+          : null;
+
+        const pbResult = (currentBVPS != null && currentBVPS > 0 && sc.exitPB != null)
+          ? forecastBookValue(currentBVPS, sc.roe, sc.dividendPayoutRatio, YEARS, sc.exitPB)
+          : null;
+
+        const combined = combineFinancialValuation(
+          peResult?.peValue ?? null,
+          pbResult?.pbValue ?? null,
+          sectorType,
+        );
+
+        const upside = (combined.finalTargetPrice != null && forecast.currentPrice)
+          ? ((combined.finalTargetPrice - forecast.currentPrice) / forecast.currentPrice) * 100
+          : null;
+
+        return {
+          key,
+          label: sc.label,
+          epsGrowth: sc.epsGrowth,
+          roe: sc.roe,
+          exitPE: sc.exitPE,
+          exitPB: sc.exitPB,
+          futureEPS: peResult?.futureEPS ?? null,
+          futureBVPS: pbResult?.futureBVPS ?? null,
+          peValue: peResult?.peValue ?? null,
+          pbValue: pbResult?.pbValue ?? null,
+          finalTargetPrice: combined.finalTargetPrice,
+          peWeight: combined.peWeight,
+          pbWeight: combined.pbWeight,
+          upside,
+        };
+      }),
+    };
+  }, [forecast]);
 
   const separatorLabel = forecast?.assumptions?.lastFY || "";
 
@@ -760,6 +828,125 @@ export default function ForecastTool() {
               </div>
             </CardContent>
           </Card>
+
+          {/* ── Financial Services Valuation (BANK / NBFC) ───────────────────── */}
+          {financialScenarios && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4 text-primary" />
+                  Financial Services Valuation — P/E + P/B Method
+                  <span className="ml-auto text-[11px] font-normal text-muted-foreground">
+                    {financialScenarios.sectorType === 'BANK'
+                      ? '40% P/E + 60% P/B (Bank weighting)'
+                      : '60% P/E + 40% P/B (NBFC weighting)'}
+                    {' · '}3-year horizon
+                  </span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 pb-3">
+                {/* Data-missing notes */}
+                {!financialScenarios.hasPE && (
+                  <div className="flex items-center gap-2 mx-4 mb-3 text-[11px] text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    P/E method unavailable because EPS data is missing.
+                  </div>
+                )}
+                {!financialScenarios.hasPB && (
+                  <div className="flex items-center gap-2 mx-4 mb-3 text-[11px] text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded px-3 py-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    P/B method unavailable because book value data is missing.
+                  </div>
+                )}
+                <div className="overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b bg-muted/30">
+                        <th className="text-left px-4 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Scenario</th>
+                        <th className="text-left px-3 py-2.5 font-medium text-muted-foreground">Assumption</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">EPS Growth</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">ROE</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Future EPS</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Future BVPS</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Exit P/E</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Exit P/B</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">P/E Value</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">P/B Value</th>
+                        <th className="text-right px-3 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Weighted Target</th>
+                        <th className="text-right px-4 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Upside</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {financialScenarios.rows.map((row, i) => {
+                        const isBase = row.key === 'base';
+                        const isBear = row.key === 'bear';
+                        const isBull = row.key === 'bull';
+                        const scenarioColor = isBear ? 'text-red-400' : isBull ? 'text-emerald-500' : 'text-blue-400';
+                        return (
+                          <tr key={row.key} className={`border-b last:border-0 ${isBase ? 'bg-primary/5' : ''}`}>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <div className={`flex items-center gap-1.5 font-semibold ${scenarioColor}`}>
+                                {isBear && <TrendingDown className="h-3.5 w-3.5" />}
+                                {isBase && <ChevronRight className="h-3.5 w-3.5" />}
+                                {isBull && <TrendingUp className="h-3.5 w-3.5" />}
+                                {row.key.charAt(0).toUpperCase() + row.key.slice(1)}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 text-muted-foreground max-w-[200px]">
+                              <span className="leading-relaxed">{row.label}</span>
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {(row.epsGrowth * 100).toFixed(1)}%
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {(row.roe * 100).toFixed(1)}%
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.futureEPS != null ? `${cSym}${row.futureEPS.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.futureBVPS != null ? `${cSym}${row.futureBVPS.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` : '—'}
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.exitPE != null ? `${row.exitPE.toFixed(1)}x` : '—'}
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.exitPB != null ? `${row.exitPB.toFixed(1)}x` : '—'}
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.peValue != null ? `${cSym}${row.peValue.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` : '—'}
+                            </td>
+                            <td className="text-right px-3 py-3 font-mono">
+                              {row.pbValue != null ? `${cSym}${row.pbValue.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` : '—'}
+                            </td>
+                            <td className={`text-right px-3 py-3 font-mono font-semibold ${scenarioColor}`}>
+                              {row.finalTargetPrice != null
+                                ? `${cSym}${row.finalTargetPrice.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+                                : '—'}
+                            </td>
+                            <td className="text-right px-4 py-3 font-mono font-semibold">
+                              {row.upside != null ? (
+                                <span className={row.upside >= 0 ? 'text-emerald-500' : 'text-red-400'}>
+                                  {row.upside >= 0 ? '+' : ''}{row.upside.toFixed(1)}%
+                                </span>
+                              ) : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {/* Footnote */}
+                <p className="text-[10px] text-muted-foreground px-4 pt-2">
+                  Defaults pre-filled from sector scenario library. EPS growth and ROE are compounded over 3 years.
+                  {financialScenarios.currentPB != null && (
+                    <> Current P/B: {financialScenarios.currentPB.toFixed(1)}x · BVPS: {cSym}{financialScenarios.currentBVPS?.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}.</>
+                  )}
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
           {/* ── Reverse DCF ──────────────────────────────────────────────────── */}
           {forecast.reverseDCF && (

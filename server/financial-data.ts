@@ -1125,6 +1125,7 @@ export interface StockForecast {
   currentPrice: number | null;
   currentPE: number | null;
   currentEPS: number | null;
+  bookValue: number | null;
   upside: { baseCase: number | null; bullCase: number | null };
   reverseDCF?: {
     horizon: number;           // projection years (10)
@@ -1542,6 +1543,7 @@ export function computeStockForecast(
     disruption: { detected: false, disruptedYears: [], description: '' },
     projections: [], assumptions: emptyAssumptions,
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS: null,
+    bookValue: h.bookValue ?? null,
     upside: { baseCase: null, bullCase: null },
   };
 
@@ -1722,6 +1724,7 @@ export function computeStockForecast(
       lastFY,
     },
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS,
+    bookValue: h.bookValue ?? null,
     upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
     reverseDCF,
   };
