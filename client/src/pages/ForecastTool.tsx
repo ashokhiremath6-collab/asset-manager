@@ -127,6 +127,19 @@ export default function ForecastTool() {
 
   const resetCustomEPS = () => setCustomEPS({});
 
+  // Financial forecast assumption overrides (BANK / NBFC only)
+  type FsScenarioOverrides = Partial<Record<'epsGrowth' | 'roe' | 'exitPE' | 'exitPB', string>>;
+  const FS_EMPTY = { bear: {} as FsScenarioOverrides, base: {} as FsScenarioOverrides, bull: {} as FsScenarioOverrides, dividendPayoutRatio: '', currentBVPS: '', currentPB: '' };
+  const [fsOverrides, setFsOverrides] = useState(FS_EMPTY);
+  const resetFsOverrides = () => setFsOverrides(FS_EMPTY);
+  const setFsScenarioField = (key: 'bear' | 'base' | 'bull', field: keyof FsScenarioOverrides, value: string) =>
+    setFsOverrides(prev => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
+  const hasFinancialOverrides =
+    (['bear', 'base', 'bull'] as const).some(k => Object.values(fsOverrides[k]).some(v => (v ?? '').trim() !== '')) ||
+    fsOverrides.dividendPayoutRatio.trim() !== '' ||
+    fsOverrides.currentBVPS.trim() !== '' ||
+    fsOverrides.currentPB.trim() !== '';
+
   // ── Company name search / autocomplete ────────────────────────────────────
   const [showDropdown, setShowDropdown] = useState(false);
   const [debouncedInput, setDebouncedInput] = useState("");
@@ -169,6 +182,7 @@ export default function ForecastTool() {
     setTicker(item.slug);
     setShowDropdown(false);
     resetCustomEPS();
+    resetFsOverrides();
   };
 
   const { data: forecast, isLoading, error, refetch } = useQuery({
@@ -253,28 +267,39 @@ export default function ForecastTool() {
     if (sectorType === 'OTHER') return null;
 
     const currentEPS = forecast.currentEPS;
-    const currentBVPS = (forecast as any).bookValue as number | null ?? null;
+    const actualBVPS = (forecast as any).bookValue as number | null ?? null;
     const currentPE = forecast.currentPE;
-    const currentPB = (currentBVPS && currentBVPS > 0 && forecast.currentPrice)
-      ? forecast.currentPrice / currentBVPS : null;
+    const actualPB = (actualBVPS && actualBVPS > 0 && forecast.currentPrice)
+      ? forecast.currentPrice / actualBVPS : null;
+
+    // Parse helpers — user enters whole numbers (15 → 0.15) for pct, raw for multiples
+    const parsePct = (s?: string) => { const v = parseFloat(s ?? ''); return isNaN(v) ? null : v / 100; };
+    const parseNum = (s?: string) => { const v = parseFloat(s ?? ''); return isNaN(v) ? null : v; };
+
+    // Effective BVPS / P/B: actual data first, then user overrides fill gaps
+    const overrideBVPS = parseNum(fsOverrides.currentBVPS);
+    const overridePB   = parseNum(fsOverrides.currentPB);
+    const effectiveBVPS = actualBVPS ?? overrideBVPS;
+    const effectivePB   = actualPB
+      ?? overridePB
+      ?? (overrideBVPS && overrideBVPS > 0 && forecast.currentPrice
+          ? forecast.currentPrice / overrideBVPS : null);
 
     const defaults = sectorType === 'BANK'
-      ? getBankScenarioDefaults(currentPE, currentPB)
-      : getNBFCScenarioDefaults(currentPE, currentPB);
+      ? getBankScenarioDefaults(currentPE, effectivePB)
+      : getNBFCScenarioDefaults(currentPE, effectivePB);
 
     const YEARS = 3;
+    const overrideDividend = parsePct(fsOverrides.dividendPayoutRatio);
 
     const roe = (forecast as any).roe as number | null ?? null;
     const pbCheck = (() => {
-      if (roe == null || currentPB == null) return null;
+      if (roe == null || effectivePB == null) return null;
       const range = getJustifiedPBRange(roe, sectorType);
       if (!range) return null;
-      const verdict = currentPB > range.high
-        ? 'expensive'
-        : currentPB < range.low
-        ? 'conservative'
-        : 'fair';
-      return { roe, currentPB, range, verdict };
+      const verdict = effectivePB > range.high ? 'expensive'
+        : effectivePB < range.low ? 'conservative' : 'fair';
+      return { roe, currentPB: effectivePB, range, verdict };
     })();
 
     const nbfcRiskFlags = sectorType === 'NBFC'
@@ -287,22 +312,30 @@ export default function ForecastTool() {
 
     return {
       sectorType,
-      currentBVPS,
-      currentPB,
+      currentBVPS: effectiveBVPS,
+      currentPB: effectivePB,
       pbCheck,
       nbfcRiskFlags,
       bankRiskFlags,
+      missingBVPS: actualBVPS == null,
+      missingPB: actualPB == null,
+      rawDefaults: defaults,
       hasPE: currentEPS != null && currentEPS > 0 && currentPE != null,
-      hasPB: currentBVPS != null && currentBVPS > 0 && currentPB != null,
+      hasPB: effectiveBVPS != null && effectiveBVPS > 0 && effectivePB != null,
       rows: (['bear', 'base', 'bull'] as const).map(key => {
         const sc = defaults[key];
+        const epsGrowth         = parsePct(fsOverrides[key].epsGrowth)  ?? sc.epsGrowth;
+        const rowRoe            = parsePct(fsOverrides[key].roe)         ?? sc.roe;
+        const exitPE            = parseNum(fsOverrides[key].exitPE)      ?? sc.exitPE;
+        const exitPB            = parseNum(fsOverrides[key].exitPB)      ?? sc.exitPB;
+        const dividendPayoutRatio = overrideDividend ?? sc.dividendPayoutRatio;
 
-        const peResult = (currentEPS != null && currentEPS > 0 && sc.exitPE != null)
-          ? forecastEPSValue(currentEPS, sc.epsGrowth, YEARS, sc.exitPE)
+        const peResult = (currentEPS != null && currentEPS > 0 && exitPE != null)
+          ? forecastEPSValue(currentEPS, epsGrowth, YEARS, exitPE)
           : null;
 
-        const pbResult = (currentBVPS != null && currentBVPS > 0 && sc.exitPB != null)
-          ? forecastBookValue(currentBVPS, sc.roe, sc.dividendPayoutRatio, YEARS, sc.exitPB)
+        const pbResult = (effectiveBVPS != null && effectiveBVPS > 0 && exitPB != null)
+          ? forecastBookValue(effectiveBVPS, rowRoe, dividendPayoutRatio, YEARS, exitPB)
           : null;
 
         const combined = combineFinancialValuation(
@@ -318,10 +351,10 @@ export default function ForecastTool() {
         return {
           key,
           label: sc.label,
-          epsGrowth: sc.epsGrowth,
-          roe: sc.roe,
-          exitPE: sc.exitPE,
-          exitPB: sc.exitPB,
+          epsGrowth,
+          roe: rowRoe,
+          exitPE,
+          exitPB,
           futureEPS: peResult?.futureEPS ?? null,
           futureBVPS: pbResult?.futureBVPS ?? null,
           peValue: peResult?.peValue ?? null,
@@ -333,7 +366,7 @@ export default function ForecastTool() {
         };
       }),
     };
-  }, [forecast]);
+  }, [forecast, fsOverrides]);
 
   const separatorLabel = forecast?.assumptions?.lastFY || "";
 
@@ -960,6 +993,120 @@ export default function ForecastTool() {
                 )}
               </div>
             )}
+
+            {/* Financial Forecast Assumption Overrides */}
+            <div className="rounded-lg border bg-muted/10 px-4 py-3 space-y-3">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+                  Financial Forecast Assumption Overrides
+                </span>
+                {hasFinancialOverrides && (
+                  <Button
+                    variant="ghost" size="sm"
+                    className="h-5 px-2 text-[10px] ml-auto text-muted-foreground hover:text-foreground"
+                    onClick={resetFsOverrides}
+                  >
+                    Reset to defaults
+                  </Button>
+                )}
+              </div>
+
+              {/* Per-scenario overrides */}
+              <div className="overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-muted-foreground border-b">
+                      <th className="text-left py-1.5 pr-3 font-medium w-16">Scenario</th>
+                      <th className="text-center py-1.5 px-1.5 font-medium whitespace-nowrap">EPS Growth %</th>
+                      <th className="text-center py-1.5 px-1.5 font-medium whitespace-nowrap">ROE %</th>
+                      <th className="text-center py-1.5 px-1.5 font-medium whitespace-nowrap">Exit P/E</th>
+                      <th className="text-center py-1.5 px-1.5 font-medium whitespace-nowrap">Exit P/B</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(['bear', 'base', 'bull'] as const).map(key => {
+                      const sc = financialScenarios.rawDefaults[key];
+                      const color = key === 'bear' ? 'text-red-400' : key === 'bull' ? 'text-emerald-500' : 'text-blue-400';
+                      return (
+                        <tr key={key} className="border-b last:border-0">
+                          <td className={`py-1.5 pr-3 font-semibold ${color}`}>
+                            {key.charAt(0).toUpperCase() + key.slice(1)}
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <Input
+                              className="h-7 w-20 text-xs text-right font-mono mx-auto block"
+                              placeholder={(sc.epsGrowth * 100).toFixed(0)}
+                              value={fsOverrides[key].epsGrowth ?? ''}
+                              onChange={e => setFsScenarioField(key, 'epsGrowth', e.target.value)}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <Input
+                              className="h-7 w-20 text-xs text-right font-mono mx-auto block"
+                              placeholder={(sc.roe * 100).toFixed(0)}
+                              value={fsOverrides[key].roe ?? ''}
+                              onChange={e => setFsScenarioField(key, 'roe', e.target.value)}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <Input
+                              className="h-7 w-20 text-xs text-right font-mono mx-auto block"
+                              placeholder={sc.exitPE != null ? sc.exitPE.toFixed(1) : '—'}
+                              value={fsOverrides[key].exitPE ?? ''}
+                              onChange={e => setFsScenarioField(key, 'exitPE', e.target.value)}
+                            />
+                          </td>
+                          <td className="py-1.5 px-1.5">
+                            <Input
+                              className="h-7 w-20 text-xs text-right font-mono mx-auto block"
+                              placeholder={sc.exitPB != null ? sc.exitPB.toFixed(1) : '—'}
+                              value={fsOverrides[key].exitPB ?? ''}
+                              onChange={e => setFsScenarioField(key, 'exitPB', e.target.value)}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Global overrides */}
+              <div className="flex flex-wrap gap-3 pt-1">
+                <div>
+                  <div className="text-[11px] text-muted-foreground mb-1">Dividend Payout %</div>
+                  <Input
+                    className="h-7 w-24 text-xs text-right font-mono"
+                    placeholder={`${(financialScenarios.rawDefaults.base.dividendPayoutRatio * 100).toFixed(0)}`}
+                    value={fsOverrides.dividendPayoutRatio}
+                    onChange={e => setFsOverrides(prev => ({ ...prev, dividendPayoutRatio: e.target.value }))}
+                  />
+                </div>
+                {financialScenarios.missingBVPS && (
+                  <div>
+                    <div className="text-[11px] text-muted-foreground mb-1">Current BVPS ({cSym})</div>
+                    <Input
+                      className="h-7 w-28 text-xs text-right font-mono"
+                      placeholder="Enter BVPS"
+                      value={fsOverrides.currentBVPS}
+                      onChange={e => setFsOverrides(prev => ({ ...prev, currentBVPS: e.target.value }))}
+                    />
+                  </div>
+                )}
+                {financialScenarios.missingPB && (
+                  <div>
+                    <div className="text-[11px] text-muted-foreground mb-1">Current P/B</div>
+                    <Input
+                      className="h-7 w-24 text-xs text-right font-mono"
+                      placeholder="e.g. 3.5"
+                      value={fsOverrides.currentPB}
+                      onChange={e => setFsOverrides(prev => ({ ...prev, currentPB: e.target.value }))}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
 
             <Card>
               <CardHeader className="pb-3">
