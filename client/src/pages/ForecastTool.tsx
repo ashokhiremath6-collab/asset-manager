@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassification";
 import {
   forecastEPSValue, forecastBookValue, combineFinancialValuation,
-  getNBFCScenarioDefaults, getBankScenarioDefaults,
+  getNBFCScenarioDefaults, getBankScenarioDefaults, getJustifiedPBRange,
 } from "@/lib/financialForecast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -263,10 +263,24 @@ export default function ForecastTool() {
 
     const YEARS = 3;
 
+    const roe = (forecast as any).roe as number | null ?? null;
+    const pbCheck = (() => {
+      if (roe == null || currentPB == null) return null;
+      const range = getJustifiedPBRange(roe, sectorType);
+      if (!range) return null;
+      const verdict = currentPB > range.high
+        ? 'expensive'
+        : currentPB < range.low
+        ? 'conservative'
+        : 'fair';
+      return { roe, currentPB, range, verdict };
+    })();
+
     return {
       sectorType,
       currentBVPS,
       currentPB,
+      pbCheck,
       hasPE: currentEPS != null && currentEPS > 0 && currentPE != null,
       hasPB: currentBVPS != null && currentBVPS > 0 && currentPB != null,
       rows: (['bear', 'base', 'bull'] as const).map(key => {
@@ -831,6 +845,51 @@ export default function ForecastTool() {
 
           {/* ── Financial Services Valuation (BANK / NBFC) ───────────────────── */}
           {financialScenarios && (
+            <>
+            {/* ROE-based P/B check */}
+            {financialScenarios.pbCheck && (
+              <div className="rounded-lg border bg-muted/20 px-4 py-3 text-xs space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-muted-foreground uppercase tracking-wide text-[11px]">
+                  <Info className="h-3.5 w-3.5" />
+                  ROE-based P/B Check
+                </div>
+                <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+                  <div>
+                    <span className="text-muted-foreground">Current ROE</span>
+                    <span className="ml-2 font-mono font-semibold">{financialScenarios.pbCheck.roe.toFixed(1)}%</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Current P/B</span>
+                    <span className="ml-2 font-mono font-semibold">{financialScenarios.pbCheck.currentPB.toFixed(1)}x</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Suggested P/B range</span>
+                    <span className="ml-2 font-mono font-semibold">
+                      {financialScenarios.pbCheck.range.low.toFixed(1)}x – {financialScenarios.pbCheck.range.high.toFixed(1)}x
+                    </span>
+                  </div>
+                </div>
+                {financialScenarios.pbCheck.verdict === 'expensive' && (
+                  <div className="flex items-center gap-1.5 text-red-400">
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                    Current P/B appears expensive relative to ROE.
+                  </div>
+                )}
+                {financialScenarios.pbCheck.verdict === 'conservative' && (
+                  <div className="flex items-center gap-1.5 text-emerald-500">
+                    <TrendingDown className="h-3.5 w-3.5 shrink-0" />
+                    Current P/B appears conservative relative to ROE.
+                  </div>
+                )}
+                {financialScenarios.pbCheck.verdict === 'fair' && (
+                  <div className="flex items-center gap-1.5 text-blue-400">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    Current P/B is within the ROE-justified range.
+                  </div>
+                )}
+              </div>
+            )}
+
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -946,6 +1005,7 @@ export default function ForecastTool() {
                 </p>
               </CardContent>
             </Card>
+            </>
           )}
 
           {/* ── Reverse DCF ──────────────────────────────────────────────────── */}

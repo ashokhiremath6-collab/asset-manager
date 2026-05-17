@@ -134,6 +134,32 @@ export function getBankScenarioDefaults(
   };
 }
 
+export interface JustifiedPBRange {
+  low: number;
+  high: number;
+}
+
+export function getJustifiedPBRange(
+  roe: number,
+  sectorType: FinancialSectorType,
+): JustifiedPBRange | null {
+  if (sectorType === "NBFC") {
+    if (roe < 12) return { low: 1.0, high: 2.0 };
+    if (roe < 15) return { low: 1.5, high: 2.5 };
+    if (roe < 18) return { low: 2.5, high: 3.8 };
+    if (roe < 21) return { low: 3.5, high: 5.5 };
+    return { low: 5.0, high: 7.0 };
+  }
+  if (sectorType === "BANK") {
+    if (roe < 10) return { low: 0.7, high: 1.2 };
+    if (roe < 13) return { low: 1.0, high: 1.8 };
+    if (roe < 16) return { low: 1.5, high: 2.5 };
+    if (roe < 19) return { low: 2.2, high: 3.5 };
+    return { low: 3.0, high: 4.5 };
+  }
+  return null;
+}
+
 export function combineFinancialValuation(
   peValue: number | null | undefined,
   pbValue: number | null | undefined,
