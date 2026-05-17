@@ -1043,15 +1043,15 @@ export async function getExchangeRate(from: string, to: string): Promise<number>
 
 export async function searchYahooFinance(query: string): Promise<Array<{ name: string; ticker: string; exchange: string; market: string; currency: string }>> {
   try {
-    const result: any = await yahooFinance.search(query, { newsCount: 0, quotesCount: 10 });
+    const result: any = await yahooFinance.search(query, { newsCount: 0, quotesCount: 10 }, { validateResult: false });
     return (result.quotes || [])
-      .filter((q: any) => q.quoteType === "EQUITY" && q.symbol)
+      .filter((q: any) => q.symbol && (q.quoteType === "EQUITY" || !q.quoteType))
       .map((q: any) => ({
         name: q.longname || q.shortname || q.symbol,
         ticker: q.symbol,
-        exchange: q.exchange || "",
-        market: q.exchDisp || "",
-        currency: "",
+        exchange: q.exchange || q.fullExchangeName || "",
+        market: q.exchDisp || q.fullExchangeName || "",
+        currency: q.currency || "",
       }));
   } catch (err: any) {
     console.error(`[financial-data] Search error for "${query}":`, err.message);

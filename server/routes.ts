@@ -7904,7 +7904,7 @@ Respond with ONLY valid JSON:
             .map((r: any) => ({
               slug: r.ticker.toUpperCase(),
               name: r.name,
-              exchange: r.exchange || '',
+              exchange: r.market || r.exchange || '',
               currency: r.currency || '',
               market: r.market || '',
               isForeign: true,
