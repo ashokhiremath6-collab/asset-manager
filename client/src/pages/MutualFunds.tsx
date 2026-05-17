@@ -686,7 +686,7 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
-            <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`}>
+            <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`} data-private>
               {summary?.totalValue ? `₹${formatCurrency(summary.totalValue)}` : "--"}
             </p>
           </div>
@@ -749,7 +749,7 @@ function ConsolidatedMFCard() {
           <div className="flex items-center gap-6">
             <div className="text-right">
               <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Value</p>
-              <p className="text-lg font-bold">₹{formatCurrency(consolidated.totalValue)}</p>
+              <p className="text-lg font-bold" data-private>₹{formatCurrency(consolidated.totalValue)}</p>
             </div>
             <div className="text-right">
               <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Entities</p>
