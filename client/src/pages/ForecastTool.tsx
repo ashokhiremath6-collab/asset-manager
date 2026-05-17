@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
-const EXAMPLES_FOREIGN = ["AAPL", "MSFT", "005930.KS", "0700.HK"];
+const EXAMPLES_FOREIGN = ["AAPL", "MSFT", "005930.KS", "0700.HK", "TSMC34.SA"];
 const EXAMPLES = [...EXAMPLES_INDIA, ...EXAMPLES_FOREIGN];
 
 function fmt(n: number | null | undefined, dec = 0): string {
@@ -263,7 +263,7 @@ export default function ForecastTool() {
             <div className="relative flex-1 max-w-md" ref={searchRef}>
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Company name or ticker (e.g. RELIANCE, AAPL, 005930.KS, 0700.HK)"
+                placeholder="Company name or ticker (e.g. RELIANCE, AAPL, 005930.KS, 0700.HK, TSMC34.SA)"
                 value={input}
                 onChange={e => { setInput(e.target.value); setShowDropdown(true); }}
                 onKeyDown={e => { if (e.key === "Enter") { setShowDropdown(false); handleSearch(); } if (e.key === "Escape") setShowDropdown(false); }}
@@ -315,7 +315,7 @@ export default function ForecastTool() {
           </div>
           <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1">
             <Info className="h-3 w-3 shrink-0" />
-            Indian stocks: Screener.in ticker without .NS/.BO (e.g. RELIANCE). US stocks: bare ticker (AAPL). Korea: append .KS (005930.KS). HK/China: append .HK or .SS (0700.HK).
+            Indian stocks: Screener.in ticker without .NS/.BO (e.g. RELIANCE). US stocks: bare ticker (AAPL). Korea: .KS/.KQ · HK: .HK · China: .SS/.SZ · Brazil: .SA · Toronto: .TO · London: .L · Australia: .AX
           </p>
         </CardContent>
       </Card>
@@ -374,7 +374,7 @@ export default function ForecastTool() {
                     Looked up: <span className="font-mono">{(forecast as any).resolvedTicker || ticker}</span>
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Indian stocks: use Screener.in slug (e.g. <span className="font-mono">ASTECLIFE</span>). US: bare ticker (<span className="font-mono">AAPL</span>). Korean: add .KS (<span className="font-mono">005930.KS</span>). HK: add .HK (<span className="font-mono">0700.HK</span>).
+                    Indian stocks: use Screener.in slug (e.g. <span className="font-mono">ASTECLIFE</span>). US: bare ticker (<span className="font-mono">AAPL</span>). Korea: <span className="font-mono">.KS</span> · HK: <span className="font-mono">.HK</span> · Brazil: <span className="font-mono">.SA</span> · London: <span className="font-mono">.L</span> · Toronto: <span className="font-mono">.TO</span>
                   </div>
                 </>
               )}

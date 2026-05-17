@@ -7920,7 +7920,7 @@ Respond with ONLY valid JSON:
 
   // Detect if a ticker uses a known non-Indian exchange suffix
   function isNonIndianExchangeTicker(t: string): boolean {
-    return /\.(KS|KQ|HK|SS|SZ|T|AX|L|PA|F|DE|MI|MC|BR|STO|HE|CO|OL|SW|BE|MX|IS|TA|JK|KL|BK|TW|TWO)$/i.test(t);
+    return /\.(KS|KQ|HK|SS|SZ|T|AX|L|PA|F|DE|MI|MC|BR|STO|ST|HE|CO|OL|SW|SW|BE|MX|IS|TA|JK|KL|BK|TW|TWO|SA|TO|V|SI|SG|AS|VX|VI|WA|NZ|AT|PR|LS|IL|TLV|BA|CL|SN|LM)$/i.test(t);
   }
 
   // Select long-run EPS CAGR constant based on the detected market
