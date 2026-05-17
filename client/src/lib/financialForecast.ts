@@ -93,6 +93,47 @@ export function getNBFCScenarioDefaults(
   };
 }
 
+export interface BankScenarios {
+  bear: ScenarioDefaults;
+  base: ScenarioDefaults;
+  bull: ScenarioDefaults;
+}
+
+export function getBankScenarioDefaults(
+  currentPE: number | null | undefined,
+  currentPB: number | null | undefined,
+): BankScenarios {
+  const pe = currentPE != null && isFinite(currentPE) ? currentPE : null;
+  const pb = currentPB != null && isFinite(currentPB) ? currentPB : null;
+
+  return {
+    bear: {
+      epsGrowth: 0.06,
+      roe: 0.12,
+      exitPE: pe != null ? pe * 0.75 : null,
+      exitPB: pb != null ? pb * 0.75 : null,
+      dividendPayoutRatio: 0.25,
+      label: "Loan growth slows, credit cost rises, valuation de-rates",
+    },
+    base: {
+      epsGrowth: 0.11,
+      roe: 0.15,
+      exitPE: pe,
+      exitPB: pb,
+      dividendPayoutRatio: 0.25,
+      label: "Stable loan growth, controlled credit cost, normal valuation",
+    },
+    bull: {
+      epsGrowth: 0.15,
+      roe: 0.18,
+      exitPE: pe != null ? pe * 1.15 : null,
+      exitPB: pb != null ? pb * 1.20 : null,
+      dividendPayoutRatio: 0.25,
+      label: "Strong loan growth, high CASA, strong ROE, premium valuation",
+    },
+  };
+}
+
 export function combineFinancialValuation(
   peValue: number | null | undefined,
   pbValue: number | null | undefined,
