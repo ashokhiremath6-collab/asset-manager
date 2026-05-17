@@ -139,6 +139,47 @@ export interface JustifiedPBRange {
   high: number;
 }
 
+export interface NBFCRiskInput {
+  creditCost?: number | null;
+  gnpa?: number | null;
+  nnpa?: number | null;
+  roe?: number | null;
+  aumGrowth?: number | null;
+  debtToEquity?: number | null;
+}
+
+export type RiskLevel = "high" | "medium";
+
+export interface RiskFlag {
+  level: RiskLevel;
+  message: string;
+}
+
+export function getNBFCRiskFlags(metrics: NBFCRiskInput): RiskFlag[] {
+  const flags: RiskFlag[] = [];
+
+  if (metrics.creditCost != null && metrics.creditCost > 3.5) {
+    flags.push({ level: "high", message: "Credit cost is above 3.5%. Profit growth may be at risk." });
+  }
+  if (metrics.gnpa != null && metrics.gnpa > 4) {
+    flags.push({ level: "high", message: "GNPA above 4%. Asset quality risk is elevated." });
+  }
+  if (metrics.nnpa != null && metrics.nnpa > 2) {
+    flags.push({ level: "medium", message: "NNPA above 2%. Watch provisioning needs." });
+  }
+  if (metrics.roe != null && metrics.roe < 15) {
+    flags.push({ level: "medium", message: "ROE below 15%. Premium P/B may not be justified." });
+  }
+  if (metrics.aumGrowth != null && metrics.aumGrowth > 25) {
+    flags.push({ level: "medium", message: "Very high AUM growth. Check whether credit quality is being sacrificed." });
+  }
+  if (metrics.debtToEquity != null && metrics.debtToEquity > 7) {
+    flags.push({ level: "medium", message: "High leverage. Funding and credit cycle risk should be monitored." });
+  }
+
+  return flags;
+}
+
 export function getJustifiedPBRange(
   roe: number,
   sectorType: FinancialSectorType,
