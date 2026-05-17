@@ -1402,6 +1402,24 @@ export default function ForecastTool() {
                 </Card>
               );
             })()}
+            {/* Sector-specific guidance notes */}
+            {financialScenarios.sectorType === 'NBFC' && (
+              <p className="text-[11px] text-muted-foreground px-1 flex items-start gap-1.5">
+                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                NBFC valuation is highly sensitive to credit cost, funding cost and asset quality. High AUM growth is not automatically positive if GNPA, NNPA or credit cost are rising.
+              </p>
+            )}
+            {financialScenarios.sectorType === 'BANK' && (
+              <p className="text-[11px] text-muted-foreground px-1 flex items-start gap-1.5">
+                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                Bank valuation should be checked using P/B and ROE, not only P/E. Deposit growth, CASA ratio, capital adequacy and asset quality are key valuation drivers.
+              </p>
+            )}
+            <p className="text-[11px] text-muted-foreground px-1 flex items-start gap-1.5">
+              <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+              This model is a structured valuation aid, not an investment recommendation. It depends heavily on the quality of input data and assumptions.
+            </p>
+
             </>
           )}
 
