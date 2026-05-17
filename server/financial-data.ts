@@ -1074,6 +1074,7 @@ export interface ScreenerHistoricals {
   marketCap: number | null;
   bookValue: number | null;
   roe: number | null;
+  currency?: string | null;
 }
 
 export interface ForecastScenario {
@@ -1092,6 +1093,7 @@ export interface StockForecast {
   ticker: string;
   companyName: string | null;
   status: 'ok' | 'insufficient_data' | 'error';
+  currency?: string;
   message?: string;
   historicals: {
     years: string[];
@@ -1373,8 +1375,101 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
   }
 }
 
-// Long-run nominal EPS CAGR mean for Indian equities (used for mean reversion)
-const INDIA_LONG_RUN_EPS_CAGR = 0.12;
+// ─── Yahoo Finance Historicals (for non-Indian / foreign-listed stocks) ──────
+const yahooHistCache: Record<string, { data: ScreenerHistoricals; ts: number }> = {};
+const YAHOO_HIST_TTL = 2 * 60 * 60 * 1000; // 2 hours
+
+export async function getYahooHistoricals(yahooTicker: string): Promise<ScreenerHistoricals> {
+  const key = yahooTicker.toUpperCase();
+  const cached = yahooHistCache[key];
+  if (cached && Date.now() - cached.ts < YAHOO_HIST_TTL) return cached.data;
+
+  const empty: ScreenerHistoricals = {
+    ticker: key, companyName: null, years: [], sales: [], netProfit: [],
+    eps: [], opm: [], currentPrice: null, currentPE: null, marketCap: null,
+    bookValue: null, roe: null, currency: null,
+  };
+
+  try {
+    const result = await withTimeout(
+      yahooFinance.quoteSummary(key, {
+        modules: ['incomeStatementHistory', 'price', 'defaultKeyStatistics', 'summaryDetail'] as any,
+      }),
+      18000,
+      `yahooHistoricals(${key})`
+    );
+    if (!result) return empty;
+
+    const r = result as any;
+    const ish: any[] | undefined = r.incomeStatementHistory?.incomeStatementHistory;
+    const companyName: string | null = r.price?.longName || r.price?.shortName || null;
+    const currency: string = r.price?.currency || 'USD';
+    const currentPrice: number | null = r.price?.regularMarketPrice ?? null;
+    const currentPE: number | null =
+      r.defaultKeyStatistics?.trailingPE ?? r.summaryDetail?.trailingPE ?? null;
+    const marketCap: number | null =
+      r.summaryDetail?.marketCap ?? r.defaultKeyStatistics?.marketCap ?? null;
+    const bookValue: number | null = r.defaultKeyStatistics?.bookValue ?? null;
+
+    if (!ish || ish.length < 2) {
+      const partial = { ...empty, companyName, currency, currentPrice, currentPE, marketCap, bookValue };
+      yahooHistCache[key] = { data: partial, ts: Date.now() };
+      return partial;
+    }
+
+    // Sort chronologically (oldest first — Yahoo returns newest first)
+    const sorted = [...ish].sort((a: any, b: any) => {
+      const da = a.endDate instanceof Date ? a.endDate.getTime() : new Date(a.endDate).getTime();
+      const db = b.endDate instanceof Date ? b.endDate.getTime() : new Date(b.endDate).getTime();
+      return da - db;
+    });
+
+    const years = sorted.map((s: any) => {
+      const d: Date = s.endDate instanceof Date ? s.endDate : new Date(s.endDate);
+      return `FY ${d.getFullYear()}`;
+    });
+    const eps = sorted.map((s: any) => {
+      const v = s.dilutedEPS ?? s.basicEPS;
+      return v != null && !isNaN(Number(v)) ? Number(v) : null;
+    });
+    const sales = sorted.map((s: any) => {
+      const v = s.totalRevenue;
+      return v != null && !isNaN(Number(v)) ? Number(v) : null;
+    });
+    const netProfit = sorted.map((s: any) => {
+      const v = s.netIncome;
+      return v != null && !isNaN(Number(v)) ? Number(v) : null;
+    });
+
+    const data: ScreenerHistoricals = {
+      ticker: key,
+      companyName,
+      years,
+      sales,
+      netProfit,
+      eps,
+      opm: new Array(years.length).fill(null),
+      currentPrice,
+      currentPE,
+      marketCap,
+      bookValue,
+      roe: null,
+      currency,
+    };
+
+    yahooHistCache[key] = { data, ts: Date.now() };
+    console.log(`[yahoo-hist] ${key}: ${years.length} years, EPS=[${eps.map(v => v?.toFixed(2) ?? 'null').join(',')}], currency=${currency}`);
+    return data;
+  } catch (err: any) {
+    console.error(`[yahoo-hist] Error fetching ${key}: ${err.message}`);
+    return empty;
+  }
+}
+
+// Long-run nominal EPS CAGR means for mean reversion by market
+export const INDIA_LONG_RUN_EPS_CAGR = 0.12; // India: 12% nominal (higher inflation + growth)
+export const US_LONG_RUN_EPS_CAGR    = 0.08; // S&P 500 historical EPS CAGR ~8%
+export const ASIA_LONG_RUN_EPS_CAGR  = 0.10; // Korea, HK, China: ~10%
 
 // Reverse DCF: Numerically solve for the EPS growth rate 'g' such that
 // the present value of projected earnings + terminal value equals the current price.
@@ -1405,7 +1500,11 @@ function solveImpliedGrowth(
   return (lo + hi) / 2;
 }
 
-export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: number | null): StockForecast {
+export function computeStockForecast(
+  h: ScreenerHistoricals,
+  peerMedianPE?: number | null,
+  longRunEpsCAGR: number = INDIA_LONG_RUN_EPS_CAGR,
+): StockForecast {
   const emptyAssumptions = {
     rawEpsCAGR: 0, bearEpsCAGR: 0, baseEpsCAGR: 0, bullEpsCAGR: 0,
     startEPS: 0, basePE: 0, bearPE: 0, bullPE: 0,
@@ -1413,7 +1512,8 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
   };
   const emptyForecast: StockForecast = {
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
-    message: 'Need at least 2 years of positive EPS data from Screener.in',
+    currency: h.currency ?? 'INR',
+    message: 'Need at least 2 years of positive EPS data.',
     historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, normalizedEps: [] },
     disruption: { detected: false, disruptedYears: [], description: '' },
     projections: [], assumptions: emptyAssumptions,
@@ -1524,9 +1624,9 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
   //   Rationale: high-growth periods rarely repeat; disruption risk, competition.
   const bearEpsCAGR = Math.max(0, Math.min(rawEpsCAGR * 0.35, 0.08));
 
-  // Base: 60% weight on historical trend + 40% weight on long-run mean (12%).
+  // Base: 60% weight on historical trend + 40% weight on long-run mean.
   //   Rationale: Damodaran mean-reversion — fast growers converge toward market rates.
-  const baseEpsCAGR = Math.min(rawEpsCAGR * 0.60 + INDIA_LONG_RUN_EPS_CAGR * 0.40, 0.15);
+  const baseEpsCAGR = Math.min(rawEpsCAGR * 0.60 + longRunEpsCAGR * 0.40, 0.18);
 
   // Bull: full historical trend rate, capped at 22% (very few businesses sustain more).
   const bullEpsCAGR = Math.min(Math.max(rawEpsCAGR, 0), 0.22);
@@ -1586,6 +1686,7 @@ export function computeStockForecast(h: ScreenerHistoricals, peerMedianPE?: numb
 
   return {
     ticker: h.ticker, companyName: h.companyName, status: 'ok',
+    currency: h.currency ?? 'INR',
     historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, normalizedEps },
     disruption: { detected: disruptedYears.length > 0, disruptedYears, description: disruptionDesc },
     projections,

@@ -11,7 +11,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, type ScreenerPeer } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer } from "./financial-data";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -7890,37 +7890,115 @@ Respond with ONLY valid JSON:
       const q = (req.query.q as string || "").trim();
       if (!q || q.length < 2) return res.json([]);
       const { searchScreenerAll } = await import("./financial-data");
-      const results = await searchScreenerAll(q);
-      res.json(results);
+      // Run Screener (Indian) and Yahoo Finance (all markets) in parallel
+      const [screenerResults, yahooResults] = await Promise.allSettled([
+        searchScreenerAll(q),
+        searchYahooFinance(q),
+      ]);
+      const indian: any[] = screenerResults.status === 'fulfilled' ? screenerResults.value : [];
+      // Exclude Indian tickers from Yahoo results (already covered by Screener)
+      const foreign: any[] = yahooResults.status === 'fulfilled'
+        ? (yahooResults.value as any[])
+            .filter((r: any) => !/\.(NS|BO|NSE|BSE)$/i.test(r.ticker || ''))
+            .slice(0, 8)
+            .map((r: any) => ({
+              slug: r.ticker.toUpperCase(),
+              name: r.name,
+              exchange: r.exchange || '',
+              currency: r.currency || '',
+              market: r.market || '',
+              isForeign: true,
+            }))
+        : [];
+      res.json([...indian, ...foreign]);
     } catch (err: any) {
       res.json([]);
     }
   });
 
   // ─── Stock Forecast ─────────────────────────────────────────────────────────
+
+  // Detect if a ticker uses a known non-Indian exchange suffix
+  function isNonIndianExchangeTicker(t: string): boolean {
+    return /\.(KS|KQ|HK|SS|SZ|T|AX|L|PA|F|DE|MI|MC|BR|STO|HE|CO|OL|SW|BE|MX|IS|TA|JK|KL|BK|TW|TWO)$/i.test(t);
+  }
+
+  // Select long-run EPS CAGR constant based on the detected market
+  function getForecastLongRunCAGR(t: string, currency?: string | null): number {
+    if (/\.(KS|KQ|SS|SZ|HK|TW|TWO|JK|KL|BK)$/i.test(t)) return ASIA_LONG_RUN_EPS_CAGR;
+    if (isNonIndianExchangeTicker(t)) return US_LONG_RUN_EPS_CAGR;
+    if (currency && currency !== 'INR') return US_LONG_RUN_EPS_CAGR;
+    return INDIA_LONG_RUN_EPS_CAGR;
+  }
+
+  // Get Yahoo peer median PE for a foreign stock (avoids the .NS suffix hack in getYahooPeers)
+  async function getYahooPeerMedianPE(ticker: string): Promise<number | null> {
+    try {
+      const result: any = await yahooFinanceRoutes.recommendationsBySymbol(ticker).catch(() => null);
+      const symbols: string[] = (result?.recommendedSymbols || [])
+        .filter((r: any) => r.symbol).map((r: any) => r.symbol).slice(0, 8);
+      if (!symbols.length) return null;
+      const pes: number[] = [];
+      await Promise.allSettled(symbols.map(async (sym: string) => {
+        try {
+          const q: any = await yahooFinanceRoutes.quoteSummary(sym, { modules: ['summaryDetail'] });
+          const pe = q?.summaryDetail?.trailingPE;
+          if (typeof pe === 'number' && pe > 3 && pe < 200) pes.push(pe);
+        } catch {}
+      }));
+      if (!pes.length) return null;
+      const s = pes.sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      const median = s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+      console.log(`[forecast] Yahoo peer PEs for ${ticker} (${pes.length}): median=${median.toFixed(1)}`);
+      return median;
+    } catch {
+      return null;
+    }
+  }
+
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {
       const { ticker } = req.params;
       if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
 
-      const raw = ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").trim();
+      const upperTicker = ticker.trim().toUpperCase();
+      const isIndian = /\.(NS|BO|NSE|BSE)$/i.test(upperTicker);
+      const isDefinitelyForeign = isNonIndianExchangeTicker(upperTicker);
+      // Strip only Indian suffixes; preserve foreign exchange suffixes
+      const raw = upperTicker.replace(/\.(NS|BO|BSE|NSE)$/i, "").trim();
       const looksLikeName = /\s/.test(raw) || raw.length > 20;
 
-      // Resolve ticker: Screener's own search API → Yahoo Finance fallback
+      // ── Path A: Known non-Indian exchange suffix (e.g. AAPL, 005930.KS, 0700.HK) ──
+      if (isDefinitelyForeign) {
+        console.log(`[forecast] Foreign ticker detected: ${upperTicker} — using Yahoo Finance data`);
+        const [historicals, peerMedianPE] = await Promise.all([
+          getYahooHistoricals(upperTicker),
+          getYahooPeerMedianPE(upperTicker),
+        ]);
+        const longRun = getForecastLongRunCAGR(upperTicker, historicals.currency);
+        const forecast = computeStockForecast(historicals, peerMedianPE, longRun);
+        console.log(`[forecast] Yahoo result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
+        return res.json({ ...forecast, resolvedTicker: historicals.ticker });
+      }
+
+      // ── Path B: US bare ticker (no suffix, looks like US stock: all alpha, ≤5 chars) ──
+      // Treat bare uppercase 1-5 char all-alpha tickers as potentially US after Screener miss
+      const looksLikeUSTicker = !looksLikeName && /^[A-Z]{1,5}$/.test(raw) && !isIndian;
+
+      // Resolve ticker: Screener search → Yahoo Finance fallback (Indian)
       const resolveSlug = async (query: string): Promise<string | null> => {
-        // 1. Try Screener's search API (returns exact URL slug)
         const screenerSlug = await searchScreenerSlug(query);
         if (screenerSlug) {
           console.log(`[forecast] Screener search: "${query}" → ${screenerSlug}`);
           return screenerSlug;
         }
-        // 2. Fallback: Yahoo Finance search → strip exchange suffix
         try {
           const results = await searchYahooFinance(query);
           const indian = (results as any[]).find((r: any) => /\.(NS|BO)$/i.test(r.ticker));
           if (indian) {
             const slug = indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
-            console.log(`[forecast] Yahoo Finance fallback: "${query}" → ${slug}`);
+            console.log(`[forecast] Yahoo Finance Indian fallback: "${query}" → ${slug}`);
             return slug;
           }
         } catch {}
@@ -7929,7 +8007,6 @@ Respond with ONLY valid JSON:
 
       let screenerTicker = raw.toUpperCase();
 
-      // If input looks like a company name, resolve to slug first
       if (looksLikeName) {
         const resolved = await resolveSlug(raw);
         if (resolved) screenerTicker = resolved;
@@ -7937,65 +8014,67 @@ Respond with ONLY valid JSON:
       }
 
       console.log(`[forecast] Fetching Screener data for: ${screenerTicker}`);
-      // Fetch historicals and peers in parallel
       let [historicals, peers] = await Promise.all([
         getScreenerHistoricals(screenerTicker),
         getScreenerPeers(screenerTicker).catch(() => []),
       ]);
 
-      // Compute median peer PE (exclude the company itself if present, exclude outliers > 200)
-      const peerPEs = (peers as any[])
-        .map((p: any) => p.pe)
-        .filter((pe: any) => typeof pe === 'number' && pe > 3 && pe < 200);
-      let peerMedianPE: number | null = null;
-      if (peerPEs.length > 0) {
-        const sorted = [...peerPEs].sort((a, b) => a - b);
-        const mid = Math.floor(sorted.length / 2);
-        peerMedianPE = sorted.length % 2 === 0
-          ? (sorted[mid - 1] + sorted[mid]) / 2
-          : sorted[mid];
-        console.log(`[forecast] Peer PEs (${peerPEs.length}): median=${peerMedianPE?.toFixed(1)}, values=[${sorted.map((p:number)=>p.toFixed(0)).join(',')}]`);
-      }
+      const computePeerMedian = (peerList: any[]): number | null => {
+        const pes = (peerList as any[]).map((p: any) => p.pe).filter((pe: any) => typeof pe === 'number' && pe > 3 && pe < 200);
+        if (!pes.length) return null;
+        const s = [...pes].sort((a, b) => a - b);
+        const m = Math.floor(s.length / 2);
+        return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+      };
 
-      let forecast = computeStockForecast(historicals, peerMedianPE);
-      console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}, basePE=${forecast.assumptions.basePE}, peerMedianPE=${peerMedianPE?.toFixed(1)}`);
+      let peerMedianPE = computePeerMedian(peers);
+      if (peerMedianPE != null) console.log(`[forecast] Peer median PE=${peerMedianPE.toFixed(1)}`);
 
-      // If no company found (page not fetched), try more resolutions and retry
+      let forecast = computeStockForecast(historicals, peerMedianPE, INDIA_LONG_RUN_EPS_CAGR);
+      console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}`);
+
+      // If no company found, try resolution fallbacks
       if (!historicals.companyName) {
         console.log(`[forecast] Company not found for "${screenerTicker}", escalating resolution…`);
-        // For name inputs: Screener search already tried — go straight to Yahoo Finance
-        // For ticker inputs: try Screener search + Yahoo Finance
         let resolved: string | null = null;
+
         if (looksLikeName) {
-          // Screener search was used first but may have returned wrong slug — try Yahoo Finance
           try {
             const results = await searchYahooFinance(raw);
             const indian = (results as any[]).find((r: any) => /\.(NS|BO)$/i.test(r.ticker));
             if (indian) {
               resolved = indian.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase();
-              console.log(`[forecast] Yahoo Finance fallback for name: "${raw}" → ${resolved}`);
+              console.log(`[forecast] Yahoo Finance Indian fallback for name: "${raw}" → ${resolved}`);
             }
           } catch {}
         } else {
           resolved = await resolveSlug(screenerTicker);
         }
+
         if (resolved && resolved !== screenerTicker) {
           const [retryHist, retryPeers] = await Promise.all([
             getScreenerHistoricals(resolved),
             getScreenerPeers(resolved).catch(() => []),
           ]);
-          const retryPeerPEs = (retryPeers as any[])
-            .map((p: any) => p.pe)
-            .filter((pe: any) => typeof pe === 'number' && pe > 3 && pe < 200);
-          let retryPeerMedianPE: number | null = null;
-          if (retryPeerPEs.length > 0) {
-            const s = [...retryPeerPEs].sort((a, b) => a - b);
-            const m = Math.floor(s.length / 2);
-            retryPeerMedianPE = s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
-          }
+          const retryPeerMedianPE = computePeerMedian(retryPeers);
           historicals = retryHist;
-          forecast = computeStockForecast(historicals, retryPeerMedianPE);
-          console.log(`[forecast] Retry result for ${resolved}: status=${forecast.status}, company=${forecast.companyName}, basePE=${forecast.assumptions.basePE}`);
+          forecast = computeStockForecast(historicals, retryPeerMedianPE, INDIA_LONG_RUN_EPS_CAGR);
+          console.log(`[forecast] Screener retry for ${resolved}: status=${forecast.status}, company=${forecast.companyName}`);
+        }
+
+        // ── Path C: Screener miss for a bare ticker that looks like US → try Yahoo Finance ──
+        if (!historicals.companyName && looksLikeUSTicker) {
+          console.log(`[forecast] Screener miss for "${screenerTicker}" — looks like US ticker, trying Yahoo Finance…`);
+          const [yahooHist, yahooPeerPE] = await Promise.all([
+            getYahooHistoricals(screenerTicker),
+            getYahooPeerMedianPE(screenerTicker),
+          ]);
+          if (yahooHist.companyName) {
+            const longRun = getForecastLongRunCAGR(screenerTicker, yahooHist.currency);
+            historicals = yahooHist;
+            forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
+            console.log(`[forecast] Yahoo fallback result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
+          }
         }
       }
 

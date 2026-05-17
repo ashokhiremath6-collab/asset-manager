@@ -16,7 +16,9 @@ import {
   Pencil, X, Calculator,
 } from "lucide-react";
 
-const EXAMPLES = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE", "TITAN", "ASIANPAINT"];
+const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
+const EXAMPLES_FOREIGN = ["AAPL", "MSFT", "005930.KS", "0700.HK"];
+const EXAMPLES = [...EXAMPLES_INDIA, ...EXAMPLES_FOREIGN];
 
 function fmt(n: number | null | undefined, dec = 0): string {
   if (n == null) return "—";
@@ -27,12 +29,35 @@ function fmtPct(n: number | null | undefined, dec = 1): string {
   return `${n >= 0 ? "+" : ""}${n.toFixed(dec)}%`;
 }
 function formatYear(y: string): string {
-  const m = y.match(/(\w+)\s+(\d{4})/);
-  if (!m) return y;
-  return `FY${m[2].slice(2)}`;
+  // Screener format: "Mar 2023" → "FY23"
+  const m1 = y.match(/(\w+)\s+(\d{4})/);
+  if (m1) return `FY${m1[2].slice(2)}`;
+  // Yahoo Finance format: "FY 2023" → "FY23"
+  const m2 = y.match(/FY\s*(\d{4})/);
+  if (m2) return `FY${m2[1].slice(2)}`;
+  return y;
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+function fmtRevAxis(v: number, isIndian: boolean): string {
+  if (isIndian) {
+    if (Math.abs(v) >= 100000) return `${(v / 100000).toFixed(1)}L`;
+    return `${(v / 1000).toFixed(0)}k`;
+  }
+  if (Math.abs(v) >= 1e12) return `${(v / 1e12).toFixed(1)}T`;
+  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  return v.toFixed(0);
+}
+
+function fmtRevTooltip(v: number, isIndian: boolean, cSym: string): string {
+  if (isIndian) return `${cSym}${(v / 1).toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+  if (Math.abs(v) >= 1e12) return `${cSym}${(v / 1e12).toFixed(2)}T`;
+  if (Math.abs(v) >= 1e9) return `${cSym}${(v / 1e9).toFixed(2)}B`;
+  if (Math.abs(v) >= 1e6) return `${cSym}${(v / 1e6).toFixed(2)}M`;
+  return `${cSym}${v.toFixed(0)}`;
+}
+
+const CustomTooltip = ({ active, payload, label, cSym = '₹' }: any) => {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-popover border border-border rounded-lg p-3 text-xs shadow-lg min-w-[160px]">
@@ -41,7 +66,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
         <div key={i} className="flex justify-between gap-4">
           <span style={{ color: p.color }} className="text-muted-foreground">{p.name}</span>
           <span className="font-mono font-medium text-foreground">
-            {p.value != null ? `₹${Number(p.value).toFixed(1)}` : "—"}
+            {p.value != null ? `${cSym}${Number(p.value).toFixed(2)}` : "—"}
           </span>
         </div>
       ))}
@@ -49,7 +74,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   );
 };
 
-const RevenueTooltip = ({ active, payload, label }: any) => {
+const RevenueTooltip = ({ active, payload, label, cSym = '₹', isIndian = true }: any) => {
   if (!active || !payload?.length) return null;
   return (
     <div className="bg-popover border border-border rounded-lg p-3 text-xs shadow-lg min-w-[160px]">
@@ -58,7 +83,7 @@ const RevenueTooltip = ({ active, payload, label }: any) => {
         <div key={i} className="flex justify-between gap-4">
           <span style={{ color: p.color }} className="text-muted-foreground">{p.name}</span>
           <span className="font-mono font-medium">
-            {p.value != null ? `₹${fmt(p.value)} Cr` : "—"}
+            {p.value != null ? fmtRevTooltip(p.value, isIndian, cSym) : "—"}
           </span>
         </div>
       ))}
@@ -116,46 +141,24 @@ export default function ForecastTool() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // Screener.in search (primary — returns all matching Indian companies by name)
-  const { data: screenerResults } = useQuery({
-    queryKey: ["forecast-screener-search", debouncedInput],
+  // Combined search: Screener (Indian) + Yahoo Finance (global), merged server-side
+  const { data: searchData } = useQuery({
+    queryKey: ["forecast-search", debouncedInput],
     queryFn: async () => {
       const r = await fetch(`/api/forecast/search?q=${encodeURIComponent(debouncedInput)}`);
       if (!r.ok) return [];
-      return r.json() as Promise<{ slug: string; name: string }[]>;
+      return r.json() as Promise<{ slug: string; name: string; exchange?: string; currency?: string; isForeign?: boolean }[]>;
     },
     enabled: debouncedInput.trim().length >= 2 && showDropdown,
     staleTime: 5 * 60 * 1000,
   });
 
-  // Yahoo Finance search (fallback for non-Indian / when Screener returns nothing)
-  const { data: yahooResults } = useQuery({
-    queryKey: ["forecast-company-search", debouncedInput],
-    queryFn: async () => {
-      const r = await fetch(`/api/search/securities?q=${encodeURIComponent(debouncedInput)}`);
-      if (!r.ok) return [];
-      const data = await r.json();
-      return (data as any[]).sort((a, b) => {
-        const aIn = /\.(NS|BO)$/i.test(a.ticker) ? 0 : 1;
-        const bIn = /\.(NS|BO)$/i.test(b.ticker) ? 0 : 1;
-        return aIn - bIn;
-      }).slice(0, 6);
-    },
-    enabled: debouncedInput.trim().length >= 2 && showDropdown && (!screenerResults || screenerResults.length === 0),
-    staleTime: 5 * 60 * 1000,
-  });
-
-  // Unified search results: prefer Screener (has exact Indian company slugs), fallback to Yahoo
-  type SearchItem = { slug: string; name: string; source: "screener" | "yahoo" };
-  const searchResults: SearchItem[] = screenerResults && screenerResults.length > 0
-    ? screenerResults.slice(0, 10).map(r => ({ ...r, source: "screener" as const }))
-    : (yahooResults || []).map((r: any) => ({
-        slug: r.ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "").toUpperCase(),
-        name: r.name,
-        source: "yahoo" as const,
-      }));
+  type SearchItem = { slug: string; name: string; exchange?: string; currency?: string; isForeign?: boolean };
+  const searchResults: SearchItem[] = (searchData || []).slice(0, 12);
 
   const handleSelectCompany = (item: SearchItem) => {
+    // For foreign items: keep full ticker (e.g. AAPL, 005930.KS, 0700.HK)
+    // For Indian items: slug is already the Screener ticker
     setInput(item.slug);
     setTicker(item.slug);
     setShowDropdown(false);
@@ -171,7 +174,8 @@ export default function ForecastTool() {
   });
 
   const handleSearch = () => {
-    const t = input.trim().toUpperCase().replace(/\.(NS|BO)$/i, "");
+    // Strip only Indian exchange suffixes; preserve foreign suffixes (.KS, .HK, etc.)
+    const t = input.trim().toUpperCase().replace(/\.(NS|BO|NSE|BSE)$/i, "");
     if (!t) return;
     resetCustomEPS();
     if (t === ticker) {
@@ -180,6 +184,18 @@ export default function ForecastTool() {
       setTicker(t);
     }
   };
+
+  // Currency display helpers — derived from forecast.currency
+  const cSym = (forecast?.currency === 'USD' ? '$' :
+                forecast?.currency === 'KRW' ? '₩' :
+                forecast?.currency === 'HKD' ? 'HK$' :
+                forecast?.currency === 'CNY' ? '¥' :
+                forecast?.currency === 'TWD' ? 'NT$' :
+                forecast?.currency === 'JPY' ? '¥' :
+                forecast?.currency === 'GBP' ? '£' :
+                forecast?.currency === 'EUR' ? '€' :
+                '₹');
+  const isIndianData = !forecast?.currency || forecast.currency === 'INR';
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
@@ -247,7 +263,7 @@ export default function ForecastTool() {
             <div className="relative flex-1 max-w-md" ref={searchRef}>
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Company name or Screener ticker (e.g. Astec Life, RELIANCE)"
+                placeholder="Company name or ticker (e.g. RELIANCE, AAPL, 005930.KS, 0700.HK)"
                 value={input}
                 onChange={e => { setInput(e.target.value); setShowDropdown(true); }}
                 onKeyDown={e => { if (e.key === "Enter") { setShowDropdown(false); handleSearch(); } if (e.key === "Escape") setShowDropdown(false); }}
@@ -268,8 +284,13 @@ export default function ForecastTool() {
                       onMouseDown={e => { e.preventDefault(); handleSelectCompany(item); }}
                       data-testid={`forecast-suggestion-${item.slug}`}
                     >
-                      <span className="font-medium text-sm text-foreground">{item.name}</span>
-                      <span className="text-xs text-muted-foreground shrink-0 font-mono bg-muted px-1.5 py-0.5 rounded">{item.slug}</span>
+                      <span className="font-medium text-sm text-foreground truncate">{item.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {item.isForeign && item.exchange && (
+                          <span className="text-[10px] text-blue-400 font-medium">{item.exchange}</span>
+                        )}
+                        <span className="text-xs text-muted-foreground font-mono bg-muted px-1.5 py-0.5 rounded">{item.slug}</span>
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -294,7 +315,7 @@ export default function ForecastTool() {
           </div>
           <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1">
             <Info className="h-3 w-3 shrink-0" />
-            Use the same ticker as Screener.in (without .NS / .BO suffix). Indian companies only.
+            Indian stocks: Screener.in ticker without .NS/.BO (e.g. RELIANCE). US stocks: bare ticker (AAPL). Korea: append .KS (005930.KS). HK/China: append .HK or .SS (0700.HK).
           </p>
         </CardContent>
       </Card>
@@ -317,7 +338,7 @@ export default function ForecastTool() {
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
             <div className="flex-1">
               <div className="font-medium">Could not fetch data</div>
-              <div className="text-xs text-muted-foreground mt-0.5">{(error as any)?.message || 'Check the Screener ticker spelling. The company must be listed on Screener.in.'}</div>
+              <div className="text-xs text-muted-foreground mt-0.5">{(error as any)?.message || 'Check the ticker spelling. Indian stocks: Screener.in slug (e.g. RELIANCE). US: bare ticker (AAPL). Korea: ticker.KS. HK: ticker.HK.'}</div>
               <Button size="sm" variant="outline" className="mt-3" onClick={() => queryClient.invalidateQueries({ queryKey: ["stock-forecast", ticker] })} data-testid="button-forecast-retry">
                 Retry
               </Button>
@@ -342,19 +363,18 @@ export default function ForecastTool() {
                   </div>
                   <div className="text-xs text-muted-foreground">{forecast.message}</div>
                   <div className="text-xs text-muted-foreground">
-                    This company may have loss-making years that reduce the usable EPS history. Try checking{" "}
-                    <a href={`https://www.screener.in/company/${(forecast as any).resolvedTicker || forecast.ticker}/`} target="_blank" rel="noreferrer" className="underline text-blue-500">Screener.in</a>{" "}
-                    to verify the EPS trend.
+                    This company may have loss-making years that reduce usable EPS history.
+                    {isIndianData && <>{" "}Try checking <a href={`https://www.screener.in/company/${(forecast as any).resolvedTicker || forecast.ticker}/`} target="_blank" rel="noreferrer" className="underline text-blue-500">Screener.in</a> to verify the EPS trend.</>}
                   </div>
                 </>
               ) : (
                 <>
-                  <div className="font-medium text-yellow-600 dark:text-yellow-400">Company Not Found on Screener.in</div>
+                  <div className="font-medium text-yellow-600 dark:text-yellow-400">Company Not Found</div>
                   <div className="text-xs text-muted-foreground">
                     Looked up: <span className="font-mono">{(forecast as any).resolvedTicker || ticker}</span>
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Try the exact NSE ticker (e.g. <span className="font-mono">ASTECLIFE</span> not <span className="font-mono">ASTEC</span>), or use the search dropdown to pick from suggestions.
+                    Indian stocks: use Screener.in slug (e.g. <span className="font-mono">ASTECLIFE</span>). US: bare ticker (<span className="font-mono">AAPL</span>). Korean: add .KS (<span className="font-mono">005930.KS</span>). HK: add .HK (<span className="font-mono">0700.HK</span>).
                   </div>
                 </>
               )}
@@ -370,7 +390,7 @@ export default function ForecastTool() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold">{forecast.companyName || forecast.ticker}</h2>
-              <p className="text-sm text-muted-foreground">{forecast.ticker} · Screener.in data</p>
+              <p className="text-sm text-muted-foreground">{forecast.ticker} · {isIndianData ? 'Screener.in' : 'Yahoo Finance'} · {forecast.currency || 'INR'}</p>
             </div>
             <Badge
               className={`text-sm px-3 py-1.5 ${
@@ -385,10 +405,10 @@ export default function ForecastTool() {
 
           {/* Key metric tiles */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <MetricTile label="Current Price" value={forecast.currentPrice != null ? `₹${fmt(forecast.currentPrice)}` : "—"} icon={IndianRupee} />
+            <MetricTile label="Current Price" value={forecast.currentPrice != null ? `${cSym}${fmt(forecast.currentPrice)}` : "—"} icon={IndianRupee} />
             <MetricTile label="Current PE" value={fmt(forecast.currentPE)} icon={BarChart3}
               sub={forecast.currentPE != null && forecast.currentPE < 15 ? "Cheap" : forecast.currentPE != null && forecast.currentPE > 40 ? "Expensive" : "Fair"} />
-            <MetricTile label="Latest EPS (₹)" value={fmt(forecast.currentEPS, 1)} icon={TrendingUp} />
+            <MetricTile label={`Latest EPS (${cSym})`} value={fmt(forecast.currentEPS, 2)} icon={TrendingUp} />
             <MetricTile label="Raw EPS CAGR" value={fmtPct(forecast.assumptions.rawEpsCAGR * 100, 1)} icon={TrendingUp}
               sub="Historical trend"
               className={(forecast.assumptions.rawEpsCAGR > 0.15 ? "text-emerald-500" : "text-foreground")} />
@@ -433,13 +453,13 @@ export default function ForecastTool() {
                 <ComposedChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.4} />
                   <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => `₹${v}`} />
-                  <Tooltip content={<CustomTooltip />} />
+                  <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => `${cSym}${v}`} />
+                  <Tooltip content={(props) => <CustomTooltip {...props} cSym={cSym} />} />
                   <ReferenceLine x={separatorLabel ? formatYear(separatorLabel) : undefined}
                     stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" opacity={0.6}
                     label={{ value: "Forecast →", position: "insideTopRight", fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
                   />
-                  <Bar dataKey="barValue" name="Base Forecast EPS (₹)" maxBarSize={48} radius={[3, 3, 0, 0]}>
+                  <Bar dataKey="barValue" name={`Base Forecast EPS (${cSym})`} maxBarSize={48} radius={[3, 3, 0, 0]}>
                     {chartData.map((entry, idx) => (
                       <Cell
                         key={idx}
@@ -471,7 +491,7 @@ export default function ForecastTool() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-base flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-primary" />
-                  Revenue & Net Profit History (₹ Cr)
+                  Revenue & Net Profit History ({isIndianData ? `${cSym} Cr` : cSym})
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -479,8 +499,8 @@ export default function ForecastTool() {
                   <ComposedChart data={revenueData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.4} />
                     <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
-                    <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => `${(v / 1000).toFixed(0)}k`} />
-                    <Tooltip content={<RevenueTooltip />} />
+                    <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={v => fmtRevAxis(v, isIndianData)} />
+                    <Tooltip content={(props) => <RevenueTooltip {...props} cSym={cSym} isIndian={isIndianData} />} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Bar dataKey="revenue" name="Revenue" maxBarSize={40} radius={[2, 2, 0, 0]}>
                       {revenueData.map((entry: any, idx: number) => (
@@ -525,7 +545,7 @@ export default function ForecastTool() {
                       <td className="px-3 py-2.5 text-xs text-muted-foreground">PE {fmt(forecast.currentPE)}</td>
                       {forecast.projections.map((p: any) => (
                         <td key={p.year} className="text-right px-4 py-2.5 font-mono text-xs text-muted-foreground">
-                          ₹{fmt(forecast.currentPrice)}
+                          {cSym}{fmt(forecast.currentPrice)}
                         </td>
                       ))}
                     </tr>
@@ -557,7 +577,7 @@ export default function ForecastTool() {
                           <td key={p.year} className="text-right px-4 py-2.5">
                             <div className="flex flex-col items-end gap-0.5">
                               <div className="relative w-28">
-                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground pointer-events-none">₹</span>
+                                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground pointer-events-none">{cSym}</span>
                                 <input
                                   type="number"
                                   step="0.1"
@@ -572,7 +592,7 @@ export default function ForecastTool() {
                                 />
                               </div>
                               {!isOverridden && (
-                                <span className="text-[9px] text-muted-foreground/50">model: ₹{p.projectedEPS.toFixed(1)}</span>
+                                <span className="text-[9px] text-muted-foreground/50">model: {cSym}{p.projectedEPS.toFixed(2)}</span>
                               )}
                               {isOverridden && (
                                 <span className="text-[9px] text-yellow-600 dark:text-yellow-400 font-medium">custom ↑</span>
@@ -602,9 +622,9 @@ export default function ForecastTool() {
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-red-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
-                              ₹{fmt(price)}
+                              {cSym}{fmt(price)}
                             </div>
-                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS {cSym}{effEPS.toFixed(2)}</div>
                             {forecast.currentPrice && (
                               <div className="text-[10px] text-red-400/70">
                                 {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -641,9 +661,9 @@ export default function ForecastTool() {
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-blue-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
-                              ₹{fmt(price)}
+                              {cSym}{fmt(price)}
                             </div>
-                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS {cSym}{effEPS.toFixed(2)}</div>
                             {forecast.currentPrice && (
                               <div className="text-[10px] text-blue-400/70">
                                 {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -673,9 +693,9 @@ export default function ForecastTool() {
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-emerald-500 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
-                              ₹{fmt(price)}
+                              {cSym}{fmt(price)}
                             </div>
-                            <div className="text-[10px] text-muted-foreground font-mono">EPS ₹{effEPS.toFixed(1)}</div>
+                            <div className="text-[10px] text-muted-foreground font-mono">EPS {cSym}{effEPS.toFixed(2)}</div>
                             {forecast.currentPrice && (
                               <div className="text-[10px] text-emerald-500/70">
                                 {fmtPct(((price - forecast.currentPrice) / forecast.currentPrice) * 100, 0)}
@@ -718,7 +738,7 @@ export default function ForecastTool() {
                           const upside = forecast.currentPrice ? ((target - forecast.currentPrice) / forecast.currentPrice) * 100 : null;
                           return (
                             <td key={j} className="text-right px-4 py-2">
-                              <span className="font-mono">₹{fmt(target)}</span>
+                              <span className="font-mono">{cSym}{fmt(target)}</span>
                               {upside != null && (
                                 <span className={`ml-1 text-[10px] ${upside > 0 ? "text-emerald-500" : "text-red-400"}`}>
                                   ({fmtPct(upside, 0)})
@@ -878,7 +898,7 @@ export default function ForecastTool() {
                 {/* Method note */}
                 <p className="text-[10px] text-muted-foreground">
                   Methodology: PV = Σ(t=1..{forecast.reverseDCF!.horizon}) [EPS₀×(1+g)^t/(1+r)^t] + EPS₀×(1+g)^{forecast.reverseDCF!.horizon}×PE/(1+r)^{forecast.reverseDCF!.horizon}.
-                  Solved numerically (bisection) for g given today's market price. EPS₀ = last reported positive EPS = ₹{forecast.currentEPS?.toFixed(1) ?? "—"}.
+                  Solved numerically (bisection) for g given today's market price. EPS₀ = last reported positive EPS = {cSym}{forecast.currentEPS?.toFixed(2) ?? "—"}.
                 </p>
               </CardContent>
             </Card>
@@ -939,7 +959,7 @@ export default function ForecastTool() {
                 </div>
                 <div className="flex justify-between md:flex-col">
                   <span className="text-muted-foreground">Start EPS (normalized)</span>
-                  <span className="font-semibold font-mono">₹{forecast.assumptions.startEPS.toFixed(1)}</span>
+                  <span className="font-semibold font-mono">{cSym}{forecast.assumptions.startEPS.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between md:flex-col col-span-2">
                   <span className="text-muted-foreground">Disrupted Years (excl. from trend)</span>
@@ -951,7 +971,7 @@ export default function ForecastTool() {
                 </div>
                 <div className="flex justify-between md:flex-col col-span-2">
                   <span className="text-muted-foreground">Methodology</span>
-                  <span className="text-muted-foreground/80">Log-linear regression → mean reversion to 12% long-run rate · Each scenario uses independent EPS growth + PE assumption</span>
+                  <span className="text-muted-foreground/80">Log-linear regression → mean reversion to {isIndianData ? '12%' : 'market-specific'} long-run rate · Each scenario uses independent EPS growth + PE assumption · Data: {isIndianData ? 'Screener.in' : 'Yahoo Finance'}</span>
                 </div>
               </div>
             </CardContent>
@@ -961,7 +981,7 @@ export default function ForecastTool() {
             <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
             This is a fundamental earnings-restoration model. It does not account for structural changes in the business, industry disruption, or M&A activity.
             Price targets are derived from EPS trend × current PE. Adjust the PE multiple based on your view of the business quality.
-            Data sourced from Screener.in. Not investment advice.
+            Data sourced from {isIndianData ? 'Screener.in (Indian equities)' : 'Yahoo Finance (global equities)'}. Not investment advice.
           </p>
         </div>
       )}
