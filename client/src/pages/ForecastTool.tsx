@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassification";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -390,7 +391,12 @@ export default function ForecastTool() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold">{forecast.companyName || forecast.ticker}</h2>
-              <p className="text-sm text-muted-foreground">{forecast.ticker} · {isIndianData ? 'Screener.in' : 'Yahoo Finance'} · {forecast.currency || 'INR'}</p>
+              <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>{forecast.ticker} · {isIndianData ? 'Screener.in' : 'Yahoo Finance'} · {forecast.currency || 'INR'}</span>
+                <span className="text-[11px] bg-muted border border-border rounded px-1.5 py-0.5 font-medium text-muted-foreground">
+                  {sectorModelLabel(classifyFinancialSector(forecast.companyName || ""))}
+                </span>
+              </p>
             </div>
             <Badge
               className={`text-sm px-3 py-1.5 ${
