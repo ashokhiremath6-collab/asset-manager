@@ -310,8 +310,39 @@ export default function ForecastTool() {
       ? getBankRiskFlags({ roe: roe ?? undefined })
       : null;
 
+    // ── Sensitivity grid: Base EPS growth + ROE, 3×3 exit multiple matrix ────
+    const baseSc        = defaults.base;
+    const baseEpsGrowth = parsePct(fsOverrides.base.epsGrowth) ?? baseSc.epsGrowth;
+    const baseRoe       = parsePct(fsOverrides.base.roe)       ?? baseSc.roe;
+    const baseDividend  = overrideDividend ?? baseSc.dividendPayoutRatio;
+    const futureEPSBase  = (currentEPS != null && currentEPS > 0)
+      ? currentEPS * Math.pow(1 + baseEpsGrowth, YEARS) : null;
+    const futureBVPSBase = (effectiveBVPS != null && effectiveBVPS > 0)
+      ? forecastBookValue(effectiveBVPS, baseRoe, baseDividend, YEARS, 1).futureBVPS : null;
+    const sensColsPE = (['bear', 'base', 'bull'] as const).map(k => ({
+      key: k, exitPE: parseNum(fsOverrides[k].exitPE) ?? defaults[k].exitPE,
+    }));
+    const sensRowsPB = (['bear', 'base', 'bull'] as const).map(k => ({
+      key: k, exitPB: parseNum(fsOverrides[k].exitPB) ?? defaults[k].exitPB,
+    }));
+    const sensitivityGrid = sensRowsPB.map(pb => ({
+      pbKey: pb.key,
+      exitPB: pb.exitPB,
+      cells: sensColsPE.map(pe => {
+        const peVal  = (futureEPSBase  != null && pe.exitPE != null) ? futureEPSBase  * pe.exitPE  : null;
+        const pbVal  = (futureBVPSBase != null && pb.exitPB != null) ? futureBVPSBase * pb.exitPB  : null;
+        const comb   = combineFinancialValuation(peVal, pbVal, sectorType);
+        const upside = (comb.finalTargetPrice != null && forecast.currentPrice)
+          ? ((comb.finalTargetPrice - forecast.currentPrice) / forecast.currentPrice) * 100 : null;
+        return { peKey: pe.key, exitPE: pe.exitPE, target: comb.finalTargetPrice, upside };
+      }),
+    }));
+
     return {
       sectorType,
+      sensitivityGrid,
+      sensColsPE,
+      sensRowsPB,
       currentBVPS: effectiveBVPS,
       currentPB: effectivePB,
       pbCheck,
@@ -1223,6 +1254,154 @@ export default function ForecastTool() {
                 </p>
               </CardContent>
             </Card>
+
+            {/* P/E × P/B Sensitivity */}
+            {(financialScenarios.hasPE || financialScenarios.hasPB) && (() => {
+              const { hasPE, hasPB, sensitivityGrid, sensColsPE, sensRowsPB, sectorType: st } = financialScenarios;
+              const blendLabel = st === 'BANK' ? '40% P/E + 60% P/B' : '60% P/E + 40% P/B';
+              const scenCol = (key: string) =>
+                key === 'bear' ? 'text-red-400' : key === 'bull' ? 'text-emerald-500' : 'text-blue-400';
+              const cellNode = (cell: { target: number | null; upside: number | null }, isHighlight: boolean) => (
+                <td className={`text-right px-3 py-2 ${isHighlight ? 'bg-primary/5' : ''}`}>
+                  <div className={`font-mono text-xs ${isHighlight ? 'font-semibold' : ''}`}>
+                    {cell.target != null
+                      ? `${cSym}${cell.target.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+                      : '—'}
+                  </div>
+                  {cell.upside != null && (
+                    <div className={`text-[10px] ${cell.upside >= 0 ? 'text-emerald-500' : 'text-red-400'}`}>
+                      {cell.upside >= 0 ? '+' : ''}{cell.upside.toFixed(1)}%
+                    </div>
+                  )}
+                </td>
+              );
+              return (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                      <BarChart3 className="h-4 w-4" />
+                      P/E and P/B Sensitivity — Year 3 Target Price
+                      <span className="ml-auto text-[11px] font-normal">{blendLabel} · Base growth &amp; ROE</span>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 pb-3">
+                    {/* Full 3×3: both P/E and P/B available */}
+                    {hasPE && hasPB && (
+                      <div className="overflow-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b bg-muted/30">
+                              <th className="text-left px-4 py-2 font-medium text-muted-foreground whitespace-nowrap">
+                                P/B ↓ &nbsp;/&nbsp; P/E →
+                              </th>
+                              {sensColsPE.map(col => (
+                                <th key={col.key} className="text-right px-3 py-2 font-medium whitespace-nowrap">
+                                  <span className={scenCol(col.key)}>
+                                    {col.key.charAt(0).toUpperCase() + col.key.slice(1)}
+                                  </span>
+                                  {col.exitPE != null && (
+                                    <span className="text-muted-foreground font-normal"> {col.exitPE.toFixed(1)}x</span>
+                                  )}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sensitivityGrid.map((row, ri) => (
+                              <tr key={row.pbKey} className="border-b last:border-0">
+                                <td className={`px-4 py-2 font-medium whitespace-nowrap ${scenCol(row.pbKey)}`}>
+                                  {row.pbKey.charAt(0).toUpperCase() + row.pbKey.slice(1)}
+                                  {row.exitPB != null && (
+                                    <span className="text-muted-foreground font-normal text-[10px] ml-1">
+                                      {row.exitPB.toFixed(1)}x
+                                    </span>
+                                  )}
+                                </td>
+                                {row.cells.map((cell, ci) => cellNode(cell, ri === ci))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* P/E only (P/B data missing) */}
+                    {hasPE && !hasPB && (
+                      <div className="overflow-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b bg-muted/30">
+                              {sensColsPE.map(col => (
+                                <th key={col.key} className="text-right px-4 py-2 font-medium whitespace-nowrap">
+                                  <span className={scenCol(col.key)}>
+                                    {col.key.charAt(0).toUpperCase() + col.key.slice(1)} P/E
+                                  </span>
+                                  {col.exitPE != null && (
+                                    <span className="text-muted-foreground font-normal"> {col.exitPE.toFixed(1)}x</span>
+                                  )}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              {sensitivityGrid[1].cells.map((cell, ci) => cellNode(cell, ci === 1))}
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* P/B only (P/E data missing) */}
+                    {!hasPE && hasPB && (
+                      <div className="overflow-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b bg-muted/30">
+                              <th className="text-left px-4 py-2 font-medium text-muted-foreground whitespace-nowrap">Scenario</th>
+                              <th className="text-right px-3 py-2 font-medium text-muted-foreground whitespace-nowrap">Exit P/B</th>
+                              <th className="text-right px-3 py-2 font-medium text-muted-foreground whitespace-nowrap">Target Price</th>
+                              <th className="text-right px-4 py-2 font-medium text-muted-foreground whitespace-nowrap">Upside</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sensitivityGrid.map((row, ri) => {
+                              const cell = row.cells[1]; // base P/E col (all cols same when no EPS)
+                              return (
+                                <tr key={row.pbKey} className={`border-b last:border-0 ${ri === 1 ? 'bg-primary/5' : ''}`}>
+                                  <td className={`px-4 py-2 font-medium ${scenCol(row.pbKey)}`}>
+                                    {row.pbKey.charAt(0).toUpperCase() + row.pbKey.slice(1)}
+                                  </td>
+                                  <td className="text-right px-3 py-2 font-mono">
+                                    {row.exitPB != null ? `${row.exitPB.toFixed(1)}x` : '—'}
+                                  </td>
+                                  <td className={`text-right px-3 py-2 font-mono ${ri === 1 ? 'font-semibold' : ''}`}>
+                                    {cell.target != null
+                                      ? `${cSym}${cell.target.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+                                      : '—'}
+                                  </td>
+                                  <td className="text-right px-4 py-2 font-mono">
+                                    {cell.upside != null ? (
+                                      <span className={cell.upside >= 0 ? 'text-emerald-500' : 'text-red-400'}>
+                                        {cell.upside >= 0 ? '+' : ''}{cell.upside.toFixed(1)}%
+                                      </span>
+                                    ) : '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <p className="text-[10px] text-muted-foreground px-4 pt-2">
+                      All cells use Base scenario EPS growth ({(financialScenarios.rawDefaults.base.epsGrowth * 100).toFixed(0)}%) and ROE ({(financialScenarios.rawDefaults.base.roe * 100).toFixed(0)}%), compounded over 3 years. Exit multiples vary across Bear / Base / Bull columns and rows.
+                    </p>
+                  </CardContent>
+                </Card>
+              );
+            })()}
             </>
           )}
 
