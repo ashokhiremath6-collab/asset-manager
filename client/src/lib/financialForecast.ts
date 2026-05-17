@@ -43,6 +43,56 @@ export function forecastBookValue(
   return { retentionRatio, bvpsGrowthRate, futureBVPS, pbValue };
 }
 
+export interface ScenarioDefaults {
+  epsGrowth: number;
+  roe: number;
+  exitPE: number | null;
+  exitPB: number | null;
+  dividendPayoutRatio: number;
+  label: string;
+}
+
+export interface NBFCScenarios {
+  bear: ScenarioDefaults;
+  base: ScenarioDefaults;
+  bull: ScenarioDefaults;
+}
+
+export function getNBFCScenarioDefaults(
+  currentPE: number | null | undefined,
+  currentPB: number | null | undefined,
+): NBFCScenarios {
+  const pe = currentPE != null && isFinite(currentPE) ? currentPE : null;
+  const pb = currentPB != null && isFinite(currentPB) ? currentPB : null;
+
+  return {
+    bear: {
+      epsGrowth: 0.08,
+      roe: 0.15,
+      exitPE: pe != null ? pe * 0.70 : null,
+      exitPB: pb != null ? pb * 0.75 : null,
+      dividendPayoutRatio: 0.20,
+      label: "Credit cost rises, growth slows, valuation de-rates",
+    },
+    base: {
+      epsGrowth: 0.15,
+      roe: 0.18,
+      exitPE: pe,
+      exitPB: pb,
+      dividendPayoutRatio: 0.20,
+      label: "Stable AUM growth, normal credit cost, current valuation sustained",
+    },
+    bull: {
+      epsGrowth: 0.20,
+      roe: 0.21,
+      exitPE: pe != null ? pe * 1.15 : null,
+      exitPB: pb != null ? pb * 1.15 : null,
+      dividendPayoutRatio: 0.20,
+      label: "Strong AUM growth, stable asset quality, premium valuation",
+    },
+  };
+}
+
 export function combineFinancialValuation(
   peValue: number | null | undefined,
   pbValue: number | null | undefined,
