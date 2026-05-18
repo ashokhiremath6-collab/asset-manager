@@ -35,7 +35,8 @@ async function buildMfFundInputs(userId?: string | string[]): Promise<{ fundInpu
     return { fundInputs: [], skippedCount: 0, skippedNames: [], deduplicatedNames: [], skippedFunds: [] };
   }
 
-  const allSnapshots = await storage.getSnapshots();
+  const userIdArr = typeof userId === "string" ? [userId] : (userId ?? []);
+  const allSnapshots = await storage.getSnapshotsByUserIds(userIdArr);
   const allEntities = await storage.getEntities(userId);
   const entityMap: Record<string, string> = {};
   allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
@@ -699,12 +700,22 @@ export async function registerRoutes(
   });
 
   app.patch("/api/portfolios/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updatePortfolio(param(req, "id"), req.body);
+    const id = param(req, "id");
+    const portfolio = await storage.getPortfolio(id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    const visibleIds = await getVisibleUserIds(req);
+    if (!portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    const updated = await storage.updatePortfolio(id, req.body);
     res.json(updated);
   });
 
   app.delete("/api/portfolios/:id", async (req: Request, res: Response) => {
-    await storage.deletePortfolio(param(req, "id"));
+    const id = param(req, "id");
+    const portfolio = await storage.getPortfolio(id);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    const visibleIds = await getVisibleUserIds(req);
+    if (!portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    await storage.deletePortfolio(id);
     res.json({ ok: true });
   });
 
@@ -1332,8 +1343,9 @@ export async function registerRoutes(
   });
 
   // ─── Snapshots ──────────────────────────────────────
-  app.get("/api/snapshots", async (_req: Request, res: Response) => {
-    const data = await storage.getSnapshots();
+  app.get("/api/snapshots", requireAuth, async (req: Request, res: Response) => {
+    const visibleIds = await getVisibleUserIds(req);
+    const data = await storage.getSnapshotsByUserIds(visibleIds);
     res.json(data);
   });
 
@@ -1361,7 +1373,13 @@ export async function registerRoutes(
   });
 
   app.delete("/api/snapshots/:id", async (req: Request, res: Response) => {
-    await storage.deleteSnapshot(param(req, "id"));
+    const id = param(req, "id");
+    const snap = await storage.getSnapshot(id);
+    if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    const portfolio = await storage.getPortfolio(snap.portfolioId);
+    const visibleIds = await getVisibleUserIds(req);
+    if (!portfolio || !portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    await storage.deleteSnapshot(id);
     res.json({ ok: true });
   });
 
@@ -1602,7 +1620,15 @@ export async function registerRoutes(
   });
 
   app.patch("/api/holdings/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateHolding(param(req, "id"), req.body);
+    const id = param(req, "id");
+    const holding = await storage.getHolding(id);
+    if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
+    const snap = await storage.getSnapshot(holding.snapshotId);
+    if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    const portfolio = await storage.getPortfolio(snap.portfolioId);
+    const visibleIds = await getVisibleUserIds(req);
+    if (!portfolio || !portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    const updated = await storage.updateHolding(id, req.body);
     res.json(updated);
   });
 
@@ -1620,9 +1646,10 @@ export async function registerRoutes(
 
   app.get("/api/companies/by-portfolio", async (req: Request, res: Response) => {
     try {
+      const visibleIds = await getVisibleUserIds(req);
       const [allPortfolios, allSnapshots, allCompanies] = await Promise.all([
-        storage.getPortfolios(await getVisibleUserIds(req)),
-        storage.getSnapshots(),
+        storage.getPortfolios(visibleIds),
+        storage.getSnapshotsByUserIds(visibleIds),
         storage.getCompanies(),
       ]);
 
@@ -3602,7 +3629,7 @@ export async function registerRoutes(
         return;
       }
 
-      const allSnapshots = await storage.getSnapshots();
+      const allSnapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
       const allCompanies = await storage.getCompanies();
       const companyByName: Record<string, any> = {};
       allCompanies.forEach((c: any) => { companyByName[c.name.toLowerCase()] = c; });
@@ -5796,7 +5823,7 @@ RULES:
 
       const holdingsBySector: Record<string, any[]> = {};
       try {
-        const snapshots = await storage.getSnapshots();
+        const snapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
         for (const snap of snapshots) {
           const holdings = await storage.getHoldingsBySnapshot(snap.id);
           for (const h of holdings) {
@@ -6244,7 +6271,7 @@ RULES:
     try {
       const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
       const equityPortfolios = allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type));
-      const allSnapshots = await storage.getSnapshots();
+      const allSnapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
 
       const holdingsMap = new Map<string, { ticker: string; value: number; name: string }>();
 

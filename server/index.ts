@@ -130,7 +130,13 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
           pool,
           tableName: "session",
         }),
-        secret: process.env.SESSION_SECRET || "equity-decision-desk-secret-key-change-in-prod",
+        secret: (() => {
+          if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+          if (process.env.NODE_ENV === "production") {
+            throw new Error("SESSION_SECRET environment variable is required in production. Set it in your Replit Secrets.");
+          }
+          return "dev-only-local-secret-not-for-production";
+        })(),
         resave: false,
         saveUninitialized: false,
         cookie: {

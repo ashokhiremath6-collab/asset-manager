@@ -79,10 +79,12 @@ export interface IStorage {
   updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
   deletePortfolio(id: string): Promise<void>;
   getSnapshots(): Promise<Snapshot[]>;
+  getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]>;
   getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
   deleteSnapshot(id: string): Promise<void>;
+  getHolding(id: string): Promise<EquityHolding | undefined>;
   getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
   getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
   createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
@@ -396,7 +398,27 @@ export class DatabaseStorage implements IStorage {
     await db.delete(snapshots).where(eq(snapshots.id, id));
   }
 
+  async getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]> {
+    if (userIds.length === 0) return [];
+    const userPortfolios = await db
+      .select({ id: portfolios.id })
+      .from(portfolios)
+      .where(inArray(portfolios.userId, userIds));
+    if (userPortfolios.length === 0) return [];
+    const portfolioIds = userPortfolios.map(p => p.id);
+    return db
+      .select()
+      .from(snapshots)
+      .where(inArray(snapshots.portfolioId, portfolioIds))
+      .orderBy(desc(snapshots.createdAt));
+  }
+
   // ─── Holdings ───────────────────────────────────────
+  async getHolding(id: string): Promise<EquityHolding | undefined> {
+    const [holding] = await db.select().from(equityHoldings).where(eq(equityHoldings.id, id));
+    return holding;
+  }
+
   async getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]> {
     return db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
   }
