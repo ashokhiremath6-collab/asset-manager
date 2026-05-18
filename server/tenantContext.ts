@@ -1,3 +1,4 @@
+import type { Request, Response } from "express";
 import { storage } from "./storage";
 
 export type TenantRole = "owner" | "admin" | "analyst" | "viewer";
@@ -33,4 +34,72 @@ export async function hasRole(
   const membership = await getTenantMembership(userId, tenantId);
   if (!membership) return false;
   return hasMinRole(membership.role, minRole);
+}
+
+/**
+ * Resolve the active tenant for the current request.
+ *
+ * Resolution order:
+ *   1. User must be authenticated (401 otherwise).
+ *   2. Find all active tenant memberships for the user.
+ *   3. If exactly one membership, return it.
+ *   4. If multiple memberships, use req.session.activeTenantId if set and valid.
+ *   5. Fall back to the first membership when no session preference is set.
+ *
+ * Tenant ID is NEVER accepted from the request body — always resolved server-side.
+ *
+ * Returns the tenant ID string, or sends an error response and returns null.
+ */
+export async function resolveActiveTenantId(
+  req: Request,
+  res: Response
+): Promise<string | null> {
+  if (!req.isAuthenticated() || !req.user) {
+    res.status(401).json({ message: "Unauthenticated" });
+    return null;
+  }
+  const userId = (req.user as any).id as string;
+  const memberships = await storage.getTenantsForUser(userId);
+
+  if (memberships.length === 0) {
+    res.status(403).json({ message: "No active tenant membership" });
+    return null;
+  }
+
+  if (memberships.length === 1) {
+    return memberships[0].id;
+  }
+
+  // Multiple tenants — honour the session preference if valid.
+  const sessionTenantId = (req.session as any)?.activeTenantId as string | undefined;
+  if (sessionTenantId) {
+    const match = memberships.find((m) => m.id === sessionTenantId);
+    if (!match) {
+      res.status(403).json({ message: "Active tenant not valid for this user" });
+      return null;
+    }
+    return match.id;
+  }
+
+  // No session preference → use first active membership (stable alphabetical sort by slug).
+  return memberships[0].id;
+}
+
+/**
+ * Check that the authenticated user has at least `minRole` in `tenantId`.
+ * Sends a 403 and returns false if the check fails.
+ */
+export async function checkTenantRole(
+  req: Request,
+  res: Response,
+  tenantId: string,
+  minRole: TenantRole
+): Promise<boolean> {
+  const userId = (req.user as any)?.id as string;
+  const ok = await hasRole(userId, tenantId, minRole);
+  if (!ok) {
+    res.status(403).json({ message: `Requires ${minRole} role or higher to perform this action` });
+    return false;
+  }
+  return true;
 }

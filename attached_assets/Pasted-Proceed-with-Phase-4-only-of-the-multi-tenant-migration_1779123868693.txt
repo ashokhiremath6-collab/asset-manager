@@ -1,0 +1,143 @@
+Proceed with Phase 4 only of the multi-tenant migration.
+
+Important:
+- Do not enable RLS yet.
+- Do not make tenant_id NOT NULL yet.
+- Do not refactor all routes at once.
+- Do not change the UI unless absolutely necessary.
+- Do not delete or modify existing business data.
+- Do not proceed to Phase 5.
+
+Goal:
+Make new writes tenant-aware for the most important business tables, while preserving existing functionality.
+
+Current status:
+- tenant tables exist
+- Default Workspace exists
+- Ashok is owner
+- all existing users are active members
+- 24 business tables now have nullable tenant_id
+- existing rows have been backfilled to Default Workspace
+- RLS is not enabled
+
+Tasks:
+
+1. Add active tenant resolution helper
+
+Use the existing server/tenantContext.ts or create/extend it.
+
+Add a helper such as:
+
+resolveActiveTenant(req)
+
+It should:
+- require authenticated user
+- find the user’s active tenant memberships
+- if user has exactly one active tenant, return that tenant
+- if user has multiple active tenants and session has activeTenantId, verify membership before returning it
+- never trust tenant_id from the frontend
+- return 401 if unauthenticated
+- return 403 if no active tenant membership
+- return 403 if requested active tenant is invalid
+
+2. Add role helper
+
+Add helper functions such as:
+
+requireTenantRole(req, allowedRoles)
+
+Roles:
+- owner
+- admin
+- analyst
+- viewer
+
+Rules:
+- owner/admin/analyst can create and edit business data
+- viewer is read-only
+- owner/admin can manage members later
+- do not implement member management UI yet
+
+3. Make new writes tenant-aware for priority tables
+
+Update only the create/insert paths for these high-priority tables:
+
+- portfolios
+- manual_portfolios
+- notes
+- watchlist
+- decisions
+- researched_equities
+- debt_funds
+- insurance_policies
+- fixed_income_holdings
+- mf_portfolio_snapshots
+- mf_performance_trackers
+
+For every create/insert route or storage function:
+- resolve active tenant on the server
+- set tenant_id server-side
+- do not accept tenant_id from the frontend
+- require role owner/admin/analyst
+- reject viewer writes with 403
+
+4. Preserve current reads
+
+Do not yet rewrite every read route.
+Do not yet enable strict tenant filtering everywhere.
+Do not break current pages.
+
+However, if a read route is already easy and safe to filter by active tenant, you may flag it in the report, but do not perform large refactors in this phase.
+
+5. Add defensive default
+
+If a create path is missed and tries to insert a row into a tenant-owned table without tenant_id, do not silently allow it if the code path is known.
+
+Add server-side validation where practical:
+- tenant_id must be set before insert for modified create paths
+- return a clear 500 or 400 error if missing
+
+6. Verification
+
+Add manual verification steps proving:
+
+- Ashok can create a new portfolio and it receives Default Workspace tenant_id.
+- Ashok can create a new note/watchlist item and it receives Default Workspace tenant_id.
+- A viewer role cannot create business data.
+- The frontend cannot spoof tenant_id by sending another tenant_id in the request body.
+- Existing data still displays correctly.
+
+If practical, create a small script or test route to verify that new rows receive tenant_id.
+
+7. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_4.md
+
+Include:
+- files changed
+- routes/storage functions updated
+- how active tenant is resolved
+- how roles are checked
+- which tables are covered
+- which write paths are not yet covered
+- verification steps
+- rollback plan
+- remaining risks
+
+8. Output required
+
+After implementation, report:
+
+- files changed
+- helper functions added
+- routes/storage functions updated
+- exact tables now protected for new writes
+- how to test
+- whether any write routes remain unprotected
+- confirmation that RLS was not enabled
+- confirmation that tenant_id remains nullable
+- concerns or assumptions
+
+This is Phase 4 only.

@@ -135,7 +135,7 @@ export interface IStorage {
   getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
   getResearchedEquityIds(userId?: UserIdFilter): Promise<string[]>;
-  addResearchedEquity(companyId: string, userId?: string): Promise<void>;
+  addResearchedEquity(companyId: string, userId?: string, tenantId?: string): Promise<void>;
   removeResearchedEquity(companyId: string, userId?: string): Promise<void>;
   getMfManagerHistory(companyId: string): Promise<MfManagerHistory[]>;
   upsertMfManagerCurrent(companyId: string, managerName: string, startDate: string | null, source: string): Promise<void>;
@@ -676,13 +676,13 @@ export class DatabaseStorage implements IStorage {
     const rows = await db.select({ companyId: researchedEquities.companyId }).from(researchedEquities);
     return rows.map(r => r.companyId);
   }
-  async addResearchedEquity(companyId: string, userId?: string): Promise<void> {
+  async addResearchedEquity(companyId: string, userId?: string, tenantId?: string): Promise<void> {
     const conditions = userId
       ? and(eq(researchedEquities.companyId, companyId), eq(researchedEquities.userId, userId))
       : eq(researchedEquities.companyId, companyId);
     const existing = await db.select().from(researchedEquities).where(conditions);
     if (existing.length === 0) {
-      await db.insert(researchedEquities).values({ companyId, userId: userId || null });
+      await db.insert(researchedEquities).values({ companyId, userId: userId || null, tenantId: tenantId || null });
     }
   }
   async removeResearchedEquity(companyId: string, userId?: string): Promise<void> {

@@ -1,4 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
+import { resolveActiveTenantId, checkTenantRole } from "./tenantContext";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -695,7 +696,10 @@ export async function registerRoutes(
   });
 
   app.post("/api/portfolios", async (req: Request, res: Response) => {
-    const created = await storage.createPortfolio({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, ...body } = req.body;
+    const created = await storage.createPortfolio({ ...body, userId: getUserId(req), tenantId });
     res.json(created);
   });
 
@@ -2025,7 +2029,10 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/notes", async (req: Request, res: Response) => {
-    const note = await storage.upsertNote({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, ...body } = req.body;
+    const note = await storage.upsertNote({ ...body, companyId: param(req, "id"), userId: getUserId(req), tenantId });
     res.json(note);
   });
 
@@ -2083,7 +2090,10 @@ export async function registerRoutes(
   });
 
   app.post("/api/decisions", async (req: Request, res: Response) => {
-    const created = await storage.createDecision({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, ...body } = req.body;
+    const created = await storage.createDecision({ ...body, userId: getUserId(req), tenantId });
     res.json(created);
   });
 
@@ -2099,7 +2109,10 @@ export async function registerRoutes(
   });
 
   app.post("/api/watchlist", async (req: Request, res: Response) => {
-    const created = await storage.addToWatchlist({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, ...body } = req.body;
+    const created = await storage.addToWatchlist({ ...body, userId: getUserId(req), tenantId });
     res.json(created);
   });
 
@@ -3547,6 +3560,8 @@ export async function registerRoutes(
 
   app.post("/api/equity/research-add", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { name, ticker, exchange, market, currency } = req.body;
       if (!name || !ticker) {
         res.status(400).json({ message: "name and ticker are required" });
@@ -3573,7 +3588,7 @@ export async function registerRoutes(
         company = { ...company, ticker };
       }
 
-      await storage.addResearchedEquity(company.id, getUserId(req));
+      await storage.addResearchedEquity(company.id, getUserId(req), tenantId);
 
       res.json({ company });
     } catch (err: any) {
@@ -5479,6 +5494,8 @@ RULES:
 
   app.post("/api/mf-snapshots", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { name, snapshotDate, notes, funds } = req.body;
       if (!name || !snapshotDate || !funds || !Array.isArray(funds)) {
         return res.status(400).json({ message: "name, snapshotDate, and funds are required" });
@@ -5540,6 +5557,7 @@ RULES:
         avgScore: Math.round(avgScore * 100) / 100,
         fundCount: resolvedFunds.length,
         userId: getUserId(req),
+        tenantId,
       });
 
       const fundRecords = resolvedFunds.map((f: any) => ({
@@ -6685,6 +6703,8 @@ Respond with ONLY valid JSON:
 
   app.post("/api/debt-funds/import-confirm", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { funds } = req.body;
       if (!funds || !Array.isArray(funds) || funds.length === 0) {
         res.status(400).json({ message: "No funds provided" });
@@ -6713,6 +6733,7 @@ Respond with ONLY valid JSON:
             creditQualityBBB: null, creditQualityBelowBBB: null, creditQualitySovereign: null, creditQualityCash: null,
             riskLevel: null, notes: null,
             return1m: null, return3m: null, return6m: null, return1y: null, return3y: null, return5y: null,
+            userId: getUserId(req), tenantId,
           });
           created.push(fund);
         } catch (e: any) {
@@ -6741,7 +6762,10 @@ Respond with ONLY valid JSON:
 
   app.post("/api/insurance-policies", async (req: Request, res: Response) => {
     try {
-      const policy = await storage.createInsurancePolicy({ ...req.body, userId: getUserId(req) });
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { tenantId: _t, ...body } = req.body;
+      const policy = await storage.createInsurancePolicy({ ...body, userId: getUserId(req), tenantId });
       res.json(policy);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
@@ -6773,9 +6797,12 @@ Respond with ONLY valid JSON:
 
   app.post("/api/fixed-income", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { insertFixedIncomeHoldingSchema } = await import("@shared/schema");
-      const parsed = insertFixedIncomeHoldingSchema.parse({ ...req.body, userId: getUserId(req) });
-      const holding = await storage.createFixedIncomeHolding(parsed);
+      const { tenantId: _t, ...body } = req.body;
+      const parsed = insertFixedIncomeHoldingSchema.parse({ ...body, userId: getUserId(req) });
+      const holding = await storage.createFixedIncomeHolding({ ...parsed, tenantId });
       res.json(holding);
     } catch (err: any) {
       res.status(400).json({ message: err.message || "Invalid data" });
@@ -6888,9 +6915,12 @@ Respond with ONLY valid JSON:
 
   app.post("/api/debt-funds", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { insertDebtFundSchema } = await import("@shared/schema");
-      const parsed = insertDebtFundSchema.parse(req.body);
-      const created = await storage.createDebtFund({ ...parsed, userId: getUserId(req) });
+      const { tenantId: _t, ...body } = req.body;
+      const parsed = insertDebtFundSchema.parse(body);
+      const created = await storage.createDebtFund({ ...parsed, userId: getUserId(req), tenantId });
       res.json(created);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
@@ -7168,6 +7198,8 @@ Respond with ONLY valid JSON:
 
   app.post("/api/mf-performance-trackers", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { name, baselineSnapshotId, notes } = req.body;
       if (!name || !baselineSnapshotId) return res.status(400).json({ message: "name and baselineSnapshotId are required" });
       const snapshot = await storage.getMfPortfolioSnapshot(baselineSnapshotId);
@@ -7179,6 +7211,7 @@ Respond with ONLY valid JSON:
         notes: notes || null,
         status: "active",
         userId: getUserId(req),
+        tenantId,
       });
       res.json(tracker);
     } catch (err: any) {
@@ -8322,10 +8355,12 @@ Respond with ONLY valid JSON:
   });
 
   app.post("/api/manual-portfolios", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const userId = getUserId(req);
     const { name, description, currency } = req.body;
     if (!name) { res.status(400).json({ message: "Name is required" }); return; }
-    const portfolio = await storage.createManualPortfolio({ userId, name, description, currency: currency || "INR" });
+    const portfolio = await storage.createManualPortfolio({ userId, name, description, currency: currency || "INR", tenantId });
     res.json(portfolio);
   });
 
