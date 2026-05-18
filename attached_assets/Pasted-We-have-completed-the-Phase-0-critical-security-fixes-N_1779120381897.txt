@@ -1,0 +1,268 @@
+We have completed the Phase 0 critical security fixes.
+
+Now we want to move toward a secure multi-tenant SaaS platform.
+
+Important:
+Do not change code yet.
+Do not run migrations yet.
+Do not modify the database yet.
+Do not implement UI changes yet.
+
+This is a planning step only.
+
+Goal:
+Create a detailed multi-tenant migration plan for the Equity Decision Desk app.
+
+The final architecture should support:
+
+- Multiple tenants / organisations
+- Each tenant has fully separated data
+- Users can belong to one or more tenants
+- Each user has a role inside each tenant
+- Tenant data must never leak across tenants
+- Database-level enforcement using Supabase/Postgres Row Level Security
+- Server-side API permission checks
+- Audit logging for important actions
+
+Use this role model:
+
+1. Owner
+- Full access
+- Can manage tenant settings
+- Can invite/remove users
+- Can change roles
+- Can read/write/delete all tenant data
+
+2. Admin
+- Can manage users except Owner
+- Can read/write/delete tenant data
+- Cannot delete the tenant
+- Cannot manage billing
+
+3. Analyst
+- Can create/edit valuation models, portfolios, assumptions, notes and watchlists
+- Cannot manage users
+- Cannot delete tenant-level settings
+
+4. Viewer
+- Read-only access
+- Cannot create/edit/delete data
+
+Please inspect the current app and produce a written implementation plan covering:
+
+1. Current database structure
+- List all current tables.
+- Identify which tables are global/shared reference data.
+- Identify which tables are user-owned or business-owned.
+- Identify which tables should receive tenant_id.
+- Identify which tables should remain global.
+
+2. Proposed new tables
+
+Propose SQL schemas for:
+
+- tenants
+- tenant_members
+- profiles
+- tenant_settings
+- audit_logs
+- tenant_invitations, if needed
+
+For each table, include:
+- columns
+- primary keys
+- foreign keys
+- indexes
+- created_at / updated_at fields
+- status fields where appropriate
+
+3. Existing table migration
+
+For each existing business table, specify whether it needs:
+
+- tenant_id
+- created_by
+- updated_by
+- created_at
+- updated_at
+
+For each table, explain:
+- why tenant_id is needed or not needed
+- how existing rows should be backfilled
+- what indexes are required
+- what constraints should be added
+
+4. Company registry strategy
+
+The audit noted that the companies table is currently a shared global registry and many user-specific records may attach to it.
+
+Please propose the best multi-tenant design.
+
+Consider whether we should use:
+
+Option A:
+Global companies table only for public reference data, with tenant-owned notes/watchlists/assumptions linked separately.
+
+Option B:
+Tenant-specific company records.
+
+Option C:
+Hybrid model:
+- global_companies for shared market data
+- tenant_companies for tenant-specific tracking, notes, assumptions, decisions and watchlist status
+
+Recommend the safest option and explain why.
+
+5. Row Level Security plan
+
+Propose RLS policies for all tenant-owned tables.
+
+The policy should ensure:
+
+- User can SELECT rows only if user is an active member of that row’s tenant.
+- User can INSERT only into tenants where user is active and has Owner/Admin/Analyst role.
+- User can UPDATE only if role permits it.
+- User can DELETE only if role permits it.
+- Viewer has read-only access.
+- Inactive members have no access.
+- Users cannot access another tenant’s rows even if they know the UUID.
+
+Please provide draft SQL policy examples, but do not execute them yet.
+
+6. API route refactor plan
+
+List all API routes that must become tenant-aware.
+
+For each route, specify:
+
+- how to identify the authenticated user
+- how to resolve active tenant
+- how to check tenant membership
+- how to check role permissions
+- where tenant_id filtering must be applied
+- whether the route should return 401, 403 or 404 in different failure cases
+
+Important rule:
+Never trust tenant_id sent from the frontend.
+The backend must resolve and verify tenant access.
+
+7. Active tenant strategy
+
+Recommend how the app should track the active tenant.
+
+Consider:
+- users with one tenant
+- users with multiple tenants
+- tenant selector UI
+- storing active tenant in session versus URL versus database
+- preventing tenant spoofing
+
+8. File storage plan
+
+If the app currently supports or may later support file uploads, propose secure storage rules.
+
+Recommended structure:
+
+tenants/{tenant_id}/users/{user_id}/uploads/{file_id}/{filename}
+
+Include:
+- private buckets
+- signed URLs only
+- no public files by default
+- storage RLS or server-side checks
+- delete permissions
+
+9. Audit logging plan
+
+Define what events should be logged, including:
+
+- login
+- tenant switch
+- user invite
+- role change
+- valuation created/updated/deleted
+- portfolio created/updated/deleted
+- assumptions changed
+- report exported
+- file uploaded/deleted
+- failed authorization attempt
+
+For audit_logs, specify:
+- tenant_id
+- actor_user_id
+- action
+- entity_type
+- entity_id
+- old_values
+- new_values
+- ip address if available
+- user agent if available
+- created_at
+
+10. Migration safety plan
+
+Provide a safe phased migration sequence:
+
+Phase 1:
+Create tenant tables and profiles.
+
+Phase 2:
+Create one default tenant for existing data.
+
+Phase 3:
+Backfill tenant_id into existing user-owned tables.
+
+Phase 4:
+Add NOT NULL constraints after backfill.
+
+Phase 5:
+Add indexes.
+
+Phase 6:
+Refactor API routes to tenant-aware access.
+
+Phase 7:
+Enable RLS in report-only / limited mode if possible.
+
+Phase 8:
+Enable full RLS.
+
+Phase 9:
+Add tenant switching UI.
+
+Phase 10:
+Add audit logs.
+
+For each phase, list:
+- exact files likely affected
+- SQL migrations needed
+- risks
+- rollback plan
+- tests required
+
+11. Test plan
+
+Create a security test plan proving:
+
+- Tenant A user cannot read Tenant B data.
+- Tenant A user cannot update Tenant B data.
+- Tenant A user cannot delete Tenant B data.
+- Viewer cannot create/edit/delete.
+- Analyst cannot manage users.
+- Admin cannot remove Owner.
+- Inactive member cannot access anything.
+- User cannot spoof tenant_id from browser/API.
+- Direct database access is blocked by RLS.
+- File URLs cannot be opened by other tenants.
+
+12. Output format
+
+Please produce a document named:
+
+MULTI_TENANT_MIGRATION_PLAN.md
+
+Do not change code.
+Do not modify the database.
+Do not create migrations yet.
+
+Only produce the plan.
