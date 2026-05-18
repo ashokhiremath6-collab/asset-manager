@@ -43,6 +43,12 @@ import {
   manualPortfolios, type ManualPortfolio, type InsertManualPortfolio,
   manualTransactions, type ManualTransaction, type InsertManualTransaction,
   systemCache,
+  tenants, type Tenant, type InsertTenant,
+  profiles, type Profile, type InsertProfile,
+  tenantMembers, type TenantMember, type InsertTenantMember,
+  tenantInvitations, type TenantInvitation, type InsertTenantInvitation,
+  tenantSettings, type TenantSettings, type InsertTenantSettings,
+  auditLogs, type AuditLog, type InsertAuditLog,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -229,6 +235,37 @@ export interface IStorage {
   migrateNullUserIds(userId: string): Promise<void>;
   getSystemCache(key: string): Promise<{ value: string; updatedAt: Date } | undefined>;
   setSystemCache(key: string, value: string): Promise<void>;
+
+  // ─── Tenants ─────────────────────────────────────────
+  createTenant(data: InsertTenant): Promise<Tenant>;
+  getTenant(id: string): Promise<Tenant | undefined>;
+  getTenantBySlug(slug: string): Promise<Tenant | undefined>;
+  getTenantsForUser(userId: string): Promise<(Tenant & { role: string; memberStatus: string })[]>;
+  updateTenant(id: string, data: Partial<InsertTenant>): Promise<Tenant | undefined>;
+
+  // ─── Profiles ─────────────────────────────────────────
+  getProfile(userId: string): Promise<Profile | undefined>;
+  upsertProfile(data: InsertProfile): Promise<Profile>;
+
+  // ─── Tenant Members ───────────────────────────────────
+  createTenantMember(data: InsertTenantMember): Promise<TenantMember>;
+  getTenantMember(tenantId: string, userId: string): Promise<TenantMember | undefined>;
+  getTenantMembers(tenantId: string): Promise<(TenantMember & { username: string })[]>;
+  updateTenantMember(id: string, data: Partial<InsertTenantMember>): Promise<TenantMember | undefined>;
+
+  // ─── Tenant Invitations ───────────────────────────────
+  createTenantInvitation(data: InsertTenantInvitation): Promise<TenantInvitation>;
+  getTenantInvitationByToken(token: string): Promise<TenantInvitation | undefined>;
+  getTenantInvitations(tenantId: string): Promise<TenantInvitation[]>;
+  updateTenantInvitation(id: string, data: Partial<InsertTenantInvitation>): Promise<TenantInvitation | undefined>;
+
+  // ─── Tenant Settings ──────────────────────────────────
+  getTenantSettings(tenantId: string): Promise<TenantSettings | undefined>;
+  upsertTenantSettings(tenantId: string, settingsJson: unknown): Promise<TenantSettings>;
+
+  // ─── Audit Logs ───────────────────────────────────────
+  createAuditLog(data: InsertAuditLog): Promise<void>;
+  getAuditLogs(tenantId: string, limit?: number): Promise<AuditLog[]>;
 }
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
@@ -1145,6 +1182,165 @@ export class DatabaseStorage implements IStorage {
     await db.insert(systemCache)
       .values({ key, value, updatedAt: new Date() })
       .onConflictDoUpdate({ target: systemCache.key, set: { value, updatedAt: new Date() } });
+  }
+
+  // ─── Tenants ─────────────────────────────────────────
+  async createTenant(data: InsertTenant): Promise<Tenant> {
+    const [row] = await db.insert(tenants).values(data).returning();
+    return row;
+  }
+
+  async getTenant(id: string): Promise<Tenant | undefined> {
+    const [row] = await db.select().from(tenants).where(eq(tenants.id, id));
+    return row;
+  }
+
+  async getTenantBySlug(slug: string): Promise<Tenant | undefined> {
+    const [row] = await db.select().from(tenants).where(eq(tenants.slug, slug));
+    return row;
+  }
+
+  async getTenantsForUser(userId: string): Promise<(Tenant & { role: string; memberStatus: string })[]> {
+    const rows = await db
+      .select({
+        id: tenants.id, name: tenants.name, slug: tenants.slug,
+        plan: tenants.plan, status: tenants.status,
+        createdAt: tenants.createdAt, updatedAt: tenants.updatedAt,
+        role: tenantMembers.role,
+        memberStatus: tenantMembers.status,
+      })
+      .from(tenantMembers)
+      .innerJoin(tenants, eq(tenantMembers.tenantId, tenants.id))
+      .where(and(eq(tenantMembers.userId, userId), eq(tenantMembers.status, "active")));
+    return rows;
+  }
+
+  async updateTenant(id: string, data: Partial<InsertTenant>): Promise<Tenant | undefined> {
+    const [row] = await db
+      .update(tenants)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(tenants.id, id))
+      .returning();
+    return row;
+  }
+
+  // ─── Profiles ─────────────────────────────────────────
+  async getProfile(userId: string): Promise<Profile | undefined> {
+    const [row] = await db.select().from(profiles).where(eq(profiles.userId, userId));
+    return row;
+  }
+
+  async upsertProfile(data: InsertProfile): Promise<Profile> {
+    const [row] = await db
+      .insert(profiles)
+      .values(data)
+      .onConflictDoUpdate({
+        target: profiles.userId,
+        set: { email: data.email, fullName: data.fullName, updatedAt: new Date() },
+      })
+      .returning();
+    return row;
+  }
+
+  // ─── Tenant Members ───────────────────────────────────
+  async createTenantMember(data: InsertTenantMember): Promise<TenantMember> {
+    const [row] = await db.insert(tenantMembers).values(data).returning();
+    return row;
+  }
+
+  async getTenantMember(tenantId: string, userId: string): Promise<TenantMember | undefined> {
+    const [row] = await db
+      .select()
+      .from(tenantMembers)
+      .where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.userId, userId)));
+    return row;
+  }
+
+  async getTenantMembers(tenantId: string): Promise<(TenantMember & { username: string })[]> {
+    const rows = await db
+      .select({ ...tenantMembers, username: users.username })
+      .from(tenantMembers)
+      .innerJoin(users, eq(tenantMembers.userId, users.id))
+      .where(eq(tenantMembers.tenantId, tenantId))
+      .orderBy(tenantMembers.createdAt);
+    return rows as (TenantMember & { username: string })[];
+  }
+
+  async updateTenantMember(id: string, data: Partial<InsertTenantMember>): Promise<TenantMember | undefined> {
+    const [row] = await db
+      .update(tenantMembers)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(tenantMembers.id, id))
+      .returning();
+    return row;
+  }
+
+  // ─── Tenant Invitations ───────────────────────────────
+  async createTenantInvitation(data: InsertTenantInvitation): Promise<TenantInvitation> {
+    const { randomBytes } = await import("crypto");
+    const token = randomBytes(32).toString("hex");
+    const [row] = await db.insert(tenantInvitations).values({ ...data, token }).returning();
+    return row;
+  }
+
+  async getTenantInvitationByToken(token: string): Promise<TenantInvitation | undefined> {
+    const [row] = await db
+      .select()
+      .from(tenantInvitations)
+      .where(eq(tenantInvitations.token, token));
+    return row;
+  }
+
+  async getTenantInvitations(tenantId: string): Promise<TenantInvitation[]> {
+    return db
+      .select()
+      .from(tenantInvitations)
+      .where(eq(tenantInvitations.tenantId, tenantId))
+      .orderBy(desc(tenantInvitations.createdAt));
+  }
+
+  async updateTenantInvitation(id: string, data: Partial<InsertTenantInvitation>): Promise<TenantInvitation | undefined> {
+    const [row] = await db
+      .update(tenantInvitations)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(tenantInvitations.id, id))
+      .returning();
+    return row;
+  }
+
+  // ─── Tenant Settings ──────────────────────────────────
+  async getTenantSettings(tenantId: string): Promise<TenantSettings | undefined> {
+    const [row] = await db
+      .select()
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, tenantId));
+    return row;
+  }
+
+  async upsertTenantSettings(tenantId: string, settingsJson: unknown): Promise<TenantSettings> {
+    const [row] = await db
+      .insert(tenantSettings)
+      .values({ tenantId, settingsJson })
+      .onConflictDoUpdate({
+        target: tenantSettings.tenantId,
+        set: { settingsJson, updatedAt: new Date() },
+      })
+      .returning();
+    return row;
+  }
+
+  // ─── Audit Logs ───────────────────────────────────────
+  async createAuditLog(data: InsertAuditLog): Promise<void> {
+    await db.insert(auditLogs).values(data);
+  }
+
+  async getAuditLogs(tenantId: string, limit = 200): Promise<AuditLog[]> {
+    return db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.tenantId, tenantId))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(limit);
   }
 }
 

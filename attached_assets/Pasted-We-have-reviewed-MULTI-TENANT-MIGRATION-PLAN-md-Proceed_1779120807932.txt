@@ -1,0 +1,120 @@
+We have reviewed MULTI_TENANT_MIGRATION_PLAN.md.
+
+Proceed with Phase 1 only.
+
+Important:
+- Do not implement all phases.
+- Do not add tenant_id to existing business tables yet.
+- Do not enable RLS yet.
+- Do not refactor all routes yet.
+- Do not change the UI except if absolutely necessary.
+- Do not delete or modify existing data.
+
+Goal:
+Create the foundational multi-tenant tables only.
+
+Please implement Phase 1 from the plan:
+
+1. Create database migration for these tables:
+- tenants
+- profiles
+- tenant_members
+- tenant_invitations, if included in the plan
+- tenant_settings
+- audit_logs
+
+2. Table requirements
+
+tenants:
+- id UUID primary key
+- name
+- slug
+- status
+- plan
+- created_at
+- updated_at
+
+profiles:
+- id UUID primary key
+- user_id linked to the existing users table
+- email
+- full_name
+- created_at
+- updated_at
+
+tenant_members:
+- id UUID primary key
+- tenant_id foreign key to tenants
+- user_id foreign key to existing users table
+- role: owner, admin, analyst, viewer
+- status: active, invited, suspended, removed
+- created_at
+- updated_at
+- unique constraint on tenant_id + user_id
+
+tenant_settings:
+- id UUID primary key
+- tenant_id foreign key to tenants
+- settings_json JSONB
+- created_at
+- updated_at
+
+tenant_invitations, if implemented:
+- id UUID primary key
+- tenant_id foreign key
+- email
+- role
+- status
+- invited_by
+- expires_at
+- accepted_at
+- created_at
+- updated_at
+
+audit_logs:
+- id UUID primary key
+- tenant_id nullable for system-level events
+- actor_user_id nullable
+- action
+- entity_type
+- entity_id
+- old_values JSONB
+- new_values JSONB
+- ip_address if available
+- user_agent if available
+- created_at
+
+3. Add indexes
+Add indexes recommended in the plan, especially:
+- tenant_members(user_id)
+- tenant_members(tenant_id)
+- tenant_members(tenant_id, user_id)
+- audit_logs(tenant_id, created_at)
+- tenant_invitations(email), if implemented
+
+4. Add TypeScript/db types if the project uses them.
+
+5. Add a small backend utility file if useful:
+- server/tenantContext.ts or equivalent
+
+But only include helper functions that read tenant membership.
+Do not yet enforce tenant checks across all routes.
+
+6. Add a verification script or command
+Provide commands to:
+- run migration
+- inspect created tables
+- confirm existing app still starts
+- confirm no existing data was modified
+
+7. Output required
+After implementation, report:
+- files changed
+- migration file created
+- exact SQL added
+- how to run it
+- how to roll it back
+- any concerns or assumptions
+
+Important:
+This is Phase 1 only. Do not touch existing portfolio, holdings, snapshots, valuation, company, watchlist or notes tables yet.
