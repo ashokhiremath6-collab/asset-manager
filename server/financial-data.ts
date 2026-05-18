@@ -1128,6 +1128,7 @@ export interface StockForecast {
   bookValue: number | null;
   roe: number | null;
   upside: { baseCase: number | null; bullCase: number | null };
+  staleDataWarning?: string;
   reverseDCF?: {
     horizon: number;           // projection years (10)
     baseDiscountRate: number;  // 12%
@@ -1625,6 +1626,11 @@ export function computeStockForecast(
   const lastFYNum = parseInt(lastFY.replace(/[^0-9]/g, '').slice(-4)) || new Date().getFullYear();
   const lastIdx = years.length - 1;
 
+  const currentCalYear = new Date().getFullYear();
+  const staleDataWarning = lastFYNum < currentCalYear - 2
+    ? `Historical data only goes up to FY${lastFYNum} (${currentCalYear - lastFYNum} years out of date). The projections shown are based on ${years.length} year(s) of data ending in ${lastFYNum} and do not reflect the company's recent performance. Check the ticker is correct on Screener.in or try the company's full name.`
+    : undefined;
+
   // ── PE multiples ─────────────────────────────────────────────────────────
   const rawCurrentPE = (h.currentPE && h.currentPE > 3 && h.currentPE < 500) ? h.currentPE : null;
   let basePE: number;
@@ -1729,6 +1735,7 @@ export function computeStockForecast(
     bookValue: h.bookValue ?? null,
     roe: h.roe ?? null,
     upside: { baseCase: baseCase3Y, bullCase: bullCase3Y },
+    staleDataWarning,
     reverseDCF,
   };
 }

@@ -544,6 +544,16 @@ export default function ForecastTool() {
       {/* Results */}
       {forecast && forecast.status === 'ok' && !isLoading && (
         <div className="space-y-5">
+          {/* Stale data warning */}
+          {(forecast as any).staleDataWarning && (
+            <div className="flex items-start gap-3 bg-orange-500/10 border border-orange-500/30 rounded-lg px-4 py-3 text-sm">
+              <AlertTriangle className="h-4 w-4 text-orange-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-medium text-orange-400 mb-0.5">Stale historical data</div>
+                <div className="text-xs text-muted-foreground">{(forecast as any).staleDataWarning}</div>
+              </div>
+            </div>
+          )}
           {/* Company header */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>

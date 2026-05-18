@@ -8214,6 +8214,40 @@ Respond with ONLY valid JSON:
       let forecast = computeStockForecast(historicals, peerMedianPE, INDIA_LONG_RUN_EPS_CAGR);
       console.log(`[forecast] Result for ${screenerTicker}: status=${forecast.status}, company=${forecast.companyName}, years=${historicals.years.length}`);
 
+      // Stale data fallback: if Screener data ends >2 years ago, try Yahoo Finance .NS
+      const screenerLastFYNum = historicals.years.length > 0
+        ? (parseInt(historicals.years[historicals.years.length - 1].replace(/[^0-9]/g, '').slice(-4)) || 0)
+        : 0;
+      const nowYear = new Date().getFullYear();
+      if (screenerLastFYNum > 0 && screenerLastFYNum < nowYear - 2) {
+        console.log(`[forecast] Screener data stale (last FY: ${screenerLastFYNum}) for ${screenerTicker} — trying Yahoo Finance .NS fallback`);
+        try {
+          const yahooTicker = `${screenerTicker}.NS`;
+          const [yahooHist, yahooPeerPE] = await Promise.all([
+            getYahooHistoricals(yahooTicker),
+            getYahooPeerMedianPE(yahooTicker),
+          ]);
+          const yahooLastFYNum = yahooHist.years.length > 0
+            ? (parseInt(yahooHist.years[yahooHist.years.length - 1].replace(/[^0-9]/g, '').slice(-4)) || 0)
+            : 0;
+          if (yahooLastFYNum > screenerLastFYNum) {
+            console.log(`[forecast] Yahoo Finance has fresher data (last FY: ${yahooLastFYNum}) — upgrading to Yahoo data`);
+            historicals = {
+              ...yahooHist,
+              currentPrice: historicals.currentPrice ?? yahooHist.currentPrice,
+              currentPE: historicals.currentPE ?? yahooHist.currentPE,
+              ticker: historicals.ticker,
+              companyName: historicals.companyName ?? yahooHist.companyName,
+            };
+            peerMedianPE = yahooPeerPE ?? peerMedianPE;
+            forecast = computeStockForecast(historicals, peerMedianPE, INDIA_LONG_RUN_EPS_CAGR);
+            console.log(`[forecast] Yahoo fallback result: status=${forecast.status}, years=${historicals.years.length}, lastFY=${yahooLastFYNum}`);
+          }
+        } catch (yahooFallbackErr: any) {
+          console.log(`[forecast] Yahoo Finance .NS fallback failed: ${yahooFallbackErr.message}`);
+        }
+      }
+
       // If no company found, try resolution fallbacks
       if (!historicals.companyName) {
         console.log(`[forecast] Company not found for "${screenerTicker}", escalating resolution…`);
