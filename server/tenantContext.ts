@@ -86,6 +86,27 @@ export async function resolveActiveTenantId(
 }
 
 /**
+ * Assert that a fetched record belongs to the active tenant.
+ *
+ * Records with tenantId = null pass through (backfill/legacy safety net).
+ * If the record's tenantId doesn't match the active tenant, sends HTTP 404
+ * (not 403) to avoid leaking whether a cross-tenant record exists.
+ *
+ * Returns true if the check passes, false if a response was already sent.
+ */
+export function assertRecordBelongsToTenant(
+  record: { tenantId?: string | null },
+  tenantId: string,
+  res: Response
+): boolean {
+  if (record.tenantId !== null && record.tenantId !== undefined && record.tenantId !== tenantId) {
+    res.status(404).json({ message: "Not found" });
+    return false;
+  }
+  return true;
+}
+
+/**
  * Check that the authenticated user has at least `minRole` in `tenantId`.
  * Sends a 403 and returns false if the check fails.
  */

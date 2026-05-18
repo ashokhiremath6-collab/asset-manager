@@ -1,0 +1,147 @@
+Proceed with Phase 5 only of the multi-tenant migration.
+
+Important:
+- Do not enable RLS yet.
+- Do not make tenant_id NOT NULL yet.
+- Do not implement tenant switching UI yet.
+- Do not implement all remaining phases.
+- Do not change the UI unless absolutely necessary.
+- Do not delete or modify existing business data except through normal tested route behavior.
+- Do not proceed to Phase 6.
+
+Goal:
+Make read/update/delete operations tenant-aware for the priority business tables already covered in Phase 4.
+
+Current status:
+- Tenant foundation exists.
+- Default Workspace exists.
+- Ashok is owner.
+- All existing users are active members.
+- 24 business tables have nullable tenant_id.
+- Existing rows are backfilled to Default Workspace.
+- 12 priority POST routes now stamp tenant_id server-side.
+- RLS is not enabled.
+- tenant_id is still nullable.
+
+Phase 5 tasks:
+
+1. Fix two low-risk tenant helper issues
+
+Update getTenantsForUser / tenant resolution helpers so that:
+- only active tenant_members are considered
+- only active tenants are considered
+- default/fallback tenant selection is deterministic with ORDER BY
+- if user has multiple tenants later, active tenant must be verified against membership
+- tenant_id from the frontend must never be trusted
+
+2. Add reusable tenant ownership helpers
+
+Add helper functions such as:
+
+- requireActiveTenant(req, res)
+- requireTenantRole(req, res, tenantId, minRole)
+- assertRecordBelongsToTenant(table, recordId, tenantId)
+- or table-specific helpers if safer
+
+The goal is to avoid repeating unsafe permission logic.
+
+3. Tenant-filter GET routes
+
+For the priority tables, update GET/list/detail routes so they only return records belonging to the active tenant.
+
+Priority tables:
+- portfolios
+- manual_portfolios
+- notes
+- watchlist
+- decisions
+- researched_equities
+- debt_funds
+- insurance_policies
+- fixed_income_holdings
+- mf_portfolio_snapshots
+- mf_performance_trackers
+
+Rules:
+- User must be authenticated.
+- Resolve active tenant server-side.
+- Only return rows with tenant_id = active tenant.
+- Do not rely on frontend filtering.
+- Do not trust tenant_id from query parameters or request body.
+
+4. Tenant-protect PATCH/PUT routes
+
+For the same priority tables:
+- Before update, verify the record belongs to the active tenant.
+- Require role owner/admin/analyst.
+- Viewer must receive 403.
+- If record exists but belongs to another tenant, return 404 or 403 without leaking details.
+- Do not allow tenant_id to be changed by the client.
+
+5. Tenant-protect DELETE routes
+
+For the same priority tables:
+- Before delete, verify the record belongs to the active tenant.
+- Require role owner/admin/analyst.
+- Viewer must receive 403.
+- If record belongs to another tenant, return 404 or 403.
+- Do not delete across tenants.
+
+6. Explicitly strip tenant_id on updates
+
+For all PATCH/PUT routes covered:
+- ignore or strip tenant_id from request body
+- never allow a client to move a record from one tenant to another
+
+7. Identify but do not yet fix lower-priority gaps
+
+Report any remaining unprotected routes for:
+- private_investments
+- private_equity_funds
+- simulation_portfolios
+- themes
+- entities
+- triggers
+- catalysts
+- peers
+- mutual_fund_data
+- audit_events
+- ai_insights
+- any import/export endpoints
+
+Do not fix these unless they are simple and low-risk. Just list them for Phase 6.
+
+8. Verification
+
+Create or update a verification document:
+
+MULTI_TENANT_PHASE_5.md
+
+Include tests/checks proving:
+
+- Tenant A user cannot GET Tenant B portfolio/list/detail data.
+- Tenant A user cannot PATCH Tenant B records.
+- Tenant A user cannot DELETE Tenant B records.
+- Viewer cannot PATCH/PUT/DELETE priority table records.
+- Analyst can create/edit/delete permitted business records.
+- Client-supplied tenant_id is ignored on PATCH/PUT.
+- Existing Default Workspace data still displays correctly.
+- App starts cleanly.
+- RLS remains disabled.
+- tenant_id remains nullable.
+
+9. Output required
+
+After implementation, report:
+
+- files changed
+- helper functions added or modified
+- routes updated
+- tables covered
+- routes still unprotected
+- commands/tests run
+- confirmation RLS was not enabled
+- confirmation tenant_id remains nullable
+- any concerns or assumptions
+
+This is Phase 5 only.

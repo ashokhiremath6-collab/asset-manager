@@ -1,5 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import { resolveActiveTenantId, checkTenantRole } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant } from "./tenantContext";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -684,8 +684,10 @@ export async function registerRoutes(
   });
 
   app.get("/api/portfolios/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const p = await storage.getPortfolio(param(req, "id"));
     if (!p) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(p, tenantId, res)) return;
     let entityName = null;
     if (p.entityId) {
       const allEntities = await storage.getEntities(await getVisibleUserIds(req));
@@ -704,21 +706,24 @@ export async function registerRoutes(
   });
 
   app.patch("/api/portfolios/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
     const portfolio = await storage.getPortfolio(id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    const visibleIds = await getVisibleUserIds(req);
-    if (!portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
-    const updated = await storage.updatePortfolio(id, req.body);
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const { tenantId: _t, ...body } = req.body;
+    const updated = await storage.updatePortfolio(id, body);
     res.json(updated);
   });
 
   app.delete("/api/portfolios/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
     const portfolio = await storage.getPortfolio(id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    const visibleIds = await getVisibleUserIds(req);
-    if (!portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deletePortfolio(id);
     res.json({ ok: true });
   });
@@ -2024,7 +2029,9 @@ export async function registerRoutes(
 
   // ─── Notes ──────────────────────────────────────────
   app.get("/api/companies/:id/notes", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const note = await storage.getNotesByCompany(param(req, "id"));
+    if (note && !assertRecordBelongsToTenant(note, tenantId, res)) return;
     res.json(note || null);
   });
 
@@ -2080,12 +2087,15 @@ export async function registerRoutes(
 
   // ─── Decisions ──────────────────────────────────────
   app.get("/api/decisions", async (req: Request, res: Response) => {
-    const data = await storage.getDecisions(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getDecisions(undefined, tenantId);
     res.json(data);
   });
 
   app.get("/api/companies/:id/decisions", async (req: Request, res: Response) => {
-    const data = await storage.getDecisionsByCompany(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const all = await storage.getDecisionsByCompany(param(req, "id"));
+    const data = all.filter(d => !d.tenantId || d.tenantId === tenantId);
     res.json(data);
   });
 
@@ -2098,13 +2108,21 @@ export async function registerRoutes(
   });
 
   app.patch("/api/decisions/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateDecision(param(req, "id"), req.body);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getDecision(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const { tenantId: _t, ...body } = req.body;
+    const updated = await storage.updateDecision(id, body);
     res.json(updated);
   });
 
   // ─── Watchlist ──────────────────────────────────────
   app.get("/api/watchlist", async (req: Request, res: Response) => {
-    const data = await storage.getWatchlist(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getWatchlist(undefined, tenantId);
     res.json(data);
   });
 
@@ -2117,12 +2135,25 @@ export async function registerRoutes(
   });
 
   app.patch("/api/watchlist/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateWatchlistItem(param(req, "id"), req.body);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getWatchlistItem(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const { tenantId: _t, ...body } = req.body;
+    const updated = await storage.updateWatchlistItem(id, body);
     res.json(updated);
   });
 
   app.delete("/api/watchlist/:id", async (req: Request, res: Response) => {
-    await storage.removeFromWatchlist(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getWatchlistItem(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.removeFromWatchlist(id);
     res.json({ ok: true });
   });
 
@@ -3599,8 +3630,10 @@ export async function registerRoutes(
 
   app.delete("/api/equity/research-remove/:companyId", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const companyId = param(req, "companyId");
-      await storage.removeResearchedEquity(companyId, getUserId(req));
+      await storage.removeResearchedEquity(companyId, undefined, tenantId);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -5481,13 +5514,16 @@ RULES:
 
   // ─── MF Portfolio Snapshots ────────────────────────────────
   app.get("/api/mf-snapshots", async (req: Request, res: Response) => {
-    const snapshots = await storage.getMfPortfolioSnapshots(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const snapshots = await storage.getMfPortfolioSnapshots(undefined, tenantId);
     res.json(snapshots);
   });
 
   app.get("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const snapshot = await storage.getMfPortfolioSnapshot(req.params.id);
     if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
+    if (!assertRecordBelongsToTenant(snapshot, tenantId, res)) return;
     const funds = await storage.getMfSnapshotFunds(req.params.id);
     res.json({ ...snapshot, funds });
   });
@@ -5595,6 +5631,11 @@ RULES:
   });
 
   app.patch("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const existing = await storage.getMfPortfolioSnapshot(req.params.id);
+    if (!existing) return res.status(404).json({ message: "Snapshot not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     const { name, notes } = req.body;
     const updated = await storage.updateMfPortfolioSnapshot(req.params.id, { name, notes });
     if (!updated) return res.status(404).json({ message: "Snapshot not found" });
@@ -5602,6 +5643,11 @@ RULES:
   });
 
   app.delete("/api/mf-snapshots/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const existing = await storage.getMfPortfolioSnapshot(req.params.id);
+    if (!existing) return res.status(404).json({ message: "Snapshot not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteMfPortfolioSnapshot(req.params.id);
     res.json({ success: true });
   });
@@ -6750,13 +6796,16 @@ Respond with ONLY valid JSON:
 
   // ─── Insurance Policies ───────────────────────────────────
   app.get("/api/insurance-policies", async (req: Request, res: Response) => {
-    const policies = await storage.getInsurancePolicies(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const policies = await storage.getInsurancePolicies(undefined, tenantId);
     res.json(policies);
   });
 
   app.get("/api/insurance-policies/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const policy = await storage.getInsurancePolicy(param(req, "id"));
     if (!policy) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(policy, tenantId, res)) return;
     res.json(policy);
   });
 
@@ -6773,25 +6822,45 @@ Respond with ONLY valid JSON:
   });
 
   app.put("/api/insurance-policies/:id", async (req: Request, res: Response) => {
-    const policy = await storage.updateInsurancePolicy(param(req, "id"), req.body);
-    if (!policy) return res.status(404).json({ message: "Not found" });
-    res.json(policy);
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getInsurancePolicy(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const { tenantId: _t, ...body } = req.body;
+      const policy = await storage.updateInsurancePolicy(id, body);
+      if (!policy) return res.status(404).json({ message: "Not found" });
+      res.json(policy);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
   });
 
   app.delete("/api/insurance-policies/:id", async (req: Request, res: Response) => {
-    await storage.deleteInsurancePolicy(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getInsurancePolicy(id);
+    if (!existing) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteInsurancePolicy(id);
     res.json({ success: true });
   });
 
   // ─── Fixed Income Holdings ─────────────────────────────
   app.get("/api/fixed-income", async (req: Request, res: Response) => {
-    const holdings = await storage.getFixedIncomeHoldings(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const holdings = await storage.getFixedIncomeHoldings(undefined, tenantId);
     res.json(holdings);
   });
 
   app.get("/api/fixed-income/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const holding = await storage.getFixedIncomeHolding(param(req, "id"));
     if (!holding) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(holding, tenantId, res)) return;
     res.json(holding);
   });
 
@@ -6811,7 +6880,14 @@ Respond with ONLY valid JSON:
 
   app.put("/api/fixed-income/:id", async (req: Request, res: Response) => {
     try {
-      const updated = await storage.updateFixedIncomeHolding(param(req, "id"), req.body);
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getFixedIncomeHolding(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const { tenantId: _t, ...body } = req.body;
+      const updated = await storage.updateFixedIncomeHolding(id, body);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (err: any) {
@@ -6820,7 +6896,13 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/fixed-income/:id", async (req: Request, res: Response) => {
-    await storage.deleteFixedIncomeHolding(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getFixedIncomeHolding(id);
+    if (!existing) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteFixedIncomeHolding(id);
     res.json({ ok: true });
   });
 
@@ -6903,13 +6985,16 @@ Respond with ONLY valid JSON:
 
   // ─── Debt Funds ─────────────────────────────────────────
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
-    const funds = await storage.getDebtFunds(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const funds = await storage.getDebtFunds(undefined, tenantId);
     res.json(funds);
   });
 
   app.get("/api/debt-funds/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const fund = await storage.getDebtFund(param(req, "id"));
     if (!fund) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
     res.json(fund);
   });
 
@@ -6929,9 +7014,16 @@ Respond with ONLY valid JSON:
 
   app.patch("/api/debt-funds/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getDebtFund(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { insertDebtFundSchema } = await import("@shared/schema");
-      const parsed = insertDebtFundSchema.partial().parse(req.body);
-      const updated = await storage.updateDebtFund(param(req, "id"), parsed);
+      const { tenantId: _t, ...body } = req.body;
+      const parsed = insertDebtFundSchema.partial().parse(body);
+      const updated = await storage.updateDebtFund(id, parsed);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (error: any) {
@@ -6940,7 +7032,13 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/debt-funds/:id", async (req: Request, res: Response) => {
-    await storage.deleteDebtFund(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getDebtFund(id);
+    if (!existing) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteDebtFund(id);
     res.json({ ok: true });
   });
 
@@ -7178,7 +7276,8 @@ Respond with ONLY valid JSON:
 
   // ─── MF Performance Trackers ──────────────────────────────
   app.get("/api/mf-performance-trackers", async (req: Request, res: Response) => {
-    const trackers = await storage.getMfPerformanceTrackers(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const trackers = await storage.getMfPerformanceTrackers(undefined, tenantId);
     const enriched = await Promise.all(trackers.map(async (t) => {
       const checkpoints = await storage.getMfPerformanceCheckpoints(t.id);
       const snapshot = await storage.getMfPortfolioSnapshot(t.baselineSnapshotId);
@@ -7188,8 +7287,10 @@ Respond with ONLY valid JSON:
   });
 
   app.get("/api/mf-performance-trackers/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const tracker = await storage.getMfPerformanceTracker(req.params.id);
     if (!tracker) return res.status(404).json({ message: "Tracker not found" });
+    if (!assertRecordBelongsToTenant(tracker, tenantId, res)) return;
     const checkpoints = await storage.getMfPerformanceCheckpoints(tracker.id);
     const snapshot = await storage.getMfPortfolioSnapshot(tracker.baselineSnapshotId);
     const baselineFunds = await storage.getMfSnapshotFunds(tracker.baselineSnapshotId);
@@ -7220,6 +7321,11 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/mf-performance-trackers/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const existing = await storage.getMfPerformanceTracker(req.params.id);
+    if (!existing) return res.status(404).json({ message: "Tracker not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteMfPerformanceTracker(req.params.id);
     res.json({ success: true });
   });
@@ -8349,8 +8455,8 @@ Respond with ONLY valid JSON:
 
   // ─── Manual Portfolios ─────────────────────────────────────────────────
   app.get("/api/manual-portfolios", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const data = await storage.getManualPortfolios(userId);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getManualPortfolios(undefined, tenantId);
     res.json(data);
   });
 
@@ -8365,10 +8471,11 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/manual-portfolios/:id", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const portfolio = await storage.getManualPortfolio(req.params.id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deleteManualPortfolio(req.params.id);
     res.json({ message: "Deleted" });
   });
