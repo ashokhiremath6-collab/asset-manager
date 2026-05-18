@@ -64,7 +64,11 @@ export const entities = pgTable("entities", {
   name: text("name").notNull(),
   panNumber: text("pan_number"),
   userId: varchar("user_id"),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_entities_tenant_id").on(t.tenantId),
+  index("idx_entities_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const entityAliases = pgTable("entity_aliases", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -92,7 +96,11 @@ export const portfolios = pgTable("portfolios", {
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_portfolios_tenant_id").on(t.tenantId),
+  index("idx_portfolios_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertPortfolioSchema = createInsertSchema(portfolios).omit({ id: true, createdAt: true });
 export type Portfolio = typeof portfolios.$inferSelect;
@@ -143,6 +151,7 @@ export type EquityHolding = typeof equityHoldings.$inferSelect;
 export type InsertEquityHolding = z.infer<typeof insertEquityHoldingSchema>;
 
 // ─── Companies ──────────────────────────────────────────
+// Global reference table — no tenant_id
 export const companies = pgTable("companies", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
@@ -169,7 +178,11 @@ export const notes = pgTable("notes", {
   bearCase: text("bear_case"),
   risksJson: jsonb("risks_json").$type<string[]>(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_notes_tenant_id").on(t.tenantId),
+  index("idx_notes_tenant_company").on(t.tenantId, t.companyId),
+]);
 
 export const insertNoteSchema = createInsertSchema(notes).omit({ id: true, updatedAt: true });
 export type Note = typeof notes.$inferSelect;
@@ -181,7 +194,11 @@ export const peers = pgTable("peers", {
   companyId: varchar("company_id").notNull().references(() => companies.id),
   peerName: text("peer_name").notNull(),
   peerTicker: text("peer_ticker"),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_peers_tenant_id").on(t.tenantId),
+  index("idx_peers_tenant_company").on(t.tenantId, t.companyId),
+]);
 
 export const insertPeerSchema = createInsertSchema(peers).omit({ id: true });
 export type Peer = typeof peers.$inferSelect;
@@ -197,7 +214,11 @@ export const catalysts = pgTable("catalysts", {
   expectedImpact: text("expected_impact"),
   confidence: integer("confidence"),
   status: text("status").notNull().default("Pending"),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_catalysts_tenant_id").on(t.tenantId),
+  index("idx_catalysts_tenant_company").on(t.tenantId, t.companyId),
+]);
 
 export const insertCatalystSchema = createInsertSchema(catalysts).omit({ id: true });
 export type Catalyst = typeof catalysts.$inferSelect;
@@ -212,7 +233,11 @@ export const triggers = pgTable("triggers", {
   rationale: text("rationale"),
   triggerType: text("trigger_type").notNull().default("Review"),
   reviewDate: text("review_date"),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_triggers_tenant_id").on(t.tenantId),
+  index("idx_triggers_tenant_company").on(t.tenantId, t.companyId),
+]);
 
 export const insertTriggerSchema = createInsertSchema(triggers).omit({ id: true });
 export type Trigger = typeof triggers.$inferSelect;
@@ -232,7 +257,11 @@ export const decisions = pgTable("decisions", {
   reviewDate: text("review_date"),
   outcomeNotes: text("outcome_notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_decisions_tenant_id").on(t.tenantId),
+  index("idx_decisions_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertDecisionSchema = createInsertSchema(decisions).omit({ id: true, createdAt: true });
 export type Decision = typeof decisions.$inferSelect;
@@ -252,7 +281,11 @@ export const watchlist = pgTable("watchlist", {
   alertKeywords: jsonb("alert_keywords").$type<string[]>(),
   reminderDate: text("reminder_date"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_watchlist_tenant_id").on(t.tenantId),
+  index("idx_watchlist_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertWatchlistSchema = createInsertSchema(watchlist).omit({ id: true, createdAt: true });
 export type WatchlistItem = typeof watchlist.$inferSelect;
@@ -270,7 +303,11 @@ export const themes = pgTable("themes", {
   indicatorsJson: jsonb("indicators_json").$type<string[]>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_themes_tenant_id").on(t.tenantId),
+  index("idx_themes_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertThemeSchema = createInsertSchema(themes).omit({ id: true, createdAt: true, updatedAt: true });
 export type Theme = typeof themes.$inferSelect;
@@ -308,6 +345,8 @@ export type ThemeSource = typeof themeSources.$inferSelect;
 export type InsertThemeSource = z.infer<typeof insertThemeSourceSchema>;
 
 // ─── Mutual Fund Data ─────────────────────────────────
+// Hybrid table: market reference data + some user-specific fields.
+// tenant_id is nullable; full hybrid split deferred to Phase 4+.
 export const mutualFundData = pgTable("mutual_fund_data", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => companies.id),
@@ -343,7 +382,11 @@ export const mutualFundData = pgTable("mutual_fund_data", {
   prospectNotes: text("prospect_notes"),
   categoryOutlook: text("category_outlook"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_mutual_fund_data_tenant_id").on(t.tenantId),
+  index("idx_mutual_fund_data_tenant_company").on(t.tenantId, t.companyId),
+]);
 
 export const insertMutualFundDataSchema = createInsertSchema(mutualFundData).omit({ id: true, updatedAt: true });
 export type MutualFundData = typeof mutualFundData.$inferSelect;
@@ -372,7 +415,11 @@ export const privateInvestments = pgTable("private_investments", {
   contactPerson: text("contact_person"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_private_investments_tenant_id").on(t.tenantId),
+  index("idx_private_investments_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertPrivateInvestmentSchema = createInsertSchema(privateInvestments).omit({ id: true, createdAt: true, updatedAt: true });
 export type PrivateInvestment = typeof privateInvestments.$inferSelect;
@@ -402,7 +449,11 @@ export const privateEquityFunds = pgTable("private_equity_funds", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_private_equity_funds_tenant_id").on(t.tenantId),
+  index("idx_private_equity_funds_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertPrivateEquityFundSchema = createInsertSchema(privateEquityFunds).omit({ id: true, createdAt: true, updatedAt: true });
 export type PrivateEquityFund = typeof privateEquityFunds.$inferSelect;
@@ -418,13 +469,18 @@ export const simulationPortfolios = pgTable("simulation_portfolios", {
   currency: text("currency").default("INR"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_simulation_portfolios_tenant_id").on(t.tenantId),
+  index("idx_simulation_portfolios_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertSimulationPortfolioSchema = createInsertSchema(simulationPortfolios).omit({ id: true, createdAt: true, updatedAt: true });
 export type SimulationPortfolio = typeof simulationPortfolios.$inferSelect;
 export type InsertSimulationPortfolio = z.infer<typeof insertSimulationPortfolioSchema>;
 
 // ─── Simulation Holdings ──────────────────────────────
+// Child of simulation_portfolios — inherits tenant via parent FK
 export const simulationHoldings = pgTable("simulation_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   simulationPortfolioId: varchar("simulation_portfolio_id").notNull().references(() => simulationPortfolios.id, { onDelete: "cascade" }),
@@ -456,13 +512,18 @@ export const mfPortfolioSnapshots = pgTable("mf_portfolio_snapshots", {
   avgScore: real("avg_score"),
   fundCount: integer("fund_count"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_mf_portfolio_snapshots_tenant_id").on(t.tenantId),
+  index("idx_mf_portfolio_snapshots_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertMfPortfolioSnapshotSchema = createInsertSchema(mfPortfolioSnapshots).omit({ id: true, createdAt: true });
 export type MfPortfolioSnapshot = typeof mfPortfolioSnapshots.$inferSelect;
 export type InsertMfPortfolioSnapshot = z.infer<typeof insertMfPortfolioSnapshotSchema>;
 
 // ─── MF Snapshot Funds ───────────────────────────────────
+// Child of mf_portfolio_snapshots — inherits tenant via parent FK
 export const mfSnapshotFunds = pgTable("mf_snapshot_funds", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   snapshotId: varchar("snapshot_id").notNull().references(() => mfPortfolioSnapshots.id, { onDelete: "cascade" }),
@@ -501,13 +562,18 @@ export const mfPerformanceTrackers = pgTable("mf_performance_trackers", {
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   lastCheckpointAt: timestamp("last_checkpoint_at"),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_mf_performance_trackers_tenant_id").on(t.tenantId),
+  index("idx_mf_performance_trackers_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertMfPerformanceTrackerSchema = createInsertSchema(mfPerformanceTrackers).omit({ id: true, createdAt: true, lastCheckpointAt: true });
 export type MfPerformanceTracker = typeof mfPerformanceTrackers.$inferSelect;
 export type InsertMfPerformanceTracker = z.infer<typeof insertMfPerformanceTrackerSchema>;
 
 // ─── MF Performance Checkpoints ──────────────────────────
+// Child of mf_performance_trackers — inherits tenant via parent FK
 export const mfPerformanceCheckpoints = pgTable("mf_performance_checkpoints", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   trackerId: varchar("tracker_id").notNull().references(() => mfPerformanceTrackers.id, { onDelete: "cascade" }),
@@ -540,6 +606,7 @@ export type MfPerformanceCheckpoint = typeof mfPerformanceCheckpoints.$inferSele
 export type InsertMfPerformanceCheckpoint = z.infer<typeof insertMfPerformanceCheckpointSchema>;
 
 // ─── PMS Cash Flows (for Real IRR) ──────────────────────
+// Child of portfolios — inherits tenant via parent FK
 export const pmsCashFlows = pgTable("pms_cash_flows", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
@@ -556,6 +623,7 @@ export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
 export type InsertPmsCashFlow = z.infer<typeof insertPmsCashFlowSchema>;
 
 // ─── PMS Industry Schemes (League Table) ─────────────────
+// Global reference table — no tenant_id
 export const pmsIndustrySchemes = pgTable("pms_industry_schemes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   strategyName: text("strategy_name").notNull(),
@@ -595,6 +663,7 @@ export type PmsIndustryScheme = typeof pmsIndustrySchemes.$inferSelect;
 export type InsertPmsIndustryScheme = z.infer<typeof insertPmsIndustrySchemeSchema>;
 
 // ─── PE/AIF Industry Funds ────────────────────────────────
+// Global reference table — no tenant_id
 export const peIndustryFunds = pgTable("pe_industry_funds", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   fundName: text("fund_name").notNull(),
@@ -646,7 +715,11 @@ export const goals = pgTable("goals", {
   linkedPortfolioIds: jsonb("linked_portfolio_ids").$type<string[]>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_goals_tenant_id").on(t.tenantId),
+  index("idx_goals_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertGoalSchema = createInsertSchema(goals).omit({ id: true, createdAt: true, updatedAt: true });
 export type Goal = typeof goals.$inferSelect;
@@ -661,7 +734,11 @@ export const rebalanceTargets = pgTable("rebalance_targets", {
   targetPct: real("target_pct").notNull(),
   thresholdPct: real("threshold_pct").default(5),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_rebalance_targets_tenant_id").on(t.tenantId),
+  index("idx_rebalance_targets_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertRebalanceTargetSchema = createInsertSchema(rebalanceTargets).omit({ id: true, createdAt: true });
 export type RebalanceTarget = typeof rebalanceTargets.$inferSelect;
@@ -677,13 +754,18 @@ export const auditEvents = pgTable("audit_events", {
   details: text("details"),
   metadata: jsonb("metadata"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_audit_events_tenant_id").on(t.tenantId),
+  index("idx_audit_events_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertAuditEventSchema = createInsertSchema(auditEvents).omit({ id: true, createdAt: true });
 export type AuditEvent = typeof auditEvents.$inferSelect;
 export type InsertAuditEvent = z.infer<typeof insertAuditEventSchema>;
 
 // ─── PMS Churn (Quarterly Realized Gains) ────────────────
+// Child of portfolios — inherits tenant via parent FK
 export const pmsChurn = pgTable("pms_churn", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   portfolioId: varchar("portfolio_id").notNull(),
@@ -710,7 +792,11 @@ export const aiInsights = pgTable("ai_insights", {
   content: text("content").notNull(),
   context: jsonb("context"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_ai_insights_tenant_id").on(t.tenantId),
+  index("idx_ai_insights_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertAiInsightSchema = createInsertSchema(aiInsights).omit({ id: true, createdAt: true });
 export type AiInsight = typeof aiInsights.$inferSelect;
@@ -757,12 +843,17 @@ export const debtFunds = pgTable("debt_funds", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_debt_funds_tenant_id").on(t.tenantId),
+  index("idx_debt_funds_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertDebtFundSchema = createInsertSchema(debtFunds).omit({ id: true, createdAt: true, updatedAt: true });
 export type DebtFund = typeof debtFunds.$inferSelect;
 export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
 
+// ─── Insurance Policies ──────────────────────────────────
 export const insurancePolicies = pgTable("insurance_policies", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
@@ -786,12 +877,17 @@ export const insurancePolicies = pgTable("insurance_policies", {
   source: text("source"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_insurance_policies_tenant_id").on(t.tenantId),
+  index("idx_insurance_policies_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
 export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
 
+// ─── Fixed Income Holdings ───────────────────────────────
 export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
@@ -810,30 +906,40 @@ export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_fixed_income_holdings_tenant_id").on(t.tenantId),
+  index("idx_fixed_income_holdings_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertFixedIncomeHoldingSchema = createInsertSchema(fixedIncomeHoldings).omit({ id: true, createdAt: true, updatedAt: true });
 export type FixedIncomeHolding = typeof fixedIncomeHoldings.$inferSelect;
 export type InsertFixedIncomeHolding = z.infer<typeof insertFixedIncomeHoldingSchema>;
 
+// ─── Researched Equities ─────────────────────────────────
 export const researchedEquities = pgTable("researched_equities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
   companyId: varchar("company_id").notNull().references(() => companies.id),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_researched_equities_tenant_id").on(t.tenantId),
+  index("idx_researched_equities_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export type ResearchedEquity = typeof researchedEquities.$inferSelect;
 
 // ─── MF Manager History ──────────────────────────────────
+// Global reference table — no tenant_id
 export const mfManagerHistory = pgTable("mf_manager_history", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
   managerName: text("manager_name").notNull(),
-  startDate: text("start_date"),       // "YYYY-MM-DD" when they took over (null = unknown)
-  endDate: text("end_date"),           // null = still managing
+  startDate: text("start_date"),
+  endDate: text("end_date"),
   isCurrent: boolean("is_current").default(false).notNull(),
-  source: text("source").default("manual").notNull(), // 'groww' | 'manual'
+  source: text("source").default("manual").notNull(),
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -842,7 +948,8 @@ export const insertMfManagerHistorySchema = createInsertSchema(mfManagerHistory)
 export type MfManagerHistory = typeof mfManagerHistory.$inferSelect;
 export type InsertMfManagerHistory = z.infer<typeof insertMfManagerHistorySchema>;
 
-// ─── App Settings (key-value store for persisting computed data across restarts) ───
+// ─── App Settings (key-value store) ─────────────────────
+// System-level — no tenant_id
 export const appSettings = pgTable("app_settings", {
   key: varchar("key").primaryKey(),
   valueJson: text("value_json").notNull(),
@@ -858,13 +965,18 @@ export const manualPortfolios = pgTable("manual_portfolios", {
   currency: text("currency").default("INR"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_manual_portfolios_tenant_id").on(t.tenantId),
+  index("idx_manual_portfolios_tenant_user").on(t.tenantId, t.userId),
+]);
 
 export const insertManualPortfolioSchema = createInsertSchema(manualPortfolios).omit({ id: true, createdAt: true, updatedAt: true });
 export type ManualPortfolio = typeof manualPortfolios.$inferSelect;
 export type InsertManualPortfolio = z.infer<typeof insertManualPortfolioSchema>;
 
 // ─── Manual Transactions ─────────────────────────────────
+// Child of manual_portfolios — inherits tenant via parent FK
 export const manualTransactions = pgTable("manual_transactions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   portfolioId: varchar("portfolio_id").notNull().references(() => manualPortfolios.id, { onDelete: "cascade" }),
@@ -889,6 +1001,7 @@ export type ManualTransaction = typeof manualTransactions.$inferSelect;
 export type InsertManualTransaction = z.infer<typeof insertManualTransactionSchema>;
 
 // ─── System Cache (survives server restarts) ────────────
+// Server-side cache — no tenant_id
 export const systemCache = pgTable("system_cache", {
   key: varchar("key", { length: 255 }).primaryKey(),
   value: text("value").notNull(),
