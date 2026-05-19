@@ -1,0 +1,89 @@
+Perform Phase 7B post-implementation verification.
+
+Important:
+- Do not enable RLS on any additional table.
+- Do not create new policies.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not modify routes.
+- Do not change schema.
+- Do not change UI.
+
+Goal:
+Verify that the rebalance_targets RLS pilot is stable, repeatable and safe before expanding to any other table.
+
+Tasks:
+
+1. Confirm RLS status
+Verify:
+- RLS is enabled on rebalance_targets.
+- RLS is not enabled on any other tenant-owned table.
+- FORCE ROW LEVEL SECURITY is not enabled.
+- The four policies exist on rebalance_targets:
+  - SELECT
+  - INSERT
+  - UPDATE
+  - DELETE
+
+2. Confirm policy persistence
+Verify:
+- npm run db:rls is idempotent.
+- Running npm run db:rls twice does not fail.
+- Restarting the app leaves rebalance_targets policies present.
+- drizzle-kit push no longer leaves the app without RLS policies because db:rls is run after db:push.
+
+3. Confirm test script
+Run:
+
+npx tsx scripts/testRlsRebalanceTargets.ts
+
+Confirm:
+- all tests pass
+- tenant context works
+- mismatched tenant insert is blocked
+- no context leakage after transaction
+
+4. Confirm route behavior
+Verify the following still work for Default Workspace:
+- GET /api/rebalance-targets
+- POST /api/rebalance-targets
+- PUT /api/rebalance-targets/:id
+- DELETE /api/rebalance-targets/:id
+
+Confirm viewer write restrictions are still enforced at route level.
+
+5. Document table-owner bypass
+Explain clearly:
+- whether the current app DB user owns the table
+- whether the app DB user bypasses RLS today
+- what FORCE ROW LEVEL SECURITY would change
+- why FORCE was intentionally not enabled in Phase 7B
+- what must happen before FORCE can be used safely
+
+6. Rollback check
+Confirm the rollback SQL is correct:
+
+ALTER TABLE rebalance_targets DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rebalance_targets_select_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_insert_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_update_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_delete_policy ON rebalance_targets;
+
+Do not execute rollback unless something is broken.
+
+7. Output required
+Create:
+
+MULTI_TENANT_PHASE_7B_VERIFICATION.md
+
+Include:
+- RLS status
+- policy status
+- db:rls persistence result
+- test results
+- route verification
+- table-owner bypass explanation
+- rollback SQL
+- recommendation on whether to proceed to Phase 7C
+
+Do not proceed to Phase 7C.
