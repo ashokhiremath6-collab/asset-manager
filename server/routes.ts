@@ -1,5 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -6415,15 +6415,31 @@ RULES:
   });
 
   // ─── Rebalance Targets ──────────────────────────────
+  // Phase 7B: all four routes wrapped in withTenantDbContext.
+  // The helper verifies active membership, then opens a transaction and sets
+  // app.active_tenant_id / app.current_user_id via SET LOCAL so that future
+  // RLS policy enforcement (FORCE ROW LEVEL SECURITY, Phase 7H) will work
+  // without any further route changes.
+  // Note: Because the app DB user is the table owner, RLS policies do not
+  // filter queries made through the global `db` instance until FORCE ROW LEVEL
+  // SECURITY is added. Application-layer guards (resolveActiveTenantId +
+  // assertRecordBelongsToTenant) remain the active enforcement layer now.
+
   app.get("/api/rebalance-targets", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const data = await storage.getRebalanceTargets(undefined, tenantId);
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getRebalanceTargets(undefined, tenantId);
+    });
     res.json(data);
   });
 
   app.post("/api/rebalance-targets", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const created = await storage.createRebalanceTarget({ ...req.body, userId: getUserId(req), tenantId });
+    const userId = getUserId(req);
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.createRebalanceTarget({ ...req.body, userId, tenantId });
+    });
     res.json(created);
   });
 
@@ -6431,11 +6447,14 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getRebalanceTarget(id);
     if (!existing) { res.status(404).json({ message: "Target not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
-    const updated = await storage.updateRebalanceTarget(id, body);
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.updateRebalanceTarget(id, body);
+    });
     if (!updated) { res.status(404).json({ message: "Target not found" }); return; }
     res.json(updated);
   });
@@ -6444,10 +6463,13 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getRebalanceTarget(id);
     if (!existing) { res.status(404).json({ message: "Target not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
-    await storage.deleteRebalanceTarget(id);
+    await withTenantDbContext(userId, tenantId, async () => {
+      await storage.deleteRebalanceTarget(id);
+    });
     res.json({ success: true });
   });
 

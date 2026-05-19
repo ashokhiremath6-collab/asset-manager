@@ -1,0 +1,86 @@
+/**
+ * Idempotent RLS policy application script.
+ *
+ * Run after drizzle-kit push to ensure all RLS policies and helper functions
+ * are in place. Safe to run multiple times — uses DROP IF EXISTS before CREATE
+ * so it is fully idempotent.
+ *
+ * Usage:
+ *   npx tsx scripts/applyRlsPolicies.ts
+ *
+ * This script should be run as part of the deployment/startup sequence:
+ *   npm run db:push && npx tsx scripts/applyRlsPolicies.ts && npm run dev
+ */
+
+import { Pool } from "pg";
+
+if (!process.env.DATABASE_URL) {
+  console.error("[rls] DATABASE_URL is not set");
+  process.exit(1);
+}
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+async function apply() {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // ── SQL helper functions (CREATE OR REPLACE — always idempotent) ────────
+    await client.query(`
+      CREATE OR REPLACE FUNCTION current_app_tenant_id()
+      RETURNS text LANGUAGE sql STABLE AS $$
+        SELECT current_setting('app.active_tenant_id', true);
+      $$
+    `);
+    await client.query(`
+      CREATE OR REPLACE FUNCTION current_app_user_id()
+      RETURNS text LANGUAGE sql STABLE AS $$
+        SELECT current_setting('app.current_user_id', true);
+      $$
+    `);
+    console.log("[rls] SQL helper functions: OK");
+
+    // ── rebalance_targets ────────────────────────────────────────────────────
+    await client.query(`DROP POLICY IF EXISTS rebalance_targets_select_policy ON rebalance_targets`);
+    await client.query(`DROP POLICY IF EXISTS rebalance_targets_insert_policy ON rebalance_targets`);
+    await client.query(`DROP POLICY IF EXISTS rebalance_targets_update_policy ON rebalance_targets`);
+    await client.query(`DROP POLICY IF EXISTS rebalance_targets_delete_policy ON rebalance_targets`);
+
+    await client.query(`
+      CREATE POLICY rebalance_targets_select_policy ON rebalance_targets
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY rebalance_targets_insert_policy ON rebalance_targets
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY rebalance_targets_update_policy ON rebalance_targets
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY rebalance_targets_delete_policy ON rebalance_targets
+        FOR DELETE
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE rebalance_targets ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] rebalance_targets: 4 policies applied, RLS enabled");
+
+    await client.query("COMMIT");
+    console.log("[rls] All RLS policies applied successfully.");
+  } catch (e: any) {
+    await client.query("ROLLBACK");
+    console.error("[rls] ERROR — rolled back:", e.message);
+    process.exit(1);
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+apply();

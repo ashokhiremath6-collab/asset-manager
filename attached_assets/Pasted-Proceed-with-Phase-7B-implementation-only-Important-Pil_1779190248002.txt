@@ -1,0 +1,152 @@
+Proceed with Phase 7B implementation only.
+
+Important:
+- Pilot RLS on one table only: rebalance_targets.
+- Do not enable RLS on any other table.
+- Do not create policies for any other table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not remove assertRecordBelongsToTenant null passthrough.
+- Do not change mutual_fund_data.
+- Do not change UI.
+- Do not proceed to Phase 7C.
+
+Goal:
+Run the first PostgreSQL RLS pilot on the rebalance_targets table only, using the Phase 7A withTenantDbContext helper.
+
+Context:
+Phase 7A completed:
+- withTenantDbContext(userId, tenantId, callback) exists.
+- It verifies active tenant membership.
+- It sets app.active_tenant_id and app.current_user_id using set_config(..., true).
+- Test script passed 12/12.
+- current_app_tenant_id() and current_app_user_id() SQL helper functions exist.
+
+Phase 7B planning concluded:
+- rebalance_targets is the safest first pilot table.
+- It has tenant_id NOT NULL.
+- It has no child tables.
+- It has simple CRUD route coverage.
+
+Tasks:
+
+1. Wrap rebalance_targets routes in withTenantDbContext
+
+Update only the rebalance_targets routes.
+
+For every route that reads/writes/updates/deletes rebalance_targets:
+- resolve active tenant server-side
+- get authenticated userId
+- run the database calls inside withTenantDbContext(userId, tenantId, callback)
+- preserve existing role checks
+- preserve existing ownership checks
+- preserve existing response shape
+
+Routes likely include:
+- GET /api/rebalance-targets
+- POST /api/rebalance-targets
+- PUT /api/rebalance-targets/:id
+- DELETE /api/rebalance-targets/:id
+
+2. Create RLS policies for rebalance_targets only
+
+Create policies for rebalance_targets:
+
+SELECT:
+Allow if tenant_id = current_app_tenant_id()
+
+INSERT:
+Allow if tenant_id = current_app_tenant_id()
+
+UPDATE:
+Allow if tenant_id = current_app_tenant_id()
+
+DELETE:
+Allow if tenant_id = current_app_tenant_id()
+
+Do not implement role checks inside SQL policies yet if route-level role checks are already enforced. Keep the first pilot simple.
+
+3. Enable RLS only on rebalance_targets
+
+Run:
+
+ALTER TABLE rebalance_targets ENABLE ROW LEVEL SECURITY;
+
+Do not run FORCE ROW LEVEL SECURITY.
+
+Do not enable RLS on any other table.
+
+4. Test RLS behavior
+
+Create or update a script such as:
+
+scripts/testRlsRebalanceTargets.ts
+
+The test should verify:
+
+- Querying rebalance_targets without tenant context returns no rows or fails safely.
+- Querying inside withTenantDbContext returns only Default Workspace rows.
+- Insert inside withTenantDbContext succeeds when tenant_id matches active tenant.
+- Insert inside withTenantDbContext fails when tenant_id does not match active tenant.
+- Update inside withTenantDbContext succeeds for own-tenant row.
+- Update inside withTenantDbContext fails for cross-tenant row.
+- Delete inside withTenantDbContext succeeds for own-tenant test row.
+- Delete inside withTenantDbContext fails for cross-tenant row.
+- Tenant context does not leak after transaction.
+
+Use test rows only and clean them up.
+
+5. Verify app behavior
+
+After enabling RLS on rebalance_targets:
+- app starts cleanly
+- GET /api/rebalance-targets still works for Default Workspace
+- POST /api/rebalance-targets still works for owner/admin/analyst
+- PUT /api/rebalance-targets/:id still works for own tenant
+- DELETE /api/rebalance-targets/:id still works for own tenant
+- viewer remains blocked by route-level role checks
+
+6. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7B_RLS_REBALANCE_TARGETS.md
+
+Include:
+- files changed
+- routes wrapped
+- SQL policies created
+- RLS status
+- test script
+- test results
+- rollback SQL
+- app verification
+- remaining risks
+- recommendation for next pilot table
+
+7. Rollback SQL
+
+Include rollback SQL:
+
+ALTER TABLE rebalance_targets DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rebalance_targets_select_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_insert_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_update_policy ON rebalance_targets;
+DROP POLICY IF EXISTS rebalance_targets_delete_policy ON rebalance_targets;
+
+8. Output required
+
+Report:
+- files changed
+- routes updated
+- SQL executed
+- RLS enabled table count
+- test script command
+- test results
+- confirmation no other table has RLS enabled
+- rollback SQL
+- any concerns
+
+This is Phase 7B only.
+Do not proceed to Phase 7C.
