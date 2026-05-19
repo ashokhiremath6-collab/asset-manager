@@ -6524,9 +6524,11 @@ RULES:
   // ─── AI Insights ─────────────
   app.get("/api/ai-insights", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const type = req.query.type as string | undefined;
-      const visibleIds = await getVisibleUserIds(req);
-      const insights = type ? await storage.getAiInsightsByType(type, visibleIds) : await storage.getAiInsights(visibleIds);
+      const insights = type
+        ? await storage.getAiInsightsByType(type, tenantId)
+        : await storage.getAiInsights(tenantId);
       res.json(insights);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -6535,6 +6537,8 @@ RULES:
 
   app.post("/api/ai-insights/generate", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const validTypes = ["portfolio_health", "decision_review", "opportunities", "risk_analysis", "custom"];
       const { type, question } = req.body;
       if (!type || !validTypes.includes(type)) {
@@ -6568,6 +6572,7 @@ RULES:
         content: fullContent,
         context: { question: question || null },
         userId: getUserId(req),
+        tenantId,
       });
 
       res.write(`data: ${JSON.stringify({ done: true, insightId: saved.id })}\n\n`);
@@ -6584,8 +6589,16 @@ RULES:
   });
 
   app.delete("/api/ai-insights/:id", async (req: Request, res: Response) => {
-    await storage.deleteAiInsight(param(req, "id"));
-    res.json({ ok: true });
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const insight = await storage.getAiInsight(param(req, "id"));
+      if (!assertRecordBelongsToTenant(insight, tenantId, res)) return;
+      await storage.deleteAiInsight(param(req, "id"));
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
   });
 
   // ─── FX Rates ─────────────

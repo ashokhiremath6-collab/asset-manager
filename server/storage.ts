@@ -223,8 +223,9 @@ export interface IStorage {
   createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy>;
   updateInsurancePolicy(id: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined>;
   deleteInsurancePolicy(id: string): Promise<void>;
-  getAiInsights(limit?: number, userId?: UserIdFilter): Promise<AiInsight[]>;
-  getAiInsightsByType(type: string, userId?: UserIdFilter): Promise<AiInsight[]>;
+  getAiInsights(tenantId?: string, limit?: number): Promise<AiInsight[]>;
+  getAiInsightsByType(type: string, tenantId?: string): Promise<AiInsight[]>;
+  getAiInsight(id: string): Promise<AiInsight | undefined>;
   createAiInsight(data: InsertAiInsight): Promise<AiInsight>;
   deleteAiInsight(id: string): Promise<void>;
   getManualPortfolios(userId?: string, tenantId?: string): Promise<ManualPortfolio[]>;
@@ -1036,15 +1037,17 @@ export class DatabaseStorage implements IStorage {
     await db.delete(pmsChurn).where(eq(pmsChurn.id, id));
   }
   // ─── AI Insights ──────────────────────────────────────
-  async getAiInsights(limit = 50, userId?: UserIdFilter): Promise<AiInsight[]> {
-    const w = userIdWhere(aiInsights.userId, userId);
-    if (w) return db.select().from(aiInsights).where(w).orderBy(desc(aiInsights.createdAt)).limit(limit);
+  async getAiInsights(tenantId?: string, limit = 50): Promise<AiInsight[]> {
+    if (tenantId) return db.select().from(aiInsights).where(eq(aiInsights.tenantId, tenantId)).orderBy(desc(aiInsights.createdAt)).limit(limit);
     return db.select().from(aiInsights).orderBy(desc(aiInsights.createdAt)).limit(limit);
   }
-  async getAiInsightsByType(type: string, userId?: UserIdFilter): Promise<AiInsight[]> {
-    const w = userIdWhere(aiInsights.userId, userId);
-    if (w) return db.select().from(aiInsights).where(and(eq(aiInsights.type, type), w)).orderBy(desc(aiInsights.createdAt)).limit(20);
+  async getAiInsightsByType(type: string, tenantId?: string): Promise<AiInsight[]> {
+    if (tenantId) return db.select().from(aiInsights).where(and(eq(aiInsights.type, type), eq(aiInsights.tenantId, tenantId))).orderBy(desc(aiInsights.createdAt)).limit(20);
     return db.select().from(aiInsights).where(eq(aiInsights.type, type)).orderBy(desc(aiInsights.createdAt)).limit(20);
+  }
+  async getAiInsight(id: string): Promise<AiInsight | undefined> {
+    const [row] = await db.select().from(aiInsights).where(eq(aiInsights.id, id));
+    return row;
   }
   async createAiInsight(data: InsertAiInsight): Promise<AiInsight> {
     const [row] = await db.insert(aiInsights).values(data).returning();
