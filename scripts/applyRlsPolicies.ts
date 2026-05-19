@@ -101,6 +101,36 @@ async function apply() {
     await client.query(`ALTER TABLE goals ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] goals: 4 policies applied, RLS enabled");
 
+    // ── watchlist (Phase 7D) ──────────────────────────────────────────────────
+    await client.query(`DROP POLICY IF EXISTS watchlist_select_policy ON watchlist`);
+    await client.query(`DROP POLICY IF EXISTS watchlist_insert_policy ON watchlist`);
+    await client.query(`DROP POLICY IF EXISTS watchlist_update_policy ON watchlist`);
+    await client.query(`DROP POLICY IF EXISTS watchlist_delete_policy ON watchlist`);
+
+    await client.query(`
+      CREATE POLICY watchlist_select_policy ON watchlist
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY watchlist_insert_policy ON watchlist
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY watchlist_update_policy ON watchlist
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY watchlist_delete_policy ON watchlist
+        FOR DELETE
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE watchlist ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] watchlist: 4 policies applied, RLS enabled");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

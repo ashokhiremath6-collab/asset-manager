@@ -1,0 +1,168 @@
+Proceed with Phase 7D implementation only.
+
+Important:
+- Enable RLS only on the watchlist table.
+- Do not enable RLS on notes yet.
+- Do not enable RLS on themes, decisions, portfolios, snapshots, holdings, or any other table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not remove assertRecordBelongsToTenant null passthrough.
+- Do not change mutual_fund_data.
+- Do not change UI.
+- Do not proceed to Phase 7E.
+
+Goal:
+Expand the RLS pilot from rebalance_targets and goals to watchlist only.
+
+Context:
+Phase 7B and 7C succeeded:
+- rebalance_targets has RLS enabled.
+- goals has RLS enabled.
+- both RLS test suites pass.
+- withTenantDbContext works.
+- db:rls is idempotent and reapplies policies on startup.
+- FORCE RLS is not enabled.
+
+Phase 7D planning found:
+- notes is not yet suitable because getNotesByCompany and upsertNote need tenant-aware storage fixes.
+- themes is blocked by child table complications.
+- watchlist is the safest next table.
+
+Tasks:
+
+1. Wrap watchlist routes in withTenantDbContext
+
+Update only watchlist routes.
+
+Likely routes include:
+- GET /api/watchlist
+- POST /api/watchlist
+- PATCH /api/watchlist/:id if present
+- DELETE /api/watchlist/:id if present
+
+For every route:
+- resolve active tenant server-side
+- get authenticated userId
+- run all database calls inside withTenantDbContext(userId, tenantId, callback)
+- preserve existing role checks
+- preserve existing ownership checks
+- preserve existing response shape
+- strip or ignore client-supplied tenantId / tenant_id
+
+2. Add RLS policies for watchlist only
+
+Create policies for watchlist:
+
+SELECT:
+Allow if tenant_id = current_app_tenant_id()
+
+INSERT:
+Allow if tenant_id = current_app_tenant_id()
+
+UPDATE:
+Allow if tenant_id = current_app_tenant_id()
+
+DELETE:
+Allow if tenant_id = current_app_tenant_id()
+
+Do not implement SQL-level role checks yet. Keep role checks at route level for this pilot.
+
+3. Enable RLS only on watchlist
+
+Run:
+
+ALTER TABLE watchlist ENABLE ROW LEVEL SECURITY;
+
+Do not run FORCE ROW LEVEL SECURITY.
+
+Do not enable RLS on any other new table.
+
+4. Update scripts/applyRlsPolicies.ts
+
+Update the idempotent RLS policy script so it applies policies for:
+
+- rebalance_targets
+- goals
+- watchlist
+
+The script must remain safe to run repeatedly.
+
+5. Create test script
+
+Create:
+
+scripts/testRlsWatchlist.ts
+
+It should mirror the existing RLS tests and verify:
+
+- no tenant context returns no rows
+- correct tenant context returns own rows
+- wrong tenant context returns no rows
+- matching tenant insert succeeds
+- mismatched tenant insert fails
+- update own test row succeeds if update exists
+- update cross-tenant test row fails if update exists
+- delete own test row succeeds
+- delete cross-tenant test row fails
+- tenant context does not leak after transaction
+
+Use test rows only and clean them up.
+
+6. Verify app behavior
+
+After enabling RLS on watchlist:
+- app starts cleanly
+- GET /api/watchlist works for Default Workspace
+- POST /api/watchlist works for owner/admin/analyst
+- PATCH/DELETE watchlist routes work for own tenant if present
+- viewer remains blocked by route-level role checks
+- no other table has new RLS enabled
+
+7. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7D_RLS_WATCHLIST.md
+
+Include:
+- files changed
+- routes wrapped
+- SQL policies created
+- RLS status
+- applyRlsPolicies update
+- test script
+- test results
+- rollback SQL
+- app verification
+- remaining risks
+- recommendation for next table
+
+8. Rollback SQL
+
+Include rollback SQL:
+
+ALTER TABLE watchlist DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchlist_select_policy ON watchlist;
+DROP POLICY IF EXISTS watchlist_insert_policy ON watchlist;
+DROP POLICY IF EXISTS watchlist_update_policy ON watchlist;
+DROP POLICY IF EXISTS watchlist_delete_policy ON watchlist;
+
+Do not execute rollback unless something is broken.
+
+9. Output required
+
+Report:
+- files changed
+- routes updated
+- SQL executed
+- RLS-enabled table count
+- test script command
+- test results
+- confirmation only rebalance_targets, goals and watchlist have RLS enabled
+- confirmation FORCE RLS was not enabled
+- rollback SQL
+- any concerns
+
+This is Phase 7D only.
+Do not proceed to Phase 7E.

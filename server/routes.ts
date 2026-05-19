@@ -2159,17 +2159,28 @@ export async function registerRoutes(
   });
 
   // ─── Watchlist ──────────────────────────────────────
+  // Phase 7D: all four routes wrapped in withTenantDbContext.
+  // Exact same pattern as rebalance_targets (Phase 7B) — 4 routes, no audit events.
+  // withTenantDbContext sets app.active_tenant_id / app.current_user_id via SET LOCAL
+  // so DB-layer isolation is ready for FORCE ROW LEVEL SECURITY (Phase 7H).
+
   app.get("/api/watchlist", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const data = await storage.getWatchlist(undefined, tenantId);
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getWatchlist(undefined, tenantId);
+    });
     res.json(data);
   });
 
   app.post("/api/watchlist", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const { tenantId: _t, ...body } = req.body;
-    const created = await storage.addToWatchlist({ ...body, userId: getUserId(req), tenantId });
+    const userId = getUserId(req);
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.addToWatchlist({ ...body, userId, tenantId });
+    });
     res.json(created);
   });
 
@@ -2177,11 +2188,14 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getWatchlistItem(id);
     if (!existing) { res.status(404).json({ message: "Not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
-    const { tenantId: _t, ...body } = req.body;
-    const updated = await storage.updateWatchlistItem(id, body);
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.updateWatchlistItem(id, body);
+    });
     res.json(updated);
   });
 
@@ -2189,10 +2203,13 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getWatchlistItem(id);
     if (!existing) { res.status(404).json({ message: "Not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
-    await storage.removeFromWatchlist(id);
+    await withTenantDbContext(userId, tenantId, async () => {
+      await storage.removeFromWatchlist(id);
+    });
     res.json({ ok: true });
   });
 
