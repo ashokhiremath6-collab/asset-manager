@@ -86,6 +86,7 @@ export interface IStorage {
   deletePortfolio(id: string): Promise<void>;
   getSnapshots(): Promise<Snapshot[]>;
   getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]>;
+  getSnapshotsByTenantId(tenantId: string): Promise<Snapshot[]>;
   getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
@@ -448,6 +449,20 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(portfolios.userId, userIds));
     if (userPortfolios.length === 0) return [];
     const portfolioIds = userPortfolios.map(p => p.id);
+    return db
+      .select()
+      .from(snapshots)
+      .where(inArray(snapshots.portfolioId, portfolioIds))
+      .orderBy(desc(snapshots.createdAt));
+  }
+
+  async getSnapshotsByTenantId(tenantId: string): Promise<Snapshot[]> {
+    const tenantPortfolios = await db
+      .select({ id: portfolios.id })
+      .from(portfolios)
+      .where(eq(portfolios.tenantId, tenantId));
+    if (tenantPortfolios.length === 0) return [];
+    const portfolioIds = tenantPortfolios.map(p => p.id);
     return db
       .select()
       .from(snapshots)

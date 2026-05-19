@@ -1361,8 +1361,8 @@ export async function registerRoutes(
 
   // ─── Snapshots ──────────────────────────────────────
   app.get("/api/snapshots", requireAuth, async (req: Request, res: Response) => {
-    const visibleIds = await getVisibleUserIds(req);
-    const data = await storage.getSnapshotsByUserIds(visibleIds);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getSnapshotsByTenantId(tenantId);
     res.json(data);
   });
 
@@ -1390,12 +1390,13 @@ export async function registerRoutes(
   });
 
   app.delete("/api/snapshots/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
     const snap = await storage.getSnapshot(id);
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
-    const visibleIds = await getVisibleUserIds(req);
-    if (!portfolio || !portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deleteSnapshot(id);
     res.json({ ok: true });
   });
@@ -1637,15 +1638,17 @@ export async function registerRoutes(
   });
 
   app.patch("/api/holdings/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
     const holding = await storage.getHolding(id);
     if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
     const snap = await storage.getSnapshot(holding.snapshotId);
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
-    const visibleIds = await getVisibleUserIds(req);
-    if (!portfolio || !portfolio.userId || !visibleIds.includes(portfolio.userId)) { res.status(403).json({ message: "Access denied" }); return; }
-    const updated = await storage.updateHolding(id, req.body);
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const { tenantId: _t, ...body } = req.body;
+    const updated = await storage.updateHolding(id, body);
     res.json(updated);
   });
 
@@ -1663,10 +1666,10 @@ export async function registerRoutes(
 
   app.get("/api/companies/by-portfolio", async (req: Request, res: Response) => {
     try {
-      const visibleIds = await getVisibleUserIds(req);
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const [allPortfolios, allSnapshots, allCompanies] = await Promise.all([
-        storage.getPortfolios(visibleIds),
-        storage.getSnapshotsByUserIds(visibleIds),
+        storage.getPortfolios(undefined, tenantId),
+        storage.getSnapshotsByTenantId(tenantId),
         storage.getCompanies(),
       ]);
 
@@ -1706,7 +1709,7 @@ export async function registerRoutes(
       const holdingsBySnapshot: Record<string, any[]> = {};
       snapshotIds.forEach((id, i) => { holdingsBySnapshot[id] = allHoldings[i]; });
 
-      const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+      const allEntities = await storage.getEntities(undefined, tenantId);
       const entityMap: Record<string, string> = {};
       allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
 
@@ -1769,7 +1772,7 @@ export async function registerRoutes(
         }
       }
 
-      const researchedEqIds = await storage.getResearchedEquityIds(await getVisibleUserIds(req));
+      const researchedEqIds = await storage.getResearchedEquityIds(undefined, tenantId);
       const filteredResearchedEqIds = researchedEqIds.filter((id: string) => !allPortfolioCompanyIds.has(id));
       groups.push({
         portfolioId: "__researched_equity__",
