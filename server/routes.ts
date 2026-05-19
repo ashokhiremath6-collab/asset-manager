@@ -28,17 +28,18 @@ let bulkMetricsResultCache: { data: any[]; timestamp: number } | null = null;
 const BULK_METRICS_RESULT_TTL = 5 * 60 * 1000;
 let bulkMetricsRefreshing = false;
 
-async function buildMfFundInputs(userId?: string | string[]): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
-  const allPortfolios = await storage.getPortfolios(userId);
+async function buildMfFundInputs(userId?: string | string[], tenantId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
+  const allPortfolios = tenantId ? await storage.getPortfolios(undefined, tenantId) : await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
 
   if (mfPortfolios.length === 0) {
     return { fundInputs: [], skippedCount: 0, skippedNames: [], deduplicatedNames: [], skippedFunds: [] };
   }
 
-  const userIdArr = typeof userId === "string" ? [userId] : (userId ?? []);
-  const allSnapshots = await storage.getSnapshotsByUserIds(userIdArr);
-  const allEntities = await storage.getEntities(userId);
+  const allSnapshots = tenantId
+    ? await storage.getSnapshotsByTenantId(tenantId)
+    : await storage.getSnapshotsByUserIds(typeof userId === "string" ? [userId] : (userId ?? []));
+  const allEntities = tenantId ? await storage.getEntities(undefined, tenantId) : await storage.getEntities(userId);
   const entityMap: Record<string, string> = {};
   allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
 
@@ -3683,14 +3684,16 @@ export async function registerRoutes(
 
   app.post("/api/mf-data/bulk-refresh", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
       if (mfPortfolios.length === 0) {
         res.json({ refreshed: 0, total: 0, results: [] });
         return;
       }
 
-      const allSnapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
+      const allSnapshots = await storage.getSnapshotsByTenantId(tenantId);
       const allCompanies = await storage.getCompanies();
       const companyByName: Record<string, any> = {};
       allCompanies.forEach((c: any) => { companyByName[c.name.toLowerCase()] = c; });
@@ -5371,6 +5374,8 @@ RULES:
 
   // ─── MF Decision Engine ─────────────────────────────────
   app.post("/api/mf-decision-engine", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const ENGINE_TIMEOUT = 300000;
     const timeoutPromise = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error("Decision engine timed out after 5 minutes. External APIs (mfapi.in, Groww) may be slow or unreachable. Please try again later.")), ENGINE_TIMEOUT)
@@ -5379,8 +5384,7 @@ RULES:
     try {
       const result = await Promise.race([
         (async () => {
-          const visibleIds = await storage.getVisibleUserIds(getUserId(req));
-          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs(visibleIds);
+          const { fundInputs, skippedCount, skippedNames, deduplicatedNames } = await buildMfFundInputs(undefined, tenantId);
 
           if (fundInputs.length === 0) {
             return { error: true, status: 400, message: "No mutual funds with linked scheme codes found. Please link AMFI schemes to your funds first." };
@@ -7460,8 +7464,11 @@ Respond with ONLY valid JSON:
 
   app.post("/api/mf-performance-trackers/:id/run-checkpoint", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const tracker = await storage.getMfPerformanceTracker(req.params.id);
       if (!tracker) return res.status(404).json({ message: "Tracker not found" });
+      if (!assertRecordBelongsToTenant(tracker, tenantId, res)) return;
 
       const baselineFunds = await storage.getMfSnapshotFunds(tracker.baselineSnapshotId);
       const baselineSnapshot = await storage.getMfPortfolioSnapshot(tracker.baselineSnapshotId);
@@ -7544,10 +7551,9 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
-      const allEntities = await storage.getEntities(userIds);
+      const allEntities = await storage.getEntities(undefined, tenantId);
       const entityMap: Record<string, string> = {};
       allEntities.forEach((e: any) => { entityMap[e.id] = e.name; });
       const allCompanies = await storage.getCompanies();
@@ -7578,7 +7584,7 @@ Respond with ONLY valid JSON:
       }
       console.log(`[perf-tracker] Built ${currentHoldings.length} current holdings (no dedup, per-entity)`);
 
-      const { fundInputs } = await buildMfFundInputs(getUserId(req));
+      const { fundInputs } = await buildMfFundInputs(undefined, tenantId);
       let engineResult: any = null;
       if (fundInputs.length > 0) {
         try {
