@@ -729,14 +729,20 @@ export async function registerRoutes(
   });
 
   app.get("/api/portfolios/:id/snapshots", async (req: Request, res: Response) => {
-    const data = await storage.getSnapshotsByPortfolio(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const data = await storage.getSnapshotsByPortfolio(portfolio.id);
     res.json(data);
   });
 
   app.get("/api/portfolios/:id/summary", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const portfolio = await storage.getPortfolio(param(req, "id"));
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
       const latestSnapshot = snaps[0] || null;
       let holdings: any[] = [];
@@ -5670,20 +5676,30 @@ RULES:
 
   // ─── PMS Cash Flows & Real IRR ─────────────────────────
   app.get("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
-    const data = await storage.getPmsCashFlows(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const data = await storage.getPmsCashFlows(portfolio.id);
     res.json(data);
   });
 
   app.post("/api/portfolios/:id/cash-flows", async (req: Request, res: Response) => {
     try {
-      const { date, amount, type, financialYear, description } = req.body;
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const portfolioId = param(req, "id");
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      const { tenantId: _t, date, amount, type, financialYear, description } = req.body;
       if (!date || !type) return res.status(400).json({ message: "date and type are required" });
       const numAmount = Number(amount);
       if (isNaN(numAmount) || numAmount <= 0) return res.status(400).json({ message: "amount must be a positive number" });
       const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION"];
       if (!validTypes.includes(type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
       const flow = await storage.createPmsCashFlow({
-        portfolioId: param(req, "id"),
+        portfolioId: portfolio.id,
         date,
         amount: numAmount,
         type,
@@ -7336,6 +7352,13 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/mf-performance-checkpoints/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const checkpoint = await storage.getMfPerformanceCheckpoint(req.params.id);
+    if (!checkpoint) { res.status(404).json({ message: "Checkpoint not found" }); return; }
+    const tracker = await storage.getMfPerformanceTracker(checkpoint.trackerId);
+    if (!tracker) { res.status(404).json({ message: "Parent tracker not found" }); return; }
+    if (!assertRecordBelongsToTenant(tracker, tenantId, res)) return;
     await storage.deleteMfPerformanceCheckpoint(req.params.id);
     res.json({ success: true });
   });

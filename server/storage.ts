@@ -205,6 +205,7 @@ export interface IStorage {
   updateMfPerformanceTracker(id: string, data: Partial<InsertMfPerformanceTracker>): Promise<MfPerformanceTracker | undefined>;
   deleteMfPerformanceTracker(id: string): Promise<void>;
   getMfPerformanceCheckpoints(trackerId: string): Promise<MfPerformanceCheckpoint[]>;
+  getMfPerformanceCheckpoint(id: string): Promise<MfPerformanceCheckpoint | undefined>;
   createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint>;
   deleteMfPerformanceCheckpoint(id: string): Promise<void>;
   getPmsChurnByFy(fiscalYear: string): Promise<PmsChurn[]>;
@@ -1123,6 +1124,10 @@ export class DatabaseStorage implements IStorage {
   }
   async createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint> {
     const [row] = await db.insert(mfPerformanceCheckpoints).values(data).returning();
+    return row;
+  }
+  async getMfPerformanceCheckpoint(id: string): Promise<MfPerformanceCheckpoint | undefined> {
+    const [row] = await db.select().from(mfPerformanceCheckpoints).where(eq(mfPerformanceCheckpoints.id, id));
     return row;
   }
   async deleteMfPerformanceCheckpoint(id: string): Promise<void> {

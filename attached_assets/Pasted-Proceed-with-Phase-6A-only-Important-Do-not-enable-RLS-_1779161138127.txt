@@ -1,0 +1,103 @@
+Proceed with Phase 6A only.
+
+Important:
+- Do not enable RLS.
+- Do not make tenant_id NOT NULL.
+- Do not refactor all getVisibleUserIds routes yet.
+- Do not implement all of Phase 6.
+- Do not change the UI.
+- Do not delete or modify existing business data except through normal tested route behavior.
+- Do not proceed to Phase 6B.
+
+Goal:
+Fix the two highest-risk remaining security issues from MULTI_TENANT_PHASE_5.md:
+
+1. R-3: Portfolio sub-routes have no guard.
+2. R-6: DELETE /api/mf-performance-checkpoints/:id is completely unguarded.
+
+Scope A — Fix portfolio sub-routes
+
+Add authentication, active tenant resolution, tenant ownership checks and role checks where appropriate for these routes:
+
+- GET /api/portfolios/:id/snapshots
+- GET /api/portfolios/:id/summary
+- GET /api/portfolios/:id/cash-flows
+- POST /api/portfolios/:id/cash-flows
+
+Required pattern:
+
+For GET routes:
+1. Require authenticated user.
+2. Resolve active tenant server-side using resolveActiveTenantId.
+3. Fetch the parent portfolio.
+4. Verify the parent portfolio belongs to the active tenant using assertRecordBelongsToTenant.
+5. If the portfolio does not belong to the active tenant, return 404.
+6. Only then return snapshots, summary or cash flows.
+
+For POST /api/portfolios/:id/cash-flows:
+1. Require authenticated user.
+2. Resolve active tenant server-side.
+3. Require role owner/admin/analyst.
+4. Fetch the parent portfolio.
+5. Verify the parent portfolio belongs to the active tenant.
+6. Strip or ignore any tenantId in the request body.
+7. Create the cash flow only for the verified portfolio.
+8. If the portfolio does not belong to the active tenant, return 404.
+9. Viewer must receive 403.
+
+Scope B — Fix MF performance checkpoint delete
+
+Fix:
+
+DELETE /api/mf-performance-checkpoints/:id
+
+Required pattern:
+1. Require authenticated user.
+2. Resolve active tenant server-side.
+3. Require role owner/admin/analyst.
+4. Fetch the checkpoint by id.
+5. Fetch the parent mf_performance_tracker for that checkpoint.
+6. Verify the parent tracker belongs to the active tenant.
+7. Only then delete the checkpoint.
+8. If checkpoint or parent tracker is missing, return 404.
+9. If the parent tracker belongs to another tenant, return 404.
+10. Viewer must receive 403.
+
+If helper storage methods are missing, add minimal helper methods only:
+- getMfPerformanceCheckpoint(id)
+- getMfPerformanceTracker(id)
+or equivalent existing methods.
+
+Verification required:
+
+Create or update:
+
+MULTI_TENANT_PHASE_6A.md
+
+Include proof/checklist that:
+
+- Unauthenticated users cannot access portfolio snapshots, summary or cash flows.
+- Tenant A user cannot access Tenant B portfolio sub-routes.
+- Tenant A user cannot write cash flows to Tenant B portfolio.
+- Viewer cannot POST cash flows.
+- Unauthenticated users cannot DELETE mf-performance-checkpoints.
+- Tenant A user cannot DELETE Tenant B checkpoints.
+- Viewer cannot DELETE checkpoints.
+- Valid owner/admin/analyst can still use these routes for their own tenant.
+- App starts cleanly.
+- RLS remains disabled.
+- tenant_id remains nullable.
+
+Output required:
+
+- files changed
+- routes updated
+- helper methods added, if any
+- tests or manual verification steps
+- confirmation RLS was not enabled
+- confirmation tenant_id remains nullable
+- remaining risks after Phase 6A
+- any concerns
+
+This is Phase 6A only.
+Do not proceed to Phase 6B.
