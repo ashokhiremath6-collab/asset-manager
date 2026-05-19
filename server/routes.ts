@@ -2081,7 +2081,11 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
-    const created = await storage.createCatalyst({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const userId = getUserId(req);
+    const created = await storage.createCatalyst({ ...body, companyId: param(req, "id"), userId, tenantId });
     res.json(created);
   });
 
@@ -2102,7 +2106,11 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/triggers", async (req: Request, res: Response) => {
-    const created = await storage.createTrigger({ ...req.body, companyId: param(req, "id"), userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!checkTenantRole(req, res, tenantId, "analyst")) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const userId = getUserId(req);
+    const created = await storage.createTrigger({ ...body, companyId: param(req, "id"), userId, tenantId });
     res.json(created);
   });
 
@@ -2413,6 +2421,8 @@ export async function registerRoutes(
   });
 
   app.post("/api/companies/:id/peers", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!checkTenantRole(req, res, tenantId, "analyst")) return;
     const { peerName, peerTicker } = req.body;
     if (!peerName) { res.status(400).json({ message: "peerName required" }); return; }
 
@@ -2435,7 +2445,7 @@ export async function registerRoutes(
       }
     }
 
-    const created = await storage.createPeer({ companyId: param(req, "id"), peerName: resolvedName, peerTicker: resolvedTicker });
+    const created = await storage.createPeer({ companyId: param(req, "id"), peerName: resolvedName, peerTicker: resolvedTicker, tenantId });
     res.json(created);
   });
 
@@ -6450,7 +6460,10 @@ RULES:
   });
 
   app.post("/api/audit-events", async (req: Request, res: Response) => {
-    const created = await storage.createAuditEvent({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const userId = getUserId(req);
+    const created = await storage.createAuditEvent({ ...body, userId, tenantId });
     res.json(created);
   });
 
