@@ -1,0 +1,84 @@
+Perform a post-Phase-6B-5 NOT NULL readiness audit.
+
+Important:
+- Do not change code.
+- Do not run migrations.
+- Do not make tenant_id NOT NULL yet.
+- Do not enable RLS.
+- Do not remove null tenantId passthrough.
+- Do not refactor bulk-metrics.
+- Do not change UI.
+
+Goal:
+Confirm whether it is now safe to make tenant_id NOT NULL on tenant-owned tables.
+
+Context:
+PRE_RLS_READINESS_AUDIT.md previously found:
+- 0 null tenant_id rows across tenant-owned tables
+- but 4 confirm/import routes could still create new records without tenantId
+- and goals/rebalance-targets update/delete routes were unguarded
+
+Phase 6B-5 has now fixed those blockers.
+
+Tasks:
+
+1. Verify null tenant_id rows
+For every tenant-owned table with a tenant_id column:
+- count total rows
+- count rows where tenant_id IS NULL
+- report any table with null tenant_id rows
+
+2. Verify write paths
+Confirm that no create/insert route for tenant-owned tables creates rows without tenant_id.
+
+Specifically re-check:
+- POST /api/snapshots/confirm
+- POST /api/snapshots/confirm-wealth-register
+- POST /api/mutual-funds/bulk-confirm
+- POST /api/cas/import
+- POST /api/entities
+- POST /api/themes
+- POST /api/goals
+- POST /api/rebalance-targets
+- all portfolio, note, watchlist, decision, debt, insurance, fixed income, manual portfolio, private investment, PE, simulation and AI insight create routes
+
+3. Verify update/delete guards
+Confirm that these now require auth, active tenant, role check and ownership check:
+- PUT /api/goals/:id
+- DELETE /api/goals/:id
+- PUT /api/rebalance-targets/:id
+- DELETE /api/rebalance-targets/:id
+
+4. Identify remaining tables where tenant_id should NOT become NOT NULL yet
+Some tables may be hybrid/global or need product decision, for example:
+- mutual_fund_data
+- audit_events
+- ai_insights
+- peers
+- any global/reference/cached table
+
+For each tenant_id table, recommend:
+- make tenant_id NOT NULL now
+- keep nullable for now
+- split table before enforcing
+- unclear / needs product decision
+
+5. Bulk-metrics check
+Confirm whether the remaining bulk-metrics getVisibleUserIds calls affect tenant_id NOT NULL readiness.
+Do not refactor them.
+
+6. Output required
+Create:
+
+TENANT_ID_NOT_NULL_READINESS_AUDIT.md
+
+Include:
+- executive summary
+- pass/fail for NOT NULL readiness
+- table-by-table recommendation
+- remaining blockers, if any
+- exact next recommended phase
+- whether it is safe to proceed with a migration making tenant_id NOT NULL on selected tables
+
+Do not modify code.
+This is audit only.
