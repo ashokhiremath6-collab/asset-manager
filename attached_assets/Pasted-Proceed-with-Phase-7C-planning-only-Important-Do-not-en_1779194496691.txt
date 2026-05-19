@@ -1,0 +1,117 @@
+Proceed with Phase 7C planning only.
+
+Important:
+- Do not enable RLS on any new table yet.
+- Do not create new policies yet.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change code.
+- Do not run migrations.
+- Do not change UI.
+
+Goal:
+Plan the next small RLS expansion after the successful rebalance_targets pilot.
+
+Context:
+Phase 7B completed successfully:
+- RLS enabled only on rebalance_targets.
+- 4 policies exist.
+- db:rls is idempotent and runs after db:push.
+- testRlsRebalanceTargets passed 12/12.
+- No other table has RLS enabled.
+- FORCE RLS is not enabled.
+- app DB user currently owns the table and bypasses RLS unless FORCE is used.
+
+Candidate next table:
+- goals
+
+Other possible candidates:
+- notes
+- themes
+
+Avoid for now:
+- portfolios
+- snapshots
+- holdings
+- imports/uploads
+- mutual_fund_data
+- AI/MF decision engine
+- dashboard-heavy tables
+
+Tasks:
+
+1. Analyze goals table
+Report:
+- schema
+- tenant_id nullability
+- row count
+- null tenant_id count
+- indexes
+- current routes that access goals
+- whether all routes resolve active tenant
+- whether all routes are role/ownership protected
+- whether routes need wrapping in withTenantDbContext
+
+2. Compare goals vs notes vs themes
+Explain whether goals is still the safest next table.
+Flag any gaps in notes or themes that make them less suitable.
+
+3. Plan route wrapping
+For goals routes, list exact routes to wrap with withTenantDbContext, likely:
+- GET /api/goals
+- POST /api/goals
+- PUT /api/goals/:id
+- DELETE /api/goals/:id
+
+For each route:
+- current pattern
+- required change
+- response shape risk
+- test approach
+
+4. Draft RLS policies for goals only
+Draft SELECT, INSERT, UPDATE and DELETE policies using current_app_tenant_id().
+
+Do not apply yet.
+
+5. Update db:rls strategy
+Explain how scripts/applyRlsPolicies.ts should be updated to include both:
+- rebalance_targets
+- goals
+
+But do not change it yet.
+
+6. Test plan
+Design a test script, likely:
+scripts/testRlsGoals.ts
+
+It should mirror the rebalance_targets test:
+- no tenant context returns no rows
+- correct tenant context returns own rows
+- wrong tenant context returns no rows
+- matching tenant insert succeeds
+- mismatched tenant insert fails
+- update/delete own test row succeeds
+- update/delete cross-tenant fails
+- context does not leak
+
+7. Rollback plan
+Provide rollback SQL for goals only.
+
+8. Output required
+Create:
+
+PHASE_7C_GOALS_RLS_PLAN.md
+
+Include:
+- candidate comparison
+- recommended table
+- route wrapping plan
+- draft policies
+- db:rls update plan
+- test plan
+- rollback SQL
+- recommendation whether to proceed
+
+Do not modify code.
+This is planning only.
