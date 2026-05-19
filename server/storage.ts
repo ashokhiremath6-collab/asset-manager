@@ -190,6 +190,7 @@ export interface IStorage {
   updateGoal(id: string, data: Partial<InsertGoal>): Promise<Goal | undefined>;
   deleteGoal(id: string): Promise<void>;
   getRebalanceTargets(userId?: UserIdFilter, tenantId?: string): Promise<RebalanceTarget[]>;
+  getRebalanceTarget(id: string): Promise<RebalanceTarget | undefined>;
   createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget>;
   updateRebalanceTarget(id: string, data: Partial<InsertRebalanceTarget>): Promise<RebalanceTarget | undefined>;
   deleteRebalanceTarget(id: string): Promise<void>;
@@ -998,6 +999,10 @@ export class DatabaseStorage implements IStorage {
     const w = userIdWhere(rebalanceTargets.userId, userId);
     if (w) return db.select().from(rebalanceTargets).where(w).orderBy(desc(rebalanceTargets.createdAt));
     return db.select().from(rebalanceTargets).orderBy(desc(rebalanceTargets.createdAt));
+  }
+  async getRebalanceTarget(id: string): Promise<RebalanceTarget | undefined> {
+    const [record] = await db.select().from(rebalanceTargets).where(eq(rebalanceTargets.id, id));
+    return record;
   }
   async createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget> {
     const [created] = await db.insert(rebalanceTargets).values(data).returning();

@@ -924,7 +924,10 @@ export async function registerRoutes(
 
   app.post("/api/snapshots/confirm", async (req: Request, res: Response) => {
     try {
-      const { holdings, asOfDate, sourceName, portfolioId } = req.body;
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
+      const { holdings, asOfDate, sourceName, portfolioId, tenantId: _bodyTenantId } = req.body;
 
       if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
         res.status(400).json({ message: "No holdings to save" });
@@ -952,10 +955,15 @@ export async function registerRoutes(
       }
 
       let resolvedPortfolioId = portfolioId || null;
-      if (!resolvedPortfolioId) {
-        const userId = getUserId(req);
-        const userPortfolios = await storage.getPortfolios([userId]);
-        const directEquity = userPortfolios.find((p: any) => p.type === "DIRECT_EQUITY");
+      if (resolvedPortfolioId) {
+        const existingPortfolio = await storage.getPortfolio(resolvedPortfolioId);
+        if (!existingPortfolio || (existingPortfolio.tenantId !== null && existingPortfolio.tenantId !== tenantId)) {
+          res.status(404).json({ message: "Portfolio not found" });
+          return;
+        }
+      } else {
+        const tenantPortfolios = await storage.getPortfolios(undefined, tenantId);
+        const directEquity = tenantPortfolios.find((p: any) => p.type === "DIRECT_EQUITY");
         if (directEquity) {
           resolvedPortfolioId = directEquity.id;
         } else {
@@ -963,6 +971,7 @@ export async function registerRoutes(
             name: "Direct Equity",
             type: "DIRECT_EQUITY",
             userId,
+            tenantId,
           });
           resolvedPortfolioId = newPortfolio.id;
         }
@@ -977,7 +986,7 @@ export async function registerRoutes(
 
       const holdingsToInsert = [];
       for (const h of dedupedHoldings) {
-        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", getUserId(req));
+        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId);
         holdingsToInsert.push({
           snapshotId: snapshot.id,
           entityId,
@@ -1032,6 +1041,8 @@ export async function registerRoutes(
   // ─── Wealth Register Confirm (create one portfolio per group) ──────────────────────────
   app.post("/api/snapshots/confirm-wealth-register", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
       const { groups, reportDate, selectedGroups } = req.body as {
         groups: any[];
@@ -1064,6 +1075,7 @@ export async function registerRoutes(
           currency: "INR",
           description: `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`,
           userId,
+          tenantId,
         });
 
         const snapshot = await storage.createSnapshot({
@@ -1258,15 +1270,17 @@ export async function registerRoutes(
 
   app.post("/api/mutual-funds/bulk-confirm", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
       const { entityGroups, asOfDate, sourceName: reqSourceName } = req.body;
       if (!entityGroups || typeof entityGroups !== "object") {
         res.status(400).json({ message: "No entity groups provided" });
         return;
       }
 
-      const userId = getUserId(req);
-      const allEntities = await storage.getEntities(userId);
-      const allPortfolios = await storage.getPortfolios(userId);
+      const allEntities = await storage.getEntities(undefined, tenantId);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const results: Array<{ entityName: string; portfolioId: string; portfolioName: string; holdingsCount: number }> = [];
 
       for (const [entityName, holdings] of Object.entries(entityGroups) as [string, any[]][]) {
@@ -1294,6 +1308,7 @@ export async function registerRoutes(
             currency: detectedCurrency,
             entityId: entityId || null,
             userId,
+            tenantId,
           });
           allPortfolios.push(portfolio);
         }
@@ -6364,15 +6379,28 @@ RULES:
   });
 
   app.put("/api/goals/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateGoal(param(req, "id"), req.body);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getGoal(id);
+    if (!existing) { res.status(404).json({ message: "Goal not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const updated = await storage.updateGoal(id, body);
     if (!updated) { res.status(404).json({ message: "Goal not found" }); return; }
-    await storage.createAuditEvent({ entityType: "goal", entityId: updated.id, action: "updated", details: `Goal "${updated.name}" updated` });
+    await storage.createAuditEvent({ entityType: "goal", entityId: updated.id, action: "updated", details: `Goal "${updated.name}" updated`, userId: getUserId(req), tenantId });
     res.json(updated);
   });
 
   app.delete("/api/goals/:id", async (req: Request, res: Response) => {
-    await storage.deleteGoal(param(req, "id"));
-    await storage.createAuditEvent({ entityType: "goal", entityId: param(req, "id"), action: "deleted", details: "Goal deleted" });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getGoal(id);
+    if (!existing) { res.status(404).json({ message: "Goal not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteGoal(id);
+    await storage.createAuditEvent({ entityType: "goal", entityId: id, action: "deleted", details: "Goal deleted", userId: getUserId(req), tenantId });
     res.json({ success: true });
   });
 
@@ -6390,13 +6418,26 @@ RULES:
   });
 
   app.put("/api/rebalance-targets/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateRebalanceTarget(param(req, "id"), req.body);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getRebalanceTarget(id);
+    if (!existing) { res.status(404).json({ message: "Target not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const updated = await storage.updateRebalanceTarget(id, body);
     if (!updated) { res.status(404).json({ message: "Target not found" }); return; }
     res.json(updated);
   });
 
   app.delete("/api/rebalance-targets/:id", async (req: Request, res: Response) => {
-    await storage.deleteRebalanceTarget(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getRebalanceTarget(id);
+    if (!existing) { res.status(404).json({ message: "Target not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteRebalanceTarget(id);
     res.json({ success: true });
   });
 
@@ -7823,6 +7864,9 @@ Respond with ONLY valid JSON:
 
   app.post("/api/cas/import", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
       const { dpAccounts, mutualFunds, asOfDate, entityName, importMutualFunds, importInsurance, importFixedIncome } = req.body;
       console.log(`[cas-import] Starting import: ${(dpAccounts || []).length} DP accounts, ${(importMutualFunds || []).length} MFs, ${(importFixedIncome || []).length} FI, ${(importInsurance || []).length} insurance, asOfDate=${asOfDate}`);
 
@@ -7857,7 +7901,10 @@ Respond with ONLY valid JSON:
 
         let portfolio = null;
         if (dp.portfolioId) {
-          portfolio = await storage.getPortfolio(dp.portfolioId);
+          const candidate = await storage.getPortfolio(dp.portfolioId);
+          if (candidate && (candidate.tenantId === null || candidate.tenantId === tenantId)) {
+            portfolio = candidate;
+          }
         }
 
         if (!portfolio) {
@@ -7870,7 +7917,8 @@ Respond with ONLY valid JSON:
             market: "India",
             currency: "INR",
             entityId: null,
-            userId: getUserId(req),
+            userId,
+            tenantId,
           });
         }
 
@@ -7948,7 +7996,7 @@ Respond with ONLY valid JSON:
 
         if (equityMfs.length > 0) {
           const mfPortfolioName = "CAS Import - Mutual Funds";
-          const allPortfolios = await storage.getPortfolios(getUserId(req));
+          const allPortfolios = await storage.getPortfolios(undefined, tenantId);
           let mfPortfolio = allPortfolios.find(p => p.name === mfPortfolioName && (p.type === "MUTUAL_FUND" || p.type === "EQUITY_MF"));
 
           if (!mfPortfolio) {
@@ -7961,7 +8009,8 @@ Respond with ONLY valid JSON:
               market: "India",
               currency: "INR",
               entityId: null,
-              userId: getUserId(req),
+              userId,
+              tenantId,
             });
           }
 
@@ -8008,7 +8057,7 @@ Respond with ONLY valid JSON:
 
         if (debtMfs.length > 0) {
           let debtCreated = 0;
-          const existingDebtFunds = await storage.getDebtFunds(getUserId(req));
+          const existingDebtFunds = await storage.getDebtFunds(undefined, tenantId);
           for (const mf of debtMfs) {
             try {
               const existingByIsin = existingDebtFunds.find(df => df.schemeCode && mf.isin && df.schemeCode === mf.isin);
@@ -8035,7 +8084,8 @@ Respond with ONLY valid JSON:
                 creditQualityBBB: null, creditQualityBelowBBB: null, creditQualitySovereign: null, creditQualityCash: null,
                 riskLevel: null, notes: `Imported from CAS. Folio: ${mf.folioNo || "N/A"}`,
                 return1m: null, return3m: null, return6m: null, return1y: null, return3y: null, return5y: null,
-                userId: getUserId(req),
+                userId,
+                tenantId,
               });
               debtCreated++;
             } catch (e: any) {
@@ -8053,7 +8103,7 @@ Respond with ONLY valid JSON:
 
       if (hasFixedIncomeImport) {
         let fiCreated = 0;
-        const existingFi = await storage.getFixedIncomeHoldings(getUserId(req));
+        const existingFi = await storage.getFixedIncomeHoldings(undefined, tenantId);
         for (const fi of importFixedIncome) {
           try {
             const existingByIsin = existingFi.find(e => e.isin && fi.isin && e.isin === fi.isin);
@@ -8102,7 +8152,8 @@ Respond with ONLY valid JSON:
               creditRating: null,
               interestFrequency: null,
               notes: `Imported from CAS`,
-              userId: getUserId(req),
+              userId,
+              tenantId,
             });
             fiCreated++;
           } catch (e: any) {
@@ -8121,7 +8172,7 @@ Respond with ONLY valid JSON:
 
       if (hasInsuranceImport) {
         let insCreated = 0;
-        const existingIns = await storage.getInsurancePolicies(getUserId(req));
+        const existingIns = await storage.getInsurancePolicies(undefined, tenantId);
         for (const ins of importInsurance) {
           try {
             const existingByPolicy = existingIns.find(e =>
@@ -8151,7 +8202,8 @@ Respond with ONLY valid JSON:
               fundValue: ins.currentValue || null,
               notes: "Imported from CAS statement",
               source: "CAS Import",
-              userId: getUserId(req),
+              userId,
+              tenantId,
             });
             insCreated++;
           } catch (e: any) {
