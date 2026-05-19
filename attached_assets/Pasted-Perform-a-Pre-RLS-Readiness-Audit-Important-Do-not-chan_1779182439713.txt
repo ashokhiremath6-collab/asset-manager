@@ -1,0 +1,114 @@
+Perform a Pre-RLS Readiness Audit.
+
+Important:
+- Do not change code.
+- Do not enable RLS.
+- Do not make tenant_id NOT NULL.
+- Do not remove null tenantId passthrough.
+- Do not refactor bulk-metrics yet.
+- Do not change UI.
+
+Goal:
+Confirm whether the app is ready for the next stage of multi-tenancy hardening: tenant_id NOT NULL and PostgreSQL RLS.
+
+Context:
+Completed:
+- Phase 0 security fixes
+- Phase 1 tenant tables
+- Phase 2 default tenant and users
+- Ashok set as owner
+- Phase 3 tenant_id added/backfilled
+- Phase 4 tenant-aware writes
+- Phase 5 tenant-aware priority reads/updates/deletes
+- Phase 6A critical route fixes
+- Phase 6B-1 through 6B-4E route conversions
+
+Known remaining getVisibleUserIds:
+- only 3 bulk-metrics cache call sites, believed to use global Yahoo Finance/public market data.
+
+Tasks:
+
+1. Remaining getVisibleUserIds review
+Search all remaining getVisibleUserIds calls.
+For each remaining call:
+- file path
+- line number
+- route/method
+- data accessed
+- whether it touches tenant-owned data
+- whether it exposes tenant data
+- recommendation: safe to defer, remove, or redesign
+
+2. Unauthenticated route review
+Search for routes that:
+- POST, PATCH, PUT or DELETE data
+- do not call getUserId, resolveActiveTenantId, requireAuth, or equivalent auth helper
+
+For each route found:
+- route/method
+- data modified
+- risk level
+- recommended fix
+
+3. Tenant-owned table null check
+For all 24 tenant-owned tables from Phase 3:
+- count total rows
+- count rows where tenant_id IS NULL
+- report any table with null tenant_id rows
+
+Do not backfill yet. Report only.
+
+4. Tenant-owned table write path review
+Confirm whether create/insert routes for tenant-owned tables stamp tenant_id server-side.
+
+List:
+- table
+- create route or storage method
+- tenant_id stamped: yes/no
+- gap if any
+
+5. Tenant-owned read path review
+Confirm whether read/list/detail routes for tenant-owned tables filter by active tenant or verify parent ownership.
+
+List gaps.
+
+6. Update/delete path review
+Confirm whether PATCH/PUT/DELETE routes for tenant-owned tables:
+- resolve active tenant
+- check role
+- verify ownership
+- strip tenant_id from body
+
+List gaps.
+
+7. RLS dependency review
+Explain what the app still needs before enabling PostgreSQL RLS:
+- how app/database session will pass active tenant context
+- what DB session variable or helper function should be used
+- whether current routes consistently resolve tenant before DB access
+- whether background jobs or cron routes need special handling
+
+8. Bulk-metrics product decision
+Review the remaining bulk-metrics route.
+Explain:
+- whether it uses only global/public market data
+- whether tenant-scoping would be necessary
+- whether cache keys should be global or tenant-specific
+- recommendation before RLS
+
+9. Output required
+Create:
+
+PRE_RLS_READINESS_AUDIT.md
+
+Include:
+- executive summary
+- pass/fail status
+- blockers before RLS
+- items that can wait
+- exact recommended next phase
+- whether it is safe to proceed to making tenant_id NOT NULL
+- whether it is safe to proceed to RLS
+
+Do not modify code.
+This is audit only.
