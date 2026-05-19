@@ -1,0 +1,100 @@
+Proceed with Phase 6B-4E cleanup only.
+
+Important:
+- Do not enable RLS.
+- Do not make tenant_id NOT NULL.
+- Do not remove the null tenantId passthrough yet.
+- Do not change the UI.
+- Do not refactor bulk-metrics cache routes unless explicitly needed.
+- Do not proceed to RLS.
+
+Goal:
+Clean up the remaining low-risk getVisibleUserIds call sites, excluding bulk-metrics.
+
+Scope:
+Update only the 3 cleanup call sites identified after Phase 6B-4D, reported around:
+
+- L694
+- L755
+- L1542
+
+These were described as:
+- entity/portfolio reads
+- portfolios/:id entity label
+- snapshots/classification
+- safe to convert
+
+Do not touch the 3 bulk-metrics call sites around:
+- L1903
+- L1926
+- L1941
+
+Bulk-metrics appears to use public Yahoo Finance/global cache data and needs a separate product decision on whether per-tenant cache keys are necessary.
+
+Required pattern:
+
+For each cleanup route:
+1. Require authenticated user if not already required.
+2. Resolve active tenant server-side using resolveActiveTenantId(req, res), unless the parent record is already tenant-verified and this is only display enrichment.
+3. Replace getVisibleUserIds with tenant-aware access.
+4. Use getEntities(undefined, tenantId) or getPortfolio/getSnapshot parent ownership checks as appropriate.
+5. Do not trust tenant_id from frontend.
+6. Preserve existing response shape.
+7. If the route is already protected by parent portfolio/snapshot ownership, document that and keep the change minimal.
+
+Specific expectations:
+- For portfolio detail / summary entity label enrichment, avoid using visible-user lists. Use active tenant entities, or use the already verified portfolio’s entityId if possible.
+- For snapshot/classification market-field lookup, use the already verified snapshot/portfolio context instead of visible-user lists.
+
+Verification:
+
+Create:
+
+MULTI_TENANT_PHASE_6B_4E.md
+
+Include:
+
+1. Routes changed
+For each route:
+- old access model
+- new access model
+- whether parent ownership was already verified
+- storage method used
+- response shape preserved: yes/no
+
+2. Security checks
+Confirm:
+- getVisibleUserIds is no longer used in the 3 cleanup routes.
+- No tenant data is enriched from another tenant’s entities or portfolios.
+- Existing Default Workspace behavior still works.
+- App starts cleanly.
+
+3. Remaining getVisibleUserIds calls
+List all remaining getVisibleUserIds call sites after Phase 6B-4E.
+Expected remaining:
+- only the 3 bulk-metrics cache call sites, if intentionally deferred
+
+For bulk-metrics, document:
+- route name
+- whether it touches only global/public market data
+- whether it exposes any tenant-owned data
+- recommendation: leave global, tenant-scope, or redesign cache key
+
+4. Confirmations
+Confirm:
+- RLS was not enabled.
+- tenant_id remains nullable.
+- No UI changes were made.
+- No business data was deleted or modified.
+
+Output required:
+- files changed
+- routes updated
+- storage methods added/modified, if any
+- tests or manual checks run
+- remaining risks
+- recommendation on bulk-metrics
+- any concerns
+
+This is Phase 6B-4E only.
+Do not proceed to RLS.

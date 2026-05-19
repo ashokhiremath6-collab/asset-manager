@@ -691,7 +691,7 @@ export async function registerRoutes(
     if (!assertRecordBelongsToTenant(p, tenantId, res)) return;
     let entityName = null;
     if (p.entityId) {
-      const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+      const allEntities = await storage.getEntities(undefined, tenantId);
       const entity = allEntities.find(e => e.id === p.entityId);
       entityName = entity?.name || null;
     }
@@ -752,7 +752,7 @@ export async function registerRoutes(
       if (latestSnapshot) {
         holdings = await storage.getHoldingsBySnapshot(latestSnapshot.id);
         totalValue = latestSnapshot.totalValue || 0;
-        const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+        const allEntities = await storage.getEntities(undefined, tenantId);
         for (const h of holdings) {
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unassigned";
@@ -1532,6 +1532,7 @@ export async function registerRoutes(
 
   app.get("/api/snapshots/:id/classification", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const snapshotId = param(req, "id");
       const holdings = await storage.getHoldingsBySnapshot(snapshotId);
       if (!holdings.length) { res.json([]); return; }
@@ -1539,7 +1540,8 @@ export async function registerRoutes(
       const snapshot = await storage.getSnapshot(snapshotId);
       let portfolioMarket = "India";
       if (snapshot?.portfolioId) {
-        const portfolio = (await storage.getPortfolios(await getVisibleUserIds(req))).find(p => p.id === snapshot.portfolioId);
+        const portfolio = await storage.getPortfolio(snapshot.portfolioId);
+        if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
         if (portfolio?.market) portfolioMarket = portfolio.market;
       }
 
