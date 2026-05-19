@@ -817,6 +817,7 @@ export async function registerRoutes(
   // ─── Snapshot Upload & Parse ────────────────────────
   app.post("/api/snapshots/upload", upload.array("file", 10), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
@@ -867,7 +868,7 @@ export async function registerRoutes(
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+                const allEntities = await storage.getEntities(undefined, tenantId);
                 const panNumbers = allEntities
                   .map(e => e.panNumber)
                   .filter((p): p is string => !!p);
@@ -1116,6 +1117,7 @@ export async function registerRoutes(
   // ─── Bulk MF Excel Import ──────────────────────────
   app.post("/api/mutual-funds/bulk-import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
@@ -1137,7 +1139,7 @@ export async function registerRoutes(
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+                const allEntities = await storage.getEntities(undefined, tenantId);
                 const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
                 let unlocked = false;
                 for (const pan of panNumbers) {
@@ -6658,6 +6660,7 @@ RULES:
   // ─── Debt Funds Import ──────────────────────────────────
   app.post("/api/debt-funds/import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
@@ -6678,7 +6681,7 @@ RULES:
               pdfResult = await convertPdfToExcelBuffer(file.buffer);
             } catch (firstErr: any) {
               if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(await getVisibleUserIds(req));
+                const allEntities = await storage.getEntities(undefined, tenantId);
                 const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
                 let unlocked = false;
                 for (const pan of panNumbers) {

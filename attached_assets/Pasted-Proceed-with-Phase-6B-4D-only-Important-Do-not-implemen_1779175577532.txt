@@ -1,0 +1,93 @@
+Proceed with Phase 6B-4D only.
+
+Important:
+- Do not implement all remaining phases.
+- Do not enable RLS.
+- Do not make tenant_id NOT NULL.
+- Do not remove the null tenantId passthrough yet.
+- Do not change the UI.
+- Do not refactor Group B cleanup routes.
+- Do not refactor bulk-metrics unless absolutely necessary.
+- Do not proceed to Phase 6B-4E.
+
+Goal:
+Tenant-scope the CAS PDF PAN auto-try logic so PAN numbers are never read across tenants.
+
+Context:
+MULTI_TENANT_PHASE_6B_4_PLAN.md identified 3 remaining CAS PDF PAN auto-try call sites using getVisibleUserIds. These routes use entity PAN numbers as possible passwords for CAS PDF unlock/import workflows.
+
+PAN is sensitive PII. The auto-try logic must only use PAN numbers from entities belonging to the active tenant.
+
+Scope:
+Only update the 3 CAS PDF / PAN auto-try call sites identified in the Phase 6B-4 plan, around lines previously reported near:
+- L870
+- L1140
+- L6681
+
+Do not expand beyond these CAS PDF / PAN auto-try routes.
+
+Required pattern:
+
+For each CAS PDF / PAN auto-try route:
+1. Require authenticated user if not already required.
+2. Resolve active tenant server-side using resolveActiveTenantId(req, res).
+3. Replace getVisibleUserIds with tenant-aware entity access.
+4. Fetch only entities where tenant_id = activeTenantId.
+5. Use only those tenant-scoped PAN values as password candidates.
+6. Do not use PAN values from other tenants.
+7. Do not trust tenant_id from request body or query params.
+8. Preserve existing response shape and import/unlock behavior.
+9. If no tenant-scoped PAN works, preserve the existing failure behavior.
+
+Storage changes:
+Use existing tenant-aware getEntities(undefined, tenantId) if available.
+If not available, add only the minimal tenant-aware helper required.
+
+Verification:
+
+Create:
+
+MULTI_TENANT_PHASE_6B_4D.md
+
+Include:
+
+1. Routes changed
+For each route:
+- old access model
+- new access model
+- storage method used
+- whether PAN candidates are tenant-scoped
+- response shape preserved: yes/no
+
+2. Security checks
+Confirm:
+- getVisibleUserIds is no longer used in CAS PDF / PAN auto-try routes.
+- Tenant A cannot use Tenant B PAN numbers for PDF password attempts.
+- tenant_id / tenantId from frontend is ignored.
+- Existing Default Workspace CAS import behavior still works.
+- App starts cleanly.
+
+3. Remaining getVisibleUserIds calls
+List all remaining getVisibleUserIds call sites after Phase 6B-4D.
+Group them into:
+- Phase 6B-4E cleanup
+- Safe to defer
+- Needs product decision
+
+4. Confirmations
+Confirm:
+- RLS was not enabled.
+- tenant_id remains nullable.
+- No UI changes were made.
+- No business data was deleted or modified.
+
+Output required:
+- files changed
+- routes updated
+- storage methods added/modified
+- tests or manual checks run
+- remaining risks
+- any concerns
+
+This is Phase 6B-4D only.
+Do not proceed to Phase 6B-4E.
