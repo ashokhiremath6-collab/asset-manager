@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 import { storage } from "./storage";
+import { db } from "./db";
+import { sql } from "drizzle-orm";
 
 export type TenantRole = "owner" | "admin" | "analyst" | "viewer";
 
@@ -104,6 +106,64 @@ export function assertRecordBelongsToTenant(
     return false;
   }
   return true;
+}
+
+/**
+ * Drizzle transaction handle type — inferred from db.transaction signature.
+ * Used as the argument type for withTenantDbContext callbacks.
+ */
+export type TenantDbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Run a callback inside a PostgreSQL transaction with tenant/user context set.
+ *
+ * Security guarantees:
+ *   - userId and tenantId are NEVER accepted from the frontend.
+ *     Both must be resolved server-side before calling this helper.
+ *   - Membership is verified before the transaction opens: if userId is not
+ *     an active member of tenantId an error is thrown and no DB work runs.
+ *   - SET LOCAL is used (not SET): values are scoped to the transaction and
+ *     disappear automatically at COMMIT or ROLLBACK, preventing any context
+ *     from leaking back to the connection pool or a subsequent request.
+ *
+ * Connection-pool safety:
+ *   pg.Pool hands a single connection for the duration of db.transaction().
+ *   Because SET LOCAL is transaction-scoped, the connection is returned to the
+ *   pool with no residual GUC state regardless of whether the callback
+ *   succeeds or throws.
+ *
+ * RLS note:
+ *   RLS is NOT enabled yet. The SET LOCAL calls are no-ops from the database's
+ *   perspective at this stage. They are put in place so that when RLS policies
+ *   are created in Phase 7B+ they will find the correct values via
+ *   current_setting('app.active_tenant_id', true).
+ *
+ * @param userId   Authenticated user ID — from req.user.id, never req.body
+ * @param tenantId Active tenant ID — from resolveActiveTenantId, never req.body
+ * @param callback Receives the transaction handle; all tenant queries go here
+ * @throws         If userId or tenantId are blank, or if membership check fails
+ */
+export async function withTenantDbContext<T>(
+  userId: string,
+  tenantId: string,
+  callback: (tx: TenantDbTx) => Promise<T>
+): Promise<T> {
+  if (!userId || !tenantId) {
+    throw new Error("withTenantDbContext: userId and tenantId are required");
+  }
+
+  const membership = await getTenantMembership(userId, tenantId);
+  if (!membership) {
+    throw new Error(
+      `withTenantDbContext: user ${userId} is not an active member of tenant ${tenantId}`
+    );
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT set_config('app.active_tenant_id', ${tenantId}, true)`);
+    await tx.execute(sql`SELECT set_config('app.current_user_id', ${userId}, true)`);
+    return callback(tx);
+  });
 }
 
 /**
