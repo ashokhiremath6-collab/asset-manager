@@ -156,7 +156,7 @@ export interface IStorage {
   createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
   updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
   deletePrivateEquityFund(id: string): Promise<void>;
-  getSimulationPortfolios(userId?: UserIdFilter): Promise<SimulationPortfolio[]>;
+  getSimulationPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<SimulationPortfolio[]>;
   getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined>;
   createSimulationPortfolio(data: InsertSimulationPortfolio): Promise<SimulationPortfolio>;
   updateSimulationPortfolio(id: string, data: Partial<InsertSimulationPortfolio>): Promise<SimulationPortfolio | undefined>;
@@ -821,7 +821,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
   }
   // ─── Simulation Portfolios ─────────────────────────────
-  async getSimulationPortfolios(userId?: UserIdFilter): Promise<SimulationPortfolio[]> {
+  async getSimulationPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<SimulationPortfolio[]> {
+    if (tenantId) return db.select().from(simulationPortfolios).where(eq(simulationPortfolios.tenantId, tenantId)).orderBy(desc(simulationPortfolios.createdAt));
     const w = userIdWhere(simulationPortfolios.userId, userId);
     if (w) return db.select().from(simulationPortfolios).where(w).orderBy(desc(simulationPortfolios.createdAt));
     return db.select().from(simulationPortfolios).orderBy(desc(simulationPortfolios.createdAt));

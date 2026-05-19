@@ -4457,10 +4457,13 @@ export async function registerRoutes(
         res.status(400).json({ message: "No investments to import" });
         return;
       }
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const allExistingInvestments = await storage.getPrivateInvestments(undefined, tenantId);
       const created: any[] = [];
       for (const inv of investments) {
         if (!inv.companyName) continue;
-        const existing = (await storage.getPrivateInvestments(await getVisibleUserIds(req))).find(
+        const existing = allExistingInvestments.find(
           (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
         );
         if (existing) {
@@ -4501,7 +4504,7 @@ export async function registerRoutes(
             irr: computePrivateInvestmentIRR(inv),
             status: inv.status || "Active",
           };
-          const c = await storage.createPrivateInvestment({ ...data, userId: getUserId(req) });
+          const c = await storage.createPrivateInvestment({ ...data, userId: getUserId(req), tenantId });
           created.push({ ...c, action: "created" });
         }
       }
@@ -4514,7 +4517,8 @@ export async function registerRoutes(
 
   app.get("/api/private-investments", async (req: Request, res: Response) => {
     try {
-      const investments = await storage.getPrivateInvestments(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const investments = await storage.getPrivateInvestments(undefined, tenantId);
       res.json(investments);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4523,9 +4527,9 @@ export async function registerRoutes(
 
   app.get("/api/private-investments/summary", async (req: Request, res: Response) => {
     try {
-      const visibleUserIds = await getVisibleUserIds(req);
-      const investments = await storage.getPrivateInvestments(visibleUserIds);
-      const allEntities = await storage.getEntities(visibleUserIds);
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const investments = await storage.getPrivateInvestments(undefined, tenantId);
+      const allEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
       const fxCache: Record<string, number> = { INR: 1 };
@@ -4581,8 +4585,10 @@ export async function registerRoutes(
 
   app.get("/api/private-investments/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const inv = await storage.getPrivateInvestment(param(req, "id"));
       if (!inv) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(inv, tenantId, res)) return;
       res.json(inv);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4615,6 +4621,8 @@ export async function registerRoutes(
 
   app.post("/api/private-investments", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const body = req.body;
       if (!body.companyName || typeof body.companyName !== "string" || !body.companyName.trim()) {
         res.status(400).json({ message: "Company name is required" });
@@ -4642,7 +4650,7 @@ export async function registerRoutes(
         data.moic = data.currentValuation / data.amountInvested;
       }
       data.irr = computePrivateInvestmentIRR(data);
-      const created = await storage.createPrivateInvestment({ ...data, userId: getUserId(req) });
+      const created = await storage.createPrivateInvestment({ ...data, userId: getUserId(req), tenantId });
       res.json(created);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4651,8 +4659,11 @@ export async function registerRoutes(
 
   app.patch("/api/private-investments/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const existing = await storage.getPrivateInvestment(param(req, "id"));
       if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const body = req.body;
       const data: any = {};
       if (body.companyName !== undefined) data.companyName = body.companyName;
@@ -4687,7 +4698,13 @@ export async function registerRoutes(
 
   app.delete("/api/private-investments/:id", async (req: Request, res: Response) => {
     try {
-      await storage.deletePrivateInvestment(param(req, "id"));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const inv = await storage.getPrivateInvestment(id);
+      if (!inv) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(inv, tenantId, res)) return;
+      await storage.deletePrivateInvestment(id);
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4879,10 +4896,13 @@ RULES:
         res.status(400).json({ message: "No funds to import" });
         return;
       }
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const allExistingFunds = await storage.getPrivateEquityFunds(undefined, tenantId);
       const created: any[] = [];
       for (const fund of funds) {
         if (!fund.fundName) continue;
-        const existing = (await storage.getPrivateEquityFunds(await getVisibleUserIds(req))).find(
+        const existing = allExistingFunds.find(
           (e) => e.fundName.toLowerCase() === fund.fundName.toLowerCase() && e.entityId === fund.entityId
         );
         if (existing) {
@@ -4919,7 +4939,7 @@ RULES:
             investmentDate: fund.investmentDate || null,
           };
           const metrics = computePEMetrics(data);
-          const c = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req) });
+          const c = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId });
           created.push({ ...c, action: "created" });
         }
       }
@@ -4932,7 +4952,8 @@ RULES:
 
   app.get("/api/private-equity", async (req: Request, res: Response) => {
     try {
-      const funds = await storage.getPrivateEquityFunds(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const funds = await storage.getPrivateEquityFunds(undefined, tenantId);
       res.json(funds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4941,7 +4962,8 @@ RULES:
 
   app.get("/api/private-equity/summary", async (req: Request, res: Response) => {
     try {
-      const funds = await storage.getPrivateEquityFunds(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const funds = await storage.getPrivateEquityFunds(undefined, tenantId);
       const active = funds.filter(f => f.status === "Active");
       const totalCommitted = funds.reduce((s, f) => s + (f.committedCapital || 0), 0);
       const totalCalled = funds.reduce((s, f) => s + (f.calledCapital || 0), 0);
@@ -4968,8 +4990,10 @@ RULES:
 
   app.get("/api/private-equity/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const fund = await storage.getPrivateEquityFund(param(req, "id"));
       if (!fund) return res.status(404).json({ message: "Fund not found" });
+      if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
       res.json(fund);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4978,9 +5002,11 @@ RULES:
 
   app.post("/api/private-equity", async (req: Request, res: Response) => {
     try {
-      const data = req.body;
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { tenantId: _t, ...data } = req.body;
       const metrics = computePEMetrics(data);
-      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req) });
+      const fund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId });
       res.json(fund);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -4989,9 +5015,12 @@ RULES:
 
   app.patch("/api/private-equity/:id", async (req: Request, res: Response) => {
     try {
-      const data = req.body;
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { tenantId: _t, ...data } = req.body;
       const existing = await storage.getPrivateEquityFund(param(req, "id"));
       if (!existing) return res.status(404).json({ message: "Fund not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const merged = { ...existing, ...data };
       const metrics = computePEMetrics(merged);
       const updated = await storage.updatePrivateEquityFund(param(req, "id"), { ...data, ...metrics });
@@ -5003,7 +5032,13 @@ RULES:
 
   app.delete("/api/private-equity/:id", async (req: Request, res: Response) => {
     try {
-      await storage.deletePrivateEquityFund(param(req, "id"));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const fund = await storage.getPrivateEquityFund(id);
+      if (!fund) { res.status(404).json({ message: "Fund not found" }); return; }
+      if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
+      await storage.deletePrivateEquityFund(id);
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -5074,7 +5109,8 @@ RULES:
   // ─── Simulation Portfolios ──────────────────────────────
   app.get("/api/simulations", async (req: Request, res: Response) => {
     try {
-      const portfolios = await storage.getSimulationPortfolios(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const portfolios = await storage.getSimulationPortfolios(undefined, tenantId);
       const summaries = await Promise.all(portfolios.map(async (p) => {
         const holdings = await storage.getSimulationHoldings(p.id);
         const totalInvested = holdings.reduce((sum, h) => sum + h.buyPrice * h.quantity, 0);
@@ -5088,8 +5124,10 @@ RULES:
 
   app.get("/api/simulations/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const portfolio = await storage.getSimulationPortfolio(param(req, "id"));
       if (!portfolio) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const holdings = await storage.getSimulationHoldings(portfolio.id);
 
       const tickers = holdings.filter(h => h.ticker).map(h => h.ticker!);
@@ -5148,9 +5186,11 @@ RULES:
 
   app.post("/api/simulations", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { name, theme, description, currency } = req.body;
       if (!name) { res.status(400).json({ message: "Name is required" }); return; }
-      const portfolio = await storage.createSimulationPortfolio({ name, theme, description, currency: currency || "INR", userId: getUserId(req) });
+      const portfolio = await storage.createSimulationPortfolio({ name, theme, description, currency: currency || "INR", userId: getUserId(req), tenantId });
       res.json(portfolio);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -5159,6 +5199,11 @@ RULES:
 
   app.patch("/api/simulations/:id", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const simPortfolio = await storage.getSimulationPortfolio(param(req, "id"));
+      if (!simPortfolio) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(simPortfolio, tenantId, res)) return;
       const { name, theme, description, currency } = req.body;
       const updateData: any = {};
       if (name !== undefined) updateData.name = String(name);
@@ -5174,7 +5219,13 @@ RULES:
 
   app.delete("/api/simulations/:id", async (req: Request, res: Response) => {
     try {
-      await storage.deleteSimulationPortfolio(param(req, "id"));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const simPortfolio = await storage.getSimulationPortfolio(id);
+      if (!simPortfolio) { res.status(404).json({ message: "Not found" }); return; }
+      if (!assertRecordBelongsToTenant(simPortfolio, tenantId, res)) return;
+      await storage.deleteSimulationPortfolio(id);
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -5184,6 +5235,8 @@ RULES:
   // ─── Simulation Holdings ────────────────────────────────
   app.post("/api/simulations/:id/holdings", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const portfolioId = param(req, "id");
       const { companyName, ticker, exchange, market, currency, quantity, buyPrice, buyDate, notes } = req.body;
       if (!companyName || !quantity || !buyPrice) {
@@ -5196,6 +5249,7 @@ RULES:
 
       const portfolio = await storage.getSimulationPortfolio(portfolioId);
       if (!portfolio) { res.status(404).json({ message: "Simulation portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
       let resolvedTicker = ticker || null;
       let resolvedMarket = market || null;
@@ -5252,6 +5306,12 @@ RULES:
 
   app.patch("/api/simulations/holdings/:holdingId", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const holding = await storage.getSimulationHolding(param(req, "holdingId"));
+      if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
+      const parentPortfolio = await storage.getSimulationPortfolio(holding.simulationPortfolioId);
+      if (!assertRecordBelongsToTenant(parentPortfolio, tenantId, res)) return;
       const { companyName, ticker, quantity, buyPrice, buyDate, notes } = req.body;
       const updateData: any = {};
       if (companyName !== undefined) updateData.companyName = String(companyName);
@@ -5295,7 +5355,14 @@ RULES:
 
   app.delete("/api/simulations/holdings/:holdingId", async (req: Request, res: Response) => {
     try {
-      await storage.deleteSimulationHolding(param(req, "holdingId"));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const holdingId = param(req, "holdingId");
+      const holding = await storage.getSimulationHolding(holdingId);
+      if (!holding) { res.status(404).json({ message: "Holding not found" }); return; }
+      const parentPortfolio = await storage.getSimulationPortfolio(holding.simulationPortfolioId);
+      if (!assertRecordBelongsToTenant(parentPortfolio, tenantId, res)) return;
+      await storage.deleteSimulationHolding(holdingId);
       res.json({ ok: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
