@@ -71,6 +71,36 @@ async function apply() {
     await client.query(`ALTER TABLE rebalance_targets ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] rebalance_targets: 4 policies applied, RLS enabled");
 
+    // ── goals (Phase 7C) ─────────────────────────────────────────────────────
+    await client.query(`DROP POLICY IF EXISTS goals_select_policy ON goals`);
+    await client.query(`DROP POLICY IF EXISTS goals_insert_policy ON goals`);
+    await client.query(`DROP POLICY IF EXISTS goals_update_policy ON goals`);
+    await client.query(`DROP POLICY IF EXISTS goals_delete_policy ON goals`);
+
+    await client.query(`
+      CREATE POLICY goals_select_policy ON goals
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY goals_insert_policy ON goals
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY goals_update_policy ON goals
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY goals_delete_policy ON goals
+        FOR DELETE
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE goals ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] goals: 4 policies applied, RLS enabled");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

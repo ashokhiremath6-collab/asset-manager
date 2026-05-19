@@ -6374,17 +6374,31 @@ RULES:
     }
   });
 
+  // Phase 7C: goals routes wrapped in withTenantDbContext.
+  // Same pattern as rebalance_targets (Phase 7B). The helper verifies active
+  // membership and sets app.active_tenant_id / app.current_user_id via SET LOCAL
+  // so DB-layer isolation is ready for FORCE ROW LEVEL SECURITY (Phase 7H).
+  // For POST/PUT/DELETE: createAuditEvent runs inside the same callback so the
+  // goal write and audit record are atomic within a single transaction.
+
   app.get("/api/goals", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const data = await storage.getGoals(undefined, tenantId);
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getGoals(undefined, tenantId);
+    });
     res.json(data);
   });
 
   app.post("/api/goals", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = getUserId(req);
-    const created = await storage.createGoal({ ...req.body, userId, tenantId });
-    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}`, userId, tenantId });
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      const goal = await storage.createGoal({ ...body, userId, tenantId });
+      await storage.createAuditEvent({ entityType: "goal", entityId: goal.id, action: "created", details: `Goal "${goal.name}" created with target ₹${goal.targetAmount}`, userId, tenantId });
+      return goal;
+    });
     res.json(created);
   });
 
@@ -6392,13 +6406,17 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getGoal(id);
     if (!existing) { res.status(404).json({ message: "Goal not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
-    const updated = await storage.updateGoal(id, body);
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      const goal = await storage.updateGoal(id, body);
+      if (goal) await storage.createAuditEvent({ entityType: "goal", entityId: goal.id, action: "updated", details: `Goal "${goal.name}" updated`, userId, tenantId });
+      return goal;
+    });
     if (!updated) { res.status(404).json({ message: "Goal not found" }); return; }
-    await storage.createAuditEvent({ entityType: "goal", entityId: updated.id, action: "updated", details: `Goal "${updated.name}" updated`, userId: getUserId(req), tenantId });
     res.json(updated);
   });
 
@@ -6406,11 +6424,14 @@ RULES:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getGoal(id);
     if (!existing) { res.status(404).json({ message: "Goal not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
-    await storage.deleteGoal(id);
-    await storage.createAuditEvent({ entityType: "goal", entityId: id, action: "deleted", details: "Goal deleted", userId: getUserId(req), tenantId });
+    await withTenantDbContext(userId, tenantId, async () => {
+      await storage.deleteGoal(id);
+      await storage.createAuditEvent({ entityType: "goal", entityId: id, action: "deleted", details: "Goal deleted", userId, tenantId });
+    });
     res.json({ success: true });
   });
 
