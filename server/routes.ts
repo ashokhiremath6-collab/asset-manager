@@ -476,18 +476,18 @@ export async function registerRoutes(
 
   // ─── Portfolios ────────────────────────────────────
   app.get("/api/portfolios", async (req: Request, res: Response) => {
-    const visibleIds = await getVisibleUserIds(req);
-    const data = await storage.getPortfolios(visibleIds);
-    const allEntities = await storage.getEntities(visibleIds);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getPortfolios(undefined, tenantId);
+    const allEntities = await storage.getEntities(undefined, tenantId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
     const enriched = data.map(p => ({ ...p, entityName: p.entityId ? entityMap[p.entityId] || null : null }));
     res.json(enriched);
   });
 
   app.get("/api/portfolios/foreign-summary", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const isConsolidated = (name: string) => {
         const n = (name || "").trim().toUpperCase();
         return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
@@ -520,11 +520,11 @@ export async function registerRoutes(
 
   // Batch: all PMS portfolios with entity names and latest snapshot in one call
   app.get("/api/portfolios/pms-list", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const userIds = await getVisibleUserIds(req);
       const [allPortfolios, allEntities] = await Promise.all([
-        storage.getPortfolios(userIds),
-        storage.getEntities(userIds),
+        storage.getPortfolios(undefined, tenantId),
+        storage.getEntities(undefined, tenantId),
       ]);
       // Build entity lookup
       const entityMap: Record<string, string> = {};
@@ -564,9 +564,9 @@ export async function registerRoutes(
   });
 
   app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const isConsolidated = (name: string) => {
         const n = (name || "").trim().toUpperCase();
         return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
@@ -591,16 +591,16 @@ export async function registerRoutes(
   });
 
   app.get("/api/portfolios/debt-fund-consolidated", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const dfPortfolios = allPortfolios.filter((p: any) => p.type === "DEBT_FUND");
       if (dfPortfolios.length === 0) {
         res.json({ holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0 });
         return;
       }
 
-      const allEntities = await storage.getEntities(userIds);
+      const allEntities = await storage.getEntities(undefined, tenantId);
       let allHoldings: any[] = [];
       let totalValue = 0;
       const entityBreakdown: Record<string, number> = {};
@@ -635,9 +635,9 @@ export async function registerRoutes(
   });
 
   app.get("/api/portfolios/mf-consolidated", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const userIds = await getVisibleUserIds(req);
-      const allPortfolios = await storage.getPortfolios(userIds);
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       // Deduplicate by name — portfolios are ordered by createdAt ASC so last entry wins (most recent)
       const mfPortfolioMap = new Map<string, any>();
       for (const p of allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND")) {
@@ -649,7 +649,7 @@ export async function registerRoutes(
         return;
       }
 
-      const allEntities = await storage.getEntities(userIds);
+      const allEntities = await storage.getEntities(undefined, tenantId);
       let allHoldings: any[] = [];
       let totalValue = 0;
       const entityBreakdown: Record<string, number> = {};
@@ -774,19 +774,21 @@ export async function registerRoutes(
 
   // ─── Entities ───────────────────────────────────────
   app.get("/api/entities", async (req: Request, res: Response) => {
-    const data = await storage.getEntities(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getEntities(undefined, tenantId);
     const safe = data.map(({ panNumber, ...rest }) => rest);
     res.json(safe);
   });
 
   app.post("/api/entities", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const { name, panNumber } = req.body;
     if (!name || !name.trim()) {
       res.status(400).json({ message: "Entity name is required" });
       return;
     }
     const userId = getUserId(req);
-    const created = await storage.createEntity({ name: name.trim(), panNumber: panNumber || null, userId });
+    const created = await storage.createEntity({ name: name.trim(), panNumber: panNumber || null, userId, tenantId });
     const { panNumber: _pan, ...safe } = created;
     res.json(safe);
   });
@@ -2165,7 +2167,8 @@ export async function registerRoutes(
 
   // ─── Themes ─────────────────────────────────────────
   app.get("/api/themes", async (req: Request, res: Response) => {
-    const data = await storage.getThemes(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getThemes(undefined, tenantId);
     res.json(data);
   });
 
@@ -2178,7 +2181,8 @@ export async function registerRoutes(
   });
 
   app.post("/api/themes", async (req: Request, res: Response) => {
-    const theme = await storage.createTheme({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const theme = await storage.createTheme({ ...req.body, userId: getUserId(req), tenantId });
     res.json(theme);
   });
 
@@ -2544,8 +2548,9 @@ export async function registerRoutes(
 
   // ─── Dashboard Classification (aggregated) ─────────
   app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
-      const allPortfoliosRaw = await storage.getPortfolios(await getVisibleUserIds(req));
+      const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
       const allPortfolios = allPortfoliosRaw.filter(p => {
         const n = (p.name || "").trim().toUpperCase();
         return !(n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL");
@@ -2657,10 +2662,9 @@ export async function registerRoutes(
 
   // ─── Dashboard Summary ─────────────────────────────
   app.get("/api/dashboard", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const visibleUserIds = await getVisibleUserIds(req);
-    const allPortfolios = await storage.getPortfolios(visibleUserIds);
-    const allEntities = await storage.getEntities(visibleUserIds);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const allPortfolios = await storage.getPortfolios(undefined, tenantId);
+    const allEntities = await storage.getEntities(undefined, tenantId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
     const isConsolidatedPortfolio = (p: any) => {
@@ -2738,7 +2742,7 @@ export async function registerRoutes(
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const piInvestments = await storage.getPrivateInvestments(visibleUserIds);
+    const piInvestments = await storage.getPrivateInvestments(undefined, tenantId);
     const activePi = piInvestments.filter(i => i.status === "Active");
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
@@ -2769,7 +2773,7 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const peFunds = await storage.getPrivateEquityFunds(visibleUserIds);
+    const peFunds = await storage.getPrivateEquityFunds(undefined, tenantId);
     const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
@@ -2799,7 +2803,7 @@ export async function registerRoutes(
       });
     }
 
-    const debtFunds = await storage.getDebtFunds(visibleUserIds);
+    const debtFunds = await storage.getDebtFunds(undefined, tenantId);
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       const dfVal = df.currentValue || 0;
@@ -2820,7 +2824,7 @@ export async function registerRoutes(
       });
     }
 
-    const insurancePolicies = await storage.getInsurancePolicies(visibleUserIds);
+    const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
     let insuranceTotal = 0;
     for (const ip of insurancePolicies) {
       insuranceTotal += ip.currentValue || 0;
@@ -2840,7 +2844,7 @@ export async function registerRoutes(
       });
     }
 
-    const fixedIncomeItems = await storage.getFixedIncomeHoldings(visibleUserIds);
+    const fixedIncomeItems = await storage.getFixedIncomeHoldings(undefined, tenantId);
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
       fixedIncomeTotal += fi.currentValue || 0;
@@ -2860,9 +2864,9 @@ export async function registerRoutes(
       });
     }
 
-    const pendingDecisions = (await storage.getDecisions(visibleUserIds)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
-    const watchlistItems = await storage.getWatchlist(visibleUserIds);
-    const themes = await storage.getThemes(visibleUserIds);
+    const pendingDecisions = (await storage.getDecisions(undefined, tenantId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
+    const watchlistItems = await storage.getWatchlist(undefined, tenantId);
+    const themes = await storage.getThemes(undefined, tenantId);
 
     const topPositions = [...allHoldings]
       .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
@@ -6266,14 +6270,16 @@ RULES:
   });
 
   app.get("/api/goals", async (req: Request, res: Response) => {
-    const data = await storage.getGoals(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getGoals(undefined, tenantId);
     res.json(data);
   });
 
   app.post("/api/goals", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = getUserId(req);
-    const created = await storage.createGoal({ ...req.body, userId });
-    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}`, userId });
+    const created = await storage.createGoal({ ...req.body, userId, tenantId });
+    await storage.createAuditEvent({ entityType: "goal", entityId: created.id, action: "created", details: `Goal "${created.name}" created with target ₹${created.targetAmount}`, userId, tenantId });
     res.json(created);
   });
 
@@ -6292,12 +6298,14 @@ RULES:
 
   // ─── Rebalance Targets ──────────────────────────────
   app.get("/api/rebalance-targets", async (req: Request, res: Response) => {
-    const data = await storage.getRebalanceTargets(await getVisibleUserIds(req));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await storage.getRebalanceTargets(undefined, tenantId);
     res.json(data);
   });
 
   app.post("/api/rebalance-targets", async (req: Request, res: Response) => {
-    const created = await storage.createRebalanceTarget({ ...req.body, userId: getUserId(req) });
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const created = await storage.createRebalanceTarget({ ...req.body, userId: getUserId(req), tenantId });
     res.json(created);
   });
 
@@ -6314,8 +6322,9 @@ RULES:
 
   // ─── Audit Events ──────────────────────────────────
   app.get("/api/audit-events", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const limit = parseInt(req.query.limit as string) || 100;
-    const data = await storage.getAuditEvents(limit, await getVisibleUserIds(req));
+    const data = await storage.getAuditEvents(limit, undefined, tenantId);
     res.json(data);
   });
 
