@@ -5920,8 +5920,9 @@ RULES:
     res.json({ ok: true });
   });
 
-  app.get("/api/market/sector-heatmap", async (_req: Request, res: Response) => {
+  app.get("/api/market/sector-heatmap", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const sectors = [
         { name: "Banking", ticker: "BANKBEES.NS", index: "BANKNIFTY" },
         { name: "IT", ticker: "ITBEES.NS", index: "NIFTYIT" },
@@ -5977,7 +5978,7 @@ RULES:
 
       const holdingsBySector: Record<string, any[]> = {};
       try {
-        const snapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
+        const snapshots = await storage.getSnapshotsByTenantId(tenantId);
         for (const snap of snapshots) {
           const holdings = await storage.getHoldingsBySnapshot(snap.id);
           for (const h of holdings) {
@@ -6002,7 +6003,8 @@ RULES:
 
   app.get("/api/market/insider-activity", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const allCompanies = await storage.getCompanies();
       const companyTickerMap = new Map<string, string>();
       for (const c of allCompanies) {
@@ -6073,6 +6075,7 @@ RULES:
 
   app.get("/api/market/earnings", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const allCompanies = await storage.getCompanies();
       const companyTickerMap = new Map<string, { ticker: string; market: string }>();
       for (const c of allCompanies) {
@@ -6088,8 +6091,7 @@ RULES:
       const portfolioStocks: Array<{ companyName: string; ticker: string; nseSymbol: string; portfolioName: string; market: string }> = [];
       const seenTickers = new Set<string>();
 
-      const userIds = await getVisibleUserIds(req);
-      const userPortfolios = await storage.getPortfolios(userIds);
+      const userPortfolios = await storage.getPortfolios(undefined, tenantId);
       const allSnapshots: Array<{snap: any; portfolio: any}> = [];
       for (const p of userPortfolios) {
         const pSnaps = await storage.getSnapshotsByPortfolio(p.id);
@@ -6130,7 +6132,7 @@ RULES:
       }
 
       const watchlistStocks: typeof portfolioStocks = [];
-      const watchlist = await storage.getWatchlist(await getVisibleUserIds(req));
+      const watchlist = await storage.getWatchlist(undefined, tenantId);
       for (const w of watchlist) {
         if (w.ticker) {
           const nseSymbol = w.ticker.replace(/\.(NS|BO)$/, "");
@@ -6426,11 +6428,12 @@ RULES:
     }
   });
 
-  app.get("/api/analytics/correlation", async (req, res) => {
+  app.get("/api/analytics/correlation", async (req: Request, res: Response) => {
     try {
-      const allPortfolios = await storage.getPortfolios(await getVisibleUserIds(req));
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const equityPortfolios = allPortfolios.filter(p => ["DIRECT_EQUITY", "PMS", "FOREIGN_STOCKS"].includes(p.type));
-      const allSnapshots = await storage.getSnapshotsByUserIds(await getVisibleUserIds(req));
+      const allSnapshots = await storage.getSnapshotsByTenantId(tenantId);
 
       const holdingsMap = new Map<string, { ticker: string; value: number; name: string }>();
 
