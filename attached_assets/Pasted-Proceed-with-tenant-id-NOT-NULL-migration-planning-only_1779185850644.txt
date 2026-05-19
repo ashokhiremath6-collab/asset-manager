@@ -1,0 +1,99 @@
+Proceed with tenant_id NOT NULL migration planning only.
+
+Important:
+- Do not run the migration yet.
+- Do not enable RLS.
+- Do not remove null tenantId passthrough yet.
+- Do not refactor routes.
+- Do not change UI.
+- Do not modify data.
+
+Goal:
+Prepare a safe migration plan to make tenant_id NOT NULL on the tenant-owned tables that are now ready.
+
+Context:
+TENANT_ID_NOT_NULL_READINESS_AUDIT.md found:
+- 0 null tenant_id rows across all tenant-owned tables.
+- After Phase 6B-6, 26 of 28 tenant_id tables are ready for NOT NULL.
+- mutual_fund_data should remain nullable for now because it is a hybrid global-cache table.
+- audit_logs should remain nullable by design because system-level audit records and tenant deletion behavior may require null tenant_id.
+
+Tasks:
+
+1. Confirm eligible tables
+
+Read:
+- TENANT_ID_NOT_NULL_READINESS_AUDIT.md
+- MULTI_TENANT_PHASE_6B_6.md
+- shared/schema.ts
+
+Produce the final list of tables where tenant_id should become NOT NULL now.
+
+Expected:
+- 26 tables should be eligible.
+- mutual_fund_data should remain nullable.
+- audit_logs should remain nullable.
+
+If your list differs, stop and explain why.
+
+2. Pre-migration verification SQL
+
+Provide SQL to confirm:
+- each eligible table has tenant_id column
+- each eligible table has zero rows where tenant_id IS NULL
+- tenants table contains Default Workspace
+- tenant_members contains Ashok as owner
+- app has no known create route that inserts into these tables without tenant_id
+
+3. Migration SQL
+
+Prepare SQL to alter only the eligible tables:
+
+ALTER TABLE <table_name>
+ALTER COLUMN tenant_id SET NOT NULL;
+
+Do not include:
+- mutual_fund_data
+- audit_logs
+- any global/reference/cache table
+- any table without tenant_id
+
+4. Rollback SQL
+
+Prepare rollback SQL:
+
+ALTER TABLE <table_name>
+ALTER COLUMN tenant_id DROP NOT NULL;
+
+5. Drizzle/schema changes
+
+If shared/schema.ts needs to change from nullable tenantId to non-null tenantId for these tables, list the exact schema changes required.
+
+Do not apply them yet.
+
+6. Risk review
+
+Explain:
+- what could break after NOT NULL is enforced
+- which routes were recently fixed to prevent null tenant_id writes
+- what to test immediately after migration
+- why RLS is still separate and should not be enabled in this phase
+
+7. Output required
+
+Create:
+
+TENANT_ID_NOT_NULL_MIGRATION_PLAN.md
+
+Include:
+- eligible table list
+- excluded table list and reasons
+- pre-check SQL
+- migration SQL
+- rollback SQL
+- schema changes needed
+- test checklist
+- recommendation on whether to proceed
+
+Do not execute the migration.
+This is planning only.
