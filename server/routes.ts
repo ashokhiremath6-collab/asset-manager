@@ -2067,7 +2067,10 @@ export async function registerRoutes(
 
   app.get("/api/companies/:id/notes", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const note = await storage.getNotesByCompany(param(req, "id"), tenantId);
+    const userId = getUserId(req);
+    const note = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getNotesByCompany(param(req, "id"), tenantId);
+    });
     if (note && !assertRecordBelongsToTenant(note, tenantId, res)) return;
     res.json(note || null);
   });
@@ -2077,7 +2080,9 @@ export async function registerRoutes(
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const userId = getUserId(req);
     const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
-    const note = await storage.upsertNote({ ...body, companyId: param(req, "id"), userId, tenantId });
+    const note = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.upsertNote({ ...body, companyId: param(req, "id"), userId, tenantId });
+    });
     res.json(note);
   });
 
