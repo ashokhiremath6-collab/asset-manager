@@ -1,0 +1,94 @@
+Perform Phase 7E post-implementation verification.
+
+Important:
+- Do not enable RLS on any additional table.
+- Do not create new policies.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not modify routes.
+- Do not change schema.
+- Do not change UI.
+- Do not proceed to Phase 7F.
+
+Goal:
+Verify that notes RLS is stable, persistent and safe before expanding to any other table.
+
+Tasks:
+
+1. Confirm RLS status
+Verify:
+- RLS is enabled on notes.
+- RLS remains enabled on rebalance_targets, goals and watchlist.
+- RLS is not enabled on any other tenant-owned table.
+- FORCE ROW LEVEL SECURITY is not enabled on any table.
+- The four policies exist on notes:
+  - SELECT
+  - INSERT
+  - UPDATE
+  - DELETE
+- The existing policies still exist on rebalance_targets, goals and watchlist.
+
+2. Confirm policy persistence
+Verify:
+- npm run db:rls is idempotent.
+- Running npm run db:rls twice does not fail.
+- Restarting the app leaves all four RLS table policies present.
+- startup sequence still runs db:push → db:rls → dev.
+
+3. Confirm test scripts
+Run:
+- npx tsx scripts/testRlsRebalanceTargets.ts
+- npx tsx scripts/testRlsGoals.ts
+- npx tsx scripts/testRlsWatchlist.ts
+- npx tsx scripts/testRlsNotes.ts
+
+Confirm:
+- all test suites pass
+- tenant context works
+- mismatched tenant inserts are blocked
+- no context leakage after transaction
+- notes remain tenant-separated for the same global company
+
+4. Confirm notes route behavior
+Verify:
+- GET /api/companies/:id/notes works for Default Workspace.
+- POST /api/companies/:id/notes works for owner/admin/analyst.
+- viewer remains blocked by route-level role checks.
+- notes for the same global company remain separate by tenant.
+- client-supplied tenantId / tenant_id is ignored.
+
+5. Confirm table-owner bypass status
+Explain:
+- whether the current app DB user still owns the RLS tables.
+- whether the app DB user bypasses RLS today.
+- why FORCE RLS is still not enabled.
+- what must happen before FORCE can be used safely.
+
+6. Rollback check
+Confirm rollback SQL is correct for notes:
+
+ALTER TABLE notes DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS notes_select_policy ON notes;
+DROP POLICY IF EXISTS notes_insert_policy ON notes;
+DROP POLICY IF EXISTS notes_update_policy ON notes;
+DROP POLICY IF EXISTS notes_delete_policy ON notes;
+
+Do not execute rollback unless something is broken.
+
+7. Output required
+Create:
+
+MULTI_TENANT_PHASE_7E_VERIFICATION.md
+
+Include:
+- RLS status
+- policy status
+- db:rls persistence result
+- test results
+- route verification
+- notes tenant-separation verification
+- table-owner bypass explanation
+- rollback SQL
+- recommendation on whether to proceed to Phase 7F
+
+Do not proceed to Phase 7F.

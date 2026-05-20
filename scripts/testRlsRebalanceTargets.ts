@@ -132,19 +132,18 @@ async function runTests() {
   const client = await pool.connect();
 
   try {
-    // ── Test 1: RLS enabled on exactly goals + rebalance_targets ─────────
-    // Updated Phase 7C: goals was added as the second RLS-enabled table.
-    console.log("Test 1: RLS is enabled on goals and rebalance_targets only");
+    // ── Test 1: RLS enabled on exactly goals + notes + rebalance_targets + watchlist ─
+    // Updated Phase 7E: notes is the 4th RLS-enabled table.
+    console.log("Test 1: RLS is enabled on goals, notes, rebalance_targets, and watchlist only");
     try {
       const r = await pool.query(
         "SELECT tablename FROM pg_tables WHERE schemaname='public' AND rowsecurity=true ORDER BY tablename"
       );
       const tables: string[] = r.rows.map((row: any) => row.tablename);
-      const ok = tables.length === 2 &&
-                 tables[0] === "goals" &&
-                 tables[1] === "rebalance_targets";
+      const expected = ["goals", "notes", "rebalance_targets", "watchlist"];
+      const ok = JSON.stringify(tables) === JSON.stringify(expected);
       if (ok) {
-        pass("Exactly 2 tables have RLS enabled: goals, rebalance_targets");
+        pass("Exactly 4 tables have RLS enabled: " + tables.join(", "));
       } else {
         fail("Unexpected RLS state", `tables: ${JSON.stringify(tables)}`);
       }
