@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
-import { requireSystemAdmin } from "./adminGuard";
+import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -796,7 +796,9 @@ export async function registerRoutes(
     res.json(data);
   });
 
+  // entity_aliases is global reference data (no tenant_id). System admin only.
   app.post("/api/entity-aliases", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     const { entityId, alias } = req.body;
     if (!entityId || !alias) {
       res.status(400).json({ message: "entityId and alias required" });
@@ -807,6 +809,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/entity-aliases/:id", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     await storage.deleteEntityAlias(param(req, "id"));
     res.json({ ok: true });
   });
@@ -1964,7 +1967,9 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/companies/auto-resolve-tickers", async (_req: Request, res: Response) => {
+  // Bulk ticker resolution writes to global companies table — system admin only.
+  app.post("/api/companies/auto-resolve-tickers", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const allCompanies = await storage.getCompanies();
       const noTicker = allCompanies.filter((c: any) => !c.ticker && !isNonResearchable(c.name));
@@ -2023,7 +2028,9 @@ export async function registerRoutes(
     res.json(company);
   });
 
+  // Per-company ticker resolution writes to global companies table — system admin only.
   app.post("/api/companies/:id/resolve-ticker", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const company = await storage.getCompany(param(req, "id"));
       if (!company) { res.status(404).json({ message: "Company not found" }); return; }
@@ -2045,16 +2052,19 @@ export async function registerRoutes(
     }
   });
 
+  // companies is global reference data — system admin only.
   app.post("/api/companies", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     const created = await storage.createCompany(req.body);
     res.json(created);
   });
 
-  // companies is global reference data (no tenant_id). Requires session auth to prevent
-  // anonymous modification of shared company records. Internal calls from other routes
-  // (ticker resolution, sector enrichment) are server-side and unaffected.
+  // companies is global reference data (no tenant_id). System admin only.
+  // Phase B: upgraded from session-only auth. Internal server-side calls to
+  // storage.updateCompany (ticker resolver, sector enrichment, CAS import,
+  // seed scripts) bypass this route and remain unaffected.
   app.patch("/api/companies/:id", async (req: Request, res: Response) => {
-    if (!req.isAuthenticated()) { res.status(401).json({ message: "Unauthorized" }); return; }
+    if (!await checkSystemAdmin(req, res)) return;
     const updated = await storage.updateCompany(param(req, "id"), req.body);
     res.json(updated);
   });
@@ -4190,8 +4200,9 @@ export async function registerRoutes(
     }
   });
 
+  // mf_manager_history is global reference data (no tenant_id). System admin only.
   app.post("/api/mf-manager-history", async (req: Request, res: Response) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const { companyId, managerName, startDate, endDate, isCurrent, notes } = req.body;
       if (!companyId || !managerName) return res.status(400).json({ message: "companyId and managerName are required" });
@@ -4211,7 +4222,7 @@ export async function registerRoutes(
   });
 
   app.delete("/api/mf-manager-history/:id", async (req: Request, res: Response) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       await storage.deleteMfManagerHistoryEntry(req.params.id);
       res.json({ ok: true });
@@ -6037,7 +6048,9 @@ RULES:
     res.json(schemes);
   });
 
+  // pms_industry_schemes is global admin reference data (no tenant_id). System admin only.
   app.post("/api/pms-industry-schemes", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const { validatePmsData } = await import("./pms-seed-data");
       const warnings = validatePmsData(req.body);
@@ -6057,9 +6070,9 @@ RULES:
   });
 
   // pms_industry_schemes is global admin reference data (no tenant_id, 102 live rows).
-  // Requires session auth to prevent anonymous modification of shared scheme records.
+  // Phase B: upgraded from session-only to system-admin guard.
   app.patch("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
-    if (!req.isAuthenticated()) { res.status(401).json({ message: "Unauthorized" }); return; }
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const existing = await storage.getPmsIndustrySchemes();
       const current = existing.find(s => s.id === param(req, "id"));
@@ -6083,7 +6096,10 @@ RULES:
     }
   });
 
+  // Phase B: was misclassified as tenant-scoped (table has no tenant_id).
+  // Corrected to system-admin guard for this global reference table.
   app.delete("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     await storage.deletePmsIndustryScheme(param(req, "id"));
     res.json({ ok: true });
   });
@@ -6645,7 +6661,9 @@ RULES:
     res.json(created);
   });
 
+  // Bulk creation of global PMS reference schemes — system admin only.
   app.post("/api/pms-industry-schemes/bulk", async (req: Request, res: Response) => {
+    if (!await checkSystemAdmin(req, res)) return;
     try {
       const { schemes } = req.body;
       if (!Array.isArray(schemes)) return res.status(400).json({ message: "schemes must be an array" });
