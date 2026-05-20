@@ -1,0 +1,123 @@
+Proceed with Phase 7F planning only.
+
+Important:
+- Do not enable RLS on decisions yet.
+- Do not create new RLS policies.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change code.
+- Do not run migrations.
+- Do not change UI.
+- Do not proceed to implementation.
+
+Goal:
+Plan the next RLS expansion candidate: decisions.
+
+Context:
+RLS is currently enabled only on:
+- rebalance_targets
+- goals
+- watchlist
+- notes
+
+All four RLS test suites pass, 50/50.
+
+Phase 7D planning previously noted:
+- decisions is a likely next candidate.
+- But one route uses an in-memory filter instead of a proper tenant-scoped database WHERE clause.
+- That must be fixed before enabling RLS.
+
+Tasks:
+
+1. Analyze decisions table
+Report:
+- schema
+- tenant_id nullability
+- row count
+- null tenant_id count
+- indexes
+- current routes that access decisions
+- storage methods used
+- whether routes resolve active tenant
+- whether routes check role/ownership
+- whether routes need wrapping in withTenantDbContext
+
+2. Identify the in-memory filter issue
+Find the exact route/storage path where decisions are filtered in memory, such as:
+
+filter(d => d.tenantId === tenantId)
+
+or equivalent.
+
+Explain:
+- why this is not ideal for RLS readiness
+- what storage method should replace it
+- whether it should use WHERE tenant_id = $1 at the DB layer
+- whether it should also filter by company_id where applicable
+
+3. Compare decisions with researched_equities
+Briefly compare whether decisions is still safer than researched_equities for next RLS expansion.
+
+4. Recommend pre-work if needed
+If decisions needs pre-work, propose a small Phase 7F-prework step:
+- storage method changes
+- route changes
+- tests
+
+Do not implement yet.
+
+5. Draft RLS policies for decisions only
+Draft SELECT, INSERT, UPDATE and DELETE policies using current_app_tenant_id().
+
+Do not apply yet.
+
+6. Plan route wrapping
+List exact decisions routes to wrap with withTenantDbContext, likely:
+- GET /api/decisions
+- POST /api/decisions
+- GET /api/companies/:id/decisions
+- any PATCH/PUT/DELETE decision routes if present
+
+For each route:
+- current pattern
+- required change
+- response shape risk
+- test approach
+
+7. Test plan
+Design a test script, likely:
+
+scripts/testRlsDecisions.ts
+
+It should verify:
+- no tenant context returns no rows
+- correct tenant context returns own rows
+- wrong tenant context returns no rows
+- matching tenant insert succeeds
+- mismatched tenant insert fails
+- update/delete own row succeeds if supported
+- update/delete cross-tenant fails if supported
+- tenant context does not leak
+- two tenants can each have separate decisions for the same global company
+
+8. Rollback plan
+Provide rollback SQL for decisions only.
+
+9. Output required
+Create:
+
+PHASE_7F_DECISIONS_RLS_PLAN.md
+
+Include:
+- decisions table analysis
+- route/storage analysis
+- in-memory filter issue
+- required pre-work, if any
+- route wrapping plan
+- draft policies
+- test plan
+- rollback SQL
+- recommendation whether to proceed directly or do pre-work first
+
+Do not modify code.
+This is planning only.
