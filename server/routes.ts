@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
+import { requireSystemAdmin } from "./adminGuard";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -370,22 +371,17 @@ export async function registerRoutes(
     res.json({ id: user.id, username: user.username });
   });
 
-  // ─── Admin user management (ashok only) ─────────────────────────────────
-  const ADMIN_USER_ID = "c06e9493-9ccd-4578-aa88-276bed0fa12c";
-  function requireAdmin(req: Request, res: Response, next: NextFunction) {
-    if (!req.isAuthenticated() || (req.user as any)?.id !== ADMIN_USER_ID) {
-      res.status(403).json({ message: "Admin access required" });
-      return;
-    }
-    next();
-  }
-
-  app.get("/api/admin/users", requireAdmin, async (req: Request, res: Response) => {
+  // ─── Admin user management (system admins only) ─────────────────────────
+  // Phase A: uses DB-backed `users.is_system_admin` flag via requireSystemAdmin.
+  // The previous hardcoded ADMIN_USER_ID has been removed. System-admin status
+  // is the single source of truth for global admin authority and is decoupled
+  // from tenant roles (a tenant owner is NOT automatically a system admin).
+  app.get("/api/admin/users", requireSystemAdmin, async (req: Request, res: Response) => {
     const allUsers = await storage.listAllUsers();
     res.json(allUsers.map(u => ({ id: u.id, username: u.username })));
   });
 
-  app.post("/api/admin/users/:id/reset-password", requireAdmin, async (req: Request, res: Response) => {
+  app.post("/api/admin/users/:id/reset-password", requireSystemAdmin, async (req: Request, res: Response) => {
     const { newPassword } = req.body;
     if (!newPassword || newPassword.length < 6) {
       res.status(400).json({ message: "Password must be at least 6 characters" });
@@ -398,9 +394,10 @@ export async function registerRoutes(
     res.json({ message: `Password reset for ${user.username}` });
   });
 
-  app.delete("/api/admin/users/:id", requireAdmin, async (req: Request, res: Response) => {
-    if (req.params.id === ADMIN_USER_ID) {
-      res.status(400).json({ message: "Cannot delete admin account" });
+  app.delete("/api/admin/users/:id", requireSystemAdmin, async (req: Request, res: Response) => {
+    const target = await storage.getUser(req.params.id);
+    if (target?.isSystemAdmin) {
+      res.status(400).json({ message: "Cannot delete a system admin account" });
       return;
     }
     const user = await storage.getUser(req.params.id);
