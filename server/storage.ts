@@ -102,7 +102,7 @@ export interface IStorage {
   searchCompanies(query: string): Promise<Company[]>;
   createCompany(company: InsertCompany): Promise<Company>;
   updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined>;
-  getNotesByCompany(companyId: string): Promise<Note | undefined>;
+  getNotesByCompany(companyId: string, tenantId?: string): Promise<Note | undefined>;
   upsertNote(note: InsertNote): Promise<Note>;
   getPeersByCompany(companyId: string): Promise<Peer[]>;
   createPeer(peer: InsertPeer): Promise<Peer>;
@@ -540,16 +540,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Notes ──────────────────────────────────────────
-  async getNotesByCompany(companyId: string): Promise<Note | undefined> {
-    const [note] = await db.select().from(notes).where(eq(notes.companyId, companyId));
+  async getNotesByCompany(companyId: string, tenantId?: string): Promise<Note | undefined> {
+    const condition = tenantId
+      ? and(eq(notes.companyId, companyId), eq(notes.tenantId, tenantId))
+      : eq(notes.companyId, companyId);
+    const [note] = await db.select().from(notes).where(condition);
     return note;
   }
   async upsertNote(note: InsertNote): Promise<Note> {
-    const existing = await this.getNotesByCompany(note.companyId);
+    const existing = await this.getNotesByCompany(note.companyId, note.tenantId);
     if (existing) {
       const [updated] = await db.update(notes)
         .set({ ...note, updatedAt: new Date() })
-        .where(eq(notes.id, existing.id))
+        .where(and(eq(notes.id, existing.id), eq(notes.tenantId, note.tenantId)))
         .returning();
       return updated;
     }

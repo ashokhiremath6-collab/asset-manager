@@ -2059,9 +2059,15 @@ export async function registerRoutes(
   });
 
   // ─── Notes ──────────────────────────────────────────
+  // Phase 7E pre-work: both routes now use tenant-aware storage methods.
+  // getNotesByCompany(companyId, tenantId) uses idx_notes_tenant_company so
+  // each tenant gets its own note per company — no cross-tenant contamination.
+  // upsertNote looks up and writes by (company_id, tenant_id) pair, preventing
+  // Tenant B from ever overwriting Tenant A's note for the same global company.
+
   app.get("/api/companies/:id/notes", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const note = await storage.getNotesByCompany(param(req, "id"));
+    const note = await storage.getNotesByCompany(param(req, "id"), tenantId);
     if (note && !assertRecordBelongsToTenant(note, tenantId, res)) return;
     res.json(note || null);
   });
@@ -2069,8 +2075,9 @@ export async function registerRoutes(
   app.post("/api/companies/:id/notes", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const { tenantId: _t, ...body } = req.body;
-    const note = await storage.upsertNote({ ...body, companyId: param(req, "id"), userId: getUserId(req), tenantId });
+    const userId = getUserId(req);
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const note = await storage.upsertNote({ ...body, companyId: param(req, "id"), userId, tenantId });
     res.json(note);
   });
 

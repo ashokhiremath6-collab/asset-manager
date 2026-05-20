@@ -1,0 +1,116 @@
+Proceed with Phase 7E pre-work only.
+
+Important:
+- Do not enable RLS on notes yet.
+- Do not enable RLS on any new table.
+- Do not create notes RLS policies yet.
+- Do not FORCE RLS.
+- Do not change tenant_id nullability.
+- Do not change UI.
+- Do not proceed to full Phase 7E RLS implementation.
+
+Goal:
+Fix the notes storage correctness issue identified in PHASE_7D_NOTES_RLS_PLAN.md before notes can become an RLS table.
+
+Problem:
+notes is tenant-owned and attached to global companies. The current storage methods are not tenant-safe:
+
+1. getNotesByCompany(companyId) queries only by company_id.
+   This can return another tenant’s note for the same global company.
+
+2. upsertNote uses the unfiltered company_id lookup to decide INSERT vs UPDATE.
+   This means Tenant B saving a note for a company could overwrite Tenant A’s note.
+
+Scope:
+Fix only the notes storage and notes routes needed to make notes tenant-aware.
+
+Routes likely involved:
+- GET /api/companies/:id/notes
+- POST /api/companies/:id/notes
+
+Tasks:
+
+1. Update storage methods
+
+Change notes lookup/upsert logic so notes are always scoped by both:
+
+- tenant_id
+- company_id
+
+Implement or update methods such as:
+
+- getNotesByCompany(companyId, tenantId)
+- upsertNote(companyId, data, tenantId)
+
+or equivalent.
+
+Rules:
+- Tenant A and Tenant B can each have their own note for the same global company.
+- Tenant B must never overwrite Tenant A’s note.
+- Existing response shape should remain unchanged.
+- Do not trust tenantId from frontend.
+- tenantId must come from resolveActiveTenantId.
+
+2. Update notes routes
+
+Update:
+- GET /api/companies/:id/notes
+- POST /api/companies/:id/notes
+
+Required pattern:
+- require authenticated user
+- resolve active tenant server-side
+- use tenant-aware storage methods
+- POST requires owner/admin/analyst
+- strip or ignore tenantId / tenant_id from request body
+- preserve response shape
+
+3. Add a safety check / test script
+
+Create a test script such as:
+
+scripts/testNotesTenantIsolation.ts
+
+It should verify:
+- Tenant A can create a note for company X.
+- Tenant B can create a different note for the same company X.
+- Tenant A reads only Tenant A’s note.
+- Tenant B reads only Tenant B’s note.
+- Tenant B does not overwrite Tenant A’s note.
+- tenantId from request/body is ignored if tested at route level.
+- cleanup test rows.
+
+If creating a second tenant/user is too much, document the exact manual test instead.
+
+4. Do not enable RLS yet
+
+This phase is only to make the application/storage layer tenant-correct for notes.
+
+5. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7E_NOTES_PREWORK.md
+
+Include:
+- files changed
+- storage methods changed
+- routes changed
+- test script and results
+- confirmation RLS was not enabled on notes
+- recommendation whether notes is now ready for RLS
+
+6. Output required
+
+Report:
+- files changed
+- methods updated
+- routes updated
+- tests run
+- test results
+- confirmation no new RLS table was enabled
+- whether notes is now ready for RLS
+- any concerns
+
+This is Phase 7E pre-work only.
+Do not proceed to notes RLS implementation.
