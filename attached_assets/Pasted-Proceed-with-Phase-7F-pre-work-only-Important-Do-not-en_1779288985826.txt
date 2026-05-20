@@ -1,0 +1,124 @@
+Proceed with Phase 7F pre-work only.
+
+Important:
+- Do not enable RLS on decisions yet.
+- Do not create decisions RLS policies yet.
+- Do not enable RLS on any new table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not change UI.
+- Do not proceed to full Phase 7F RLS implementation.
+
+Goal:
+Fix the decisions storage/query correctness issue identified in PHASE_7F_DECISIONS_RLS_PLAN.md before decisions can become an RLS table.
+
+Problem:
+GET /api/companies/:id/decisions currently fetches all tenants’ decisions for a global company, then filters in memory:
+
+const all = await storage.getDecisionsByCompany(companyId);
+const data = all.filter(d => !d.tenantId || d.tenantId === tenantId);
+
+This is not RLS-ready. Decisions should be filtered at the database layer using tenant_id.
+
+Scope:
+Fix only the decisions storage and decisions routes needed to make decisions tenant-aware.
+
+Routes likely involved:
+- GET /api/decisions
+- GET /api/companies/:id/decisions
+- POST /api/decisions
+- PATCH /api/decisions/:id
+
+Do not expand beyond decisions.
+
+Tasks:
+
+1. Update storage methods
+
+Change decisions lookup logic so decisions are always tenant-scoped where appropriate.
+
+Implement or update methods such as:
+
+- getDecisionsByCompany(companyId, tenantId)
+- getDecisions(tenantId)
+- getDecision(id)
+- createDecision(data)
+- updateDecision(id, data)
+
+Rules:
+- GET /api/companies/:id/decisions must use a DB-level WHERE company_id = ? AND tenant_id = ?.
+- Do not fetch all tenants’ decisions and filter in JavaScript.
+- Tenant A and Tenant B can each have separate decisions for the same global company.
+- Tenant B must never see or overwrite Tenant A’s decision.
+- Existing response shape should remain unchanged.
+- Do not trust tenantId from frontend.
+- tenantId must come from resolveActiveTenantId.
+
+2. Update decisions routes
+
+Update:
+- GET /api/decisions
+- GET /api/companies/:id/decisions
+- POST /api/decisions
+- PATCH /api/decisions/:id
+
+Required pattern:
+- require authenticated user
+- resolve active tenant server-side
+- use tenant-aware storage methods
+- POST/PATCH require owner/admin/analyst
+- PATCH verifies record belongs to active tenant before update
+- strip or ignore tenantId / tenant_id from request body
+- preserve response shape
+
+3. Add a safety test script
+
+Create a test script such as:
+
+scripts/testDecisionsTenantIsolation.ts
+
+It should verify:
+- Tenant A can create a decision for company X.
+- Tenant B can create a different decision for the same company X.
+- Tenant A reads only Tenant A’s decision.
+- Tenant B reads only Tenant B’s decision.
+- GET /api/companies/:id/decisions does not return cross-tenant rows.
+- Tenant B update does not affect Tenant A’s decision.
+- tenantId from request/body is ignored if tested at route level.
+- cleanup test rows.
+
+If creating a second tenant/user is too much, create a DB-level test using a temporary tenant, as was done for notes.
+
+4. Do not enable RLS yet
+
+This phase is only to make the application/storage layer tenant-correct for decisions.
+
+5. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7F_DECISIONS_PREWORK.md
+
+Include:
+- files changed
+- storage methods changed
+- routes changed
+- test script and results
+- confirmation RLS was not enabled on decisions
+- recommendation whether decisions is now ready for RLS
+
+6. Output required
+
+Report:
+- files changed
+- methods updated
+- routes updated
+- tests run
+- test results
+- confirmation no new RLS table was enabled
+- whether decisions is now ready for RLS
+- any concerns
+
+This is Phase 7F pre-work only.
+Do not proceed to decisions RLS implementation.

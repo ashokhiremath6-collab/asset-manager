@@ -118,7 +118,7 @@ export interface IStorage {
   deleteTrigger(id: string): Promise<void>;
   getDecisions(userId?: UserIdFilter, tenantId?: string): Promise<Decision[]>;
   getDecision(id: string): Promise<Decision | undefined>;
-  getDecisionsByCompany(companyId: string): Promise<Decision[]>;
+  getDecisionsByCompany(companyId: string, tenantId: string): Promise<Decision[]>;
   createDecision(decision: InsertDecision): Promise<Decision>;
   updateDecision(id: string, data: Partial<InsertDecision>): Promise<Decision | undefined>;
   getWatchlist(userId?: UserIdFilter, tenantId?: string): Promise<WatchlistItem[]>;
@@ -615,8 +615,10 @@ export class DatabaseStorage implements IStorage {
     if (w) return db.select().from(decisions).where(w).orderBy(desc(decisions.createdAt));
     return db.select().from(decisions).orderBy(desc(decisions.createdAt));
   }
-  async getDecisionsByCompany(companyId: string): Promise<Decision[]> {
-    return db.select().from(decisions).where(eq(decisions.companyId, companyId)).orderBy(desc(decisions.createdAt));
+  async getDecisionsByCompany(companyId: string, tenantId: string): Promise<Decision[]> {
+    return db.select().from(decisions)
+      .where(and(eq(decisions.companyId, companyId), eq(decisions.tenantId, tenantId)))
+      .orderBy(desc(decisions.createdAt));
   }
   async createDecision(decision: InsertDecision): Promise<Decision> {
     const [created] = await db.insert(decisions).values(decision).returning();

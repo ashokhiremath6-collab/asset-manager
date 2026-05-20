@@ -2137,24 +2137,38 @@ export async function registerRoutes(
   });
 
   // ─── Decisions ──────────────────────────────────────
+  // Phase 7F pre-work: all four routes use tenant-aware storage.
+  // getDecisionsByCompany(companyId, tenantId) filters at DB level with
+  // WHERE company_id = $1 AND tenant_id = $2, replacing the previous
+  // in-memory filter(d => !d.tenantId || d.tenantId === tenantId).
+  // All routes wrapped in withTenantDbContext — GUC set for Phase 7H FORCE.
+
   app.get("/api/decisions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const data = await storage.getDecisions(undefined, tenantId);
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getDecisions(undefined, tenantId);
+    });
     res.json(data);
   });
 
   app.get("/api/companies/:id/decisions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const all = await storage.getDecisionsByCompany(param(req, "id"));
-    const data = all.filter(d => !d.tenantId || d.tenantId === tenantId);
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getDecisionsByCompany(param(req, "id"), tenantId);
+    });
     res.json(data);
   });
 
   app.post("/api/decisions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const { tenantId: _t, ...body } = req.body;
-    const created = await storage.createDecision({ ...body, userId: getUserId(req), tenantId });
+    const userId = getUserId(req);
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.createDecision({ ...body, userId, tenantId });
+    });
     res.json(created);
   });
 
@@ -2162,11 +2176,14 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id");
+    const userId = getUserId(req);
     const existing = await storage.getDecision(id);
     if (!existing) { res.status(404).json({ message: "Not found" }); return; }
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
-    const { tenantId: _t, ...body } = req.body;
-    const updated = await storage.updateDecision(id, body);
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.updateDecision(id, body);
+    });
     res.json(updated);
   });
 
