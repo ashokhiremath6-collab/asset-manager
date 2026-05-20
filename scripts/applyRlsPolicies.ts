@@ -191,6 +191,36 @@ async function apply() {
     await client.query(`ALTER TABLE decisions ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] decisions: 4 policies applied, RLS enabled");
 
+    // ── triggers (Phase 7G) ───────────────────────────────────────────────────
+    await client.query(`DROP POLICY IF EXISTS triggers_select_policy ON triggers`);
+    await client.query(`DROP POLICY IF EXISTS triggers_insert_policy ON triggers`);
+    await client.query(`DROP POLICY IF EXISTS triggers_update_policy ON triggers`);
+    await client.query(`DROP POLICY IF EXISTS triggers_delete_policy ON triggers`);
+
+    await client.query(`
+      CREATE POLICY triggers_select_policy ON triggers
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY triggers_insert_policy ON triggers
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY triggers_update_policy ON triggers
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY triggers_delete_policy ON triggers
+        FOR DELETE
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE triggers ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] triggers: 4 policies applied, RLS enabled");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {
