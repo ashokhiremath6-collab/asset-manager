@@ -1,0 +1,154 @@
+Proceed with Phase 7F RLS implementation only.
+
+Important:
+- Enable RLS only on the decisions table.
+- Do not enable RLS on researched_equities, themes, portfolios, snapshots, holdings, or any other table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not remove assertRecordBelongsToTenant null passthrough.
+- Do not change mutual_fund_data.
+- Do not change UI.
+- Do not proceed to Phase 7G.
+
+Goal:
+Enable PostgreSQL RLS on the decisions table now that Phase 7F pre-work has passed.
+
+Context:
+Phase 7F pre-work completed:
+- getDecisionsByCompany now requires tenantId and filters by company_id + tenant_id.
+- GET /api/companies/:id/decisions no longer fetches all tenants and filters in memory.
+- all 4 decisions routes are wrapped in withTenantDbContext.
+- POST/PATCH strip client-supplied tenantId / tenant_id.
+- scripts/testDecisionsTenantIsolation.ts passed 9/9.
+- decisions is not yet RLS-enabled.
+
+Existing RLS tables:
+- rebalance_targets
+- goals
+- watchlist
+- notes
+
+Tasks:
+
+1. Add RLS policies for decisions only
+
+Create decisions policies:
+
+SELECT:
+Allow if tenant_id = current_app_tenant_id()
+
+INSERT:
+Allow if tenant_id = current_app_tenant_id()
+
+UPDATE:
+Allow if tenant_id = current_app_tenant_id()
+
+DELETE:
+Allow if tenant_id = current_app_tenant_id()
+
+Even if some routes do not currently exercise DELETE, create the policy for completeness.
+
+Do not implement SQL-level role checks yet. Keep role checks at route level.
+
+2. Enable RLS only on decisions
+
+Run:
+
+ALTER TABLE decisions ENABLE ROW LEVEL SECURITY;
+
+Do not run FORCE ROW LEVEL SECURITY.
+
+Do not enable RLS on any other new table.
+
+3. Update scripts/applyRlsPolicies.ts
+
+Update the idempotent RLS policy script so it applies policies for:
+
+- rebalance_targets
+- goals
+- watchlist
+- notes
+- decisions
+
+The script must remain safe to run repeatedly.
+
+4. Create RLS test script for decisions
+
+Create:
+
+scripts/testRlsDecisions.ts
+
+It should verify:
+
+- no tenant context returns no rows
+- correct tenant context returns own rows
+- wrong tenant context returns no rows
+- matching tenant insert succeeds
+- mismatched tenant insert fails
+- update own test row succeeds
+- update cross-tenant test row fails
+- delete own test row succeeds if storage/delete exists
+- delete cross-tenant test row fails if storage/delete exists
+- tenant context does not leak after transaction
+- two tenants can each have a separate decision for the same global company
+
+Use test rows only and clean them up.
+
+5. Verify app behavior
+
+After enabling RLS on decisions:
+- app starts cleanly
+- GET /api/decisions works for Default Workspace
+- GET /api/companies/:id/decisions works for Default Workspace
+- POST /api/decisions works for owner/admin/analyst
+- PATCH /api/decisions/:id works for own tenant
+- viewer remains blocked by route-level role checks
+- decisions remain separated for the same global company
+- no other new table has RLS enabled
+
+6. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7F_RLS_DECISIONS.md
+
+Include:
+- files changed
+- SQL policies created
+- RLS status
+- applyRlsPolicies update
+- test script
+- test results
+- rollback SQL
+- app verification
+- remaining risks
+- recommendation for next table
+
+7. Rollback SQL
+
+Include rollback SQL:
+
+ALTER TABLE decisions DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS decisions_select_policy ON decisions;
+DROP POLICY IF EXISTS decisions_insert_policy ON decisions;
+DROP POLICY IF EXISTS decisions_update_policy ON decisions;
+DROP POLICY IF EXISTS decisions_delete_policy ON decisions;
+
+Do not execute rollback unless something is broken.
+
+8. Output required
+
+Report:
+- files changed
+- SQL executed
+- RLS-enabled table count
+- test script command
+- test results
+- confirmation only rebalance_targets, goals, watchlist, notes and decisions have RLS enabled
+- confirmation FORCE RLS was not enabled
+- rollback SQL
+- any concerns
+
+This is Phase 7F only.
+Do not proceed to Phase 7G.
