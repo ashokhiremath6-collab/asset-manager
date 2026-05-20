@@ -1,0 +1,158 @@
+Proceed with Phase 7H RLS implementation only.
+
+Important:
+- Enable RLS only on the catalysts table.
+- Do not enable RLS on peers, themes, portfolios, snapshots, holdings, or any other table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not remove assertRecordBelongsToTenant null passthrough.
+- Do not change mutual_fund_data.
+- Do not change UI.
+- Do not proceed to any further RLS table after this.
+
+Goal:
+Enable PostgreSQL RLS on the catalysts table now that Phase 7H pre-work has passed.
+
+Context:
+Phase 7H pre-work completed:
+- getCatalystsByCompany now requires tenantId and filters by company_id + tenant_id.
+- getCatalyst(id) was added.
+- GET /api/companies/:id/catalysts is now authenticated and tenant-scoped.
+- POST /api/companies/:id/catalysts now correctly awaits checkTenantRole.
+- PATCH /api/catalysts/:id is now authenticated, role-checked and ownership-checked.
+- DELETE /api/catalysts/:id is now authenticated, role-checked and ownership-checked.
+- scripts/testCatalystsTenantIsolation.ts passed 9/9.
+- catalysts is not yet RLS-enabled.
+
+Existing RLS tables:
+- rebalance_targets
+- goals
+- watchlist
+- notes
+- decisions
+- triggers
+
+Tasks:
+
+1. Add RLS policies for catalysts only
+
+Create catalysts policies:
+
+SELECT:
+Allow if tenant_id = current_app_tenant_id()
+
+INSERT:
+Allow if tenant_id = current_app_tenant_id()
+
+UPDATE:
+Allow if tenant_id = current_app_tenant_id()
+
+DELETE:
+Allow if tenant_id = current_app_tenant_id()
+
+Do not implement SQL-level role checks yet. Keep role checks at route level.
+
+2. Enable RLS only on catalysts
+
+Run:
+
+ALTER TABLE catalysts ENABLE ROW LEVEL SECURITY;
+
+Do not run FORCE ROW LEVEL SECURITY.
+
+Do not enable RLS on any other new table.
+
+3. Update scripts/applyRlsPolicies.ts
+
+Update the idempotent RLS policy script so it applies policies for:
+
+- rebalance_targets
+- goals
+- watchlist
+- notes
+- decisions
+- triggers
+- catalysts
+
+The script must remain safe to run repeatedly.
+
+4. Create RLS test script for catalysts
+
+Create:
+
+scripts/testRlsCatalysts.ts
+
+It should verify:
+
+- no tenant context returns no rows
+- correct tenant context returns own rows
+- wrong tenant context returns no rows
+- matching tenant insert succeeds
+- mismatched tenant insert fails
+- update own test row succeeds
+- update cross-tenant test row fails
+- delete own test row succeeds
+- delete cross-tenant test row fails
+- tenant context does not leak after transaction
+- two tenants can each have separate catalysts for the same global company
+
+Use test rows only and clean them up.
+
+5. Verify app behavior
+
+After enabling RLS on catalysts:
+- app starts cleanly
+- GET /api/companies/:id/catalysts works for Default Workspace
+- POST /api/companies/:id/catalysts works for owner/admin/analyst
+- PATCH /api/catalysts/:id works for own tenant
+- DELETE /api/catalysts/:id works for own tenant
+- viewer remains blocked by route-level role checks
+- catalysts remain separated for the same global company
+- no other new table has RLS enabled
+
+6. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7H_RLS_CATALYSTS.md
+
+Include:
+- files changed
+- SQL policies created
+- RLS status
+- applyRlsPolicies update
+- test script
+- test results
+- rollback SQL
+- app verification
+- remaining risks
+- recommendation to pause RLS expansion and create a consolidated security status report
+
+7. Rollback SQL
+
+Include rollback SQL:
+
+ALTER TABLE catalysts DISABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS catalysts_select_policy ON catalysts;
+DROP POLICY IF EXISTS catalysts_insert_policy ON catalysts;
+DROP POLICY IF EXISTS catalysts_update_policy ON catalysts;
+DROP POLICY IF EXISTS catalysts_delete_policy ON catalysts;
+
+Do not execute rollback unless something is broken.
+
+8. Output required
+
+Report:
+- files changed
+- SQL executed
+- RLS-enabled table count
+- test script command
+- test results
+- confirmation only rebalance_targets, goals, watchlist, notes, decisions, triggers and catalysts have RLS enabled
+- confirmation FORCE RLS was not enabled
+- rollback SQL
+- any concerns
+
+This is Phase 7H only.
+After this, do not proceed to another RLS table. Stop and wait for instructions.
