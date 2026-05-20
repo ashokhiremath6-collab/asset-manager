@@ -2053,7 +2053,11 @@ export async function registerRoutes(
     res.json(created);
   });
 
+  // companies is global reference data (no tenant_id). Requires session auth to prevent
+  // anonymous modification of shared company records. Internal calls from other routes
+  // (ticker resolution, sector enrichment) are server-side and unaffected.
   app.patch("/api/companies/:id", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Unauthorized" }); return; }
     const updated = await storage.updateCompany(param(req, "id"), req.body);
     res.json(updated);
   });
@@ -2557,8 +2561,15 @@ export async function registerRoutes(
     res.json(created);
   });
 
+  // peers is tenant-owned: require auth + role + ownership before delete.
   app.delete("/api/peers/:id", async (req: Request, res: Response) => {
-    await storage.deletePeer(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getPeer(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deletePeer(id);
     res.json({ ok: true });
   });
 
@@ -5927,9 +5938,18 @@ RULES:
     }
   });
 
+  // pms_cash_flows has portfolio_id FK — verify parent portfolio belongs to active tenant.
   app.patch("/api/cash-flows/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getPmsCashFlow(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    const portfolio = await storage.getPortfolio(existing.portfolioId);
+    if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const { tenantId: _t, tenant_id: _t2, portfolioId: _p, ...body } = req.body;
     try {
-      const updated = await storage.updatePmsCashFlow(param(req, "id"), req.body);
+      const updated = await storage.updatePmsCashFlow(id, body);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (err: any) {
@@ -5938,7 +5958,14 @@ RULES:
   });
 
   app.delete("/api/cash-flows/:id", async (req: Request, res: Response) => {
-    await storage.deletePmsCashFlow(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getPmsCashFlow(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    const portfolio = await storage.getPortfolio(existing.portfolioId);
+    if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    await storage.deletePmsCashFlow(id);
     res.json({ ok: true });
   });
 
@@ -6032,7 +6059,10 @@ RULES:
     }
   });
 
+  // pms_industry_schemes is global admin reference data (no tenant_id, 102 live rows).
+  // Requires session auth to prevent anonymous modification of shared scheme records.
   app.patch("/api/pms-industry-schemes/:id", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Unauthorized" }); return; }
     try {
       const existing = await storage.getPmsIndustrySchemes();
       const current = existing.find(s => s.id === param(req, "id"));
@@ -6849,9 +6879,18 @@ RULES:
     }
   });
 
+  // pms_churn has portfolio_id FK — verify parent portfolio belongs to active tenant.
   app.patch("/api/pms-churn/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getPmsChurn(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    const portfolio = await storage.getPortfolio(existing.portfolioId);
+    if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const { tenantId: _t, tenant_id: _t2, portfolioId: _p, ...body } = req.body;
     try {
-      const updated = await storage.updatePmsChurn(param(req, "id"), req.body);
+      const updated = await storage.updatePmsChurn(id, body);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (error: any) {

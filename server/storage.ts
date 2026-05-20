@@ -105,6 +105,7 @@ export interface IStorage {
   getNotesByCompany(companyId: string, tenantId?: string): Promise<Note | undefined>;
   upsertNote(note: InsertNote): Promise<Note>;
   getPeersByCompany(companyId: string): Promise<Peer[]>;
+  getPeer(id: string): Promise<Peer | undefined>;
   createPeer(peer: InsertPeer): Promise<Peer>;
   updatePeer(id: string, data: Partial<InsertPeer>): Promise<Peer | undefined>;
   deletePeer(id: string): Promise<void>;
@@ -176,6 +177,7 @@ export interface IStorage {
   getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
   createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
   getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]>;
+  getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined>;
   createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
   updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
   deletePmsCashFlow(id: string): Promise<void>;
@@ -213,6 +215,7 @@ export interface IStorage {
   createMfPerformanceCheckpoint(data: InsertMfPerformanceCheckpoint): Promise<MfPerformanceCheckpoint>;
   deleteMfPerformanceCheckpoint(id: string): Promise<void>;
   getPmsChurnByFy(fiscalYear: string): Promise<PmsChurn[]>;
+  getPmsChurn(id: string): Promise<PmsChurn | undefined>;
   createPmsChurn(data: InsertPmsChurn): Promise<PmsChurn>;
   updatePmsChurn(id: string, data: Partial<InsertPmsChurn>): Promise<PmsChurn | undefined>;
   deletePmsChurn(id: string): Promise<void>;
@@ -566,6 +569,10 @@ export class DatabaseStorage implements IStorage {
   async getPeersByCompany(companyId: string): Promise<Peer[]> {
     return db.select().from(peers).where(eq(peers.companyId, companyId));
   }
+  async getPeer(id: string): Promise<Peer | undefined> {
+    const [row] = await db.select().from(peers).where(eq(peers.id, id));
+    return row;
+  }
   async createPeer(peer: InsertPeer): Promise<Peer> {
     const [created] = await db.insert(peers).values(peer).returning();
     return created;
@@ -914,6 +921,10 @@ export class DatabaseStorage implements IStorage {
   async getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]> {
     return db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
   }
+  async getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined> {
+    const [row] = await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
+    return row;
+  }
   async createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow> {
     const [row] = await db.insert(pmsCashFlows).values(data).returning();
     return row;
@@ -1046,6 +1057,10 @@ export class DatabaseStorage implements IStorage {
   // ─── PMS Churn ─────────────────────────────────────────
   async getPmsChurnByFy(fiscalYear: string): Promise<PmsChurn[]> {
     return db.select().from(pmsChurn).where(eq(pmsChurn.fiscalYear, fiscalYear)).orderBy(pmsChurn.portfolioId, pmsChurn.quarter);
+  }
+  async getPmsChurn(id: string): Promise<PmsChurn | undefined> {
+    const [row] = await db.select().from(pmsChurn).where(eq(pmsChurn.id, id));
+    return row;
   }
   async createPmsChurn(data: InsertPmsChurn): Promise<PmsChurn> {
     const [row] = await db.insert(pmsChurn).values(data).returning();

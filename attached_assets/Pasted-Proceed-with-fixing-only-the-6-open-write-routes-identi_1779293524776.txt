@@ -1,0 +1,92 @@
+Proceed with fixing only the 6 open write routes identified in MULTI_TENANT_SECURITY_STATUS_REPORT.md.
+
+Important:
+- Do not enable RLS on any new table.
+- Do not create new RLS policies.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change schema.
+- Do not change UI.
+- Do not refactor unrelated routes.
+- Do not proceed to another RLS table.
+
+Goal:
+Close the 6 unauthenticated write-route security gaps found in the consolidated security status report.
+
+Routes to fix:
+
+1. DELETE /api/peers/:id
+2. PATCH /api/cash-flows/:id
+3. DELETE /api/cash-flows/:id
+4. PATCH /api/pms-industry-schemes/:id
+5. PATCH /api/pms-churn/:id
+6. PATCH /api/companies/:id
+
+For each route:
+
+A. Require authentication.
+B. Resolve active tenant if the route touches tenant-owned or tenant-sensitive data.
+C. Require role owner/admin/analyst for writes.
+D. Verify ownership or appropriate access before updating/deleting.
+E. Strip or ignore tenantId / tenant_id from request body.
+F. Preserve existing response shape.
+G. Do not accidentally expose whether another tenant’s record exists.
+H. If the table is global/reference data, document why tenant ownership does or does not apply, but still require proper admin or role-based authorization.
+
+Specific guidance:
+
+1. DELETE /api/peers/:id
+- peers is tenant-owned.
+- Require auth, active tenant, analyst role.
+- Fetch peer by id.
+- Verify peer belongs to active tenant.
+- Only then delete.
+- Cross-tenant peer should return 404 or 403.
+
+2. PATCH /api/cash-flows/:id and DELETE /api/cash-flows/:id
+- Determine the parent relationship.
+- If cash flow belongs to a portfolio, verify parent portfolio belongs to active tenant.
+- Require analyst role.
+- Only then update/delete.
+
+3. PATCH /api/pms-industry-schemes/:id
+- Determine whether this is global reference data or tenant-owned data.
+- If global admin/reference data, require admin-level permission.
+- Do not leave it publicly writable.
+
+4. PATCH /api/pms-churn/:id
+- Determine whether this is tenant-owned, user-owned, or global.
+- Apply appropriate auth and role protection.
+- Do not leave it publicly writable.
+
+5. PATCH /api/companies/:id
+- companies is likely global reference data.
+- Do not allow ordinary tenant users to modify global company records.
+- Require admin-level permission or equivalent.
+- Preserve existing behavior for authorised admins.
+
+Verification:
+
+Create:
+
+OPEN_WRITE_ROUTES_SECURITY_FIX.md
+
+Include:
+- each route fixed
+- old access model
+- new access model
+- ownership/role logic
+- whether route is tenant-owned or global/admin-only
+- tests or manual verification steps
+- confirmation no RLS changes were made
+- confirmation app starts cleanly
+
+Output required:
+- files changed
+- routes updated
+- helper methods added if any
+- tests/manual checks run
+- remaining open unauthenticated write routes, if any
+- any concerns
+
+This phase is only to close the 6 open write-route security gaps.
