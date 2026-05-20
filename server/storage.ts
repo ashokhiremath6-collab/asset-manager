@@ -112,7 +112,8 @@ export interface IStorage {
   createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst>;
   updateCatalyst(id: string, data: Partial<InsertCatalyst>): Promise<Catalyst | undefined>;
   deleteCatalyst(id: string): Promise<void>;
-  getTriggersByCompany(companyId: string): Promise<Trigger[]>;
+  getTriggersByCompany(companyId: string, tenantId: string): Promise<Trigger[]>;
+  getTrigger(id: string): Promise<Trigger | undefined>;
   createTrigger(trigger: InsertTrigger): Promise<Trigger>;
   updateTrigger(id: string, data: Partial<InsertTrigger>): Promise<Trigger | undefined>;
   deleteTrigger(id: string): Promise<void>;
@@ -593,8 +594,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Triggers ───────────────────────────────────────
-  async getTriggersByCompany(companyId: string): Promise<Trigger[]> {
-    return db.select().from(triggers).where(eq(triggers.companyId, companyId));
+  async getTriggersByCompany(companyId: string, tenantId: string): Promise<Trigger[]> {
+    return db.select().from(triggers)
+      .where(and(eq(triggers.companyId, companyId), eq(triggers.tenantId, tenantId)));
+  }
+  async getTrigger(id: string): Promise<Trigger | undefined> {
+    const [row] = await db.select().from(triggers).where(eq(triggers.id, id));
+    return row;
   }
   async createTrigger(trigger: InsertTrigger): Promise<Trigger> {
     const [created] = await db.insert(triggers).values(trigger).returning();
