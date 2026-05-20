@@ -108,7 +108,8 @@ export interface IStorage {
   createPeer(peer: InsertPeer): Promise<Peer>;
   updatePeer(id: string, data: Partial<InsertPeer>): Promise<Peer | undefined>;
   deletePeer(id: string): Promise<void>;
-  getCatalystsByCompany(companyId: string): Promise<Catalyst[]>;
+  getCatalystsByCompany(companyId: string, tenantId: string): Promise<Catalyst[]>;
+  getCatalyst(id: string): Promise<Catalyst | undefined>;
   createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst>;
   updateCatalyst(id: string, data: Partial<InsertCatalyst>): Promise<Catalyst | undefined>;
   deleteCatalyst(id: string): Promise<void>;
@@ -578,8 +579,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Catalysts ──────────────────────────────────────
-  async getCatalystsByCompany(companyId: string): Promise<Catalyst[]> {
-    return db.select().from(catalysts).where(eq(catalysts.companyId, companyId));
+  async getCatalystsByCompany(companyId: string, tenantId: string): Promise<Catalyst[]> {
+    return db.select().from(catalysts)
+      .where(and(eq(catalysts.companyId, companyId), eq(catalysts.tenantId, tenantId)));
+  }
+  async getCatalyst(id: string): Promise<Catalyst | undefined> {
+    const [row] = await db.select().from(catalysts).where(eq(catalysts.id, id));
+    return row;
   }
   async createCatalyst(catalyst: InsertCatalyst): Promise<Catalyst> {
     const [created] = await db.insert(catalysts).values(catalyst).returning();

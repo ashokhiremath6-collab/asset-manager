@@ -2087,27 +2087,58 @@ export async function registerRoutes(
   });
 
   // ─── Catalysts ──────────────────────────────────────
+  // Phase 7H pre-work: all four routes are now tenant-aware.
+  // getCatalystsByCompany(companyId, tenantId) filters at DB level.
+  // PATCH and DELETE were completely unauthenticated before this change.
+  // POST had a missing await on checkTenantRole (silently allowed viewers).
+  // All routes wrapped in withTenantDbContext for Phase 7H FORCE readiness.
+
   app.get("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
-    const data = await storage.getCatalystsByCompany(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getCatalystsByCompany(param(req, "id"), tenantId);
+    });
     res.json(data);
   });
 
   app.post("/api/companies/:id/catalysts", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    if (!checkTenantRole(req, res, tenantId, "analyst")) return;
-    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const userId = getUserId(req);
-    const created = await storage.createCatalyst({ ...body, companyId: param(req, "id"), userId, tenantId });
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.createCatalyst({ ...body, companyId: param(req, "id"), userId, tenantId });
+    });
     res.json(created);
   });
 
   app.patch("/api/catalysts/:id", async (req: Request, res: Response) => {
-    const updated = await storage.updateCatalyst(param(req, "id"), req.body);
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const userId = getUserId(req);
+    const existing = await storage.getCatalyst(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const { tenantId: _t, tenant_id: _t2, ...body } = req.body;
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.updateCatalyst(id, body);
+    });
     res.json(updated);
   });
 
   app.delete("/api/catalysts/:id", async (req: Request, res: Response) => {
-    await storage.deleteCatalyst(param(req, "id"));
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const userId = getUserId(req);
+    const existing = await storage.getCatalyst(id);
+    if (!existing) { res.status(404).json({ message: "Not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await withTenantDbContext(userId, tenantId, async () => {
+      await storage.deleteCatalyst(id);
+    });
     res.json({ ok: true });
   });
 

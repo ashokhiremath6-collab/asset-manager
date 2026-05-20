@@ -1,0 +1,150 @@
+You are right — ignore the “Step 2” instruction. That was from the wrong context.
+
+Return to the current plan:
+
+Proceed with Phase 7H pre-work only.
+
+Important:
+- Do not create or modify server/tenantContext.ts.
+- Do not touch txStorage or requestDb.
+- Do not enable RLS on catalysts yet.
+- Do not create catalysts RLS policies yet.
+- Do not enable RLS on any new table.
+- Do not FORCE RLS.
+- Do not create BYPASSRLS roles.
+- Do not change tenant_id nullability.
+- Do not change UI.
+- Do not proceed to full Phase 7H RLS implementation.
+- Do not touch peers yet.
+- Do not commit the untracked attached_assets file.
+- Do not attempt to fix unrelated baseline TypeScript errors.
+
+Goal:
+Fix the catalysts storage and route correctness issues identified in PHASE_7H_CATALYSTS_RLS_PLAN.md before catalysts can become an RLS table.
+
+Problems identified:
+1. getCatalystsByCompany(companyId) is not tenant-filtered.
+2. GET /api/companies/:id/catalysts is unauthenticated / not fully tenant-scoped.
+3. PATCH /api/catalysts/:id has no auth / ownership protection.
+4. DELETE /api/catalysts/:id has no auth / ownership protection.
+5. POST /api/companies/:id/catalysts has a missing await on checkTenantRole.
+6. No getCatalyst(id) helper exists for single-row ownership checks.
+
+Scope:
+Fix only catalysts.
+Do not touch triggers, peers, themes, portfolios, snapshots, holdings or mutual_fund_data.
+
+Routes involved:
+- GET /api/companies/:id/catalysts
+- POST /api/companies/:id/catalysts
+- PATCH /api/catalysts/:id
+- DELETE /api/catalysts/:id
+
+Tasks:
+
+1. Update storage methods
+
+Add or update:
+- getCatalyst(id)
+- getCatalystsByCompany(companyId, tenantId)
+
+Rules:
+- getCatalystsByCompany must query by company_id and tenant_id.
+- Do not fetch all tenants and filter in JavaScript.
+- Tenant A and Tenant B can each have separate catalysts for the same global company.
+- Existing response shape should remain unchanged.
+
+2. Update catalyst routes
+
+For GET /api/companies/:id/catalysts:
+- require authenticated user
+- resolve active tenant server-side
+- wrap DB work in withTenantDbContext(userId, tenantId, callback)
+- use getCatalystsByCompany(companyId, tenantId)
+- preserve response shape
+
+For POST /api/companies/:id/catalysts:
+- require authenticated user
+- resolve active tenant server-side
+- correctly await checkTenantRole
+- require owner/admin/analyst
+- strip or ignore tenantId / tenant_id from request body
+- stamp tenant_id server-side
+- wrap DB work in withTenantDbContext
+- preserve response shape
+
+For PATCH /api/catalysts/:id:
+- require authenticated user
+- resolve active tenant server-side
+- correctly await checkTenantRole
+- require owner/admin/analyst
+- fetch catalyst using getCatalyst(id)
+- verify catalyst belongs to active tenant using assertRecordBelongsToTenant
+- strip or ignore tenantId / tenant_id from request body
+- update only after ownership check
+- wrap DB work in withTenantDbContext
+- preserve response shape
+
+For DELETE /api/catalysts/:id:
+- require authenticated user
+- resolve active tenant server-side
+- correctly await checkTenantRole
+- require owner/admin/analyst
+- fetch catalyst using getCatalyst(id)
+- verify catalyst belongs to active tenant
+- delete only after ownership check
+- wrap DB work in withTenantDbContext
+- preserve response shape
+
+3. Add tenant isolation test
+
+Create:
+
+scripts/testCatalystsTenantIsolation.ts
+
+It should verify:
+- Tenant A can create a catalyst for company X.
+- Tenant B can create a different catalyst for the same company X.
+- Tenant A reads only Tenant A’s catalyst.
+- Tenant B reads only Tenant B’s catalyst.
+- getCatalystsByCompany(companyId, tenantA) does not return Tenant B rows.
+- getCatalystsByCompany(companyId, tenantB) does not return Tenant A rows.
+- Tenant B update does not affect Tenant A’s catalyst.
+- Tenant B delete does not delete Tenant A’s catalyst.
+- cleanup test rows.
+
+Use a temporary tenant if needed, as was done for notes, decisions and triggers.
+
+4. Do not enable RLS yet
+
+This phase is only to make the application/storage layer tenant-correct for catalysts.
+
+5. Documentation
+
+Create:
+
+MULTI_TENANT_PHASE_7H_CATALYSTS_PREWORK.md
+
+Include:
+- files changed
+- storage methods changed
+- routes changed
+- missing-await bug fixed
+- test script and results
+- confirmation RLS was not enabled on catalysts
+- recommendation whether catalysts is now ready for RLS
+
+6. Output required
+
+Report:
+- files changed
+- methods updated
+- routes updated
+- tests run
+- test results
+- confirmation no new RLS table was enabled
+- whether catalysts is now ready for RLS
+- any concerns
+
+This is Phase 7H pre-work only.
+Do not proceed to catalysts RLS implementation.
