@@ -11,6 +11,28 @@ Equity Decision Desk is a professional equity portfolio management application d
 - Entity short names: Cellular, Cosmos, Cabernet, Astec Crop Care
 - Yahoo Finance data cached with 5-minute staleTime
 
+## Multi-Tenant Architecture Rules (apply to all NEW work; do NOT refactor existing routes/old code unless explicitly asked)
+
+1. Tenant-owned/private data must include `tenant_id`.
+2. `tenant_id` must be set server-side only.
+3. Never trust `tenantId`/`tenant_id` from the frontend.
+4. Resolve the active tenant on the server (use `resolveActiveTenantId`).
+5. Check the user's role before writes (use `checkTenantRole`).
+6. Viewer role is read-only.
+7. All tenant-owned reads must filter by active tenant.
+8. PATCH/DELETE must verify record ownership before modifying (`assertRecordBelongsToTenant`).
+9. Public/global market/reference data should remain readable by all logged-in users.
+10. Global/reference writes require system-admin authority (use `checkSystemAdmin` or `requireSystemAdmin` from `server/adminGuard.ts`).
+11. Do not break existing RLS policies.
+12. Do not enable new RLS unless explicitly asked.
+13. Do not over-restrict public/global reads in the name of tenant security.
+14. If a feature mixes global data and tenant-owned annotations, keep the global data shared and store the tenant-specific layer in a separate table with `tenant_id`.
+15. If unsure whether data is global or tenant-owned, stop and ask before implementing.
+
+### Classification reference
+- **Public/global (readable by all logged-in users; writes are system-admin only):** market data, companies, stock prices, public financials, NAVs, benchmarks, public ratios, earnings data, sector data, entity aliases, PMS scheme catalog, MF manager history.
+- **Tenant-owned (isolated per tenant):** portfolios, holdings, notes, watchlists, decisions, assumptions, triggers, catalysts, goals, rebalance targets, private investments, PE/PMS holdings, debt funds, insurance, fixed income, manual portfolios, uploaded files, snapshots, dossiers, themes, tenant annotations, user-created reports.
+
 ## System Architecture
 - **Frontend**: React, Vite, TypeScript, Tailwind CSS, shadcn/ui for a modern, responsive UI.
 - **Backend**: Express.js with TypeScript for a robust API layer.
