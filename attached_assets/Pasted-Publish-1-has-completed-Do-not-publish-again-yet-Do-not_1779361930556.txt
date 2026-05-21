@@ -1,0 +1,111 @@
+Publish #1 has completed.
+
+Do not publish again yet.
+Do not change code.
+Do not run production SQL yet.
+Do not modify production data yet.
+
+Prepare STEP_2_PRODUCTION_BACKFILL_PLAN.md.
+
+Goal:
+Prepare the production backfill plan after Publish #1.
+
+Context:
+Publish #1 should have safely created:
+- tenant foundation tables
+- profiles
+- tenant_members
+- tenant_settings
+- tenant_invitations
+- audit_logs
+- users.is_system_admin
+- nullable tenant_id columns on populated production tables
+- NOT NULL tenant_id columns only on zero-row tables
+- SIF Phase 2 global reference tables
+
+Now we need to backfill production before restoring tenant_id NOT NULL in a later Publish #2.
+
+Tasks:
+
+1. Confirm production schema state
+Check production database only.
+
+Report whether these exist:
+- tenants
+- tenant_members
+- tenant_invitations
+- tenant_settings
+- profiles
+- audit_logs
+- users.is_system_admin
+- SIF tables
+- tenant_id columns on the expected business tables
+
+2. Confirm production users
+List production users:
+- id
+- username
+- email if available
+- is_system_admin
+
+Do not print secrets.
+
+3. Identify Ashok production user
+Find the production Ashok user.
+Note: development had "Ashok" but production may have lowercase "ashok".
+Use username/email carefully.
+If there is ambiguity, stop and report before writing SQL.
+
+4. Prepare Default Workspace backfill SQL
+Prepare SQL to:
+- create Default Workspace if missing
+- create profiles for all production users if missing
+- create tenant_members for all production users if missing
+- set Ashok as owner
+- set other users as admin for now
+- create tenant_settings for Default Workspace
+- set Ashok is_system_admin = true
+- keep all other users is_system_admin = false unless already true
+
+5. Prepare tenant_id backfill SQL
+For every production table with nullable tenant_id:
+- count total rows
+- count null tenant_id rows
+- prepare UPDATE statements to set tenant_id = Default Workspace id for existing null rows
+
+Do not update mutual_fund_data unless the previous migration plan says it should remain nullable or be handled specially.
+Do not update audit_logs if it is intentionally nullable.
+Be explicit table by table.
+
+6. Prepare verification SQL
+After backfill, verify:
+- Default Workspace exists
+- Ashok is owner
+- Ashok is system admin
+- every user has a profile
+- every user has tenant membership
+- all expected business tables have zero null tenant_id rows
+- row counts did not change
+- SIF global tables exist
+- no RLS policies were accidentally created in production
+
+7. Prepare rollback SQL
+Prepare rollback steps for the backfill only.
+Do not include destructive schema rollback unless necessary.
+
+8. Output required
+Create:
+STEP_2_PRODUCTION_BACKFILL_PLAN.md
+
+Include:
+- production schema status
+- production users summary
+- Ashok identification
+- backfill SQL
+- verification SQL
+- rollback SQL
+- exact order of execution
+- risk notes
+- whether it is safe to run the backfill
+
+Do not execute the backfill until I approve.
