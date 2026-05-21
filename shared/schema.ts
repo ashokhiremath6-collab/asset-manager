@@ -65,7 +65,7 @@ export const entities = pgTable("entities", {
   name: text("name").notNull(),
   panNumber: text("pan_number"),
   userId: varchar("user_id"),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_entities_tenant_id").on(t.tenantId),
   index("idx_entities_tenant_user").on(t.tenantId, t.userId),
@@ -97,7 +97,7 @@ export const portfolios = pgTable("portfolios", {
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_portfolios_tenant_id").on(t.tenantId),
   index("idx_portfolios_tenant_user").on(t.tenantId, t.userId),
@@ -195,7 +195,7 @@ export const peers = pgTable("peers", {
   companyId: varchar("company_id").notNull().references(() => companies.id),
   peerName: text("peer_name").notNull(),
   peerTicker: text("peer_ticker"),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_peers_tenant_id").on(t.tenantId),
   index("idx_peers_tenant_company").on(t.tenantId, t.companyId),
@@ -304,7 +304,7 @@ export const themes = pgTable("themes", {
   indicatorsJson: jsonb("indicators_json").$type<string[]>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_themes_tenant_id").on(t.tenantId),
   index("idx_themes_tenant_user").on(t.tenantId, t.userId),
@@ -416,7 +416,7 @@ export const privateInvestments = pgTable("private_investments", {
   contactPerson: text("contact_person"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_private_investments_tenant_id").on(t.tenantId),
   index("idx_private_investments_tenant_user").on(t.tenantId, t.userId),
@@ -450,7 +450,7 @@ export const privateEquityFunds = pgTable("private_equity_funds", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_private_equity_funds_tenant_id").on(t.tenantId),
   index("idx_private_equity_funds_tenant_user").on(t.tenantId, t.userId),
@@ -513,7 +513,7 @@ export const mfPortfolioSnapshots = pgTable("mf_portfolio_snapshots", {
   avgScore: real("avg_score"),
   fundCount: integer("fund_count"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_mf_portfolio_snapshots_tenant_id").on(t.tenantId),
   index("idx_mf_portfolio_snapshots_tenant_user").on(t.tenantId, t.userId),
@@ -563,7 +563,7 @@ export const mfPerformanceTrackers = pgTable("mf_performance_trackers", {
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   lastCheckpointAt: timestamp("last_checkpoint_at"),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_mf_performance_trackers_tenant_id").on(t.tenantId),
   index("idx_mf_performance_trackers_tenant_user").on(t.tenantId, t.userId),
@@ -793,7 +793,7 @@ export const aiInsights = pgTable("ai_insights", {
   content: text("content").notNull(),
   context: jsonb("context"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_ai_insights_tenant_id").on(t.tenantId),
   index("idx_ai_insights_tenant_user").on(t.tenantId, t.userId),
@@ -844,7 +844,7 @@ export const debtFunds = pgTable("debt_funds", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_debt_funds_tenant_id").on(t.tenantId),
   index("idx_debt_funds_tenant_user").on(t.tenantId, t.userId),
@@ -878,7 +878,7 @@ export const insurancePolicies = pgTable("insurance_policies", {
   source: text("source"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_insurance_policies_tenant_id").on(t.tenantId),
   index("idx_insurance_policies_tenant_user").on(t.tenantId, t.userId),
@@ -907,7 +907,7 @@ export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_fixed_income_holdings_tenant_id").on(t.tenantId),
   index("idx_fixed_income_holdings_tenant_user").on(t.tenantId, t.userId),
@@ -966,7 +966,7 @@ export const manualPortfolios = pgTable("manual_portfolios", {
   currency: text("currency").default("INR"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [
   index("idx_manual_portfolios_tenant_id").on(t.tenantId),
   index("idx_manual_portfolios_tenant_user").on(t.tenantId, t.userId),
