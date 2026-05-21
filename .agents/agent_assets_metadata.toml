@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "cu-qanVIysHi4xC3GvzCY"
+uri = "file://.local/research/SIF_UNIVERSE_INDIA_MAY_2026.md"
+type = "text"
+title = "SIF Universe — India (May 21, 2026)"
