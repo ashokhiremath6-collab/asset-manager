@@ -49,6 +49,11 @@ import {
   tenantInvitations, type TenantInvitation, type InsertTenantInvitation,
   tenantSettings, type TenantSettings, type InsertTenantSettings,
   auditLogs, type AuditLog, type InsertAuditLog,
+  sifMaster, type SifMaster, type InsertSifMaster,
+  sifNavHistory, type SifNavHistory, type InsertSifNavHistory,
+  sifHoldingsDisclosure, type SifHoldingsDisclosure, type InsertSifHoldingsDisclosure,
+  sifDisclosureEvent, type SifDisclosureEvent, type InsertSifDisclosureEvent,
+  sifManagerHistory, type SifManagerHistory, type InsertSifManagerHistory,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -277,6 +282,24 @@ export interface IStorage {
   // ─── Audit Logs ───────────────────────────────────────
   createAuditLog(data: InsertAuditLog): Promise<void>;
   getAuditLogs(tenantId: string, limit?: number): Promise<AuditLog[]>;
+
+  // ─── SIF (Global / Public Reference Data) ─────────────
+  getSifMasterList(options?: { includeInactive?: boolean }): Promise<SifMaster[]>;
+  getSifMaster(id: string): Promise<SifMaster | undefined>;
+  createSifMaster(data: InsertSifMaster): Promise<SifMaster>;
+  updateSifMaster(id: string, data: Partial<InsertSifMaster>): Promise<SifMaster | undefined>;
+  deleteSifMaster(id: string): Promise<void>;
+  bulkUpsertSifMaster(rows: InsertSifMaster[]): Promise<SifMaster[]>;
+  getSifNavHistory(sifId: string, from?: string, to?: string): Promise<SifNavHistory[]>;
+  appendSifNavHistory(rows: InsertSifNavHistory[]): Promise<SifNavHistory[]>;
+  getSifHoldingsDisclosure(sifId: string, asOf?: string): Promise<SifHoldingsDisclosure[]>;
+  getSifHoldingsDisclosureDates(sifId: string): Promise<string[]>;
+  replaceSifHoldingsDisclosure(sifId: string, asOfDate: string, rows: InsertSifHoldingsDisclosure[]): Promise<SifHoldingsDisclosure[]>;
+  appendSifHoldingsDisclosure(rows: InsertSifHoldingsDisclosure[]): Promise<SifHoldingsDisclosure[]>;
+  getSifDisclosureEvents(sifId: string): Promise<SifDisclosureEvent[]>;
+  createSifDisclosureEvent(data: InsertSifDisclosureEvent): Promise<SifDisclosureEvent>;
+  getSifManagerHistory(sifId: string): Promise<SifManagerHistory[]>;
+  appendSifManagerHistory(data: InsertSifManagerHistory): Promise<SifManagerHistory>;
 }
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
@@ -1440,6 +1463,159 @@ export class DatabaseStorage implements IStorage {
       .where(eq(auditLogs.tenantId, tenantId))
       .orderBy(desc(auditLogs.createdAt))
       .limit(limit);
+  }
+
+  // ─── SIF (Global / Public Reference Data) ────────────────
+  async getSifMasterList(options?: { includeInactive?: boolean }): Promise<SifMaster[]> {
+    if (options?.includeInactive) {
+      return db.select().from(sifMaster).orderBy(sifMaster.amc, sifMaster.name);
+    }
+    return db.select().from(sifMaster).where(eq(sifMaster.isActive, true)).orderBy(sifMaster.amc, sifMaster.name);
+  }
+
+  async getSifMaster(id: string): Promise<SifMaster | undefined> {
+    const [row] = await db.select().from(sifMaster).where(eq(sifMaster.id, id));
+    return row;
+  }
+
+  async createSifMaster(data: InsertSifMaster): Promise<SifMaster> {
+    const [row] = await db.insert(sifMaster).values(data).returning();
+    return row;
+  }
+
+  async updateSifMaster(id: string, data: Partial<InsertSifMaster>): Promise<SifMaster | undefined> {
+    const [row] = await db
+      .update(sifMaster)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(sifMaster.id, id))
+      .returning();
+    return row;
+  }
+
+  async deleteSifMaster(id: string): Promise<void> {
+    await db.delete(sifMaster).where(eq(sifMaster.id, id));
+  }
+
+  async bulkUpsertSifMaster(rows: InsertSifMaster[]): Promise<SifMaster[]> {
+    if (rows.length === 0) return [];
+    const out: SifMaster[] = [];
+    for (const r of rows) {
+      const [existing] = await db
+        .select()
+        .from(sifMaster)
+        .where(and(eq(sifMaster.amc, r.amc), eq(sifMaster.name, r.name)));
+      if (existing) {
+        const [updated] = await db
+          .update(sifMaster)
+          .set({ ...r, updatedAt: new Date() })
+          .where(eq(sifMaster.id, existing.id))
+          .returning();
+        out.push(updated);
+      } else {
+        const [created] = await db.insert(sifMaster).values(r).returning();
+        out.push(created);
+      }
+    }
+    return out;
+  }
+
+  async getSifNavHistory(sifId: string, from?: string, to?: string): Promise<SifNavHistory[]> {
+    const conds: any[] = [eq(sifNavHistory.sifId, sifId)];
+    if (from) conds.push(sql`${sifNavHistory.asOfDate} >= ${from}`);
+    if (to) conds.push(sql`${sifNavHistory.asOfDate} <= ${to}`);
+    return db.select().from(sifNavHistory).where(and(...conds)).orderBy(desc(sifNavHistory.asOfDate));
+  }
+
+  async appendSifNavHistory(rows: InsertSifNavHistory[]): Promise<SifNavHistory[]> {
+    if (rows.length === 0) return [];
+    const out: SifNavHistory[] = [];
+    for (const r of rows) {
+      const [row] = await db
+        .insert(sifNavHistory)
+        .values(r)
+        .onConflictDoUpdate({
+          target: [sifNavHistory.sifId, sifNavHistory.asOfDate],
+          set: { nav: r.nav, source: r.source },
+        })
+        .returning();
+      out.push(row);
+    }
+    return out;
+  }
+
+  async getSifHoldingsDisclosure(sifId: string, asOf?: string): Promise<SifHoldingsDisclosure[]> {
+    if (asOf) {
+      return db
+        .select()
+        .from(sifHoldingsDisclosure)
+        .where(and(eq(sifHoldingsDisclosure.sifId, sifId), eq(sifHoldingsDisclosure.asOfDate, asOf)));
+    }
+    const [latest] = await db
+      .select({ asOfDate: sifHoldingsDisclosure.asOfDate })
+      .from(sifHoldingsDisclosure)
+      .where(eq(sifHoldingsDisclosure.sifId, sifId))
+      .orderBy(desc(sifHoldingsDisclosure.asOfDate))
+      .limit(1);
+    if (!latest) return [];
+    return db
+      .select()
+      .from(sifHoldingsDisclosure)
+      .where(and(eq(sifHoldingsDisclosure.sifId, sifId), eq(sifHoldingsDisclosure.asOfDate, latest.asOfDate)));
+  }
+
+  async getSifHoldingsDisclosureDates(sifId: string): Promise<string[]> {
+    const rows = await db
+      .selectDistinct({ asOfDate: sifHoldingsDisclosure.asOfDate })
+      .from(sifHoldingsDisclosure)
+      .where(eq(sifHoldingsDisclosure.sifId, sifId))
+      .orderBy(desc(sifHoldingsDisclosure.asOfDate));
+    return rows.map((r) => r.asOfDate);
+  }
+
+  async replaceSifHoldingsDisclosure(sifId: string, asOfDate: string, rows: InsertSifHoldingsDisclosure[]): Promise<SifHoldingsDisclosure[]> {
+    await db
+      .delete(sifHoldingsDisclosure)
+      .where(and(eq(sifHoldingsDisclosure.sifId, sifId), eq(sifHoldingsDisclosure.asOfDate, asOfDate)));
+    if (rows.length === 0) return [];
+    return db.insert(sifHoldingsDisclosure).values(rows).returning();
+  }
+
+  async appendSifHoldingsDisclosure(rows: InsertSifHoldingsDisclosure[]): Promise<SifHoldingsDisclosure[]> {
+    if (rows.length === 0) return [];
+    return db.insert(sifHoldingsDisclosure).values(rows).returning();
+  }
+
+  async getSifDisclosureEvents(sifId: string): Promise<SifDisclosureEvent[]> {
+    return db
+      .select()
+      .from(sifDisclosureEvent)
+      .where(eq(sifDisclosureEvent.sifId, sifId))
+      .orderBy(desc(sifDisclosureEvent.eventDate));
+  }
+
+  async createSifDisclosureEvent(data: InsertSifDisclosureEvent): Promise<SifDisclosureEvent> {
+    const [row] = await db.insert(sifDisclosureEvent).values(data).returning();
+    return row;
+  }
+
+  async getSifManagerHistory(sifId: string): Promise<SifManagerHistory[]> {
+    return db
+      .select()
+      .from(sifManagerHistory)
+      .where(eq(sifManagerHistory.sifId, sifId))
+      .orderBy(desc(sifManagerHistory.isCurrent), desc(sifManagerHistory.startDate));
+  }
+
+  async appendSifManagerHistory(data: InsertSifManagerHistory): Promise<SifManagerHistory> {
+    if (data.isCurrent) {
+      const newStart = data.startDate ?? new Date().toISOString().slice(0, 10);
+      await db
+        .update(sifManagerHistory)
+        .set({ isCurrent: false, endDate: newStart })
+        .where(and(eq(sifManagerHistory.sifId, data.sifId), eq(sifManagerHistory.isCurrent, true)));
+    }
+    const [row] = await db.insert(sifManagerHistory).values(data).returning();
+    return row;
   }
 }
 

@@ -1,6 +1,14 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
+import {
+  insertSifMasterSchema,
+  insertSifNavHistorySchema,
+  insertSifHoldingsDisclosureSchema,
+  insertSifDisclosureEventSchema,
+  insertSifManagerHistorySchema,
+} from "@shared/schema";
+import { z as sifZ } from "zod";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
@@ -368,7 +376,7 @@ export async function registerRoutes(
     res.set("Pragma", "no-cache");
     if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
     const user = req.user as any;
-    res.json({ id: user.id, username: user.username });
+    res.json({ id: user.id, username: user.username, isSystemAdmin: user.isSystemAdmin === true });
   });
 
   // ─── Admin user management (system admins only) ─────────────────────────
@@ -9533,6 +9541,198 @@ Respond with ONLY valid JSON:
         xirr: mfXirr,
       },
     });
+  });
+
+  // ─── SIF (Specialised Investment Fund) — Global Reference Data ──────────
+  // Phase 2: global/public reference data only. NO tenant_id, NO new RLS.
+  // GET routes: open to all logged-in users (auth enforced by app-level gate).
+  // Write routes: guarded by requireSystemAdmin (returns 401 if unauth, 403 if not admin).
+
+  app.get("/api/sif", async (_req: Request, res: Response) => {
+    try {
+      const rows = await storage.getSifMasterList();
+      res.json(rows);
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.get("/api/sif/:id", async (req: Request, res: Response) => {
+    try {
+      const row = await storage.getSifMaster(req.params.id);
+      if (!row) { res.status(404).json({ message: "Not found" }); return; }
+      res.json(row);
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.get("/api/sif/:id/nav-history", async (req: Request, res: Response) => {
+    try {
+      const from = typeof req.query.from === "string" ? req.query.from : undefined;
+      const to = typeof req.query.to === "string" ? req.query.to : undefined;
+      res.json(await storage.getSifNavHistory(req.params.id, from, to));
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.get("/api/sif/:id/holdings-disclosure", async (req: Request, res: Response) => {
+    try {
+      if (req.query.dates === "1") {
+        const dates = await storage.getSifHoldingsDisclosureDates(req.params.id);
+        res.json({ dates });
+        return;
+      }
+      const asOf = typeof req.query.asOf === "string" ? req.query.asOf : undefined;
+      res.json(await storage.getSifHoldingsDisclosure(req.params.id, asOf));
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.get("/api/sif/:id/disclosure-events", async (req: Request, res: Response) => {
+    try {
+      res.json(await storage.getSifDisclosureEvents(req.params.id));
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.get("/api/sif/:id/manager-history", async (req: Request, res: Response) => {
+    try {
+      res.json(await storage.getSifManagerHistory(req.params.id));
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  // ─── SIF admin writes (system-admin only) ─────────────────────────────────
+  app.post("/api/sif/admin/master", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const data = insertSifMasterSchema.parse(req.body);
+      const row = await storage.createSifMaster(data);
+      res.status(201).json(row);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.patch("/api/sif/admin/master/:id", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const data = insertSifMasterSchema.partial().parse(req.body);
+      const row = await storage.updateSifMaster(req.params.id, data);
+      if (!row) { res.status(404).json({ message: "Not found" }); return; }
+      res.json(row);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.delete("/api/sif/admin/master/:id", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      await storage.deleteSifMaster(req.params.id);
+      res.json({ ok: true });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
+  app.post("/api/sif/admin/master/bulk", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const rows = sifZ.array(insertSifMasterSchema).parse(req.body);
+      const out = await storage.bulkUpsertSifMaster(rows);
+      res.json({ count: out.length, rows: out });
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.post("/api/sif/admin/:id/nav-history", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const payload = sifZ.array(
+        insertSifNavHistorySchema.omit({ sifId: true }).extend({ asOfDate: sifZ.string(), nav: sifZ.number() }),
+      ).parse(req.body);
+      const sifId = String(req.params.id);
+      const rows = await storage.appendSifNavHistory(
+        payload.map((p) => ({ ...p, sifId })),
+      );
+      res.json({ count: rows.length, rows });
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.post("/api/sif/admin/:id/holdings-disclosure", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const body = sifZ.object({
+        asOfDate: sifZ.string(),
+        replace: sifZ.boolean().optional().default(true),
+        rows: sifZ.array(
+          insertSifHoldingsDisclosureSchema
+            .omit({ sifId: true, asOfDate: true })
+            .extend({ instrumentName: sifZ.string().min(1) }),
+        ),
+      }).parse(req.body);
+      const sifId = String(req.params.id);
+      const fullRows = body.rows.map((r) => ({
+        ...r,
+        sifId,
+        asOfDate: body.asOfDate,
+      }));
+      const out = body.replace
+        ? await storage.replaceSifHoldingsDisclosure(sifId, body.asOfDate, fullRows)
+        : await storage.appendSifHoldingsDisclosure(fullRows);
+      res.json({ count: out.length, rows: out });
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.post("/api/sif/admin/:id/disclosure-event", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const payload = insertSifDisclosureEventSchema
+        .omit({ sifId: true })
+        .extend({ eventDate: sifZ.string(), summary: sifZ.string().min(1) })
+        .parse(req.body);
+      const row = await storage.createSifDisclosureEvent({ ...payload, sifId: String(req.params.id) });
+      res.status(201).json(row);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  app.post("/api/sif/admin/:id/manager-history", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      const payload = insertSifManagerHistorySchema
+        .omit({ sifId: true })
+        .extend({ managerName: sifZ.string().min(1) })
+        .parse(req.body);
+      const row = await storage.appendSifManagerHistory({ ...payload, sifId: String(req.params.id) });
+      res.status(201).json(row);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message, errors: e.errors });
+    }
+  });
+
+  // Factsheet ingestion (preview only — admin must review before posting).
+  // Accepts a screenshot/image of the factsheet, runs the existing
+  // GPT-4o vision parser, and returns its output as a starting point.
+  // No DB writes happen here; the admin commits via the other admin routes.
+  app.post("/api/sif/admin/ingest-factsheet", requireSystemAdmin, upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      if (!req.file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const mime = req.file.mimetype || "image/png";
+      if (!mime.startsWith("image/")) {
+        res.status(400).json({ message: "Phase 2 ingest accepts image screenshots only (PNG/JPEG). For PDFs, screenshot each relevant page." });
+        return;
+      }
+      const { parseScreenshot } = await import("./screenshot-parser");
+      const parsed = await parseScreenshot(req.file.body ?? req.file.buffer, mime);
+      res.json({ preview: parsed, note: "Phase 2 returns parsed JSON only. No data was written. Admin must commit fields via the SIF admin routes." });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
   });
 
   // ─── Version / build-stamp endpoint ─────────────────────────────────────

@@ -49,6 +49,8 @@ import BridgeAnalysis from "@/pages/BridgeAnalysis";
 import MfResearch from "@/pages/MfResearch";
 import EtfResearch from "@/pages/EtfResearch";
 import DebtResearch from "@/pages/DebtResearch";
+import SIFDirectory from "@/pages/SIFDirectory";
+import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
@@ -81,6 +83,8 @@ function Router() {
         <Route path="/mf-research" component={MfResearch} />
         <Route path="/etf-research" component={EtfResearch} />
         <Route path="/debt-research" component={DebtResearch} />
+        <Route path="/sif" component={SIFDirectory} />
+        <Route path="/sif/:id" component={SIFDetail} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
         <Route path="/pe-league-table" component={PeLeagueTable} />
         <Route path="/forecast" component={ForecastTool} />

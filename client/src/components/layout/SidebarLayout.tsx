@@ -76,6 +76,7 @@ const OTHER_NAV_ITEMS = [
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
   { label: "MF Research", icon: BookMarked, href: "/mf-research" },
   { label: "ETF Research", icon: Globe, href: "/etf-research" },
+  { label: "SIF Research", icon: Microscope, href: "/sif" },
   { label: "Debt Research", icon: Banknote, href: "/debt-research" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },

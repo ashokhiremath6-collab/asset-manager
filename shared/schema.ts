@@ -1116,3 +1116,119 @@ export const auditLogs = pgTable("audit_logs", {
 export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: true, createdAt: true });
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
+
+// ─── SIF (Specialised Investment Fund) — Global Reference Data ──────────
+// Phase 2: public/global reference layer. NO tenant_id on any of these tables.
+// Reads are open to all logged-in users. Writes require system-admin
+// authority (enforced at the route layer via checkSystemAdmin).
+// No RLS is enabled on these tables (per Phase 2 plan §8).
+export const sifMaster = pgTable("sif_master", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  amc: text("amc").notNull(),
+  name: text("name").notNull(),
+  shortName: text("short_name"),
+  sebiCategory: text("sebi_category"),
+  strategyType: text("strategy_type"),
+  structure: text("structure"),
+  intervalWindowDays: integer("interval_window_days"),
+  minInvestmentInr: real("min_investment_inr"),
+  minTopUpInr: real("min_top_up_inr"),
+  benchmark: text("benchmark"),
+  launchDate: text("launch_date"),
+  expenseRatioPct: real("expense_ratio_pct"),
+  performanceFeeTerms: text("performance_fee_terms"),
+  exitLoad: text("exit_load"),
+  lockInMonths: integer("lock_in_months"),
+  derivativeGrossLimitPct: real("derivative_gross_limit_pct"),
+  shortExposureLimitPct: real("short_exposure_limit_pct"),
+  unhedgedShortLimitPct: real("unhedged_short_limit_pct"),
+  singleIssuerLimitPct: real("single_issuer_limit_pct"),
+  sectorLimitPct: real("sector_limit_pct"),
+  factsheetUrl: text("factsheet_url"),
+  sidUrl: text("sid_url"),
+  kimUrl: text("kim_url"),
+  monthlyDisclosureUrlTemplate: text("monthly_disclosure_url_template"),
+  aumInrCr: real("aum_inr_cr"),
+  aumAsOf: text("aum_as_of"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_sif_master_amc").on(t.amc),
+  index("idx_sif_master_strategy").on(t.strategyType),
+  index("idx_sif_master_structure").on(t.structure),
+  index("idx_sif_master_active").on(t.isActive),
+]);
+
+export const insertSifMasterSchema = createInsertSchema(sifMaster).omit({ id: true, createdAt: true, updatedAt: true });
+export type SifMaster = typeof sifMaster.$inferSelect;
+export type InsertSifMaster = z.infer<typeof insertSifMasterSchema>;
+
+export const sifNavHistory = pgTable("sif_nav_history", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sifId: varchar("sif_id").notNull().references(() => sifMaster.id, { onDelete: "cascade" }),
+  asOfDate: text("as_of_date").notNull(),
+  nav: real("nav").notNull(),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("sif_nav_history_sif_date_unique").on(t.sifId, t.asOfDate),
+  index("idx_sif_nav_history_sif_date").on(t.sifId, t.asOfDate),
+]);
+
+export const insertSifNavHistorySchema = createInsertSchema(sifNavHistory).omit({ id: true, createdAt: true });
+export type SifNavHistory = typeof sifNavHistory.$inferSelect;
+export type InsertSifNavHistory = z.infer<typeof insertSifNavHistorySchema>;
+
+export const sifHoldingsDisclosure = pgTable("sif_holdings_disclosure", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sifId: varchar("sif_id").notNull().references(() => sifMaster.id, { onDelete: "cascade" }),
+  asOfDate: text("as_of_date").notNull(),
+  instrumentName: text("instrument_name").notNull(),
+  isin: text("isin"),
+  instrumentType: text("instrument_type"),
+  weightPct: real("weight_pct"),
+  notionalPct: real("notional_pct"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_sif_holdings_sif_date").on(t.sifId, t.asOfDate),
+  index("idx_sif_holdings_isin").on(t.isin),
+]);
+
+export const insertSifHoldingsDisclosureSchema = createInsertSchema(sifHoldingsDisclosure).omit({ id: true, createdAt: true });
+export type SifHoldingsDisclosure = typeof sifHoldingsDisclosure.$inferSelect;
+export type InsertSifHoldingsDisclosure = z.infer<typeof insertSifHoldingsDisclosureSchema>;
+
+export const sifDisclosureEvent = pgTable("sif_disclosure_event", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sifId: varchar("sif_id").notNull().references(() => sifMaster.id, { onDelete: "cascade" }),
+  eventDate: text("event_date").notNull(),
+  eventType: text("event_type"),
+  summary: text("summary").notNull(),
+  sourceUrl: text("source_url"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_sif_events_sif_date").on(t.sifId, t.eventDate),
+]);
+
+export const insertSifDisclosureEventSchema = createInsertSchema(sifDisclosureEvent).omit({ id: true, createdAt: true });
+export type SifDisclosureEvent = typeof sifDisclosureEvent.$inferSelect;
+export type InsertSifDisclosureEvent = z.infer<typeof insertSifDisclosureEventSchema>;
+
+export const sifManagerHistory = pgTable("sif_manager_history", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sifId: varchar("sif_id").notNull().references(() => sifMaster.id, { onDelete: "cascade" }),
+  managerName: text("manager_name").notNull(),
+  startDate: text("start_date"),
+  endDate: text("end_date"),
+  isCurrent: boolean("is_current").notNull().default(false),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_sif_manager_sif_current").on(t.sifId, t.isCurrent),
+]);
+
+export const insertSifManagerHistorySchema = createInsertSchema(sifManagerHistory).omit({ id: true, createdAt: true });
+export type SifManagerHistory = typeof sifManagerHistory.$inferSelect;
+export type InsertSifManagerHistory = z.infer<typeof insertSifManagerHistorySchema>;
