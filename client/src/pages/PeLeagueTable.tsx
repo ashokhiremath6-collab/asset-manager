@@ -706,9 +706,19 @@ export default function PeLeagueTable() {
                           </td>
                           <td className="p-2 align-middle" onClick={() => setExpandedId(isExpanded ? null : f.id)}>
                             <div>
-                              <div className="font-medium text-sm flex items-center gap-1.5">
+                              <div className="font-medium text-sm flex items-center gap-1.5 flex-wrap">
                                 {f.fundName}
                                 {owned && <Badge variant="outline" className="text-[9px] px-1 border-blue-500 text-blue-500">In Portfolio</Badge>}
+                                {f.vintageYear && (new Date().getFullYear() - f.vintageYear) < 3 && (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[9px] px-1 border-amber-500 text-amber-600"
+                                    title={`Vintage ${f.vintageYear} — PE fund early in J-curve; IRR/TVPI not yet meaningful`}
+                                    data-testid={`badge-young-pe-${f.id}`}
+                                  >
+                                    &lt;3yr
+                                  </Badge>
+                                )}
                               </div>
                               <div className="text-muted-foreground text-[11px]">{f.fundManager}</div>
                               <JCurveIndicator tvpi={f.tvpiNet} dpi={f.dpiNet} vintageYear={f.vintageYear} />

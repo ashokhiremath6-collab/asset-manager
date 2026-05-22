@@ -84,22 +84,8 @@ type RiskFilter = "all" | "low" | "moderate" | "high";
 
 // ===== Fund age helpers =====
 // Returns/risk metrics for periods longer than fund age must be hidden (rule from replit.md).
-const MS_PER_YEAR = 365.25 * 24 * 60 * 60 * 1000;
-function getFundAgeYears(inceptionDate: string | null | undefined): number | null {
-  if (!inceptionDate) return null;
-  const inc = new Date(inceptionDate + "T00:00:00").getTime();
-  if (isNaN(inc)) return null;
-  return (Date.now() - inc) / MS_PER_YEAR;
-}
-function isOldEnoughFor(inceptionDate: string | null | undefined, years: number): boolean {
-  const age = getFundAgeYears(inceptionDate);
-  // If inception unknown, trust the data source (don't suppress)
-  return age == null ? true : age >= years;
-}
-function isYoungFund(inceptionDate: string | null | undefined): boolean {
-  const age = getFundAgeYears(inceptionDate);
-  return age != null && age < 3;
-}
+// Shared across PMS / MF / ETF / SIF / PE league tables and detail views.
+import { getFundAgeYears, isOldEnoughFor, isYoungFund, fmtPctForPeriod } from "@/lib/fundAge";
 
 function computeCompositeScore(s: PmsScheme): number {
   // Age-aware composite: renormalize ONLY the weights that are excluded because
@@ -141,13 +127,6 @@ function computeScoreBreakdown(s: PmsScheme): ScoreComponent[] {
     { label: "Return 1Y", weight: 10, contrib: (s.return1y != null && ok1Y) ? Math.min(s.return1y, 50) * 0.10 : 0, maxContrib: 50 * 0.10, hasData: s.return1y != null && ok1Y, ageRestricted: !ok1Y },
     { label: "Low Volatility (SD)", weight: 6, contrib: (s.sd1y != null && ok1Y) ? Math.max(0, (25 - s.sd1y)) * 0.06 : 0, maxContrib: 25 * 0.06, hasData: s.sd1y != null && ok1Y, ageRestricted: !ok1Y },
   ];
-}
-
-// Age-aware return formatter: returns "—" if the fund is too young for the period.
-function fmtPctForPeriod(value: number | null | undefined, inceptionDate: string | null | undefined, periodYears: number): string {
-  if (!isOldEnoughFor(inceptionDate, periodYears)) return "—";
-  if (value == null) return "—";
-  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
 }
 
 function getRiskLevel(s: PmsScheme): "low" | "moderate" | "high" | "unknown" {

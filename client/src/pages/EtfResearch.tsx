@@ -15,6 +15,7 @@ import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from "recharts";
 import { cn } from "@/lib/utils";
+import { isOldEnoughFor, isYoungFund } from "@/lib/fundAge";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface EtfSearchResult {
@@ -251,11 +252,13 @@ function ReturnCell({ v }: { v: number | null }) {
   );
 }
 
-function ReturnPill({ v, label }: { v: number | null; label: string }) {
+function ReturnPill({ v, label, tooYoung }: { v: number | null; label: string; tooYoung?: boolean }) {
   return (
-    <div className="rounded-lg bg-muted/30 border border-border/40 p-3 text-center">
+    <div className={cn("rounded-lg p-3 text-center border", tooYoung ? "bg-amber-500/5 border-amber-500/30" : "bg-muted/30 border-border/40")}>
       <p className="text-xs text-muted-foreground mb-1">{label}</p>
-      {v == null
+      {tooYoung
+        ? <p className="text-lg font-bold text-amber-600/80" title="ETF younger than this period">—</p>
+        : v == null
         ? <p className="text-lg font-bold text-muted-foreground">—</p>
         : <p className={cn("text-lg font-bold tabular-nums", v >= 0 ? "text-emerald-400" : "text-red-400")}>
             {v >= 0 ? "+" : ""}{v.toFixed(1)}%
@@ -816,10 +819,16 @@ export default function EtfResearch() {
                     <ReturnPill v={d.returns.return1m}  label="1 Month" />
                     <ReturnPill v={d.returns.return6m}  label="6 Months" />
                     <ReturnPill v={d.returns.returnYtd} label="YTD" />
-                    <ReturnPill v={d.returns.return1y}  label="1 Year" />
-                    <ReturnPill v={d.returns.return3y}  label="3 Years (ann.)" />
-                    <ReturnPill v={d.returns.return5y}  label="5 Years (ann.)" />
+                    <ReturnPill v={isOldEnoughFor(d.inceptionDate, 1) ? d.returns.return1y : null}  label="1 Year" tooYoung={!isOldEnoughFor(d.inceptionDate, 1)} />
+                    <ReturnPill v={isOldEnoughFor(d.inceptionDate, 3) ? d.returns.return3y : null}  label="3 Years (ann.)" tooYoung={!isOldEnoughFor(d.inceptionDate, 3)} />
+                    <ReturnPill v={isOldEnoughFor(d.inceptionDate, 5) ? d.returns.return5y : null}  label="5 Years (ann.)" tooYoung={!isOldEnoughFor(d.inceptionDate, 5)} />
                   </div>
+                  {isYoungFund(d.inceptionDate) && (
+                    <p className="text-[11px] text-amber-600 mt-3 flex items-center gap-1.5" data-testid="text-etf-young-notice">
+                      <span className="inline-flex items-center text-[10px] px-1.5 py-0.5 border border-amber-500 text-amber-600 rounded">&lt;3yr</span>
+                      ETF younger than 3 years — long-period returns shown as "—".
+                    </p>
+                  )}
                 </CardContent>
               </Card>
 

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { cn } from "@/lib/utils";
+import { isOldEnoughFor, isYoungFund, parseFundAgeString, ageYearsOldEnoughFor, isYoungFundAge } from "@/lib/fundAge";
 
 // ─── types ──────────────────────────────────────────────────────────────────
 interface SearchResult { schemeCode: string; schemeName: string; fundHouse: string }
@@ -110,7 +111,8 @@ const DECISION_CONFIG: Record<string, { color: string; bg: string }> = {
   SELL:           { color: "text-red-400",     bg: "bg-red-500/10 border-red-500/30" },
 };
 
-function ReturnCell({ val, bm }: { val: number | null; bm: number | null }) {
+function ReturnCell({ val, bm, tooYoung }: { val: number | null; bm: number | null; tooYoung?: boolean }) {
+  if (tooYoung) return <span className="text-amber-600/80 text-xs" title="Fund younger than this period">— <span className="text-[10px]">(age)</span></span>;
   if (val == null) return <span className="text-muted-foreground">—</span>;
   const alpha = bm != null ? val - bm : null;
   return (
@@ -127,7 +129,8 @@ function ReturnCell({ val, bm }: { val: number | null; bm: number | null }) {
   );
 }
 
-function RCell({ v }: { v: number | null }) {
+function RCell({ v, tooYoung }: { v: number | null; tooYoung?: boolean }) {
+  if (tooYoung) return <span className="text-amber-600/80 font-mono text-xs tabular-nums" title="Fund younger than this period">—</span>;
   if (v == null) return <span className="text-muted-foreground text-xs">—</span>;
   return <span className={cn("font-mono text-xs tabular-nums", v >= 0 ? "text-emerald-400" : "text-red-400")}>
     {v >= 0 ? "+" : ""}{v.toFixed(1)}%
@@ -550,21 +553,24 @@ export default function MfResearch() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/40">
-                        {[
-                          ["6 Months", d.returns.return6m, d.benchmarkReturns?.return6m],
-                          ["1 Year",   d.returns.return1y, d.benchmarkReturns?.return1y],
-                          ["3 Years",  d.returns.return3y, d.benchmarkReturns?.return3y],
-                          ["5 Years",  d.returns.return5y, d.benchmarkReturns?.return5y],
-                          ["Inception",d.returns.returnSinceInception, null],
-                        ].map(([label, val, bm]) => (
-                          <tr key={label as string} className="py-1">
-                            <td className="py-2.5 text-muted-foreground">{label as string}</td>
-                            <td className="py-2.5 text-right"><ReturnCell val={val as number | null} bm={null} /></td>
+                        {([
+                          ["6 Months", d.returns.return6m, d.benchmarkReturns?.return6m ?? null, 0.5],
+                          ["1 Year",   d.returns.return1y, d.benchmarkReturns?.return1y ?? null, 1],
+                          ["3 Years",  d.returns.return3y, d.benchmarkReturns?.return3y ?? null, 3],
+                          ["5 Years",  d.returns.return5y, d.benchmarkReturns?.return5y ?? null, 5],
+                          ["Inception",d.returns.returnSinceInception, null, 0],
+                        ] as Array<[string, number | null, number | null, number]>).map(([label, val, bm, period]) => {
+                          const tooYoung = period > 0 && !isOldEnoughFor(d.inceptionDate, period);
+                          return (
+                          <tr key={label} className="py-1">
+                            <td className="py-2.5 text-muted-foreground">{label}</td>
+                            <td className="py-2.5 text-right"><ReturnCell val={val} bm={null} tooYoung={tooYoung} /></td>
                             <td className="py-2.5 text-right text-muted-foreground text-xs">
-                              {bm != null ? `${(bm as number) >= 0 ? "+" : ""}${(bm as number).toFixed(1)}%` : "—"}
+                              {tooYoung ? "—" : (bm != null ? `${bm >= 0 ? "+" : ""}${bm.toFixed(1)}%` : "—")}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </CardContent>
@@ -882,25 +888,38 @@ export default function MfResearch() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/30">
-                      {sortedFunds.map((f, idx) => (
+                      {sortedFunds.map((f, idx) => {
+                        const ageY = parseFundAgeString(f.fundAge);
+                        const young = isYoungFundAge(ageY);
+                        return (
                         <tr
                           key={f.schemeCode}
                           className="hover:bg-muted/40 cursor-pointer transition-colors group"
                           onClick={() => openInResearch(f)}
+                          data-testid={`row-mf-screener-${f.schemeCode}`}
                         >
                           <td className="py-2.5 pl-4 pr-2 text-xs text-muted-foreground tabular-nums">{idx + 1}</td>
                           <td className="py-2.5 pr-4 max-w-[260px]">
-                            <p className="text-sm font-medium truncate group-hover:text-primary transition-colors" title={f.schemeName}>
-                              {f.schemeName}
+                            <p className="text-sm font-medium truncate group-hover:text-primary transition-colors flex items-center gap-1.5" title={f.schemeName}>
+                              <span className="truncate">{f.schemeName}</span>
+                              {young && (
+                                <span
+                                  className="inline-flex items-center text-[9px] px-1 border border-amber-500 text-amber-600 rounded shrink-0"
+                                  title={`Fund age: ${f.fundAge ?? "<3yr"} — period returns longer than track record shown as —`}
+                                  data-testid={`badge-young-mf-${f.schemeCode}`}
+                                >
+                                  &lt;3yr
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-muted-foreground truncate">{f.fundHouse}{f.category ? ` · ${f.category}` : ""}</p>
                           </td>
                           <td className="py-2.5 pr-2 text-right">
                             <span className="font-mono text-xs tabular-nums text-muted-foreground">{fmtAum(f.aum)}</span>
                           </td>
-                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return1y} /></td>
-                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return3y} /></td>
-                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return5y} /></td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return1y} tooYoung={!ageYearsOldEnoughFor(ageY, 1)} /></td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return3y} tooYoung={!ageYearsOldEnoughFor(ageY, 3)} /></td>
+                          <td className="py-2.5 pr-2 text-right"><RCell v={f.return5y} tooYoung={!ageYearsOldEnoughFor(ageY, 5)} /></td>
                           <td className="py-2.5 pr-2 text-right">
                             <span className={cn("font-mono text-xs tabular-nums", f.sharpeRatio != null && f.sharpeRatio > 0 ? "text-foreground" : "text-muted-foreground")}>
                               {f.sharpeRatio != null ? f.sharpeRatio.toFixed(2) : "—"}
@@ -922,7 +941,8 @@ export default function MfResearch() {
                             </span>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

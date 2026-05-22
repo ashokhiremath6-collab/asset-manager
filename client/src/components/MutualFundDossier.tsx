@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
+import { isOldEnoughFor, isYoungFund } from "@/lib/fundAge";
 
 function fmtPct(val: number | null | undefined, decimals = 2): string {
   if (val === null || val === undefined || isNaN(val)) return "—";
@@ -30,7 +31,14 @@ function fmtNum(val: number | null | undefined, decimals = 2): string {
   return val.toFixed(decimals);
 }
 
-function ReturnBadge({ value, label, benchmarkValue }: { value: number | null | undefined; label: string; benchmarkValue?: number | null }) {
+function ReturnBadge({ value, label, benchmarkValue, tooYoung }: { value: number | null | undefined; label: string; benchmarkValue?: number | null; tooYoung?: boolean }) {
+  if (tooYoung) return (
+    <div className="text-center p-3 rounded-lg bg-muted/20 border border-amber-500/20" title="Fund younger than this period — return not meaningful">
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
+      <p className="text-lg font-mono font-semibold text-amber-600/80">—</p>
+      <p className="text-[9px] text-amber-600/70 mt-0.5">N/A (age)</p>
+    </div>
+  );
   if (value === null || value === undefined) return (
     <div className="text-center p-3 rounded-lg bg-muted/30">
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{label}</p>
@@ -63,7 +71,8 @@ function ReturnBadge({ value, label, benchmarkValue }: { value: number | null | 
   );
 }
 
-function CompareCell({ value, allValues, isSharpe }: { value: number | null | undefined; allValues: (number | null | undefined)[]; isSharpe?: boolean }) {
+function CompareCell({ value, allValues, isSharpe, tooYoung }: { value: number | null | undefined; allValues: (number | null | undefined)[]; isSharpe?: boolean; tooYoung?: boolean }) {
+  if (tooYoung) return <TableCell className="text-xs text-right font-mono text-amber-600/80" title="Fund younger than this period">—</TableCell>;
   if (value === null || value === undefined) return <TableCell className="text-xs text-right font-mono text-muted-foreground">—</TableCell>;
   const validValues = allValues.filter((v): v is number => v != null && !isNaN(v));
   const isBest = validValues.length > 1 && value >= Math.max(...validValues);
@@ -735,12 +744,18 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
           ) : (
             <>
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                <ReturnBadge value={perf.return6m} label="6 Months" benchmarkValue={perf.benchmark?.return6m} />
-                <ReturnBadge value={perf.return1y} label="1 Year" benchmarkValue={perf.benchmark?.return1y} />
-                <ReturnBadge value={perf.return3y} label="3Y CAGR" benchmarkValue={perf.benchmark?.return3y} />
-                <ReturnBadge value={perf.return5y} label="5Y CAGR" benchmarkValue={perf.benchmark?.return5y} />
+                <ReturnBadge value={perf.return6m} label="6 Months" benchmarkValue={perf.benchmark?.return6m} tooYoung={!isOldEnoughFor(perf.inceptionDate, 0.5)} />
+                <ReturnBadge value={perf.return1y} label="1 Year" benchmarkValue={perf.benchmark?.return1y} tooYoung={!isOldEnoughFor(perf.inceptionDate, 1)} />
+                <ReturnBadge value={perf.return3y} label="3Y CAGR" benchmarkValue={perf.benchmark?.return3y} tooYoung={!isOldEnoughFor(perf.inceptionDate, 3)} />
+                <ReturnBadge value={perf.return5y} label="5Y CAGR" benchmarkValue={perf.benchmark?.return5y} tooYoung={!isOldEnoughFor(perf.inceptionDate, 5)} />
                 <ReturnBadge value={perf.returnSinceInception} label={perf.manualPurchaseDate ? `Since ${new Date(perf.manualPurchaseDate).toLocaleDateString("en-IN", { month: "short", year: "numeric" })}` : "Since Inv."} benchmarkValue={perf.benchmark?.returnSinceDate} />
               </div>
+              {isYoungFund(perf.inceptionDate) && (
+                <p className="text-[11px] text-amber-600 flex items-center gap-1.5" data-testid="text-young-fund-notice">
+                  <span className="inline-flex items-center text-[10px] px-1.5 py-0.5 border border-amber-500 text-amber-600 rounded">&lt;3yr</span>
+                  Fund is younger than 3 years — period returns longer than its track record are shown as "N/A (age)". Use Since Inception for comparison.
+                </p>
+              )}
 
               {mfData?.benchReturn1y != null && (
                 <Card>
@@ -751,12 +766,21 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <p className="text-xs text-muted-foreground">1Y Alpha</p>
-                        <p className={`text-lg font-mono font-semibold ${(perf.return1y || 0) - (mfData.benchReturn1y || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                          {fmtPct((perf.return1y || 0) - (mfData.benchReturn1y || 0))}
-                        </p>
-                        <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return1y)} | Bench: {fmtPct(mfData.benchReturn1y)}</p>
+                        {isOldEnoughFor(perf.inceptionDate, 1) ? (
+                          <>
+                            <p className={`text-lg font-mono font-semibold ${(perf.return1y || 0) - (mfData.benchReturn1y || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
+                              {fmtPct((perf.return1y || 0) - (mfData.benchReturn1y || 0))}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground">Fund: {fmtPct(perf.return1y)} | Bench: {fmtPct(mfData.benchReturn1y)}</p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-lg font-mono font-semibold text-amber-600/80" title="Fund younger than 1 year">N/A (age)</p>
+                            <p className="text-[10px] text-muted-foreground">Track record &lt; 1Y</p>
+                          </>
+                        )}
                       </div>
-                      {mfData.benchReturn3y != null && perf.return3y != null && (
+                      {mfData.benchReturn3y != null && perf.return3y != null && isOldEnoughFor(perf.inceptionDate, 3) && (
                         <div>
                           <p className="text-xs text-muted-foreground">3Y Alpha</p>
                           <p className={`text-lg font-mono font-semibold ${(perf.return3y || 0) - (mfData.benchReturn3y || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
@@ -1513,10 +1537,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-right font-mono">₹{perf.navLatest?.toFixed(2)}</TableCell>
-                            <CompareCell value={perf.return6m} allValues={[perf.return6m, ...compareData.map((d: any) => d.return6m)]} />
-                            <CompareCell value={perf.return1y} allValues={[perf.return1y, ...compareData.map((d: any) => d.return1y)]} />
-                            <CompareCell value={perf.return3y} allValues={[perf.return3y, ...compareData.map((d: any) => d.return3y)]} />
-                            <CompareCell value={perf.return5y} allValues={[perf.return5y, ...compareData.map((d: any) => d.return5y)]} />
+                            <CompareCell value={perf.return6m} allValues={[perf.return6m, ...compareData.map((d: any) => d.return6m)]} tooYoung={!isOldEnoughFor(perf.inceptionDate, 0.5)} />
+                            <CompareCell value={perf.return1y} allValues={[perf.return1y, ...compareData.map((d: any) => d.return1y)]} tooYoung={!isOldEnoughFor(perf.inceptionDate, 1)} />
+                            <CompareCell value={perf.return3y} allValues={[perf.return3y, ...compareData.map((d: any) => d.return3y)]} tooYoung={!isOldEnoughFor(perf.inceptionDate, 3)} />
+                            <CompareCell value={perf.return5y} allValues={[perf.return5y, ...compareData.map((d: any) => d.return5y)]} tooYoung={!isOldEnoughFor(perf.inceptionDate, 5)} />
                             <CompareCell value={perf.sharpeRatio} allValues={[perf.sharpeRatio, ...compareData.map((d: any) => d.sharpeRatio)]} isSharpe />
                             <CompareCell value={perf.sortinoRatio} allValues={[perf.sortinoRatio, ...compareData.map((d: any) => d.sortinoRatio)]} isSharpe />
                             <TableCell className="text-xs text-right font-mono">{perf.stdDeviation != null ? `${fmtNum(perf.stdDeviation)}%` : "—"}</TableCell>
@@ -1542,10 +1566,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                 </div>
                               </TableCell>
                               <TableCell className="text-xs text-right font-mono">₹{d.navLatest?.toFixed(2)}</TableCell>
-                              <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} />
-                              <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} />
-                              <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} />
-                              <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} />
+                              <CompareCell value={d.return6m} allValues={[perf?.return6m, ...compareData.map((c: any) => c.return6m)]} tooYoung={!isOldEnoughFor(d.inceptionDate, 0.5)} />
+                              <CompareCell value={d.return1y} allValues={[perf?.return1y, ...compareData.map((c: any) => c.return1y)]} tooYoung={!isOldEnoughFor(d.inceptionDate, 1)} />
+                              <CompareCell value={d.return3y} allValues={[perf?.return3y, ...compareData.map((c: any) => c.return3y)]} tooYoung={!isOldEnoughFor(d.inceptionDate, 3)} />
+                              <CompareCell value={d.return5y} allValues={[perf?.return5y, ...compareData.map((c: any) => c.return5y)]} tooYoung={!isOldEnoughFor(d.inceptionDate, 5)} />
                               <CompareCell value={d.sharpeRatio} allValues={[perf?.sharpeRatio, ...compareData.map((c: any) => c.sharpeRatio)]} isSharpe />
                               <CompareCell value={d.sortinoRatio} allValues={[perf?.sortinoRatio, ...compareData.map((c: any) => c.sortinoRatio)]} isSharpe />
                               <TableCell className="text-xs text-right font-mono">{d.stdDeviation != null ? `${fmtNum(d.stdDeviation)}%` : "—"}</TableCell>
