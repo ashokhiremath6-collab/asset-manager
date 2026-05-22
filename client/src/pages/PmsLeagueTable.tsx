@@ -82,31 +82,72 @@ type SortKey = "compositeScore" | "infoRatioSI" | "sharpe1y" | "alpha1y" | "alph
 
 type RiskFilter = "all" | "low" | "moderate" | "high";
 
-function computeCompositeScore(s: PmsScheme): number {
-  let score = 0;
-  if (s.alphaSI != null) { score += Math.min(s.alphaSI, 30) * 0.20; }
-  if (s.alpha1y != null) { score += Math.min(s.alpha1y, 30) * 0.15; }
-  if (s.return3y != null) { score += Math.min(s.return3y, 40) * 0.15; }
-  if (s.sharpe1y != null) { score += s.sharpe1y * 8 * 0.12; }
-  if (s.infoRatioSI != null) { score += s.infoRatioSI * 8 * 0.12; }
-  if (s.consistencyRatio != null) { score += (s.consistencyRatio / 100) * 10 * 0.10; }
-  if (s.return1y != null) { score += Math.min(s.return1y, 50) * 0.10; }
-  if (s.sd1y != null) { score += Math.max(0, (25 - s.sd1y)) * 0.06; }
-  return score;
+// ===== Fund age helpers =====
+// Returns/risk metrics for periods longer than fund age must be hidden (rule from replit.md).
+const MS_PER_YEAR = 365.25 * 24 * 60 * 60 * 1000;
+function getFundAgeYears(inceptionDate: string | null | undefined): number | null {
+  if (!inceptionDate) return null;
+  const inc = new Date(inceptionDate + "T00:00:00").getTime();
+  if (isNaN(inc)) return null;
+  return (Date.now() - inc) / MS_PER_YEAR;
+}
+function isOldEnoughFor(inceptionDate: string | null | undefined, years: number): boolean {
+  const age = getFundAgeYears(inceptionDate);
+  // If inception unknown, trust the data source (don't suppress)
+  return age == null ? true : age >= years;
+}
+function isYoungFund(inceptionDate: string | null | undefined): boolean {
+  const age = getFundAgeYears(inceptionDate);
+  return age != null && age < 3;
 }
 
-interface ScoreComponent { label: string; weight: number; contrib: number; maxContrib: number; hasData: boolean; }
+function computeCompositeScore(s: PmsScheme): number {
+  // Age-aware composite: renormalize ONLY the weights that are excluded because
+  // the fund is too young for that period. Generic missing-data (feed gaps for
+  // funds old enough) still contributes 0 and keeps its weight in the denominator —
+  // preserving the original penalty semantics for data quality.
+  const ok1Y = isOldEnoughFor(s.inceptionDate, 1);
+  const ok3Y = isOldEnoughFor(s.inceptionDate, 3);
+  type Comp = { weight: number; contrib: number; ageExcluded: boolean };
+  const components: Comp[] = [
+    { weight: 0.20, contrib: s.alphaSI != null ? Math.min(s.alphaSI, 30) * 0.20 : 0, ageExcluded: false },
+    { weight: 0.15, contrib: (s.alpha1y != null && ok1Y) ? Math.min(s.alpha1y, 30) * 0.15 : 0, ageExcluded: !ok1Y },
+    { weight: 0.15, contrib: (s.return3y != null && ok3Y) ? Math.min(s.return3y, 40) * 0.15 : 0, ageExcluded: !ok3Y },
+    { weight: 0.12, contrib: (s.sharpe1y != null && ok1Y) ? s.sharpe1y * 8 * 0.12 : 0, ageExcluded: !ok1Y },
+    { weight: 0.12, contrib: s.infoRatioSI != null ? s.infoRatioSI * 8 * 0.12 : 0, ageExcluded: false },
+    { weight: 0.10, contrib: s.consistencyRatio != null ? (s.consistencyRatio / 100) * 10 * 0.10 : 0, ageExcluded: false },
+    { weight: 0.10, contrib: (s.return1y != null && ok1Y) ? Math.min(s.return1y, 50) * 0.10 : 0, ageExcluded: !ok1Y },
+    { weight: 0.06, contrib: (s.sd1y != null && ok1Y) ? Math.max(0, (25 - s.sd1y)) * 0.06 : 0, ageExcluded: !ok1Y },
+  ];
+  const rawScore = components.reduce((acc, c) => acc + c.contrib, 0);
+  const ageExcludedWeight = components.reduce((acc, c) => acc + (c.ageExcluded ? c.weight : 0), 0);
+  const eligibleWeight = 1.0 - ageExcludedWeight;
+  if (eligibleWeight <= 0) return 0;
+  // Scale ONLY for age-excluded weight; data-missing-with-eligible-age still penalizes.
+  return rawScore / eligibleWeight;
+}
+
+interface ScoreComponent { label: string; weight: number; contrib: number; maxContrib: number; hasData: boolean; ageRestricted?: boolean; }
 function computeScoreBreakdown(s: PmsScheme): ScoreComponent[] {
+  const ok1Y = isOldEnoughFor(s.inceptionDate, 1);
+  const ok3Y = isOldEnoughFor(s.inceptionDate, 3);
   return [
     { label: "Alpha (Since Inception)", weight: 20, contrib: s.alphaSI != null ? Math.min(s.alphaSI, 30) * 0.20 : 0, maxContrib: 30 * 0.20, hasData: s.alphaSI != null },
-    { label: "Alpha (1Y)", weight: 15, contrib: s.alpha1y != null ? Math.min(s.alpha1y, 30) * 0.15 : 0, maxContrib: 30 * 0.15, hasData: s.alpha1y != null },
-    { label: "Return 3Y CAGR", weight: 15, contrib: s.return3y != null ? Math.min(s.return3y, 40) * 0.15 : 0, maxContrib: 40 * 0.15, hasData: s.return3y != null },
-    { label: "Sharpe Ratio (1Y)", weight: 12, contrib: s.sharpe1y != null ? Math.max(0, s.sharpe1y) * 8 * 0.12 : 0, maxContrib: 3 * 8 * 0.12, hasData: s.sharpe1y != null },
+    { label: "Alpha (1Y)", weight: 15, contrib: (s.alpha1y != null && ok1Y) ? Math.min(s.alpha1y, 30) * 0.15 : 0, maxContrib: 30 * 0.15, hasData: s.alpha1y != null && ok1Y, ageRestricted: !ok1Y },
+    { label: "Return 3Y CAGR", weight: 15, contrib: (s.return3y != null && ok3Y) ? Math.min(s.return3y, 40) * 0.15 : 0, maxContrib: 40 * 0.15, hasData: s.return3y != null && ok3Y, ageRestricted: !ok3Y },
+    { label: "Sharpe Ratio (1Y)", weight: 12, contrib: (s.sharpe1y != null && ok1Y) ? Math.max(0, s.sharpe1y) * 8 * 0.12 : 0, maxContrib: 3 * 8 * 0.12, hasData: s.sharpe1y != null && ok1Y, ageRestricted: !ok1Y },
     { label: "Info Ratio (Since Inc.)", weight: 12, contrib: s.infoRatioSI != null ? Math.max(0, s.infoRatioSI) * 8 * 0.12 : 0, maxContrib: 2 * 8 * 0.12, hasData: s.infoRatioSI != null },
     { label: "Consistency", weight: 10, contrib: s.consistencyRatio != null ? (s.consistencyRatio / 100) * 10 * 0.10 : 0, maxContrib: 10 * 0.10, hasData: s.consistencyRatio != null },
-    { label: "Return 1Y", weight: 10, contrib: s.return1y != null ? Math.min(s.return1y, 50) * 0.10 : 0, maxContrib: 50 * 0.10, hasData: s.return1y != null },
-    { label: "Low Volatility (SD)", weight: 6, contrib: s.sd1y != null ? Math.max(0, (25 - s.sd1y)) * 0.06 : 0, maxContrib: 25 * 0.06, hasData: s.sd1y != null },
+    { label: "Return 1Y", weight: 10, contrib: (s.return1y != null && ok1Y) ? Math.min(s.return1y, 50) * 0.10 : 0, maxContrib: 50 * 0.10, hasData: s.return1y != null && ok1Y, ageRestricted: !ok1Y },
+    { label: "Low Volatility (SD)", weight: 6, contrib: (s.sd1y != null && ok1Y) ? Math.max(0, (25 - s.sd1y)) * 0.06 : 0, maxContrib: 25 * 0.06, hasData: s.sd1y != null && ok1Y, ageRestricted: !ok1Y },
   ];
+}
+
+// Age-aware return formatter: returns "—" if the fund is too young for the period.
+function fmtPctForPeriod(value: number | null | undefined, inceptionDate: string | null | undefined, periodYears: number): string {
+  if (!isOldEnoughFor(inceptionDate, periodYears)) return "—";
+  if (value == null) return "—";
+  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
 }
 
 function getRiskLevel(s: PmsScheme): "low" | "moderate" | "high" | "unknown" {
@@ -188,37 +229,40 @@ interface ComparisonMetric {
   format: "pct" | "num" | "aum" | "text";
   decimals?: number;
   higherIsBetter?: boolean;
+  // Minimum fund age (in years) required for this metric to be shown.
+  // When fund age < minYears, the metric is rendered as "—".
+  minYears?: number;
 }
 
 const COMPARISON_SECTIONS: { title: string; metrics: ComparisonMetric[] }[] = [
   {
     title: "Returns",
     metrics: [
-      { label: "1 Month", key: "return1m", format: "pct", higherIsBetter: true },
-      { label: "3 Months", key: "return3m", format: "pct", higherIsBetter: true },
-      { label: "6 Months", key: "return6m", format: "pct", higherIsBetter: true },
-      { label: "1 Year", key: "return1y", format: "pct", higherIsBetter: true },
-      { label: "2 Years", key: "return2y", format: "pct", higherIsBetter: true },
-      { label: "3 Years", key: "return3y", format: "pct", higherIsBetter: true },
-      { label: "5 Years", key: "return5y", format: "pct", higherIsBetter: true },
+      { label: "1 Month", key: "return1m", format: "pct", higherIsBetter: true, minYears: 1/12 },
+      { label: "3 Months", key: "return3m", format: "pct", higherIsBetter: true, minYears: 0.25 },
+      { label: "6 Months", key: "return6m", format: "pct", higherIsBetter: true, minYears: 0.5 },
+      { label: "1 Year", key: "return1y", format: "pct", higherIsBetter: true, minYears: 1 },
+      { label: "2 Years", key: "return2y", format: "pct", higherIsBetter: true, minYears: 2 },
+      { label: "3 Years", key: "return3y", format: "pct", higherIsBetter: true, minYears: 3 },
+      { label: "5 Years", key: "return5y", format: "pct", higherIsBetter: true, minYears: 5 },
       { label: "Since Inception", key: "returnSI", format: "pct", higherIsBetter: true },
     ],
   },
   {
     title: "Risk-Adjusted Performance",
     metrics: [
-      { label: "Sharpe Ratio (1Y)", key: "sharpe1y", format: "num", higherIsBetter: true },
+      { label: "Sharpe Ratio (1Y)", key: "sharpe1y", format: "num", higherIsBetter: true, minYears: 1 },
       { label: "Info Ratio (SI)", key: "infoRatioSI", format: "num", higherIsBetter: true },
-      { label: "Alpha (1Y)", key: "alpha1y", format: "pct", higherIsBetter: true },
+      { label: "Alpha (1Y)", key: "alpha1y", format: "pct", higherIsBetter: true, minYears: 1 },
       { label: "Alpha (SI)", key: "alphaSI", format: "pct", higherIsBetter: true },
-      { label: "Relative Alpha (1Y)", key: "relativeAlpha1y", format: "pct", higherIsBetter: true },
+      { label: "Relative Alpha (1Y)", key: "relativeAlpha1y", format: "pct", higherIsBetter: true, minYears: 1 },
     ],
   },
   {
     title: "Risk Metrics",
     metrics: [
-      { label: "Beta (1Y)", key: "beta1y", format: "num", decimals: 2 },
-      { label: "Std Deviation (1Y)", key: "sd1y", format: "pct", higherIsBetter: false },
+      { label: "Beta (1Y)", key: "beta1y", format: "num", decimals: 2, minYears: 1 },
+      { label: "Std Deviation (1Y)", key: "sd1y", format: "pct", higherIsBetter: false, minYears: 1 },
     ],
   },
   {
@@ -239,14 +283,16 @@ const COMPARISON_SECTIONS: { title: string; metrics: ComparisonMetric[] }[] = [
   },
 ];
 
-function getBestIdx(schemes: PmsScheme[], key: string, higherIsBetter?: boolean): number {
-  if (higherIsBetter == null) return -1;
+function getBestIdx(schemes: PmsScheme[], metric: ComparisonMetric): number {
+  if (metric.higherIsBetter == null) return -1;
   let bestIdx = -1;
   let bestVal: number | null = null;
   schemes.forEach((s, i) => {
-    const v = (s as any)[key];
+    // Exclude age-restricted values from "best" highlighting
+    if (metric.minYears != null && !isOldEnoughFor(s.inceptionDate, metric.minYears)) return;
+    const v = (s as any)[metric.key];
     if (v == null) return;
-    if (bestVal == null || (higherIsBetter ? v > bestVal : v < bestVal)) {
+    if (bestVal == null || (metric.higherIsBetter ? v > bestVal : v < bestVal)) {
       bestVal = v;
       bestIdx = i;
     }
@@ -255,6 +301,8 @@ function getBestIdx(schemes: PmsScheme[], key: string, higherIsBetter?: boolean)
 }
 
 function formatMetricValue(scheme: PmsScheme, metric: ComparisonMetric): string {
+  // Age-gate period-dependent metrics
+  if (metric.minYears != null && !isOldEnoughFor(scheme.inceptionDate, metric.minYears)) return "—";
   const v = (scheme as any)[metric.key];
   if (v == null) return "—";
   switch (metric.format) {
@@ -318,7 +366,7 @@ function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; 
                   </td>
                 </tr>
                 {section.metrics.map(metric => {
-                  const bestIdx = getBestIdx(schemes, metric.key, metric.higherIsBetter);
+                  const bestIdx = getBestIdx(schemes, metric);
                   return (
                     <tr key={metric.key} className="border-b border-border/50 hover:bg-muted/20">
                       <td className="p-3 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">
@@ -368,7 +416,7 @@ function VerdictSummary({ schemes }: { schemes: PmsScheme[] }) {
     schemes.forEach(s => { counts[s.id] = 0; });
     const metrics = COMPARISON_SECTIONS.flatMap(sec => sec.metrics).filter(m => m.higherIsBetter != null);
     metrics.forEach(metric => {
-      const bestIdx = getBestIdx(schemes, metric.key, metric.higherIsBetter);
+      const bestIdx = getBestIdx(schemes, metric);
       if (bestIdx >= 0) counts[schemes[bestIdx].id]++;
     });
     return counts;
@@ -686,6 +734,7 @@ export default function PmsLeagueTable() {
                   <SortHeader label="Return (1Y)" sortField="return1y" />
                   <SortHeader label="Return (3Y)" sortField="return3y" />
                   <SortHeader label="Return (5Y)" sortField="return5y" />
+                  <SortHeader label="Return (SI)" sortField="returnSI" />
                   <SortHeader label="Info Ratio (SI)" sortField="infoRatioSI" />
                   <SortHeader label="Sharpe (1Y)" sortField="sharpe1y" />
                   <SortHeader label="Alpha (1Y)" sortField="alpha1y" />
@@ -700,7 +749,7 @@ export default function PmsLeagueTable() {
               <TableBody>
                 {filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={19} className="text-center py-8 text-muted-foreground">
+                    <TableCell colSpan={21} className="text-center py-8 text-muted-foreground">
                       No PMS schemes found
                     </TableCell>
                   </TableRow>
@@ -732,6 +781,16 @@ export default function PmsLeagueTable() {
                                 <div className="font-medium text-sm flex items-center gap-1.5">
                                   {s.strategyName}
                                   {isOwned && <Badge variant="outline" className="text-[9px] px-1 border-blue-500 text-blue-500">In Portfolio</Badge>}
+                                  {isYoungFund(s.inceptionDate) && (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[9px] px-1 border-amber-500 text-amber-600"
+                                      title="Fund less than 3 years old — long-period returns shown as N/A; composite score weighted on available data only"
+                                      data-testid={`badge-young-${s.id}`}
+                                    >
+                                      &lt;3yr
+                                    </Badge>
+                                  )}
                                 </div>
                                 <div className="text-muted-foreground text-[11px]">
                                   {s.managerName}
@@ -762,14 +821,17 @@ export default function PmsLeagueTable() {
                             </span>
                           </TableCell>
                           <TableCell className="text-right font-mono" onClick={() => setExpandedId(isExpanded ? null : s.id)}>{fmtAum(s.aumCr)}</TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.return1y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
-                            {fmtPct(s.return1y)}
+                          <TableCell className={`text-right font-mono ${isOldEnoughFor(s.inceptionDate, 1) ? colorClass(s.return1y) : "text-muted-foreground/50"}`} onClick={() => setExpandedId(isExpanded ? null : s.id)} title={!isOldEnoughFor(s.inceptionDate, 1) ? "Fund younger than 1 year" : undefined}>
+                            {fmtPctForPeriod(s.return1y, s.inceptionDate, 1)}
                           </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.return3y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
-                            {fmtPct(s.return3y)}
+                          <TableCell className={`text-right font-mono ${isOldEnoughFor(s.inceptionDate, 3) ? colorClass(s.return3y) : "text-muted-foreground/50"}`} onClick={() => setExpandedId(isExpanded ? null : s.id)} title={!isOldEnoughFor(s.inceptionDate, 3) ? "Fund younger than 3 years" : undefined}>
+                            {fmtPctForPeriod(s.return3y, s.inceptionDate, 3)}
                           </TableCell>
-                          <TableCell className={`text-right font-mono ${colorClass(s.return5y)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
-                            {fmtPct(s.return5y)}
+                          <TableCell className={`text-right font-mono ${isOldEnoughFor(s.inceptionDate, 5) ? colorClass(s.return5y) : "text-muted-foreground/50"}`} onClick={() => setExpandedId(isExpanded ? null : s.id)} title={!isOldEnoughFor(s.inceptionDate, 5) ? "Fund younger than 5 years" : undefined}>
+                            {fmtPctForPeriod(s.return5y, s.inceptionDate, 5)}
+                          </TableCell>
+                          <TableCell className={`text-right font-mono ${colorClass(s.returnSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)} data-testid={`cell-return-si-${s.id}`}>
+                            {fmtPct(s.returnSI)}
                           </TableCell>
                           <TableCell className={`text-right font-mono font-semibold ${colorClass(s.infoRatioSI)}`} onClick={() => setExpandedId(isExpanded ? null : s.id)}>
                             {fmtNum(s.infoRatioSI)}
@@ -793,7 +855,7 @@ export default function PmsLeagueTable() {
                         </TableRow>
                         {isExpanded && (
                           <TableRow key={`${s.id}-detail`} className="bg-muted/20">
-                            <TableCell colSpan={20} className="p-4">
+                            <TableCell colSpan={21} className="p-4">
                               <ExpandedDetail scheme={s} allSchemes={schemes} />
                             </TableCell>
                           </TableRow>
@@ -807,13 +869,14 @@ export default function PmsLeagueTable() {
         </CardContent>
       </Card>
 
-      <div className="text-xs text-muted-foreground flex items-center gap-1.5 px-1">
-        <Info className="h-3.5 w-3.5" />
-        <span>
+      <div className="text-xs text-muted-foreground flex items-start gap-1.5 px-1">
+        <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+        <div>
           Signal = peer percentile within category (Top Tier ≥75th, Competitive ≥50th, Watch ≥25th, Underperform &lt;25th).
-          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%).
+          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%) — weights renormalize when a period metric is unavailable due to fund age (no penalty for young funds).
+          Funds tagged <span className="inline-flex items-center text-[10px] px-1 border border-amber-500 text-amber-600 rounded mx-0.5 align-middle">&lt;3yr</span> show "—" for periods longer than their track record; use the Since Inception (SI) column to compare them.
           Downside Protection Score (0–10) based on SD, Beta, +ve Months, Consistency. Click any row to see Score Breakdown.
-        </span>
+        </div>
       </div>
     </div>
   );
@@ -934,13 +997,13 @@ function ExpandedDetail({ scheme: s, allSchemes }: { scheme: PmsScheme; allSchem
             <TrendingUp className="h-3.5 w-3.5" /> Returns (CAGR)
           </h4>
           <div className="grid grid-cols-4 gap-1.5 text-xs">
-            <MetricItem label="1M" value={fmtPct(s.return1m)} color={colorClass(s.return1m)} />
-            <MetricItem label="3M" value={fmtPct(s.return3m)} color={colorClass(s.return3m)} />
-            <MetricItem label="6M" value={fmtPct(s.return6m)} color={colorClass(s.return6m)} />
-            <MetricItem label="1Y" value={fmtPct(s.return1y)} color={colorClass(s.return1y)} />
-            <MetricItem label="2Y" value={fmtPct(s.return2y)} color={colorClass(s.return2y)} />
-            <MetricItem label="3Y" value={fmtPct(s.return3y)} color={colorClass(s.return3y)} />
-            <MetricItem label="5Y" value={fmtPct(s.return5y)} color={colorClass(s.return5y)} />
+            <MetricItem label="1M" value={fmtPctForPeriod(s.return1m, s.inceptionDate, 1/12)} color={isOldEnoughFor(s.inceptionDate, 1/12) ? colorClass(s.return1m) : "text-muted-foreground/50"} />
+            <MetricItem label="3M" value={fmtPctForPeriod(s.return3m, s.inceptionDate, 0.25)} color={isOldEnoughFor(s.inceptionDate, 0.25) ? colorClass(s.return3m) : "text-muted-foreground/50"} />
+            <MetricItem label="6M" value={fmtPctForPeriod(s.return6m, s.inceptionDate, 0.5)} color={isOldEnoughFor(s.inceptionDate, 0.5) ? colorClass(s.return6m) : "text-muted-foreground/50"} />
+            <MetricItem label="1Y" value={fmtPctForPeriod(s.return1y, s.inceptionDate, 1)} color={isOldEnoughFor(s.inceptionDate, 1) ? colorClass(s.return1y) : "text-muted-foreground/50"} />
+            <MetricItem label="2Y" value={fmtPctForPeriod(s.return2y, s.inceptionDate, 2)} color={isOldEnoughFor(s.inceptionDate, 2) ? colorClass(s.return2y) : "text-muted-foreground/50"} />
+            <MetricItem label="3Y" value={fmtPctForPeriod(s.return3y, s.inceptionDate, 3)} color={isOldEnoughFor(s.inceptionDate, 3) ? colorClass(s.return3y) : "text-muted-foreground/50"} />
+            <MetricItem label="5Y" value={fmtPctForPeriod(s.return5y, s.inceptionDate, 5)} color={isOldEnoughFor(s.inceptionDate, 5) ? colorClass(s.return5y) : "text-muted-foreground/50"} />
             <MetricItem label="Since Inception" value={fmtPct(s.returnSI)} color={colorClass(s.returnSI)} />
           </div>
         </div>
@@ -1037,11 +1100,13 @@ function ExpandedDetail({ scheme: s, allSchemes }: { scheme: PmsScheme; allSchem
                     style={{ width: `${pct}%` }}
                   />
                 </div>
-                <div className="w-16 text-right font-mono shrink-0">
+                <div className="w-20 text-right font-mono shrink-0">
                   {comp.hasData ? (
                     <span className={isGood ? "text-emerald-500" : isMid ? "text-yellow-500" : "text-red-400"}>
                       {comp.contrib.toFixed(2)} <span className="text-muted-foreground">/ {comp.maxContrib.toFixed(2)}</span>
                     </span>
+                  ) : comp.ageRestricted ? (
+                    <span className="text-amber-600/80 text-[10px]" title="Fund too young for this period — weight renormalized">N/A (age)</span>
                   ) : (
                     <span className="text-muted-foreground/50">No data</span>
                   )}
