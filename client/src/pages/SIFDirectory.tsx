@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowRight, Search, Plus, Upload, FileUp } from "lucide-react";
+import { ArrowRight, Search, Plus, Upload, FileUp, Info } from "lucide-react";
 import { SifAdminDialog } from "@/components/SifAdminDialog";
 
 interface SifMaster {
@@ -120,6 +120,28 @@ export default function SIFDirectory() {
           </div>
         )}
       </div>
+
+      <Card className="border-blue-500/30 bg-blue-500/5" data-testid="note-sif-explainer">
+        <CardContent className="pt-4 pb-4">
+          <div className="flex gap-3">
+            <Info className="size-4 text-blue-500 shrink-0 mt-0.5" />
+            <div className="text-xs text-muted-foreground leading-relaxed space-y-1.5">
+              <p>
+                <span className="font-semibold text-foreground">What is an SIF?</span>{" "}
+                A <span className="font-medium text-foreground">Specialised Investment Fund</span> is a new SEBI-regulated product category (operational from April 2025) that sits between mutual funds and PMS / AIFs.
+              </p>
+              <p>
+                SIFs let asset managers run higher-conviction, more flexible strategies — including long-short equity, sector rotation, and derivative-based hedged positions — that traditional mutual funds cannot offer. They are launched by existing AMCs under a separate SEBI licence.
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Minimum investment:</span> ₹10 lakh per investor across all SIFs of an AMC.{" "}
+                <span className="font-medium text-foreground">Structure:</span> open-ended, interval, or close-ended.{" "}
+                <span className="font-medium text-foreground">Positioning:</span> more sophisticated than MFs, more accessible than PMS (₹50L) or Cat-III AIFs (₹1 Cr).
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
