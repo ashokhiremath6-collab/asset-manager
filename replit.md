@@ -10,6 +10,7 @@ Equity Decision Desk is a professional equity portfolio management application d
 - NSE tickers use .NS suffix for Yahoo Finance (e.g., RELIANCE.NS)
 - Entity short names: Cellular, Cosmos, Cabernet, Astec Crop Care
 - Yahoo Finance data cached with 5-minute staleTime
+- **Returns by fund age**: For any fund, PMS, ETF, MF, SIF, or PE scheme younger than the period being shown (i.e. fund age < 1Y / 3Y / 5Y / 10Y as applicable), do NOT populate that return column — display "—" / "N/A" instead. Always include a "Since Inception" (SI) returns column alongside period columns so newer funds remain comparable. For composite scoring (e.g. PMS league table), renormalize remaining weights when a period return is unavailable due to fund age — never let a young fund's score be unfairly penalized by treating missing 3Y/5Y as a zero contribution. Tag young funds with an "<3yr" badge in league tables for transparency.
 
 ## Multi-Tenant Architecture Rules (apply to all NEW work; do NOT refactor existing routes/old code unless explicitly asked)
 
