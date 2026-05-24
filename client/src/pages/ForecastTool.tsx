@@ -590,8 +590,35 @@ export default function ForecastTool() {
           </div>
 
           {/* Analyst Consensus (Wall Street / Sell-Side targets) */}
-          {forecast.analystForecast && (forecast.analystForecast.targetMean != null || (forecast.analystForecast.numberOfAnalysts ?? 0) > 0) && (() => {
+          {(() => {
             const a = forecast.analystForecast;
+            const hasCoverage = a && (a.targetMean != null || (a.numberOfAnalysts ?? 0) > 0);
+            if (!hasCoverage) {
+              return (
+                <Card data-testid="card-analyst-forecast-empty" className="border-dashed">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Target className="h-4 w-4 text-muted-foreground" />
+                      Analyst Consensus
+                      <span className="text-xs font-normal text-muted-foreground ml-1">(Wall Street / sell-side)</span>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex items-start gap-2.5 text-sm text-muted-foreground">
+                      <Info className="h-4 w-4 mt-0.5 shrink-0" />
+                      <div className="space-y-1">
+                        <p>
+                          No analyst coverage available for <span className="font-medium text-foreground">{forecast.companyName || forecast.ticker}</span>.
+                        </p>
+                        <p className="text-xs">
+                          Yahoo Finance does not currently publish sell-side target prices or recommendations for this ticker. This is common for small-cap, micro-cap, and recently-listed names. Rely on the model targets above for this stock.
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            }
             const cp = forecast.currentPrice;
             const upsideMean = (a.targetMean != null && cp) ? ((a.targetMean - cp) / cp) * 100 : null;
             const upsideHigh = (a.targetHigh != null && cp) ? ((a.targetHigh - cp) / cp) * 100 : null;
