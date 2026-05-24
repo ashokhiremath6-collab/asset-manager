@@ -8685,7 +8685,29 @@ Respond with ONLY valid JSON:
         }
       }
 
-      res.json({ ...forecast, resolvedTicker: historicals.ticker });
+      // ── Analyst consensus (best-effort, parallel to nothing — just before send) ──
+      // Pick the correct Yahoo ticker for the analyst lookup:
+      //  - foreign / US bare: use the original upper ticker
+      //  - Indian (Screener path): try `.NS` first, then `.BO`
+      let analystForecast: any = null;
+      try {
+        const { getAnalystForecast } = await import("./financial-data");
+        const candidates: string[] = [];
+        if (isDefinitelyForeign || looksLikeUSTicker) {
+          candidates.push(upperTicker);
+        } else {
+          const slug = (historicals.ticker || screenerTicker).replace(/\.(NS|BO|BSE|NSE)$/i, "");
+          candidates.push(`${slug}.NS`, `${slug}.BO`);
+        }
+        for (const c of candidates) {
+          const a = await getAnalystForecast(c);
+          if (a && (a.targetMean != null || a.numberOfAnalysts != null)) { analystForecast = a; break; }
+        }
+      } catch (e: any) {
+        console.log(`[forecast] Analyst lookup failed: ${e?.message}`);
+      }
+
+      res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
     } catch (err: any) {
       console.error(`[forecast] Error:`, err);
       res.status(500).json({ error: err.message || "Forecast failed" });

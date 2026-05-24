@@ -2187,3 +2187,75 @@ export async function fetchForensicData(ticker: string): Promise<ForensicReport>
     return empty(`Failed to fetch forensic data: ${err.message}`);
   }
 }
+
+// ─── Analyst Forecasts (Yahoo Finance) ──────────────────────────────────────
+export interface AnalystForecast {
+  ticker: string;
+  targetMean: number | null;
+  targetHigh: number | null;
+  targetLow: number | null;
+  targetMedian: number | null;
+  numberOfAnalysts: number | null;
+  recommendationMean: number | null; // 1=Strong Buy, 5=Strong Sell
+  recommendationKey: string | null;  // 'buy' | 'hold' | 'sell' | 'strong_buy' | 'underperform' | etc.
+  currency: string | null;
+  asOf: string | null;
+  // Recommendation trend (period buckets like '0m','-1m','-2m','-3m')
+  trend: Array<{ period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number }>;
+}
+
+const analystCache: Record<string, { data: AnalystForecast; ts: number }> = {};
+const ANALYST_TTL = 6 * 60 * 60 * 1000; // 6h
+
+export async function getAnalystForecast(yahooTicker: string): Promise<AnalystForecast> {
+  const key = yahooTicker.toUpperCase();
+  const cached = analystCache[key];
+  if (cached && Date.now() - cached.ts < ANALYST_TTL) return cached.data;
+
+  const empty: AnalystForecast = {
+    ticker: key, targetMean: null, targetHigh: null, targetLow: null, targetMedian: null,
+    numberOfAnalysts: null, recommendationMean: null, recommendationKey: null,
+    currency: null, asOf: null, trend: [],
+  };
+
+  try {
+    const result: any = await withTimeout(
+      yahooFinance.quoteSummary(key, {
+        modules: ['financialData', 'recommendationTrend', 'price'] as any,
+      }, { validateResult: false } as any),
+      15000,
+      `analystForecast(${key})`
+    );
+    if (!result) return empty;
+
+    const fd = result.financialData || {};
+    const rt = result.recommendationTrend?.trend || [];
+    const pr = result.price || {};
+
+    const data: AnalystForecast = {
+      ticker: key,
+      targetMean: typeof fd.targetMeanPrice === 'number' ? fd.targetMeanPrice : null,
+      targetHigh: typeof fd.targetHighPrice === 'number' ? fd.targetHighPrice : null,
+      targetLow: typeof fd.targetLowPrice === 'number' ? fd.targetLowPrice : null,
+      targetMedian: typeof fd.targetMedianPrice === 'number' ? fd.targetMedianPrice : null,
+      numberOfAnalysts: typeof fd.numberOfAnalystOpinions === 'number' ? fd.numberOfAnalystOpinions : null,
+      recommendationMean: typeof fd.recommendationMean === 'number' ? fd.recommendationMean : null,
+      recommendationKey: typeof fd.recommendationKey === 'string' ? fd.recommendationKey : null,
+      currency: pr.currency || fd.financialCurrency || null,
+      asOf: new Date().toISOString(),
+      trend: Array.isArray(rt) ? rt.slice(0, 4).map((t: any) => ({
+        period: String(t.period ?? ''),
+        strongBuy: Number(t.strongBuy ?? 0),
+        buy: Number(t.buy ?? 0),
+        hold: Number(t.hold ?? 0),
+        sell: Number(t.sell ?? 0),
+        strongSell: Number(t.strongSell ?? 0),
+      })) : [],
+    };
+    analystCache[key] = { data, ts: Date.now() };
+    return data;
+  } catch (err: any) {
+    console.log(`[analyst] Error for ${key}: ${err.message}`);
+    return empty;
+  }
+}

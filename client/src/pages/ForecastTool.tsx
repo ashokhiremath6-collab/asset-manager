@@ -589,6 +589,105 @@ export default function ForecastTool() {
               className={(forecast.upside.bullCase ?? 0) > 0 ? "text-emerald-500" : "text-red-400"} />
           </div>
 
+          {/* Analyst Consensus (Wall Street / Sell-Side targets) */}
+          {forecast.analystForecast && (forecast.analystForecast.targetMean != null || (forecast.analystForecast.numberOfAnalysts ?? 0) > 0) && (() => {
+            const a = forecast.analystForecast;
+            const cp = forecast.currentPrice;
+            const upsideMean = (a.targetMean != null && cp) ? ((a.targetMean - cp) / cp) * 100 : null;
+            const upsideHigh = (a.targetHigh != null && cp) ? ((a.targetHigh - cp) / cp) * 100 : null;
+            const upsideLow  = (a.targetLow  != null && cp) ? ((a.targetLow  - cp) / cp) * 100 : null;
+            const recLabel = a.recommendationKey ? a.recommendationKey.replace(/_/g, " ").toUpperCase() : null;
+            const recColor =
+              a.recommendationMean == null ? "bg-muted text-muted-foreground border-border" :
+              a.recommendationMean <= 1.7 ? "bg-emerald-500/15 text-emerald-600 border-emerald-500/30" :
+              a.recommendationMean <= 2.4 ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/25" :
+              a.recommendationMean <= 3.4 ? "bg-amber-500/10 text-amber-600 border-amber-500/25" :
+              "bg-red-500/10 text-red-500 border-red-500/30";
+            // Latest trend bucket (period '0m' if available, else first)
+            const latest = (a.trend ?? []).find((t: any) => t.period === '0m') ?? a.trend?.[0];
+            const totalRecs = latest ? (latest.strongBuy + latest.buy + latest.hold + latest.sell + latest.strongSell) : 0;
+            return (
+              <Card data-testid="card-analyst-forecast">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Target className="h-4 w-4 text-primary" />
+                    Analyst Consensus
+                    <span className="text-xs font-normal text-muted-foreground ml-1">(Wall Street / sell-side)</span>
+                    {a.numberOfAnalysts != null && (
+                      <Badge variant="outline" className="ml-auto text-[10px]">{a.numberOfAnalysts} analyst{a.numberOfAnalysts === 1 ? "" : "s"}</Badge>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Target price tiles */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-low">
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Low Target</p>
+                      <p className="text-lg font-mono font-semibold mt-0.5">{a.targetLow != null ? `${cSym}${fmt(a.targetLow, 0)}` : "—"}</p>
+                      {upsideLow != null && (
+                        <p className={`text-[11px] ${upsideLow >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideLow, 0)} vs current</p>
+                      )}
+                    </div>
+                    <div className="rounded-lg border-2 border-primary/40 bg-primary/5 p-3" data-testid="tile-analyst-mean">
+                      <p className="text-[11px] text-primary uppercase tracking-wide font-medium">Mean Target</p>
+                      <p className="text-lg font-mono font-bold mt-0.5">{a.targetMean != null ? `${cSym}${fmt(a.targetMean, 0)}` : "—"}</p>
+                      {upsideMean != null && (
+                        <p className={`text-[11px] font-medium ${upsideMean >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideMean, 0)} vs current</p>
+                      )}
+                    </div>
+                    <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-median">
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Median Target</p>
+                      <p className="text-lg font-mono font-semibold mt-0.5">{a.targetMedian != null ? `${cSym}${fmt(a.targetMedian, 0)}` : "—"}</p>
+                    </div>
+                    <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-high">
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">High Target</p>
+                      <p className="text-lg font-mono font-semibold mt-0.5">{a.targetHigh != null ? `${cSym}${fmt(a.targetHigh, 0)}` : "—"}</p>
+                      {upsideHigh != null && (
+                        <p className={`text-[11px] ${upsideHigh >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideHigh, 0)} vs current</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Recommendation + trend */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    {recLabel && (
+                      <Badge className={`${recColor} border text-xs px-2.5 py-1`} data-testid="badge-analyst-rec">
+                        {recLabel}{a.recommendationMean != null ? ` · ${a.recommendationMean.toFixed(2)}/5` : ""}
+                      </Badge>
+                    )}
+                    {latest && totalRecs > 0 && (
+                      <div className="flex items-center gap-1.5 text-[11px]" data-testid="row-analyst-trend">
+                        <span className="text-muted-foreground">Current breakdown:</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 font-mono">SB {latest.strongBuy}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 font-mono">B {latest.buy}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 font-mono">H {latest.hold}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 font-mono">S {latest.sell}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-red-600/15 text-red-600 font-mono">SS {latest.strongSell}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Compare to model base case */}
+                  {a.targetMean != null && forecast.projections?.[2]?.basePrice != null && (
+                    <div className="text-[11px] text-muted-foreground border-t pt-3 flex flex-wrap gap-x-4 gap-y-1">
+                      <span>
+                        <span className="font-medium text-foreground">Analyst mean (12-mo):</span>{" "}
+                        {cSym}{fmt(a.targetMean, 0)}
+                      </span>
+                      <span>
+                        <span className="font-medium text-foreground">Model 3Y base:</span>{" "}
+                        {cSym}{fmt(forecast.projections[2].basePrice, 0)}
+                      </span>
+                      <span className="text-muted-foreground/70">
+                        Note: analyst targets are 12-month; model targets are 3-year. Use as a sanity check, not a substitute.
+                      </span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })()}
+
           {/* Disruption alert */}
           {forecast.disruption.detected && (
             <div className="flex items-start gap-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg px-4 py-3 text-sm">
