@@ -206,6 +206,125 @@ const REGIONS: RegionDef[] = [
       { ticker: "BNDX", label: "Total Intl Bond" },
     ],
   },
+  {
+    id: "sgx",
+    label: "Singapore SGX",
+    flag: "🇸🇬",
+    description: "SGX-listed ETFs (SGD/USD)",
+    color: "from-red-500/10 to-rose-500/5",
+    etfs: [
+      { ticker: "ES3.SI",  label: "STI ETF (SPDR)" },
+      { ticker: "G3B.SI",  label: "Nikko AM STI" },
+      { ticker: "S27.SI",  label: "SPDR S&P 500 (USD)" },
+      { ticker: "S28.SI",  label: "SPDR Gold (USD)" },
+      { ticker: "CFA.SI",  label: "Nikko AM SGD IG Bond" },
+      { ticker: "A35.SI",  label: "ABF Singapore Bond" },
+      { ticker: "MBH.SI",  label: "Nikko AM MBH Bond" },
+      { ticker: "HST.SI",  label: "Lion-OCBC Hang Seng Tech" },
+    ],
+  },
+  {
+    id: "uk-ucits",
+    label: "UK / Ireland UCITS (LSE)",
+    flag: "🇬🇧",
+    description: "Ireland-domiciled UCITS — preferred for non-US investors (15% US dividend WHT vs 30%)",
+    color: "from-indigo-500/10 to-blue-500/5",
+    etfs: [
+      { ticker: "CSPX.L", label: "iShares Core S&P 500 UCITS (USD)" },
+      { ticker: "VUSA.L", label: "Vanguard S&P 500 UCITS" },
+      { ticker: "CNDX.L", label: "iShares Nasdaq-100 UCITS" },
+      { ticker: "IWDA.L", label: "iShares Core MSCI World UCITS" },
+      { ticker: "VWRL.L", label: "Vanguard FTSE All-World UCITS" },
+      { ticker: "EIMI.L", label: "iShares Core MSCI EM IMI UCITS" },
+      { ticker: "VUKE.L", label: "Vanguard FTSE 100" },
+      { ticker: "VEUR.L", label: "Vanguard FTSE Dev Europe" },
+    ],
+  },
+  {
+    id: "japan-local",
+    label: "Japan (Tokyo)",
+    flag: "🇯🇵",
+    description: "TSE-listed ETFs (JPY)",
+    color: "from-pink-500/10 to-rose-500/5",
+    etfs: [
+      { ticker: "1306.T", label: "TOPIX (Nomura)" },
+      { ticker: "1321.T", label: "Nikkei 225 (Nomura)" },
+      { ticker: "1330.T", label: "Nikkei 225 (Daiwa)" },
+      { ticker: "1545.T", label: "Nasdaq-100 (JPY-hedged)" },
+      { ticker: "1655.T", label: "S&P 500 (iShares)" },
+      { ticker: "2558.T", label: "MAXIS S&P 500" },
+      { ticker: "1475.T", label: "iShares TOPIX" },
+      { ticker: "1343.T", label: "TSE REIT" },
+    ],
+  },
+  {
+    id: "hk-local",
+    label: "Hong Kong HKEX",
+    flag: "🇭🇰",
+    description: "HKEX-listed ETFs (HKD)",
+    color: "from-amber-500/10 to-yellow-500/5",
+    etfs: [
+      { ticker: "2800.HK", label: "Tracker Fund of HK (HSI)" },
+      { ticker: "2828.HK", label: "Hang Seng China Ent" },
+      { ticker: "3033.HK", label: "Hang Seng TECH" },
+      { ticker: "2823.HK", label: "iShares FTSE A50 China" },
+      { ticker: "2840.HK", label: "SPDR Gold" },
+      { ticker: "3067.HK", label: "iShares Hang Seng TECH" },
+      { ticker: "3110.HK", label: "Premia CSI Caixin China Bedrock" },
+      { ticker: "2801.HK", label: "iShares MSCI China" },
+    ],
+  },
+  {
+    id: "xetra",
+    label: "Germany (Xetra UCITS)",
+    flag: "🇩🇪",
+    description: "Xetra-listed UCITS ETFs (EUR)",
+    color: "from-yellow-500/10 to-amber-500/5",
+    etfs: [
+      { ticker: "EUNL.DE", label: "iShares Core MSCI World UCITS" },
+      { ticker: "IUSA.DE", label: "iShares Core S&P 500 UCITS" },
+      { ticker: "EXS1.DE", label: "iShares Core DAX" },
+      { ticker: "SXR8.DE", label: "iShares Core S&P 500 (acc)" },
+      { ticker: "IS3N.DE", label: "iShares Core MSCI EM IMI" },
+      { ticker: "EXSA.DE", label: "iShares STOXX Europe 600" },
+      { ticker: "EUNK.DE", label: "iShares MSCI Europe UCITS" },
+      { ticker: "VWCE.DE", label: "Vanguard FTSE All-World (acc)" },
+    ],
+  },
+  {
+    id: "canada-local",
+    label: "Canada (TSX)",
+    flag: "🇨🇦",
+    description: "TSX-listed ETFs (CAD)",
+    color: "from-red-500/10 to-orange-500/5",
+    etfs: [
+      { ticker: "XIU.TO",  label: "iShares S&P/TSX 60" },
+      { ticker: "XIC.TO",  label: "iShares Core S&P/TSX Composite" },
+      { ticker: "VFV.TO",  label: "Vanguard S&P 500 (CAD)" },
+      { ticker: "VEQT.TO", label: "Vanguard All-Equity" },
+      { ticker: "VGRO.TO", label: "Vanguard Growth (80/20)" },
+      { ticker: "ZSP.TO",  label: "BMO S&P 500" },
+      { ticker: "XEF.TO",  label: "iShares Core MSCI EAFE IMI" },
+      { ticker: "XEC.TO",  label: "iShares Core MSCI EM IMI" },
+    ],
+  },
+  {
+    id: "australia-local",
+    label: "Australia (ASX)",
+    flag: "🇦🇺",
+    description: "ASX-listed ETFs (AUD)",
+    color: "from-teal-500/10 to-cyan-500/5",
+    etfs: [
+      { ticker: "VAS.AX",  label: "Vanguard ASX 300" },
+      { ticker: "A200.AX", label: "BetaShares ASX 200" },
+      { ticker: "IVV.AX",  label: "iShares S&P 500 (AUD)" },
+      { ticker: "VGS.AX",  label: "Vanguard MSCI World (ex-AU)" },
+      { ticker: "NDQ.AX",  label: "BetaShares Nasdaq-100" },
+      { ticker: "VTS.AX",  label: "Vanguard US Total Market" },
+      { ticker: "VEU.AX",  label: "Vanguard All-World ex-US" },
+      { ticker: "VAP.AX",  label: "Vanguard Australian REIT" },
+    ],
+  },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -222,10 +341,20 @@ function fmtPct(v: number | null, dec = 1) {
   return `${v >= 0 ? "+" : ""}${v.toFixed(dec)}%`;
 }
 
+const CCY_SYMBOL: Record<string, string> = {
+  USD: "$", EUR: "€", GBP: "£", INR: "₹", JPY: "¥", CNY: "¥", HKD: "HK$",
+  SGD: "S$", AUD: "A$", CAD: "C$", CHF: "CHF ", KRW: "₩", TWD: "NT$",
+};
+
+function ccySym(currency = "USD") {
+  return CCY_SYMBOL[currency.toUpperCase()] ?? `${currency} `;
+}
+
 function fmtPrice(v: number | null, currency = "USD") {
   if (v == null) return "—";
-  const sym = currency === "INR" ? "₹" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
-  return `${sym}${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const cur = (currency || "USD").toUpperCase();
+  const decimals = cur === "JPY" || cur === "KRW" ? 0 : 2;
+  return `${ccySym(cur)}${v.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
 }
 
 function fmtAum(v: number | null) {
@@ -270,7 +399,7 @@ function ReturnPill({ v, label, tooYoung }: { v: number | null; label: string; t
 // ─── Price chart ─────────────────────────────────────────────────────────────
 function PriceChart({ data, currency }: { data: { date: string; close: number }[]; currency: string }) {
   const sampled = data.length > 260 ? data.filter((_, i) => i % Math.ceil(data.length / 260) === 0) : data;
-  const sym = currency === "INR" ? "₹" : currency === "EUR" ? "€" : "$";
+  const sym = ccySym(currency);
 
   const CustomTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload?.length) return null;
