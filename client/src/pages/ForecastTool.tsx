@@ -636,10 +636,11 @@ export default function ForecastTool() {
             return (
               <Card data-testid="card-analyst-forecast">
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
+                  <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                     <Target className="h-4 w-4 text-primary" />
                     Analyst Consensus
-                    <span className="text-xs font-normal text-muted-foreground ml-1">(Wall Street / sell-side)</span>
+                    <Badge variant="secondary" className="text-[10px] font-medium">12-MONTH HORIZON</Badge>
+                    <span className="text-xs font-normal text-muted-foreground">(Wall Street / sell-side)</span>
                     {a.numberOfAnalysts != null && (
                       <Badge variant="outline" className="ml-auto text-[10px]">{a.numberOfAnalysts} analyst{a.numberOfAnalysts === 1 ? "" : "s"}</Badge>
                     )}
@@ -649,25 +650,25 @@ export default function ForecastTool() {
                   {/* Target price tiles */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-low">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Low Target</p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Low Target <span className="text-muted-foreground/60">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetLow != null ? `${cSym}${fmt(a.targetLow, 0)}` : "—"}</p>
                       {upsideLow != null && (
                         <p className={`text-[11px] ${upsideLow >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideLow, 0)} vs current</p>
                       )}
                     </div>
                     <div className="rounded-lg border-2 border-primary/40 bg-primary/5 p-3" data-testid="tile-analyst-mean">
-                      <p className="text-[11px] text-primary uppercase tracking-wide font-medium">Mean Target</p>
+                      <p className="text-[11px] text-primary uppercase tracking-wide font-medium">Mean Target <span className="opacity-70">· 12-mo</span></p>
                       <p className="text-lg font-mono font-bold mt-0.5">{a.targetMean != null ? `${cSym}${fmt(a.targetMean, 0)}` : "—"}</p>
                       {upsideMean != null && (
                         <p className={`text-[11px] font-medium ${upsideMean >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideMean, 0)} vs current</p>
                       )}
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-median">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Median Target</p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Median Target <span className="text-muted-foreground/60">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetMedian != null ? `${cSym}${fmt(a.targetMedian, 0)}` : "—"}</p>
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-high">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">High Target</p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">High Target <span className="text-muted-foreground/60">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetHigh != null ? `${cSym}${fmt(a.targetHigh, 0)}` : "—"}</p>
                       {upsideHigh != null && (
                         <p className={`text-[11px] ${upsideHigh >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideHigh, 0)} vs current</p>
