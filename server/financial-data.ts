@@ -1405,13 +1405,21 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
 
     const r = result as any;
     const companyName: string | null = r.price?.longName || r.price?.shortName || null;
-    const currency: string = r.price?.currency || 'USD';
-    const currentPrice: number | null = r.price?.regularMarketPrice ?? null;
+    let currency: string = r.price?.currency || 'USD';
+    // London-listed pence-denominated stocks return currency "GBp" or "GBX" with price in pence.
+    // Normalize to GBP (divide price-like fields by 100) so downstream consumers see a single sane unit.
+    const isGbpPence = /^GBP?[xX]$|^GBp$/.test(currency);
+    const px = (v: number | null) => (v != null && isGbpPence ? v / 100 : v);
+    if (isGbpPence) currency = 'GBP';
+
+    const currentPrice: number | null = px(r.price?.regularMarketPrice ?? null);
     const currentPE: number | null =
       r.defaultKeyStatistics?.trailingPE ?? r.summaryDetail?.trailingPE ?? null;
     const marketCap: number | null =
       r.summaryDetail?.marketCap ?? r.defaultKeyStatistics?.marketCap ?? null;
-    const bookValue: number | null = r.defaultKeyStatistics?.bookValue ?? null;
+    // marketCap is reported in actual currency units (pence for GBp), normalize too
+    const marketCapNorm: number | null = px(marketCap);
+    const bookValue: number | null = px(r.defaultKeyStatistics?.bookValue ?? null);
     const sharesOutstanding: number | null = r.defaultKeyStatistics?.sharesOutstanding ?? null;
     const trailingEps: number | null = r.defaultKeyStatistics?.trailingEps ?? null;
 
@@ -1443,7 +1451,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
     }
 
     if (yearMap.size < 2) {
-      const partial = { ...empty, companyName, currency, currentPrice, currentPE, marketCap, bookValue };
+      const partial = { ...empty, companyName, currency, currentPrice, currentPE, marketCap: marketCapNorm, bookValue };
       yahooHistCache[key] = { data: partial, ts: Date.now() };
       return partial;
     }
@@ -1478,14 +1486,14 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
       opm: new Array(years.length).fill(null),
       currentPrice,
       currentPE,
-      marketCap,
+      marketCap: marketCapNorm,
       bookValue,
       roe: null,
       currency,
     };
 
     yahooHistCache[key] = { data, ts: Date.now() };
-    console.log(`[yahoo-hist] ${key}: ${years.length} years, EPS=[${eps.map(v => v?.toFixed(2) ?? 'null').join(',')}], currency=${currency}, trailingEps=${trailingEps}`);
+    console.log(`[yahoo-hist] ${key}: ${years.length} years, EPS=[${eps.map(v => v?.toFixed(2) ?? 'null').join(',')}], currency=${currency}${isGbpPence ? ' (normalized from GBp)' : ''}, trailingEps=${trailingEps}`);
     return data;
   } catch (err: any) {
     console.error(`[yahoo-hist] Error fetching ${key}: ${err.message}`);
@@ -2232,16 +2240,22 @@ export async function getAnalystForecast(yahooTicker: string): Promise<AnalystFo
     const rt = result.recommendationTrend?.trend || [];
     const pr = result.price || {};
 
+    // Normalize GBp (London pence) → GBP so analyst targets render as £, not pence values.
+    let rawCcy: string = pr.currency || fd.financialCurrency || '';
+    const isGbpPence = /^GBP?[xX]$|^GBp$/.test(rawCcy);
+    const px = (v: any) => (typeof v === 'number' ? (isGbpPence ? v / 100 : v) : null);
+    const normCcy = isGbpPence ? 'GBP' : (rawCcy || null);
+
     const data: AnalystForecast = {
       ticker: key,
-      targetMean: typeof fd.targetMeanPrice === 'number' ? fd.targetMeanPrice : null,
-      targetHigh: typeof fd.targetHighPrice === 'number' ? fd.targetHighPrice : null,
-      targetLow: typeof fd.targetLowPrice === 'number' ? fd.targetLowPrice : null,
-      targetMedian: typeof fd.targetMedianPrice === 'number' ? fd.targetMedianPrice : null,
+      targetMean: px(fd.targetMeanPrice),
+      targetHigh: px(fd.targetHighPrice),
+      targetLow: px(fd.targetLowPrice),
+      targetMedian: px(fd.targetMedianPrice),
       numberOfAnalysts: typeof fd.numberOfAnalystOpinions === 'number' ? fd.numberOfAnalystOpinions : null,
       recommendationMean: typeof fd.recommendationMean === 'number' ? fd.recommendationMean : null,
       recommendationKey: typeof fd.recommendationKey === 'string' ? fd.recommendationKey : null,
-      currency: pr.currency || fd.financialCurrency || null,
+      currency: normCcy,
       asOf: new Date().toISOString(),
       trend: Array.isArray(rt) ? rt.slice(0, 4).map((t: any) => ({
         period: String(t.period ?? ''),

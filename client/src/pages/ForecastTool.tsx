@@ -324,17 +324,17 @@ export default function ForecastTool() {
     }
   };
 
-  // Currency display helpers — derived from forecast.currency
-  const cSym = (forecast?.currency === 'USD' ? '$' :
-                forecast?.currency === 'KRW' ? '₩' :
-                forecast?.currency === 'HKD' ? 'HK$' :
-                forecast?.currency === 'CNY' ? '¥' :
-                forecast?.currency === 'TWD' ? 'NT$' :
-                forecast?.currency === 'JPY' ? '¥' :
-                forecast?.currency === 'GBP' ? '£' :
-                forecast?.currency === 'EUR' ? '€' :
-                '₹');
-  const isIndianData = !forecast?.currency || forecast.currency === 'INR';
+  // Currency display helpers — derived from forecast.currency (case-insensitive).
+  // GBp/GBX are normalized to GBP server-side; any unknown code falls back to the ISO code
+  // itself (e.g. "SGD ", "CHF ") rather than misleadingly defaulting to ₹.
+  const rawCcy = (forecast?.currency || '').toUpperCase();
+  const SYMBOLS: Record<string, string> = {
+    INR: '₹', USD: '$', GBP: '£', EUR: '€', JPY: '¥', CNY: '¥',
+    KRW: '₩', HKD: 'HK$', SGD: 'S$', AUD: 'A$', CAD: 'C$',
+    CHF: 'Fr ', TWD: 'NT$', BRL: 'R$',
+  };
+  const cSym = SYMBOLS[rawCcy] || (rawCcy ? `${rawCcy} ` : '₹');
+  const isIndianData = !rawCcy || rawCcy === 'INR';
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];

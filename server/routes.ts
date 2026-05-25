@@ -9869,11 +9869,15 @@ Respond with ONLY valid JSON:
         });
         const quotes: any[] = (result?.quotes || []).filter((q: any) => q.close != null);
         if (quotes.length > 5) {
+          // London-listed pence stocks (GBp/GBX) — convert to GBP so chart shows £ not pence
+          let rawCcy: string = result?.meta?.currency || "USD";
+          const isGbpPence = /^GBP?[xX]$|^GBp$/.test(rawCcy);
+          const div = isGbpPence ? 100 : 1;
+          const currency = isGbpPence ? "GBP" : rawCcy;
           const prices = quotes.map((q: any) => ({
             date: (q.date instanceof Date ? q.date : new Date(q.date)).toISOString().slice(0, 10),
-            close: q.close,
+            close: q.close / div,
           }));
-          const currency = result?.meta?.currency || "USD";
           const payload = { ticker: t, currency, range, prices };
           stockPriceCache.set(cacheKey, { ts: Date.now(), data: payload });
           res.json(payload);
