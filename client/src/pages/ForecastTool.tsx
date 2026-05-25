@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   Legend, ReferenceLine, Cell, ResponsiveContainer, BarChart,
+  AreaChart, Area,
 } from "recharts";
 import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
@@ -98,6 +99,124 @@ const RevenueTooltip = ({ active, payload, label, cSym = '₹', isIndian = true 
 };
 
 const PE_SENSITIVITY_MULTIPLES = [0.7, 0.85, 1.0, 1.15, 1.30];
+
+function PriceHistoryChart({ ticker, currency }: { ticker: string; currency?: string }) {
+  const [range, setRange] = useState<"1y" | "2y" | "5y" | "10y">("5y");
+  const { data, isLoading, error } = useQuery<any>({
+    queryKey: ["/api/stock-prices", ticker, range, currency],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ range });
+      if (currency) qs.set("currency", currency);
+      const r = await fetch(`/api/stock-prices/${encodeURIComponent(ticker)}?${qs.toString()}`);
+      if (!r.ok) throw new Error("no prices");
+      return r.json();
+    },
+    enabled: !!ticker,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const ccy = (data?.currency || currency || "USD").toUpperCase();
+  const sym = ccy === "INR" ? "₹" : ccy === "USD" ? "$" : ccy === "EUR" ? "€" : ccy === "GBP" ? "£"
+    : ccy === "JPY" ? "¥" : ccy === "HKD" ? "HK$" : ccy === "SGD" ? "S$" : ccy === "AUD" ? "A$"
+    : ccy === "CAD" ? "C$" : ccy === "CHF" ? "Fr" : ccy === "KRW" ? "₩" : ccy === "TWD" ? "NT$" : "";
+  const dec = ccy === "JPY" || ccy === "KRW" ? 0 : 2;
+
+  const prices: { date: string; close: number }[] = data?.prices || [];
+  const first = prices[0]?.close;
+  const last = prices[prices.length - 1]?.close;
+  const change = first && last ? ((last - first) / first) * 100 : null;
+  const isUp = (change ?? 0) >= 0;
+
+  const fmtDate = (d: string) => {
+    const dt = new Date(d);
+    return range === "1y" ? dt.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      : dt.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+  };
+
+  return (
+    <Card data-testid="card-price-history">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2 flex-wrap">
+          <BarChart3 className="h-4 w-4 text-primary" />
+          Price History
+          {last != null && (
+            <span className="text-sm font-mono text-foreground" data-testid="text-current-price">
+              {sym}{last.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}
+            </span>
+          )}
+          {change != null && (
+            <Badge variant="outline" className={isUp ? "text-emerald-600 border-emerald-500/40" : "text-rose-600 border-rose-500/40"} data-testid="badge-price-change">
+              {isUp ? "+" : ""}{change.toFixed(1)}% · {range.toUpperCase()}
+            </Badge>
+          )}
+          <div className="ml-auto flex gap-1">
+            {(["1y", "2y", "5y", "10y"] as const).map(r => (
+              <Button
+                key={r}
+                size="sm"
+                variant={range === r ? "default" : "outline"}
+                className="h-7 px-2.5 text-xs"
+                onClick={() => setRange(r)}
+                data-testid={`button-range-${r}`}
+              >
+                {r.toUpperCase()}
+              </Button>
+            ))}
+          </div>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <Skeleton className="h-[260px] w-full" />
+        ) : error || !prices.length ? (
+          <div className="h-[260px] flex items-center justify-center text-sm text-muted-foreground">
+            Price history unavailable for this ticker.
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height={260}>
+            <AreaChart data={prices} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+              <defs>
+                <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={isUp ? "#10b981" : "#f43f5e"} stopOpacity={0.3} />
+                  <stop offset="100%" stopColor={isUp ? "#10b981" : "#f43f5e"} stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.4} />
+              <XAxis
+                dataKey="date"
+                tick={{ fontSize: 11 }}
+                tickLine={false}
+                tickFormatter={fmtDate}
+                minTickGap={40}
+              />
+              <YAxis
+                tick={{ fontSize: 11 }}
+                tickLine={false}
+                axisLine={false}
+                domain={["auto", "auto"]}
+                tickFormatter={v => `${sym}${Number(v).toLocaleString(undefined, { maximumFractionDigits: dec })}`}
+                width={70}
+              />
+              <Tooltip
+                contentStyle={{ background: "hsl(var(--background))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 12 }}
+                labelFormatter={(d) => new Date(d as string).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}
+                formatter={(v: any) => [`${sym}${Number(v).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`, "Close"]}
+              />
+              <Area
+                type="monotone"
+                dataKey="close"
+                stroke={isUp ? "#10b981" : "#f43f5e"}
+                strokeWidth={2}
+                fill="url(#priceFill)"
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function ForecastTool() {
   const queryClient = useQueryClient();
@@ -733,6 +852,12 @@ export default function ForecastTool() {
               <span className="text-muted-foreground">{forecast.disruption.description}</span>
             </div>
           )}
+
+          {/* Historical Price Chart */}
+          <PriceHistoryChart
+            ticker={(forecast as any).resolvedTicker || forecast.ticker}
+            currency={forecast.currency}
+          />
 
           {/* EPS Chart */}
           <Card>

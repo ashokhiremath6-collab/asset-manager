@@ -8608,9 +8608,17 @@ Respond with ONLY valid JSON:
         console.log(`[forecast] Bare alpha name "${raw}" (>5 chars) — searching Yahoo Finance for a foreign ticker`);
         try {
           const results = await searchYahooFinance(raw);
-          const foreignMatch = (results as any[]).find((r: any) =>
+          // If ANY result is an Indian listing, the user almost certainly means the Indian stock
+          // (e.g. HDFCBANK → HDFCBANK.NS, not HDB ADR). Fall through to Screener resolution.
+          const hasIndianMatch = (results as any[]).some((r: any) =>
+            r.ticker && /\.(NS|BO|BSE|NSE)$/i.test(r.ticker)
+          );
+          const foreignMatch = hasIndianMatch ? null : (results as any[]).find((r: any) =>
             r.ticker && !/\.(NS|BO|BSE|NSE)$/i.test(r.ticker) && (r.quoteType === 'EQUITY' || !r.quoteType)
           );
+          if (hasIndianMatch) {
+            console.log(`[forecast] "${raw}" has Indian listing(s) in Yahoo results — using Screener path`);
+          }
           if (foreignMatch) {
             const yTicker = String(foreignMatch.ticker).toUpperCase();
             console.log(`[forecast] Yahoo name match: "${raw}" → ${yTicker}`);
@@ -9813,6 +9821,69 @@ Respond with ONLY valid JSON:
     } catch (e: any) {
       res.status(500).json({ message: e.message });
     }
+  });
+
+  // ─── Stock price history (for Forecast page chart) ──────────────────────
+  // Tries the ticker as-is, then `.NS`, then `.BO` so it works for both foreign and Indian names.
+  const stockPriceCache = new Map<string, { ts: number; data: any }>();
+  const STOCK_PRICE_TTL = 10 * 60 * 1000;
+
+  app.get("/api/stock-prices/:ticker", async (req: Request, res: Response) => {
+    const ticker = (req.params.ticker || "").trim().toUpperCase();
+    const range = ((req.query.range as string) || "5y").toLowerCase();
+    if (!ticker) { res.status(400).json({ error: "ticker required" }); return; }
+
+    const cacheKey = `${ticker}|${range}|${String(req.query.currency || "").toUpperCase()}`;
+    const cached = stockPriceCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < STOCK_PRICE_TTL) { res.json(cached.data); return; }
+    // Bounded LRU-ish: prune oldest entries when map grows too large
+    if (stockPriceCache.size > 500) {
+      const oldest = [...stockPriceCache.entries()].sort((a, b) => a[1].ts - b[1].ts).slice(0, 100);
+      for (const [k] of oldest) stockPriceCache.delete(k);
+    }
+
+    const yearsBack: Record<string, number> = { "1y": 1, "2y": 2, "5y": 5, "10y": 10, "max": 20 };
+    const years = yearsBack[range] ?? 5;
+    const period1 = new Date(Date.now() - years * 365.25 * 24 * 60 * 60 * 1000);
+    const interval: any = years >= 10 ? "1mo" : years >= 5 ? "1wk" : "1d";
+
+    // Currency/market hint from caller — when known to be Indian, try .NS/.BO FIRST so
+    // ambiguous bare tickers (e.g. INFY which has both NYSE ADR and NSE listings) resolve
+    // to the correct exchange and currency.
+    const hint = String(req.query.currency || req.query.market || "").toUpperCase();
+    const preferIndian = hint === "INR" || hint === "INDIA" || hint === "NSE" || hint === "BSE";
+
+    const candidates: string[] = [];
+    if (/\./.test(ticker)) {
+      candidates.push(ticker);
+    } else if (preferIndian) {
+      candidates.push(`${ticker}.NS`, `${ticker}.BO`, ticker);
+    } else {
+      candidates.push(ticker, `${ticker}.NS`, `${ticker}.BO`);
+    }
+
+    for (const t of candidates) {
+      try {
+        const result: any = await yahooFinanceRoutes.chart(t, {
+          period1, period2: new Date(), interval,
+        });
+        const quotes: any[] = (result?.quotes || []).filter((q: any) => q.close != null);
+        if (quotes.length > 5) {
+          const prices = quotes.map((q: any) => ({
+            date: (q.date instanceof Date ? q.date : new Date(q.date)).toISOString().slice(0, 10),
+            close: q.close,
+          }));
+          const currency = result?.meta?.currency || "USD";
+          const payload = { ticker: t, currency, range, prices };
+          stockPriceCache.set(cacheKey, { ts: Date.now(), data: payload });
+          res.json(payload);
+          return;
+        }
+      } catch (e: any) {
+        console.log(`[stock-prices] ${t} failed: ${e?.message}`);
+      }
+    }
+    res.status(404).json({ error: "No price history found", tried: candidates });
   });
 
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
