@@ -8530,6 +8530,21 @@ Respond with ONLY valid JSON:
     }
   }
 
+  // Best-effort analyst forecast lookup; tries each candidate Yahoo ticker in order.
+  async function fetchAnalystForecastForCandidates(candidates: string[]): Promise<any> {
+    try {
+      const { getAnalystForecast } = await import("./financial-data");
+      for (const c of candidates) {
+        if (!c) continue;
+        const a = await getAnalystForecast(c);
+        if (a && (a.targetMean != null || (a.numberOfAnalysts ?? 0) > 0)) return a;
+      }
+    } catch (e: any) {
+      console.log(`[forecast] Analyst lookup failed: ${e?.message}`);
+    }
+    return null;
+  }
+
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {
       const { ticker } = req.params;
@@ -8552,7 +8567,8 @@ Respond with ONLY valid JSON:
         const longRun = getForecastLongRunCAGR(upperTicker, historicals.currency);
         const forecast = computeStockForecast(historicals, peerMedianPE, longRun);
         console.log(`[forecast] Yahoo result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
-        return res.json({ ...forecast, resolvedTicker: historicals.ticker });
+        const analystForecast = await fetchAnalystForecastForCandidates([upperTicker, historicals.ticker]);
+        return res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
       }
 
       // ── Path B: US bare ticker (no suffix, looks like US stock: all alpha, ≤5 chars) ──
@@ -8569,7 +8585,8 @@ Respond with ONLY valid JSON:
           const longRun = getForecastLongRunCAGR(upperTicker, yahooHist.currency);
           const forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
           console.log(`[forecast] Yahoo first result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
-          return res.json({ ...forecast, resolvedTicker: yahooHist.ticker });
+          const analystForecast = await fetchAnalystForecastForCandidates([upperTicker, yahooHist.ticker]);
+          return res.json({ ...forecast, resolvedTicker: yahooHist.ticker, analystForecast });
         }
         console.log(`[forecast] Yahoo first miss for "${upperTicker}" (no company or INR currency) — falling back to Screener`);
       }
@@ -8685,27 +8702,9 @@ Respond with ONLY valid JSON:
         }
       }
 
-      // ── Analyst consensus (best-effort, parallel to nothing — just before send) ──
-      // Pick the correct Yahoo ticker for the analyst lookup:
-      //  - foreign / US bare: use the original upper ticker
-      //  - Indian (Screener path): try `.NS` first, then `.BO`
-      let analystForecast: any = null;
-      try {
-        const { getAnalystForecast } = await import("./financial-data");
-        const candidates: string[] = [];
-        if (isDefinitelyForeign || looksLikeUSTicker) {
-          candidates.push(upperTicker);
-        } else {
-          const slug = (historicals.ticker || screenerTicker).replace(/\.(NS|BO|BSE|NSE)$/i, "");
-          candidates.push(`${slug}.NS`, `${slug}.BO`);
-        }
-        for (const c of candidates) {
-          const a = await getAnalystForecast(c);
-          if (a && (a.targetMean != null || a.numberOfAnalysts != null)) { analystForecast = a; break; }
-        }
-      } catch (e: any) {
-        console.log(`[forecast] Analyst lookup failed: ${e?.message}`);
-      }
+      // ── Analyst consensus (best-effort) — Indian Screener path: try `.NS` then `.BO` ──
+      const slug = (historicals.ticker || screenerTicker).replace(/\.(NS|BO|BSE|NSE)$/i, "");
+      const analystForecast = await fetchAnalystForecastForCandidates([`${slug}.NS`, `${slug}.BO`]);
 
       res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
     } catch (err: any) {
