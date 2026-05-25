@@ -8601,6 +8601,39 @@ Respond with ONLY valid JSON:
       // For these, try Yahoo Finance FIRST — Screener may have a random Indian company with the same slug
       const looksLikeUSTicker = !looksLikeName && /^[A-Z]{1,5}$/.test(raw) && !isIndian;
 
+      // ── Path B.5: Looks like a foreign COMPANY NAME (alpha-only, >5 chars, no Indian suffix) ──
+      // E.g. "PALANTIR", "TESLA", "NVIDIA". Search Yahoo Finance, prefer a non-Indian equity match,
+      // then route to the Yahoo foreign path. Indian-listed matches fall through to Screener resolution.
+      if (!isIndian && !looksLikeName && /^[A-Z]+$/.test(raw) && raw.length > 5) {
+        console.log(`[forecast] Bare alpha name "${raw}" (>5 chars) — searching Yahoo Finance for a foreign ticker`);
+        try {
+          const results = await searchYahooFinance(raw);
+          const foreignMatch = (results as any[]).find((r: any) =>
+            r.ticker && !/\.(NS|BO|BSE|NSE)$/i.test(r.ticker) && (r.quoteType === 'EQUITY' || !r.quoteType)
+          );
+          if (foreignMatch) {
+            const yTicker = String(foreignMatch.ticker).toUpperCase();
+            console.log(`[forecast] Yahoo name match: "${raw}" → ${yTicker}`);
+            const [historicals, peerMedianPE] = await Promise.all([
+              getYahooHistoricals(yTicker),
+              getYahooPeerMedianPE(yTicker),
+            ]);
+            if (historicals.companyName) {
+              const longRun = getForecastLongRunCAGR(yTicker, historicals.currency);
+              const forecast = computeStockForecast(historicals, peerMedianPE, longRun);
+              console.log(`[forecast] Yahoo name-resolved result for ${yTicker}: status=${forecast.status}, company=${forecast.companyName}`);
+              const analystForecast = await fetchAnalystForecastForCandidates([yTicker, historicals.ticker]);
+              return res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
+            }
+            console.log(`[forecast] Yahoo name match ${yTicker} returned no historicals — falling through`);
+          } else {
+            console.log(`[forecast] No foreign Yahoo match for "${raw}" — falling through to Screener`);
+          }
+        } catch (e: any) {
+          console.log(`[forecast] Yahoo name search failed for "${raw}": ${e?.message}`);
+        }
+      }
+
       if (looksLikeUSTicker) {
         console.log(`[forecast] Bare US-style ticker "${upperTicker}" — trying Yahoo Finance first`);
         const [yahooHist, yahooPeerPE] = await Promise.all([
