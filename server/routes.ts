@@ -26,12 +26,38 @@ import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from ".
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
+import fs from "fs";
+import path from "path";
 import YahooFinanceDefault from "yahoo-finance2";
 const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
-const SERVER_BUILD_TIME = Date.now().toString();
+
+// Build identifier that is STABLE across server process restarts of the same deployment.
+// Using Date.now() at process start caused false "new version" banners on every cold start
+// or when the load balancer routed to a different instance. We now prefer (in order):
+//   1. Replit deployment env vars (set by the deploy pipeline, stable per deploy)
+//   2. mtime of package.json (changes only when code is rebuilt/redeployed)
+//   3. process start time (last-resort fallback for purely local runs)
+function computeServerBuildId(): string {
+  const envId =
+    process.env.REPLIT_DEPLOYMENT_ID ||
+    process.env.REPL_DEPLOYMENT_ID ||
+    process.env.REPLIT_DEPLOYMENT_VERSION ||
+    process.env.DEPLOYMENT_ID ||
+    process.env.GIT_COMMIT ||
+    process.env.COMMIT_SHA;
+  if (envId) return String(envId);
+  try {
+    const pkgPath = path.resolve(process.cwd(), "package.json");
+    const mtimeMs = fs.statSync(pkgPath).mtimeMs;
+    if (mtimeMs > 0) return `pkg-${Math.floor(mtimeMs)}`;
+  } catch {}
+  return `pid-${Date.now()}`;
+}
+const SERVER_BUILD_TIME = computeServerBuildId();
+console.log(`[version] Server build id: ${SERVER_BUILD_TIME}`);
 
 let bulkMetricsResultCache: { data: any[]; timestamp: number } | null = null;
 const BULK_METRICS_RESULT_TTL = 5 * 60 * 1000;
