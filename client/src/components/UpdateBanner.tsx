@@ -9,6 +9,10 @@ export function UpdateBanner() {
   const initialBuildTime = useRef<string | null>(null);
 
   useEffect(() => {
+    // Skip in development: SERVER_BUILD_TIME is regenerated on every tsx restart
+    // (and the dev server restarts frequently via HMR), which would spam the banner.
+    if (import.meta.env.DEV) return;
+
     let timer: ReturnType<typeof setInterval>;
 
     async function checkVersion() {
