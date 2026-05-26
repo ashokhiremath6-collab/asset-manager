@@ -151,6 +151,12 @@ export const api = {
 
   // Security Search
   searchSecurities: (q: string) => fetchAPI(`/search/securities?q=${encodeURIComponent(q)}`),
+  getMetricsByTicker: (ticker: string, name?: string, market?: string) => {
+    const params = new URLSearchParams({ ticker });
+    if (name) params.set("name", name);
+    if (market) params.set("market", market);
+    return fetchAPI(`/metrics-by-ticker?${params.toString()}`);
+  },
 
   // Bulk MF Import
   bulkMfImport: async (files: File[]) => {

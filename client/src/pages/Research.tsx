@@ -919,6 +919,9 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
   const [lookupResults, setLookupResults] = useState<any[]>([]);
   const [lookupSearching, setLookupSearching] = useState(false);
   const [addingTicker, setAddingTicker] = useState<string | null>(null);
+  // Inline ad-hoc lookup: when filter has no portfolio matches, auto-search market & fetch metrics
+  const [adhocRows, setAdhocRows] = useState<any[]>([]);
+  const [adhocLoading, setAdhocLoading] = useState(false);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -945,6 +948,42 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
       if (typeof va === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
       return sortDir === "asc" ? va - vb : vb - va;
     });
+
+  // Auto-search the whole market when the filter has no portfolio matches.
+  // Fetches metrics for top results and renders them inline as ad-hoc rows
+  // so the user can see numbers without saving anything.
+  useEffect(() => {
+    const q = searchFilter.trim();
+    if (!q || q.length < 3) { setAdhocRows([]); setAdhocLoading(false); return; }
+    // If portfolio already has matches, suppress ad-hoc lookup
+    const portfolioMatch = companies.some((c: any) => {
+      const s = q.toLowerCase();
+      return c.name.toLowerCase().includes(s) || (c.ticker || "").toLowerCase().includes(s);
+    });
+    if (portfolioMatch) { setAdhocRows([]); setAdhocLoading(false); return; }
+
+    let cancelled = false;
+    setAdhocLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const results = await api.searchSecurities(q) as any[];
+        if (cancelled) return;
+        const top = (results || []).slice(0, 3);
+        if (top.length === 0) { setAdhocRows([]); setAdhocLoading(false); return; }
+        const rows = await Promise.all(top.map(async (r: any) => {
+          try {
+            return await api.getMetricsByTicker(r.ticker, r.name, r.market);
+          } catch {
+            return { id: `adhoc-${r.ticker}`, name: r.name, ticker: r.ticker, sector: null, market: r.market, exchange: r.exchange, metrics: null, isAdhoc: true };
+          }
+        }));
+        if (!cancelled) { setAdhocRows(rows); setAdhocLoading(false); }
+      } catch {
+        if (!cancelled) { setAdhocRows([]); setAdhocLoading(false); }
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [searchFilter, companies]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -1221,33 +1260,64 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                       </TableRow>
                     );
                   })}
-                  {filtered.length === 0 && (
+                  {/* Inline ad-hoc lookup rows: shown when filter has no portfolio match */}
+                  {filtered.length === 0 && adhocRows.length > 0 && (
+                    <>
+                      <TableRow className="bg-muted/20">
+                        <TableCell colSpan={14} className="py-2 text-[11px] text-muted-foreground font-medium">
+                          Global market lookup for "{searchFilter.trim()}" — not in your portfolio
+                        </TableCell>
+                      </TableRow>
+                      {adhocRows.map((c: any) => {
+                        const m = c.metrics || {};
+                        return (
+                          <TableRow
+                            key={c.id}
+                            className="cursor-pointer hover:bg-muted/40 transition-colors"
+                            onClick={() => onSelectCompany(c)}
+                            data-testid={`row-adhoc-${c.ticker}`}
+                          >
+                            <TableCell className="sticky left-0 bg-background z-10">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-sm font-medium">{c.name}</span>
+                                <span className="text-[10px] font-mono text-muted-foreground">{c.ticker}</span>
+                                <Badge variant="outline" className="text-[9px] font-normal h-4 px-1">global</Badge>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-[10px] font-normal">{c.sector || "—"}</Badge>
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmtPrice(m.currentPrice, detectCurrencyFromTicker(c.ticker, c.exchange))}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.marketCap, { crore: true, currency: detectCurrencyFromTicker(c.ticker, c.exchange) })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.trailingPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{c.sectorPE ? fmt(c.sectorPE, { decimals: 1 }) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.forwardPE, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.evToEbitda, { decimals: 1 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.priceToBook, { decimals: 2 })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.roe, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.roce, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.netMargin, { pct: true })}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{fmt(m.revenueGrowth, { pct: true })}</TableCell>
+                            <TableCell><ChevronRight className="size-3.5 text-muted-foreground" /></TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </>
+                  )}
+                  {filtered.length === 0 && adhocRows.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={14} className="text-center text-muted-foreground py-12 text-sm">
-                        <div className="space-y-3">
+                        <div className="space-y-2">
                           <p>
                             {companies.length === 0 ? "No companies in this portfolio." : "No companies match your filters."}
                           </p>
-                          {searchFilter.trim() && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 text-xs"
-                              onClick={() => {
-                                setLookupQuery(searchFilter.trim());
-                                setLookupSearching(true);
-                                setLookupOpen(true);
-                                api.searchSecurities(searchFilter.trim()).then((results: any) => {
-                                  setLookupResults(results || []);
-                                }).catch(() => {
-                                  toast({ title: "Search failed", variant: "destructive" });
-                                }).finally(() => setLookupSearching(false));
-                              }}
-                              data-testid="button-search-any-stock-empty"
-                            >
-                              <Search className="size-3 mr-1.5" />
-                              Search the whole market for "{searchFilter.trim()}"
-                            </Button>
+                          {searchFilter.trim() && searchFilter.trim().length >= 3 && (
+                            <p className="text-xs">
+                              {adhocLoading ? `Searching the whole market for "${searchFilter.trim()}"…` : `No market results for "${searchFilter.trim()}".`}
+                            </p>
+                          )}
+                          {searchFilter.trim() && searchFilter.trim().length < 3 && (
+                            <p className="text-xs">Type at least 3 characters to search the global market.</p>
                           )}
                         </div>
                       </TableCell>

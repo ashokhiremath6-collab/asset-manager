@@ -2414,6 +2414,38 @@ export async function registerRoutes(
     res.json(created);
   });
 
+  // ─── Ad-hoc ticker metrics (Valuation Dashboard inline lookup) ────
+  // Returns a single row in the same shape as bulk-metrics for a ticker
+  // that may not exist in the global companies table. Used when the user
+  // types a name in the dashboard filter and we want to show numbers
+  // inline without persisting the company.
+  app.get("/api/metrics-by-ticker", async (req: Request, res: Response) => {
+    try {
+      const ticker = (req.query.ticker as string || "").trim();
+      if (!ticker) { res.status(400).json({ error: "ticker required" }); return; }
+      const name = (req.query.name as string || ticker).trim();
+      const market = (req.query.market as string || (isIndianTicker(ticker) ? "India" : "US")).trim();
+      const screenerMap = getScreenerTickerMap();
+      const screenerTicker = screenerMap[ticker] || undefined;
+      const metrics = await getStockMetrics(ticker, screenerTicker, name, market);
+      const sector = (metrics as any)?.sector || null;
+      res.json({
+        id: `adhoc-${ticker}`,
+        name,
+        ticker,
+        sector,
+        market,
+        exchange: isIndianTicker(ticker) ? (ticker.endsWith(".BO") ? "BSE" : "NSE") : market,
+        sectorPE: sector ? getSectorPE(sector) : null,
+        metrics,
+        isAdhoc: true,
+      });
+    } catch (err: any) {
+      console.error("[metrics-by-ticker] Error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // ─── Security Search (Yahoo Finance + Screener fallback for Indian smallcaps) ─
   app.get("/api/search/securities", async (req: Request, res: Response) => {
     const q = (req.query.q as string || "").trim();
