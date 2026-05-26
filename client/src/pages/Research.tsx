@@ -976,21 +976,31 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
           </SelectContent>
         </Select>
         <Badge variant="secondary" className="text-xs">{filtered.length} companies</Badge>
-        {isResearchedTab && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setLookupOpen(true)}
-            className="h-8 text-xs"
-            data-testid="button-lookup-equity"
-          >
-            <Plus className="size-3 mr-1" />
-            Lookup Equity
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            // Prefill with current search box so user doesn't retype
+            if (searchFilter.trim()) {
+              setLookupQuery(searchFilter.trim());
+              setLookupSearching(true);
+              api.searchSecurities(searchFilter.trim()).then((results: any) => {
+                setLookupResults(results || []);
+              }).catch(() => {
+                toast({ title: "Search failed", variant: "destructive" });
+              }).finally(() => setLookupSearching(false));
+            }
+            setLookupOpen(true);
+          }}
+          className="h-8 text-xs"
+          data-testid="button-lookup-equity"
+        >
+          <Search className="size-3 mr-1" />
+          Search Any Stock
+        </Button>
       </div>
 
-      {isResearchedTab && (
+      {(
         <Dialog open={lookupOpen} onOpenChange={(open) => { setLookupOpen(open); if (!open) { setLookupQuery(""); setLookupResults([]); } }}>
           <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
             <DialogHeader>
@@ -1205,7 +1215,32 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
                   {filtered.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={14} className="text-center text-muted-foreground py-12 text-sm">
-                        {companies.length === 0 ? "No companies in this portfolio." : "No companies match your filters."}
+                        <div className="space-y-3">
+                          <p>
+                            {companies.length === 0 ? "No companies in this portfolio." : "No companies match your filters."}
+                          </p>
+                          {searchFilter.trim() && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs"
+                              onClick={() => {
+                                setLookupQuery(searchFilter.trim());
+                                setLookupSearching(true);
+                                setLookupOpen(true);
+                                api.searchSecurities(searchFilter.trim()).then((results: any) => {
+                                  setLookupResults(results || []);
+                                }).catch(() => {
+                                  toast({ title: "Search failed", variant: "destructive" });
+                                }).finally(() => setLookupSearching(false));
+                              }}
+                              data-testid="button-search-any-stock-empty"
+                            >
+                              <Search className="size-3 mr-1.5" />
+                              Search the whole market for "{searchFilter.trim()}"
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   )}
