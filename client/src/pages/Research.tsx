@@ -99,6 +99,12 @@ export default function Research() {
     },
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
+    // Poll while the server returns an empty array (cold-start background fetch in progress).
+    // Stop polling as soon as data arrives.
+    refetchInterval: (q) => {
+      const d: any = q.state.data;
+      return Array.isArray(d) && d.length === 0 ? 8000 : false;
+    },
   });
 
   function handleForceRefresh() {
@@ -1024,31 +1030,15 @@ function ValuationTable({ companies, isLoading, isError, onSelectCompany, initia
           </SelectContent>
         </Select>
         <Badge variant="secondary" className="text-xs">{filtered.length} companies</Badge>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            // Prefill with current search box so user doesn't retype
-            if (searchFilter.trim()) {
-              setLookupQuery(searchFilter.trim());
-              setLookupSearching(true);
-              api.searchSecurities(searchFilter.trim()).then((results: any) => {
-                setLookupResults(results || []);
-              }).catch(() => {
-                toast({ title: "Search failed", variant: "destructive" });
-              }).finally(() => setLookupSearching(false));
-            }
-            setLookupOpen(true);
-          }}
-          className="h-8 text-xs"
-          data-testid="button-lookup-equity"
-        >
-          <Search className="size-3 mr-1" />
-          Search Any Stock
-        </Button>
+        {searchFilter.trim() && filtered.length === 0 && adhocLoading && (
+          <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+            <RefreshCw className="size-3 animate-spin" />
+            Searching market…
+          </span>
+        )}
       </div>
 
-      {(
+      {false && (
         <Dialog open={lookupOpen} onOpenChange={(open) => { setLookupOpen(open); if (!open) { setLookupQuery(""); setLookupResults([]); } }}>
           <DialogContent className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
             <DialogHeader>

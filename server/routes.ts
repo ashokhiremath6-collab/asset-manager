@@ -2022,13 +2022,22 @@ export async function registerRoutes(
         }
       }
 
-      // True cold start: no cache at all, fetch synchronously
-      const visibleUserIds = await getVisibleUserIds(req);
-      const result = await runBulkMetricsFetch(visibleUserIds);
-      bulkMetricsResultCache = { data: result, timestamp: Date.now() };
-      bulkMetricsRefreshing = false;
-      await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(result)).catch(() => {});
-      res.json(result);
+      // True cold start: no cache at all. Return empty array immediately and fetch
+      // in the background — synchronous fetch hangs the UI for 60+ seconds when
+      // Yahoo's quoteSummary times out on a dozen+ tickers (which is routine).
+      if (!bulkMetricsRefreshing) {
+        bulkMetricsRefreshing = true;
+        getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(async data => {
+          bulkMetricsResultCache = { data, timestamp: Date.now() };
+          bulkMetricsRefreshing = false;
+          await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(data)).catch(() => {});
+          console.log("[bulk-metrics] Cold-start background fetch complete.");
+        }).catch(err => {
+          bulkMetricsRefreshing = false;
+          console.error("[bulk-metrics] Cold-start background fetch failed:", err.message);
+        });
+      }
+      res.json([]);
     } catch (err: any) {
       console.error("[bulk-metrics] Error:", err.message);
       res.status(500).json({ error: err.message });
