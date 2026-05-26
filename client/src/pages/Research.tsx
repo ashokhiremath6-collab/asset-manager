@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearch, useLocation } from "wouter";
 import { api } from "@/lib/api";
@@ -89,16 +89,21 @@ export default function Research() {
   const [deepLinkFilter, setDeepLinkFilter] = useState("");
   const [viewMode, setViewMode] = useState<"valuation" | "marketcap" | "industry">("valuation");
 
-  const [forceRefreshKey, setForceRefreshKey] = useState(0);
-  const { data: bulkData, isLoading, isError, refetch } = useQuery({
-    queryKey: ["bulk-metrics", forceRefreshKey],
-    queryFn: () => api.getBulkMetrics(forceRefreshKey > 0),
+  const forceNextRef = useRef(false);
+  const { data: bulkData, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ["bulk-metrics"],
+    queryFn: () => {
+      const force = forceNextRef.current;
+      forceNextRef.current = false;
+      return api.getBulkMetrics(force);
+    },
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
 
   function handleForceRefresh() {
-    setForceRefreshKey(k => k + 1);
+    forceNextRef.current = true;
+    refetch();
     toast({
       title: "Refreshing in the background",
       description: "Live metrics will update shortly. Click Refresh again in a minute to see the fresh data.",
@@ -337,8 +342,8 @@ export default function Research() {
           <h2 className="text-2xl font-bold tracking-tight" data-testid="text-research-title">Valuation Dashboard</h2>
           <p className="text-sm text-muted-foreground">Live financial metrics by portfolio</p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleForceRefresh} disabled={isLoading} data-testid="button-refresh-metrics">
-          <RefreshCw className={`size-3.5 mr-1.5 ${isLoading ? "animate-spin" : ""}`} /> Refresh
+        <Button variant="outline" size="sm" onClick={handleForceRefresh} disabled={isFetching} data-testid="button-refresh-metrics">
+          <RefreshCw className={`size-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} /> Refresh
         </Button>
       </div>
 

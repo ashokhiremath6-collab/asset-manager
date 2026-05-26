@@ -1947,11 +1947,25 @@ export async function registerRoutes(
         return res.json(bulkMetricsResultCache!.data);
       }
 
-      // FORCE refresh requested by user (Refresh button): kick off a background fetch and
-      // return current cached data immediately so the UI doesn't hang on slow Yahoo calls.
-      // The next page load (or the user clicking Refresh again) will pick up the fresh data.
-      if (force && bulkMetricsResultCache) {
-        const staleData = bulkMetricsResultCache.data;
+      // FORCE refresh requested by user (Refresh button): NEVER block. Return whatever
+      // we have (in-memory cache → DB cache → empty array) and kick off the refresh in
+      // the background. Yahoo's quoteSummary frequently times out at 15s × 26 tickers,
+      // so a synchronous fetch hangs the UI for over a minute.
+      if (force) {
+        let staleData: any[] = [];
+        if (bulkMetricsResultCache) {
+          staleData = bulkMetricsResultCache.data;
+        } else {
+          const dbCache = await storage.getSystemCache(BULK_METRICS_DB_CACHE_KEY).catch(() => undefined);
+          if (dbCache) {
+            try {
+              const parsed = JSON.parse(dbCache.value);
+              const age = now - new Date(dbCache.updatedAt).getTime();
+              bulkMetricsResultCache = { data: parsed, timestamp: Date.now() - age };
+              staleData = parsed;
+            } catch {}
+          }
+        }
         if (!bulkMetricsRefreshing) {
           bulkMetricsRefreshing = true;
           getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(async data => {
