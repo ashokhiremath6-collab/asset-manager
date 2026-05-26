@@ -99,6 +99,10 @@ export default function Research() {
 
   function handleForceRefresh() {
     setForceRefreshKey(k => k + 1);
+    toast({
+      title: "Refreshing in the background",
+      description: "Live metrics will update shortly. Click Refresh again in a minute to see the fresh data.",
+    });
   }
 
   const { data: portfolioGroups } = useQuery<PortfolioGroup[]>({

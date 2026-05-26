@@ -1947,6 +1947,26 @@ export async function registerRoutes(
         return res.json(bulkMetricsResultCache!.data);
       }
 
+      // FORCE refresh requested by user (Refresh button): kick off a background fetch and
+      // return current cached data immediately so the UI doesn't hang on slow Yahoo calls.
+      // The next page load (or the user clicking Refresh again) will pick up the fresh data.
+      if (force && bulkMetricsResultCache) {
+        const staleData = bulkMetricsResultCache.data;
+        if (!bulkMetricsRefreshing) {
+          bulkMetricsRefreshing = true;
+          getVisibleUserIds(req).then(ids => runBulkMetricsFetch(ids)).then(async data => {
+            bulkMetricsResultCache = { data, timestamp: Date.now() };
+            bulkMetricsRefreshing = false;
+            await storage.setSystemCache(BULK_METRICS_DB_CACHE_KEY, JSON.stringify(data)).catch(() => {});
+            console.log("[bulk-metrics] Forced background refresh complete.");
+          }).catch(err => {
+            bulkMetricsRefreshing = false;
+            console.error("[bulk-metrics] Forced background refresh failed:", err.message);
+          });
+        }
+        return res.json(staleData);
+      }
+
       // Stale in-memory cache: serve stale and refresh in background
       if (!force && bulkMetricsResultCache && !cacheValid && !bulkMetricsRefreshing) {
         const staleData = bulkMetricsResultCache.data;
@@ -2380,13 +2400,52 @@ export async function registerRoutes(
     res.json(created);
   });
 
-  // ─── Security Search (Yahoo Finance) ────────────────
+  // ─── Security Search (Yahoo Finance + Screener fallback for Indian smallcaps) ─
   app.get("/api/search/securities", async (req: Request, res: Response) => {
-    const q = (req.query.q as string || "");
-    if (!q.trim()) { res.json([]); return; }
+    const q = (req.query.q as string || "").trim();
+    if (!q) { res.json([]); return; }
     try {
-      const results = await searchYahooFinance(q);
-      res.json(results);
+      // Run Yahoo and Screener slug lookup in parallel; merge unique results.
+      // Screener catches Indian small/mid-caps (e.g. Bhagiradha Chemicals, BHAGCHEM)
+      // that Yahoo's search index sometimes misses.
+      const [yahooResults, screenerSlug] = await Promise.all([
+        searchYahooFinance(q).catch(() => []),
+        searchScreenerSlug(q).catch(() => null),
+      ]);
+      const merged = [...yahooResults];
+      if (screenerSlug) {
+        const tickerNS = `${screenerSlug}.NS`;
+        const tickerBO = `${screenerSlug}.BO`;
+        const alreadyHas = merged.some(r => r.ticker === tickerNS || r.ticker === tickerBO || r.ticker === screenerSlug);
+        if (!alreadyHas) {
+          // Verify via Yahoo (one quick lookup) so we get the canonical name + exchange.
+          try {
+            const verify = await searchYahooFinance(tickerNS);
+            const match = (verify as any[]).find(r => r.ticker === tickerNS || r.ticker === tickerBO);
+            if (match) {
+              merged.unshift(match); // put Screener-resolved match first
+            } else {
+              // Fallback: add a synthetic NSE entry so the user can still save it for research.
+              merged.push({
+                name: q,
+                ticker: tickerNS,
+                exchange: "NSE",
+                market: "India",
+                currency: "INR",
+              });
+            }
+          } catch {
+            merged.push({
+              name: q,
+              ticker: tickerNS,
+              exchange: "NSE",
+              market: "India",
+              currency: "INR",
+            });
+          }
+        }
+      }
+      res.json(merged);
     } catch (err: any) {
       console.error("[search] Error:", err.message);
       res.json([]);
