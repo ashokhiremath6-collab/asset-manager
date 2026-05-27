@@ -10028,6 +10028,8 @@ Respond with ONLY valid JSON:
       if (mA !== undefined) filters.minAnalysts = mA;
       if (mE !== undefined) filters.minEpsGrowth = mE;
       if (mP !== undefined) filters.maxPeg = mP;
+      if (req.query.sortBy) filters.sortBy = String(req.query.sortBy);
+      if (req.query.sortDir) filters.sortDir = String(req.query.sortDir) === "asc" ? "asc" : "desc";
       const rows = await screenerMod.getOpportunities(filters);
       res.json(rows);
     } catch (e: any) {
@@ -10066,6 +10068,7 @@ Respond with ONLY valid JSON:
       try {
         await screenerMod.seedScreenerUniverse();
         await screenerMod.runFullScan();
+        screenerMod.invalidateOpportunityCache();
       } catch (e: any) {
         console.error("[screener/refresh] background failed:", e.message);
       }
@@ -10076,6 +10079,7 @@ Respond with ONLY valid JSON:
   app.post("/api/screener/recompute-scores", requireSystemAdmin, async (_req: Request, res: Response) => {
     try {
       const result = await screenerMod.recomputeScores();
+      screenerMod.invalidateOpportunityCache();
       res.json(result);
     } catch (e: any) {
       res.status(500).json({ error: e.message });

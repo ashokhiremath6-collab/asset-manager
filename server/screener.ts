@@ -302,6 +302,8 @@ function avgScore(parts: (number | null)[]): number | null {
   return valid.reduce((a, b) => a + b, 0) / valid.length;
 }
 
+function _bustCacheOnWrite() { try { invalidateOpportunityCache(); } catch {} }
+
 export async function recomputeScores(): Promise<{ updated: number }> {
   const rows = await db.select().from(screenerMetrics);
   if (rows.length === 0) return { updated: 0 };
@@ -443,6 +445,29 @@ export interface OpportunityRow {
   lastScannedAt: Date | null;
 }
 
+const SORTABLE_COLUMNS: Record<string, any> = {
+  ticker: screenerMetrics.ticker,
+  marketCap: screenerMetrics.marketCap,
+  price: screenerMetrics.price,
+  forwardPE: screenerMetrics.forwardPE,
+  peg: screenerMetrics.peg,
+  epsGrowthNextYear: screenerMetrics.epsGrowthNextYear,
+  revenueGrowthTtm: screenerMetrics.revenueGrowthTtm,
+  numAnalysts: screenerMetrics.numAnalysts,
+  targetUpsidePct: screenerMetrics.targetUpsidePct,
+  growthScore: screenerMetrics.growthScore,
+  valueScore: screenerMetrics.valueScore,
+  momentumScore: screenerMetrics.momentumScore,
+  compositeScore: screenerMetrics.compositeScore,
+};
+
+const OPPORTUNITY_CACHE_TTL_MS = 60_000;
+const opportunityCache = new Map<string, { ts: number; rows: OpportunityRow[] }>();
+
+export function invalidateOpportunityCache(): void {
+  opportunityCache.clear();
+}
+
 export async function getOpportunities(filters: {
   country?: string;
   sector?: string;
@@ -450,7 +475,17 @@ export async function getOpportunities(filters: {
   minAnalysts?: number;
   minEpsGrowth?: number;
   maxPeg?: number;
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
 } = {}): Promise<OpportunityRow[]> {
+  const sortBy = filters.sortBy && SORTABLE_COLUMNS[filters.sortBy] ? filters.sortBy : "compositeScore";
+  const sortDir = filters.sortDir === "asc" ? "asc" : "desc";
+  const cacheKey = JSON.stringify({ ...filters, sortBy, sortDir });
+  const cached = opportunityCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < OPPORTUNITY_CACHE_TTL_MS) {
+    return cached.rows;
+  }
+
   const conds: any[] = [];
   if (filters.country && filters.country !== "All") conds.push(eq(screenerMetrics.country, filters.country));
   if (filters.sector && filters.sector !== "All") conds.push(eq(screenerMetrics.sector, filters.sector));
@@ -459,11 +494,19 @@ export async function getOpportunities(filters: {
   if (filters.minEpsGrowth != null) conds.push(sql`${screenerMetrics.epsGrowthNextYear} >= ${filters.minEpsGrowth}`);
   if (filters.maxPeg != null) conds.push(sql`${screenerMetrics.peg} <= ${filters.maxPeg}`);
 
+  const sortCol = SORTABLE_COLUMNS[sortBy];
+  const orderExpr = sortDir === "asc"
+    ? sql`${sortCol} ASC NULLS LAST`
+    : sql`${sortCol} DESC NULLS LAST`;
+
+  const base = db.select().from(screenerMetrics);
   const query = conds.length > 0
-    ? db.select().from(screenerMetrics).where(and(...conds)).orderBy(desc(screenerMetrics.compositeScore))
-    : db.select().from(screenerMetrics).orderBy(desc(screenerMetrics.compositeScore));
-  const rows = await query;
-  return rows as OpportunityRow[];
+    ? base.where(and(...conds)).orderBy(orderExpr)
+    : base.orderBy(orderExpr);
+  const rows = (await query) as OpportunityRow[];
+
+  opportunityCache.set(cacheKey, { ts: Date.now(), rows });
+  return rows;
 }
 
 export async function getLastFullRefreshAt(): Promise<Date | null> {

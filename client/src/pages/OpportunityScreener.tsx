@@ -40,7 +40,7 @@ interface OpportunityRow {
 type SortKey =
   | "compositeScore" | "growthScore" | "valueScore" | "momentumScore"
   | "forwardPE" | "peg" | "epsGrowthNextYear" | "revenueGrowthTtm"
-  | "numAnalysts" | "targetUpsidePct" | "marketCap" | "ticker";
+  | "numAnalysts" | "targetUpsidePct" | "marketCap" | "price" | "ticker";
 
 function fmtPct(v: number | null | undefined, decimals = 1): string {
   if (v == null || !isFinite(v)) return "—";
@@ -286,9 +286,10 @@ export default function OpportunityScreener() {
                 <TableRow>
                   <H k="ticker" label="Ticker" />
                   <TableHead>Name</TableHead>
-                  <TableHead>Country</TableHead>
+                  <TableHead>Country / Exch.</TableHead>
                   <TableHead>Sector</TableHead>
                   <H k="marketCap" label="MCap" className="text-right" />
+                  <H k="price" label="Price" className="text-right" />
                   <H k="forwardPE" label="Fwd P/E" className="text-right" />
                   <H k="peg" label="PEG" className="text-right" />
                   <H k="epsGrowthNextYear" label="EPS Gr (+1y)" className="text-right" />
@@ -303,10 +304,10 @@ export default function OpportunityScreener() {
               </TableHeader>
               <TableBody>
                 {isLoading && (
-                  <TableRow><TableCell colSpan={15} className="text-center py-8 text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Loading…</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={16} className="text-center py-8 text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Loading…</TableCell></TableRow>
                 )}
                 {!isLoading && filtered.length === 0 && (
-                  <TableRow><TableCell colSpan={15} className="text-center py-8 text-muted-foreground">
+                  <TableRow><TableCell colSpan={16} className="text-center py-8 text-muted-foreground">
                     {(rows?.length ?? 0) === 0
                       ? "No data yet. Admin: click \"Refresh universe\" to seed and scan."
                       : "No rows match the current filters."}
@@ -316,9 +317,10 @@ export default function OpportunityScreener() {
                   <TableRow key={r.ticker} data-testid={`row-${r.ticker}`}>
                     <TableCell className="font-mono text-xs">{r.ticker}</TableCell>
                     <TableCell className="text-xs max-w-[200px] truncate" title={r.name || ""}>{r.name || "—"}</TableCell>
-                    <TableCell className="text-xs">{r.country || "—"}</TableCell>
+                    <TableCell className="text-xs">{[r.country, r.exchange].filter(Boolean).join(" / ") || "—"}</TableCell>
                     <TableCell className="text-xs max-w-[150px] truncate" title={r.sector || ""}>{r.sector || "—"}</TableCell>
                     <TableCell className="text-right text-xs font-mono">{fmtMcap(r.marketCap, r.country)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{r.price != null ? fmtNum(r.price, 2) : "—"}</TableCell>
                     <TableCell className="text-right text-xs font-mono">{fmtNum(r.forwardPE)}</TableCell>
                     <TableCell className="text-right text-xs font-mono">{fmtNum(r.peg, 2)}</TableCell>
                     <TableCell className="text-right text-xs font-mono">{fmtPct(r.epsGrowthNextYear)}</TableCell>
