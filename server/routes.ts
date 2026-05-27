@@ -8719,19 +8719,27 @@ Respond with ONLY valid JSON:
       // E.g. "PALANTIR", "TESLA", "NVIDIA". Search Yahoo Finance, prefer a non-Indian equity match,
       // then route to the Yahoo foreign path. Indian-listed matches fall through to Screener resolution.
       if (!isIndian && !looksLikeName && /^[A-Z]+$/.test(raw) && raw.length > 5) {
-        console.log(`[forecast] Bare alpha name "${raw}" (>5 chars) — searching Yahoo Finance for a foreign ticker`);
+        console.log(`[forecast] Bare alpha name "${raw}" (>5 chars) — checking Screener (India) + Yahoo (foreign) in parallel`);
         try {
-          const results = await searchYahooFinance(raw);
+          const [yahooSettled, screenerSettled] = await Promise.allSettled([
+            searchYahooFinance(raw),
+            searchScreenerSlug(raw),
+          ]);
+          const results = yahooSettled.status === 'fulfilled' ? (yahooSettled.value as any[]) : [];
+          const screenerHit = screenerSettled.status === 'fulfilled' ? screenerSettled.value : null;
           // If ANY result is an Indian listing, the user almost certainly means the Indian stock
           // (e.g. HDFCBANK → HDFCBANK.NS, not HDB ADR). Fall through to Screener resolution.
-          const hasIndianMatch = (results as any[]).some((r: any) =>
+          // ALSO defer to Screener whenever Screener itself returns an Indian match — Yahoo's
+          // short-query search misses many Indian listings (e.g. "AETHER" → AETHERIND.NS), and
+          // we must not lock onto a foreign micro-cap with a similar name (2QZ.F).
+          const hasIndianMatch = !!screenerHit || results.some((r: any) =>
             r.ticker && /\.(NS|BO|BSE|NSE)$/i.test(r.ticker)
           );
-          const foreignMatch = hasIndianMatch ? null : (results as any[]).find((r: any) =>
+          const foreignMatch = hasIndianMatch ? null : results.find((r: any) =>
             r.ticker && !/\.(NS|BO|BSE|NSE)$/i.test(r.ticker) && (r.quoteType === 'EQUITY' || !r.quoteType)
           );
           if (hasIndianMatch) {
-            console.log(`[forecast] "${raw}" has Indian listing(s) in Yahoo results — using Screener path`);
+            console.log(`[forecast] "${raw}" matched Indian listing (screener=${screenerHit || 'no'}) — using Screener path`);
           }
           if (foreignMatch) {
             const yTicker = String(foreignMatch.ticker).toUpperCase();
