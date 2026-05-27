@@ -10012,6 +10012,76 @@ Respond with ONLY valid JSON:
     res.status(404).json({ error: "No price history found", tried: candidates });
   });
 
+  // ─── Opportunity Screener ──────────────────────────────────────────────
+  const screenerMod = await import("./screener");
+
+  app.get("/api/screener/opportunities", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const filters: any = {};
+      if (req.query.country) filters.country = String(req.query.country);
+      if (req.query.sector) filters.sector = String(req.query.sector);
+      if (req.query.bucket) filters.bucket = String(req.query.bucket);
+      const numOrUndef = (v: any) => { const n = Number(v); return isFinite(n) ? n : undefined; };
+      const mA = numOrUndef(req.query.minAnalysts);
+      const mE = numOrUndef(req.query.minEpsGrowth);
+      const mP = numOrUndef(req.query.maxPeg);
+      if (mA !== undefined) filters.minAnalysts = mA;
+      if (mE !== undefined) filters.minEpsGrowth = mE;
+      if (mP !== undefined) filters.maxPeg = mP;
+      const rows = await screenerMod.getOpportunities(filters);
+      res.json(rows);
+    } catch (e: any) {
+      console.error("[screener/opportunities]", e.message);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/screener/status", requireAuth, async (_req: Request, res: Response) => {
+    try {
+      const progress = screenerMod.getScanProgress();
+      const lastFullRefreshAt = await screenerMod.getLastFullRefreshAt();
+      res.json({ ...progress, lastFullRefreshAt });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/screener/seed", requireSystemAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await screenerMod.seedScreenerUniverse();
+      res.json(result);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/screener/refresh", requireSystemAdmin, async (_req: Request, res: Response) => {
+    const progress = screenerMod.getScanProgress();
+    if (progress.running) {
+      res.json({ message: "Scan already in progress", ...progress });
+      return;
+    }
+    // Auto-seed on first run if empty, then fire background scan
+    (async () => {
+      try {
+        await screenerMod.seedScreenerUniverse();
+        await screenerMod.runFullScan();
+      } catch (e: any) {
+        console.error("[screener/refresh] background failed:", e.message);
+      }
+    })();
+    res.json({ message: "Scan started", started: true });
+  });
+
+  app.post("/api/screener/recompute-scores", requireSystemAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await screenerMod.recomputeScores();
+      res.json(result);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
   app.get("/api/version", (_req, res) => {
     res.json({ buildTime: SERVER_BUILD_TIME });

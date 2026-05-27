@@ -1,0 +1,341 @@
+import { useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+
+interface OpportunityRow {
+  ticker: string;
+  name: string | null;
+  exchange: string | null;
+  country: string | null;
+  sector: string | null;
+  industry: string | null;
+  currency: string | null;
+  marketCap: number | null;
+  marketCapBucket: string | null;
+  price: number | null;
+  forwardPE: number | null;
+  trailingPE: number | null;
+  peg: number | null;
+  epsGrowthNextYear: number | null;
+  revenueGrowthTtm: number | null;
+  numAnalysts: number | null;
+  targetMean: number | null;
+  targetUpsidePct: number | null;
+  return1m: number | null;
+  return3m: number | null;
+  growthScore: number | null;
+  valueScore: number | null;
+  momentumScore: number | null;
+  compositeScore: number | null;
+  lastScannedAt: string | null;
+}
+
+type SortKey =
+  | "compositeScore" | "growthScore" | "valueScore" | "momentumScore"
+  | "forwardPE" | "peg" | "epsGrowthNextYear" | "revenueGrowthTtm"
+  | "numAnalysts" | "targetUpsidePct" | "marketCap" | "ticker";
+
+function fmtPct(v: number | null | undefined, decimals = 1): string {
+  if (v == null || !isFinite(v)) return "—";
+  return `${(v * 100).toFixed(decimals)}%`;
+}
+function fmtNum(v: number | null | undefined, decimals = 1): string {
+  if (v == null || !isFinite(v)) return "—";
+  return v.toFixed(decimals);
+}
+function fmtScore(v: number | null | undefined): string {
+  if (v == null || !isFinite(v)) return "—";
+  return v.toFixed(0);
+}
+function fmtMcap(v: number | null | undefined, country: string | null): string {
+  if (v == null || !isFinite(v)) return "—";
+  if (country === "India") {
+    // raw is currency units; convert paise→rupees may not apply. Yahoo returns INR directly for .NS
+    const cr = v / 1e7;
+    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(2)} L Cr`;
+    if (cr >= 1e3) return `₹${(cr / 1e3).toFixed(2)} K Cr`;
+    return `₹${cr.toFixed(0)} Cr`;
+  }
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}T`;
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+  return `$${v.toFixed(0)}`;
+}
+function scoreBadge(v: number | null | undefined) {
+  if (v == null) return <span className="text-muted-foreground">—</span>;
+  const color =
+    v >= 75 ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+    : v >= 50 ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
+    : v >= 25 ? "bg-orange-500/15 text-orange-400 border-orange-500/30"
+    : "bg-red-500/15 text-red-400 border-red-500/30";
+  return <span className={`inline-block px-1.5 py-0.5 rounded text-xs font-mono border ${color}`}>{v.toFixed(0)}</span>;
+}
+
+export default function OpportunityScreener() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [country, setCountry] = useState("All");
+  const [bucket, setBucket] = useState("All");
+  const [sector, setSector] = useState("All");
+  const [minAnalysts, setMinAnalysts] = useState("");
+  const [minEpsGrowth, setMinEpsGrowth] = useState("");
+  const [maxPeg, setMaxPeg] = useState("");
+  const [search, setSearch] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("compositeScore");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
+  const isAdmin = user?.isSystemAdmin === true;
+
+  const { data: status, refetch: refetchStatus } = useQuery<any>({
+    queryKey: ["/api/screener/status"],
+    queryFn: async () => {
+      const r = await fetch("/api/screener/status", { credentials: "include" });
+      if (!r.ok) throw new Error("status fetch failed");
+      return r.json();
+    },
+    refetchInterval: (data: any) => (data?.state?.data?.running ? 4000 : 30000),
+  });
+
+  const { data: rows, isLoading } = useQuery<OpportunityRow[]>({
+    queryKey: ["/api/screener/opportunities"],
+    queryFn: async () => {
+      const r = await fetch("/api/screener/opportunities", { credentials: "include" });
+      if (!r.ok) throw new Error("opportunities fetch failed");
+      return r.json();
+    },
+    staleTime: 60000,
+  });
+
+  const refreshMut = useMutation({
+    mutationFn: async () => {
+      const r = await fetch("/api/screener/refresh", { method: "POST", credentials: "include" });
+      if (!r.ok) throw new Error((await r.json()).error || "refresh failed");
+      return r.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Refresh started", description: "Universe scan running in background." });
+      refetchStatus();
+    },
+    onError: (e: any) => toast({ title: "Refresh failed", description: e.message, variant: "destructive" }),
+  });
+
+  const recomputeMut = useMutation({
+    mutationFn: async () => {
+      const r = await fetch("/api/screener/recompute-scores", { method: "POST", credentials: "include" });
+      if (!r.ok) throw new Error((await r.json()).error || "failed");
+      return r.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Scores recomputed" });
+      qc.invalidateQueries({ queryKey: ["/api/screener/opportunities"] });
+    },
+  });
+
+  const sectors = useMemo(() => {
+    const set = new Set<string>();
+    (rows || []).forEach((r) => { if (r.sector) set.add(r.sector); });
+    return ["All", ...Array.from(set).sort()];
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    let out = rows || [];
+    if (country !== "All") out = out.filter((r) => r.country === country);
+    if (bucket !== "All") out = out.filter((r) => r.marketCapBucket === bucket);
+    if (sector !== "All") out = out.filter((r) => r.sector === sector);
+    const mA = parseFloat(minAnalysts);
+    if (!isNaN(mA)) out = out.filter((r) => (r.numAnalysts ?? 0) >= mA);
+    const mE = parseFloat(minEpsGrowth);
+    if (!isNaN(mE)) out = out.filter((r) => (r.epsGrowthNextYear ?? -Infinity) >= mE / 100);
+    const mP = parseFloat(maxPeg);
+    if (!isNaN(mP)) out = out.filter((r) => r.peg != null && r.peg > 0 && r.peg <= mP);
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      out = out.filter((r) =>
+        r.ticker.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q),
+      );
+    }
+    const sorted = [...out].sort((a, b) => {
+      const av = (a as any)[sortKey];
+      const bv = (b as any)[sortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "string" || typeof bv === "string") {
+        const cmp = String(av).localeCompare(String(bv));
+        return sortDir === "desc" ? -cmp : cmp;
+      }
+      return sortDir === "desc" ? bv - av : av - bv;
+    });
+    return sorted;
+  }, [rows, country, bucket, sector, minAnalysts, minEpsGrowth, maxPeg, search, sortKey, sortDir]);
+
+  function setSort(k: SortKey) {
+    if (sortKey === k) setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    else { setSortKey(k); setSortDir("desc"); }
+  }
+
+  const H = ({ k, label, className = "" }: { k: SortKey; label: string; className?: string }) => (
+    <TableHead className={`cursor-pointer select-none ${className}`} onClick={() => setSort(k)} data-testid={`sort-${k}`}>
+      <span className="inline-flex items-center gap-1">
+        {label}
+        <ArrowUpDown className={`size-3 ${sortKey === k ? "text-primary" : "text-muted-foreground/40"}`} />
+      </span>
+    </TableHead>
+  );
+
+  const progressPct = status?.total
+    ? Math.round(((status.completed + status.failed) / status.total) * 100)
+    : 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <TrendingUp className="size-6 text-primary" /> Opportunity Screener
+          </h1>
+          <p className="text-sm text-muted-foreground">Growth × Value composite across Nifty 500 and S&amp;P 500.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => recomputeMut.mutate()}
+                disabled={recomputeMut.isPending}
+                data-testid="button-recompute-scores"
+              >
+                {recomputeMut.isPending ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
+                Recompute scores
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => refreshMut.mutate()}
+                disabled={refreshMut.isPending || status?.running}
+                data-testid="button-refresh-universe"
+              >
+                <RefreshCw className={`size-3 mr-1 ${status?.running ? "animate-spin" : ""}`} />
+                {status?.running ? "Scanning…" : "Refresh universe"}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="text-xs text-muted-foreground" data-testid="text-status">
+              {status?.lastFullRefreshAt ? (
+                <>Last refresh: <span className="text-foreground font-medium">{new Date(status.lastFullRefreshAt).toLocaleString()}</span></>
+              ) : (
+                "No scan yet — admin can click Refresh universe."
+              )}
+              {status?.running && (
+                <span className="ml-3 text-amber-400">
+                  Scanning: {status.completed + status.failed} / {status.total} ({progressPct}%) · {status.failed} failed
+                </span>
+              )}
+            </div>
+            <Badge variant="outline" data-testid="badge-total-rows">{filtered.length} of {rows?.length ?? 0} rows</Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-7 gap-2">
+            <Select value={country} onValueChange={setCountry}>
+              <SelectTrigger data-testid="select-country"><SelectValue placeholder="Country" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All countries</SelectItem>
+                <SelectItem value="India">India</SelectItem>
+                <SelectItem value="US">US</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={bucket} onValueChange={setBucket}>
+              <SelectTrigger data-testid="select-bucket"><SelectValue placeholder="Cap" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All caps</SelectItem>
+                <SelectItem value="Large">Large</SelectItem>
+                <SelectItem value="Mid">Mid</SelectItem>
+                <SelectItem value="Small">Small</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={sector} onValueChange={setSector}>
+              <SelectTrigger data-testid="select-sector"><SelectValue placeholder="Sector" /></SelectTrigger>
+              <SelectContent>
+                {sectors.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Input placeholder="Min # analysts" value={minAnalysts} onChange={(e) => setMinAnalysts(e.target.value)} data-testid="input-min-analysts" />
+            <Input placeholder="Min EPS gr %" value={minEpsGrowth} onChange={(e) => setMinEpsGrowth(e.target.value)} data-testid="input-min-eps-growth" />
+            <Input placeholder="Max PEG" value={maxPeg} onChange={(e) => setMaxPeg(e.target.value)} data-testid="input-max-peg" />
+            <Input placeholder="Search ticker / name" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="input-search" />
+          </div>
+
+          <div className="border rounded overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <H k="ticker" label="Ticker" />
+                  <TableHead>Name</TableHead>
+                  <TableHead>Country</TableHead>
+                  <TableHead>Sector</TableHead>
+                  <H k="marketCap" label="MCap" className="text-right" />
+                  <H k="forwardPE" label="Fwd P/E" className="text-right" />
+                  <H k="peg" label="PEG" className="text-right" />
+                  <H k="epsGrowthNextYear" label="EPS Gr (+1y)" className="text-right" />
+                  <H k="revenueGrowthTtm" label="Rev Gr TTM" className="text-right" />
+                  <H k="numAnalysts" label="# An." className="text-right" />
+                  <H k="targetUpsidePct" label="Tgt Upside" className="text-right" />
+                  <H k="growthScore" label="Growth" className="text-center" />
+                  <H k="valueScore" label="Value" className="text-center" />
+                  <H k="momentumScore" label="Mom." className="text-center" />
+                  <H k="compositeScore" label="Composite" className="text-center" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {isLoading && (
+                  <TableRow><TableCell colSpan={15} className="text-center py-8 text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Loading…</TableCell></TableRow>
+                )}
+                {!isLoading && filtered.length === 0 && (
+                  <TableRow><TableCell colSpan={15} className="text-center py-8 text-muted-foreground">
+                    {(rows?.length ?? 0) === 0
+                      ? "No data yet. Admin: click \"Refresh universe\" to seed and scan."
+                      : "No rows match the current filters."}
+                  </TableCell></TableRow>
+                )}
+                {filtered.map((r) => (
+                  <TableRow key={r.ticker} data-testid={`row-${r.ticker}`}>
+                    <TableCell className="font-mono text-xs">{r.ticker}</TableCell>
+                    <TableCell className="text-xs max-w-[200px] truncate" title={r.name || ""}>{r.name || "—"}</TableCell>
+                    <TableCell className="text-xs">{r.country || "—"}</TableCell>
+                    <TableCell className="text-xs max-w-[150px] truncate" title={r.sector || ""}>{r.sector || "—"}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtMcap(r.marketCap, r.country)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtNum(r.forwardPE)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtNum(r.peg, 2)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtPct(r.epsGrowthNextYear)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtPct(r.revenueGrowthTtm)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{r.numAnalysts ?? "—"}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtPct(r.targetUpsidePct)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.growthScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.valueScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.momentumScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.compositeScore)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

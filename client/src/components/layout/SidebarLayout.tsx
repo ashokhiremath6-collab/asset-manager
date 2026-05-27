@@ -95,6 +95,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Audit Trail", icon: History, href: "/audit-trail" },
   { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
+  { label: "Opportunity Screener", icon: TrendingUp, href: "/opportunity-screener" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },
   { label: "CAS Import", icon: Upload, href: "/cas-import" },

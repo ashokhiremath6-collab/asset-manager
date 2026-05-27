@@ -1232,3 +1232,59 @@ export const sifManagerHistory = pgTable("sif_manager_history", {
 export const insertSifManagerHistorySchema = createInsertSchema(sifManagerHistory).omit({ id: true, createdAt: true });
 export type SifManagerHistory = typeof sifManagerHistory.$inferSelect;
 export type InsertSifManagerHistory = z.infer<typeof insertSifManagerHistorySchema>;
+
+// ─── Opportunity Screener ────────────────────────────────
+// Public/global reference data — no tenant_id. Writes are system-admin only.
+export const screenerUniverse = pgTable("screener_universe", {
+  ticker: varchar("ticker", { length: 32 }).primaryKey(),
+  name: text("name").notNull(),
+  exchange: text("exchange"),
+  country: text("country"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_screener_universe_country").on(t.country),
+]);
+
+export const insertScreenerUniverseSchema = createInsertSchema(screenerUniverse).omit({ createdAt: true, updatedAt: true });
+export type ScreenerUniverse = typeof screenerUniverse.$inferSelect;
+export type InsertScreenerUniverse = z.infer<typeof insertScreenerUniverseSchema>;
+
+export const screenerMetrics = pgTable("screener_metrics", {
+  ticker: varchar("ticker", { length: 32 }).primaryKey(),
+  name: text("name"),
+  exchange: text("exchange"),
+  country: text("country"),
+  sector: text("sector"),
+  industry: text("industry"),
+  currency: text("currency"),
+  marketCap: real("market_cap"),
+  marketCapBucket: text("market_cap_bucket"),
+  price: real("price"),
+  forwardPE: real("forward_pe"),
+  trailingPE: real("trailing_pe"),
+  peg: real("peg"),
+  epsGrowthNextYear: real("eps_growth_next_year"),
+  revenueGrowthTtm: real("revenue_growth_ttm"),
+  numAnalysts: integer("num_analysts"),
+  targetMean: real("target_mean"),
+  targetUpsidePct: real("target_upside_pct"),
+  earningsSurprises: integer("earnings_surprises"),
+  return1m: real("return_1m"),
+  return3m: real("return_3m"),
+  growthScore: real("growth_score"),
+  valueScore: real("value_score"),
+  momentumScore: real("momentum_score"),
+  compositeScore: real("composite_score"),
+  lastScannedAt: timestamp("last_scanned_at"),
+  scanError: text("scan_error"),
+}, (t) => [
+  index("idx_screener_metrics_composite").on(t.compositeScore),
+  index("idx_screener_metrics_country").on(t.country),
+  index("idx_screener_metrics_sector").on(t.sector),
+]);
+
+export const insertScreenerMetricsSchema = createInsertSchema(screenerMetrics);
+export type ScreenerMetrics = typeof screenerMetrics.$inferSelect;
+export type InsertScreenerMetrics = z.infer<typeof insertScreenerMetricsSchema>;
