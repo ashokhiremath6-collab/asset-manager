@@ -246,6 +246,22 @@ export default function ForecastTool() {
 
   const resetCustomEPS = () => setCustomEPS({});
 
+  // PE override: one value per scenario (bear / base / bull). Applied to ALL forecast years
+  // for that scenario, and feeds into both the scenario rows and the PE Sensitivity grid.
+  type PeScenario = 'bear' | 'base' | 'bull';
+  const [customPE, setCustomPE] = useState<Record<PeScenario, string>>({ bear: '', base: '', bull: '' });
+  const hasCustomPE = (Object.values(customPE) as string[]).some(v => v.trim() !== '' && !isNaN(parseFloat(v)));
+  const getEffectivePE = (scenario: PeScenario, modelPE: number): number => {
+    const raw = customPE[scenario]?.trim();
+    if (!raw) return modelPE;
+    const v = parseFloat(raw);
+    return isNaN(v) || v <= 0 ? modelPE : v;
+  };
+  const setCustomPEScenario = (scenario: PeScenario, value: string) => {
+    setCustomPE(prev => ({ ...prev, [scenario]: value }));
+  };
+  const resetCustomPE = () => setCustomPE({ bear: '', base: '', bull: '' });
+
   // Financial forecast assumption overrides (BANK / NBFC only)
   type FsScenarioOverrides = Partial<Record<'epsGrowth' | 'roe' | 'exitPE' | 'exitPB', string>>;
   const FS_EMPTY = { bear: {} as FsScenarioOverrides, base: {} as FsScenarioOverrides, bull: {} as FsScenarioOverrides, dividendPayoutRatio: '', currentBVPS: '', currentPB: '' };
@@ -301,6 +317,7 @@ export default function ForecastTool() {
     setTicker(item.slug);
     setShowDropdown(false);
     resetCustomEPS();
+    resetCustomPE();
     resetFsOverrides();
   };
 
@@ -317,6 +334,7 @@ export default function ForecastTool() {
     const t = input.trim().toUpperCase().replace(/\.(NS|BO|NSE|BSE)$/i, "");
     if (!t) return;
     resetCustomEPS();
+    resetCustomPE();
     if (t === ticker) {
       queryClient.invalidateQueries({ queryKey: ["stock-forecast", t] });
     } else {
@@ -372,13 +390,14 @@ export default function ForecastTool() {
   const sensitivityRows = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
     const { projections, assumptions } = forecast;
+    const effBasePE = getEffectivePE('base', assumptions.basePE);
     return PE_SENSITIVITY_MULTIPLES.map(mult => ({
-      label: mult === 1.0 ? `PE ${fmt(assumptions.basePE)} (Base)` : `PE ${(assumptions.basePE * mult).toFixed(0)}`,
+      label: mult === 1.0 ? `PE ${fmt(effBasePE)} (Base)` : `PE ${(effBasePE * mult).toFixed(0)}`,
       isBase: mult === 1.0,
       // Use custom EPS if provided, else base model EPS
-      targets: projections.map((p: any) => getEffectiveEPS(p.year, p.projectedEPS) * assumptions.basePE * mult),
+      targets: projections.map((p: any) => getEffectiveEPS(p.year, p.projectedEPS) * effBasePE * mult),
     }));
-  }, [forecast, customEPS]);
+  }, [forecast, customEPS, customPE]);
 
   const financialScenarios = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return null;
@@ -1028,6 +1047,64 @@ export default function ForecastTool() {
                       })}
                     </tr>
 
+                    {/* ── Manual PE Override Row ───────────────────────────────── */}
+                    <tr className="border-b bg-yellow-500/5 border-yellow-500/20">
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <Pencil className="h-3.5 w-3.5 text-yellow-600 dark:text-yellow-400" />
+                          <span className="font-medium text-xs text-yellow-700 dark:text-yellow-300">PE Override</span>
+                        </div>
+                        {hasCustomPE && (
+                          <button
+                            onClick={resetCustomPE}
+                            className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground hover:text-red-400 transition-colors"
+                            data-testid="button-reset-pe"
+                          >
+                            <X className="h-2.5 w-2.5" /> Reset to model
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
+                        Override exit PE per scenario.<br />
+                        <span className="text-muted-foreground/60">Leave blank to use model.</span>
+                      </td>
+                      <td colSpan={forecast.projections.length} className="px-3 py-2.5">
+                        <div className="flex items-center justify-end gap-3">
+                          {(['bear', 'base', 'bull'] as const).map((sc) => {
+                            const modelPE =
+                              sc === 'bear' ? forecast.assumptions.bearPE
+                              : sc === 'base' ? forecast.assumptions.basePE
+                              : forecast.assumptions.bullPE;
+                            const raw = customPE[sc]?.trim();
+                            const isOverridden = !!raw && !isNaN(parseFloat(raw)) && parseFloat(raw) > 0;
+                            const color = sc === 'bear' ? 'text-red-400' : sc === 'base' ? 'text-blue-400' : 'text-emerald-500';
+                            return (
+                              <div key={sc} className="flex flex-col items-end gap-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className={`text-[10px] font-medium ${color} capitalize w-9 text-right`}>{sc}</span>
+                                  <div className="relative w-20">
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      placeholder={modelPE.toFixed(0)}
+                                      value={customPE[sc]}
+                                      onChange={e => setCustomPEScenario(sc, e.target.value)}
+                                      className={`w-full px-2 py-1 text-right text-xs font-mono rounded border bg-background focus:outline-none focus:ring-1 focus:ring-yellow-500/50 ${
+                                        isOverridden ? "border-yellow-500/60 bg-yellow-500/5" : "border-border"
+                                      }`}
+                                      data-testid={`input-custom-pe-${sc}`}
+                                    />
+                                  </div>
+                                </div>
+                                <span className="text-[9px] text-muted-foreground/50">model: {modelPE.toFixed(1)}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </td>
+                    </tr>
+
                     {/* Bear */}
                     <tr className="border-b">
                       <td className="px-4 py-3">
@@ -1038,12 +1115,18 @@ export default function ForecastTool() {
                       </td>
                       <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
                         <div>EPS growth {fmtPct(forecast.assumptions.bearEpsCAGR * 100, 1)}/yr</div>
-                        <div>PE {forecast.assumptions.bearPE.toFixed(0)} (de-rated −32%)</div>
+                        <div>
+                          PE {getEffectivePE('bear', forecast.assumptions.bearPE).toFixed(0)}
+                          {getEffectivePE('bear', forecast.assumptions.bearPE) !== forecast.assumptions.bearPE
+                            ? <span className="ml-1 text-yellow-600 dark:text-yellow-400">(custom, model {forecast.assumptions.bearPE.toFixed(0)})</span>
+                            : <> (de-rated −32%)</>}
+                        </div>
                       </td>
                       {forecast.projections.map((p: any) => {
                         const effEPS = getEffectiveEPS(p.year, p.projectedEPSBear);
-                        const price = effEPS * forecast.assumptions.bearPE;
-                        const isCustom = effEPS !== p.projectedEPSBear;
+                        const effPE = getEffectivePE('bear', forecast.assumptions.bearPE);
+                        const price = effEPS * effPE;
+                        const isCustom = effEPS !== p.projectedEPSBear || effPE !== forecast.assumptions.bearPE;
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-red-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
@@ -1070,8 +1153,12 @@ export default function ForecastTool() {
                       <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
                         <div>EPS growth {fmtPct(forecast.assumptions.baseEpsCAGR * 100, 1)}/yr</div>
                         <div>
-                          PE {forecast.assumptions.basePE.toFixed(0)}
-                          {(forecast.assumptions as any).peerMedianPE &&
+                          PE {getEffectivePE('base', forecast.assumptions.basePE).toFixed(0)}
+                          {getEffectivePE('base', forecast.assumptions.basePE) !== forecast.assumptions.basePE && (
+                            <span className="ml-1 text-yellow-600 dark:text-yellow-400">(custom, model {forecast.assumptions.basePE.toFixed(0)})</span>
+                          )}
+                          {getEffectivePE('base', forecast.assumptions.basePE) === forecast.assumptions.basePE &&
+                           (forecast.assumptions as any).peerMedianPE &&
                            (forecast.assumptions as any).rawCurrentPE &&
                            (forecast.assumptions as any).rawCurrentPE > (forecast.assumptions as any).peerMedianPE * 1.5 && (
                             <span className="ml-1 text-amber-500">(peer-adj. from {((forecast.assumptions as any).rawCurrentPE as number).toFixed(0)})</span>
@@ -1081,8 +1168,9 @@ export default function ForecastTool() {
                       </td>
                       {forecast.projections.map((p: any) => {
                         const effEPS = getEffectiveEPS(p.year, p.projectedEPS);
-                        const price = effEPS * forecast.assumptions.basePE;
-                        const isCustom = effEPS !== p.projectedEPS;
+                        const effPE = getEffectivePE('base', forecast.assumptions.basePE);
+                        const price = effEPS * effPE;
+                        const isCustom = effEPS !== p.projectedEPS || effPE !== forecast.assumptions.basePE;
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-blue-400 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
@@ -1108,13 +1196,19 @@ export default function ForecastTool() {
                       </td>
                       <td className="px-3 py-3 text-[11px] text-muted-foreground leading-relaxed">
                         <div>EPS growth {fmtPct(forecast.assumptions.bullEpsCAGR * 100, 1)}/yr</div>
-                        <div>PE {forecast.assumptions.bullPE.toFixed(0)} (re-rated +15%)</div>
+                        <div>
+                          PE {getEffectivePE('bull', forecast.assumptions.bullPE).toFixed(0)}
+                          {getEffectivePE('bull', forecast.assumptions.bullPE) !== forecast.assumptions.bullPE
+                            ? <span className="ml-1 text-yellow-600 dark:text-yellow-400">(custom, model {forecast.assumptions.bullPE.toFixed(0)})</span>
+                            : <> (re-rated +15%)</>}
+                        </div>
                         <div className="text-[10px] text-muted-foreground/60">Full trend, capped 22%</div>
                       </td>
                       {forecast.projections.map((p: any) => {
                         const effEPS = getEffectiveEPS(p.year, p.projectedEPSBull);
-                        const price = effEPS * forecast.assumptions.bullPE;
-                        const isCustom = effEPS !== p.projectedEPSBull;
+                        const effPE = getEffectivePE('bull', forecast.assumptions.bullPE);
+                        const price = effEPS * effPE;
+                        const isCustom = effEPS !== p.projectedEPSBull || effPE !== forecast.assumptions.bullPE;
                         return (
                           <td key={p.year} className="text-right px-4 py-3">
                             <div className={`font-mono font-semibold text-emerald-500 ${isCustom ? "underline decoration-dashed decoration-yellow-500" : ""}`}>
