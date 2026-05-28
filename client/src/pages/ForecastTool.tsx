@@ -719,9 +719,9 @@ export default function ForecastTool() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold">{forecast.companyName || forecast.ticker}</h2>
-              <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <p className="text-sm text-foreground/75 font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span>{forecast.ticker} · {isIndianData ? 'Screener.in' : 'Yahoo Finance'} · {forecast.currency || 'INR'}</span>
-                <span className="text-[11px] bg-muted border border-border rounded px-1.5 py-0.5 font-medium text-muted-foreground">
+                <span className="text-[11px] bg-muted border border-border rounded px-1.5 py-0.5 font-semibold text-foreground/80">
                   {sectorModelLabel(classifyFinancialSector(forecast.companyName || ""))}
                 </span>
               </p>
@@ -738,11 +738,12 @@ export default function ForecastTool() {
           </div>
 
           {/* Key metric tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
             <MetricTile label="Current Price" value={forecast.currentPrice != null ? `${cSym}${fmt(forecast.currentPrice)}` : "—"} icon={IndianRupee} />
             <MetricTile label="Current PE" value={fmt(forecast.currentPE)} icon={BarChart3}
               sub={forecast.currentPE != null && forecast.currentPE < 15 ? "Cheap" : forecast.currentPE != null && forecast.currentPE > 40 ? "Expensive" : "Fair"} />
             <MetricTile label={`Latest EPS (${cSym})`} value={fmt(forecast.currentEPS, 2)} icon={TrendingUp} />
+            <Return5YTile ticker={forecast.ticker} currency={forecast.currency} />
             <MetricTile label="Raw EPS CAGR" value={fmtPct(forecast.assumptions.rawEpsCAGR * 100, 1)} icon={TrendingUp}
               sub="Historical trend"
               className={(forecast.assumptions.rawEpsCAGR > 0.15 ? "text-emerald-500" : "text-foreground")} />
@@ -2097,11 +2098,41 @@ function MetricTile({ label, value, sub, icon: Icon, className }: {
   return (
     <div className="bg-muted/30 rounded-lg p-3 text-center" data-testid={`tile-${label.replace(/\s+/g, '-').toLowerCase()}`}>
       <div className="flex items-center justify-center gap-1 mb-1">
-        {Icon && <Icon className="h-3.5 w-3.5 text-muted-foreground" />}
-        <span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wide">{label}</span>
+        {Icon && <Icon className="h-3.5 w-3.5 text-foreground/70" />}
+        <span className="text-[11px] text-foreground/70 font-semibold uppercase tracking-wide">{label}</span>
       </div>
-      <div className={`text-lg font-bold font-mono ${className || ""}`}>{value}</div>
-      {sub && <div className="text-[10px] text-muted-foreground mt-0.5">{sub}</div>}
+      <div className={`text-lg font-bold font-mono text-foreground ${className || ""}`}>{value}</div>
+      {sub && <div className="text-[10px] text-foreground/65 font-medium mt-0.5">{sub}</div>}
     </div>
   );
+}
+
+function Return5YTile({ ticker, currency }: { ticker: string; currency?: string }) {
+  const { data, isLoading } = useQuery<{ prices: { date: string; close: number }[] }>({
+    queryKey: ["/api/stock-prices", ticker, "5y", currency],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ range: "5y" });
+      if (currency) qs.set("currency", currency);
+      const r = await fetch(`/api/stock-prices/${encodeURIComponent(ticker)}?${qs.toString()}`);
+      if (!r.ok) throw new Error("no prices");
+      return r.json();
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const prices = data?.prices || [];
+  const first = prices[0]?.close;
+  const last = prices[prices.length - 1]?.close;
+  const pct = first && last && first > 0 ? ((last - first) / first) * 100 : null;
+  const annualised = pct != null && prices.length > 0
+    ? (Math.pow(last! / first!, 1 / 5) - 1) * 100
+    : null;
+
+  const value = isLoading ? "…" : pct != null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : "—";
+  const sub = annualised != null
+    ? `${annualised >= 0 ? "+" : ""}${annualised.toFixed(1)}% p.a.`
+    : "Insufficient history";
+  const cls = pct == null ? "text-foreground" : pct >= 0 ? "text-emerald-500" : "text-red-400";
+
+  return <MetricTile label="5Y Return" value={value} sub={sub} icon={TrendingUp} className={cls} />;
 }
