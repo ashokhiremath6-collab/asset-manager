@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText, Clock, X } from "lucide-react";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText, Clock, X, Pin, PinOff } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 
@@ -51,8 +51,12 @@ interface RecentChip {
 }
 
 const RECENT_MAX = 8;
+const PINNED_MAX = 20;
 function recentStorageKey(userId: string | number | undefined): string {
   return `screener.recentlyViewed.v1.${userId ?? "anon"}`;
+}
+function pinnedStorageKey(userId: string | number | undefined): string {
+  return `screener.pinned.v1.${userId ?? "anon"}`;
 }
 
 type SortKey =
@@ -112,6 +116,7 @@ export default function OpportunityScreener() {
   const [, setLocation] = useLocation();
   const [openingDossier, setOpeningDossier] = useState(false);
   const [recentlyViewed, setRecentlyViewed] = useState<RecentChip[]>([]);
+  const [pinned, setPinned] = useState<RecentChip[]>([]);
 
   const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
   const isAdmin = user?.isSystemAdmin === true;
@@ -121,15 +126,58 @@ export default function OpportunityScreener() {
     if (userId === undefined) return;
     try {
       const raw = localStorage.getItem(recentStorageKey(userId));
-      if (!raw) { setRecentlyViewed([]); return; }
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        setRecentlyViewed(parsed.filter((x) => x && typeof x.ticker === "string").slice(0, RECENT_MAX));
+      if (!raw) { setRecentlyViewed([]); }
+      else {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setRecentlyViewed(parsed.filter((x) => x && typeof x.ticker === "string").slice(0, RECENT_MAX));
+        }
       }
     } catch {
       setRecentlyViewed([]);
     }
+    try {
+      const raw = localStorage.getItem(pinnedStorageKey(userId));
+      if (!raw) { setPinned([]); }
+      else {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setPinned(parsed.filter((x) => x && typeof x.ticker === "string").slice(0, PINNED_MAX));
+        }
+      }
+    } catch {
+      setPinned([]);
+    }
   }, [userId]);
+
+  const pinnedSet = useMemo(() => new Set(pinned.map((p) => p.ticker)), [pinned]);
+
+  function togglePin(row: OpportunityRow | RecentChip) {
+    setPinned((prev) => {
+      const exists = prev.some((p) => p.ticker === row.ticker);
+      let next: RecentChip[];
+      if (exists) {
+        next = prev.filter((p) => p.ticker !== row.ticker);
+      } else {
+        const chip: RecentChip = {
+          ticker: row.ticker,
+          name: row.name ?? null,
+          exchange: row.exchange ?? null,
+          country: row.country ?? null,
+          sector: row.sector ?? null,
+          currency: row.currency ?? null,
+          viewedAt: Date.now(),
+        };
+        next = [chip, ...prev].slice(0, PINNED_MAX);
+      }
+      try {
+        localStorage.setItem(pinnedStorageKey(userId), JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
 
   function pushRecent(row: OpportunityRow) {
     setRecentlyViewed((prev) => {
@@ -375,6 +423,52 @@ export default function OpportunityScreener() {
         </div>
       </div>
 
+      {pinned.length > 0 && (
+        <Card data-testid="card-pinned">
+          <CardContent className="py-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
+                <Pin className="size-3.5 text-primary" />
+                <span>Pinned</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap flex-1">
+                {pinned.map((chip) => (
+                  <div
+                    key={chip.ticker}
+                    className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/5 text-xs overflow-hidden"
+                    data-testid={`chip-pinned-${chip.ticker}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openChip(chip)}
+                      className="inline-flex items-center gap-1.5 pl-2 py-1 hover:bg-primary/10 transition-colors"
+                      title={chip.name || chip.ticker}
+                      data-testid={`button-open-pinned-${chip.ticker}`}
+                    >
+                      <span className="font-mono font-medium">{chip.ticker}</span>
+                      {chip.name && (
+                        <span className="text-muted-foreground max-w-[140px] truncate hidden sm:inline">
+                          {chip.name}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePin(chip)}
+                      className="pr-1.5 py-1 text-muted-foreground hover:text-foreground"
+                      title="Unpin"
+                      data-testid={`button-unpin-${chip.ticker}`}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {recentlyViewed.length > 0 && (
         <Card data-testid="card-recently-viewed">
           <CardContent className="py-3">
@@ -469,6 +563,7 @@ export default function OpportunityScreener() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-8"></TableHead>
                   <H k="ticker" label="Ticker" />
                   <TableHead>Name</TableHead>
                   <TableHead>Country / Exch.</TableHead>
@@ -489,10 +584,10 @@ export default function OpportunityScreener() {
               </TableHeader>
               <TableBody>
                 {isLoading && (
-                  <TableRow><TableCell colSpan={16} className="text-center py-8 text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Loading…</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={17} className="text-center py-8 text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Loading…</TableCell></TableRow>
                 )}
                 {!isLoading && filtered.length === 0 && (
-                  <TableRow><TableCell colSpan={16} className="text-center py-8 text-muted-foreground">
+                  <TableRow><TableCell colSpan={17} className="text-center py-8 text-muted-foreground">
                     {(rows?.length ?? 0) === 0
                       ? "No data yet. Admin: click \"Refresh universe\" to seed and scan."
                       : "No rows match the current filters."}
@@ -505,6 +600,18 @@ export default function OpportunityScreener() {
                     className="cursor-pointer hover:bg-muted/50"
                     onClick={() => setNewsRow(r)}
                   >
+                    <TableCell className="w-8 p-1 text-center" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => togglePin(r)}
+                        className={`p-1 rounded hover:bg-muted ${pinnedSet.has(r.ticker) ? "text-primary" : "text-muted-foreground/40 hover:text-muted-foreground"}`}
+                        title={pinnedSet.has(r.ticker) ? "Unpin ticker" : "Pin ticker"}
+                        data-testid={`button-pin-row-${r.ticker}`}
+                        aria-pressed={pinnedSet.has(r.ticker)}
+                      >
+                        <Pin className={`size-3.5 ${pinnedSet.has(r.ticker) ? "fill-current" : ""}`} />
+                      </button>
+                    </TableCell>
                     <TableCell className="font-mono text-xs">{r.ticker}</TableCell>
                     <TableCell className="text-xs max-w-[200px] truncate" title={r.name || ""}>{r.name || "—"}</TableCell>
                     <TableCell className="text-xs">{[r.country, r.exchange].filter(Boolean).join(" / ") || "—"}</TableCell>
@@ -543,7 +650,7 @@ export default function OpportunityScreener() {
                 <SheetDescription>
                   {[newsRow.country, newsRow.exchange, newsRow.sector].filter(Boolean).join(" · ") || "Latest news and analyst research"}
                 </SheetDescription>
-                <div className="mt-3">
+                <div className="mt-3 flex items-center gap-2">
                   <Button
                     size="sm"
                     variant="default"
@@ -557,6 +664,25 @@ export default function OpportunityScreener() {
                       <FileText className="size-3.5 mr-1.5" />
                     )}
                     {openingDossier ? "Opening..." : "View full dossier"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={pinnedSet.has(newsRow.ticker) ? "secondary" : "outline"}
+                    onClick={() => togglePin(newsRow)}
+                    data-testid="button-toggle-pin-drawer"
+                    aria-pressed={pinnedSet.has(newsRow.ticker)}
+                  >
+                    {pinnedSet.has(newsRow.ticker) ? (
+                      <>
+                        <PinOff className="size-3.5 mr-1.5" />
+                        Unpin
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="size-3.5 mr-1.5" />
+                        Pin
+                      </>
+                    )}
                   </Button>
                 </div>
               </SheetHeader>
