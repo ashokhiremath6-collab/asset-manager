@@ -31,7 +31,7 @@ export default function SuperinvestorTracker() {
   const [uploadDate, setUploadDate] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
 
-  const famousQ = useQuery<string[]>({ queryKey: ["/api/superinvestors/famous"] });
+  const famousQ = useQuery<string[]>({ queryKey: ["/api/superinvestors/famous"], staleTime: 60_000, refetchOnMount: true });
   const investorsQ = useQuery<InvestorSummary[]>({ queryKey: ["/api/superinvestors/list"] });
 
   const portfolioQ = useQuery<Holding[]>({
