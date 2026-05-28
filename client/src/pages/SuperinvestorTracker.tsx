@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useToast } from "@/hooks/use-toast";
@@ -22,6 +21,40 @@ interface OverlapRow { companyName: string; ticker: string | null; sector: strin
 const fmtPct = (n: number | null) => n == null ? "—" : `${n.toFixed(2)}%`;
 const fmtNum = (n: number | null) => n == null ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 const fmtCr = (n: number | null) => n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 1 })} Cr`;
+
+function InvestorPicker({ value, onChange, options, placeholder, testId }: { value: string; onChange: (v: string) => void; options: string[]; placeholder: string; testId: string }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const filtered = options.filter((n) => !query.trim() || n.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQuery(""); }}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" role="combobox" aria-expanded={open} className="w-[280px] justify-between font-normal" data-testid={testId}>
+          <span className={cn("truncate", !value && "text-muted-foreground")}>{value || placeholder}</span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[280px] p-0" align="start" side="bottom" sideOffset={4} avoidCollisions={false}>
+        <div className="flex flex-col">
+          <div className="border-b p-2">
+            <Input autoFocus placeholder="Search…" value={query} onChange={(e) => setQuery(e.target.value)} className="h-8" />
+          </div>
+          <div style={{ maxHeight: 320, overflowY: "auto" }} className="py-1">
+            {filtered.length === 0 ? (
+              <div className="px-3 py-2 text-sm text-muted-foreground">No match.</div>
+            ) : filtered.map((n) => (
+              <button key={n} type="button" onClick={() => { onChange(n); setOpen(false); }} className="flex w-full items-center px-3 py-1.5 text-sm hover:bg-accent text-left" data-testid={`${testId}-option-${n}`}>
+                <Check className={cn("mr-2 h-4 w-4 shrink-0", value === n ? "opacity-100" : "opacity-0")} />
+                <span className="truncate">{n}</span>
+              </button>
+            ))}
+          </div>
+          <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">{options.length} investors · scroll for more</div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export default function SuperinvestorTracker() {
   const qc = useQueryClient();
@@ -248,10 +281,7 @@ export default function SuperinvestorTracker() {
               <CardTitle>Holdings</CardTitle>
               <div className="flex gap-2 items-center pt-2">
                 <Label className="text-sm">Investor:</Label>
-                <Select value={selectedInvestor} onValueChange={setSelectedInvestor}>
-                  <SelectTrigger className="w-[280px]" data-testid="select-portfolio-investor"><SelectValue placeholder="Pick an investor" /></SelectTrigger>
-                  <SelectContent>{allKnownInvestors.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent>
-                </Select>
+                <InvestorPicker value={selectedInvestor} onChange={setSelectedInvestor} options={allKnownInvestors} placeholder="Pick an investor" testId="select-portfolio-investor" />
               </div>
             </CardHeader>
             <CardContent>
@@ -287,10 +317,7 @@ export default function SuperinvestorTracker() {
               <CardTitle>Quarter-over-Quarter Movement</CardTitle>
               <div className="flex gap-2 items-center pt-2">
                 <Label className="text-sm">Investor:</Label>
-                <Select value={selectedInvestor} onValueChange={setSelectedInvestor}>
-                  <SelectTrigger className="w-[280px]" data-testid="select-movement-investor"><SelectValue placeholder="Pick an investor" /></SelectTrigger>
-                  <SelectContent>{allKnownInvestors.map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent>
-                </Select>
+                <InvestorPicker value={selectedInvestor} onChange={setSelectedInvestor} options={allKnownInvestors} placeholder="Pick an investor" testId="select-movement-investor" />
               </div>
             </CardHeader>
             <CardContent>
