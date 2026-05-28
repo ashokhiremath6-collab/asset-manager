@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText, Clock, X, Pin, PinOff } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText, Clock, X, Pin, PinOff, GitCompare } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 
@@ -117,6 +118,9 @@ export default function OpportunityScreener() {
   const [openingDossier, setOpeningDossier] = useState(false);
   const [recentlyViewed, setRecentlyViewed] = useState<RecentChip[]>([]);
   const [pinned, setPinned] = useState<RecentChip[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareSortKey, setCompareSortKey] = useState<SortKey>("compositeScore");
+  const [compareSortDir, setCompareSortDir] = useState<"asc" | "desc">("desc");
 
   const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
   const isAdmin = user?.isSystemAdmin === true;
@@ -369,6 +373,69 @@ export default function OpportunityScreener() {
     return sorted;
   }, [rows, country, bucket, sector, minAnalysts, minEpsGrowth, maxPeg, search, sortKey, sortDir]);
 
+  const compareRows = useMemo(() => {
+    const byTicker = new Map<string, OpportunityRow>();
+    (rows || []).forEach((r) => byTicker.set(r.ticker, r));
+    const merged: OpportunityRow[] = pinned.map((chip) => {
+      const full = byTicker.get(chip.ticker);
+      if (full) return full;
+      return {
+        ticker: chip.ticker,
+        name: chip.name,
+        exchange: chip.exchange,
+        country: chip.country,
+        sector: chip.sector,
+        industry: null,
+        currency: chip.currency,
+        marketCap: null,
+        marketCapBucket: null,
+        price: null,
+        forwardPE: null,
+        trailingPE: null,
+        peg: null,
+        epsGrowthNextYear: null,
+        revenueGrowthTtm: null,
+        numAnalysts: null,
+        targetMean: null,
+        targetUpsidePct: null,
+        return1m: null,
+        return3m: null,
+        growthScore: null,
+        valueScore: null,
+        momentumScore: null,
+        compositeScore: null,
+        lastScannedAt: null,
+      };
+    });
+    const sorted = [...merged].sort((a, b) => {
+      const av = (a as any)[compareSortKey];
+      const bv = (b as any)[compareSortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "string" || typeof bv === "string") {
+        const cmp = String(av).localeCompare(String(bv));
+        return compareSortDir === "desc" ? -cmp : cmp;
+      }
+      return compareSortDir === "desc" ? bv - av : av - bv;
+    });
+    return sorted;
+  }, [pinned, rows, compareSortKey, compareSortDir]);
+
+  function setCompareSort(k: SortKey) {
+    if (compareSortKey === k) setCompareSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    else { setCompareSortKey(k); setCompareSortDir("desc"); }
+  }
+
+  const CH = ({ k, label, className = "" }: { k: SortKey; label: string; className?: string }) => (
+    <TableHead className={`cursor-pointer select-none ${className}`} onClick={() => setCompareSort(k)} data-testid={`compare-sort-${k}`}>
+      <span className="inline-flex items-center gap-1">
+        {label}
+        <ArrowUpDown className={`size-3 ${compareSortKey === k ? "text-primary" : "text-muted-foreground/40"}`} />
+      </span>
+    </TableHead>
+  );
+
   function setSort(k: SortKey) {
     if (sortKey === k) setSortDir((d) => (d === "desc" ? "asc" : "desc"));
     else { setSortKey(k); setSortDir("desc"); }
@@ -464,6 +531,15 @@ export default function OpportunityScreener() {
                   </div>
                 ))}
               </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setCompareOpen(true)}
+                className="h-7 px-2 text-xs"
+                data-testid="button-compare-pinned"
+              >
+                <GitCompare className="size-3 mr-1" /> Compare pinned
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -766,6 +842,76 @@ export default function OpportunityScreener() {
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={compareOpen} onOpenChange={setCompareOpen}>
+        <DialogContent className="max-w-5xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2" data-testid="text-compare-title">
+              <GitCompare className="size-4 text-primary" />
+              Compare pinned tickers
+            </DialogTitle>
+            <DialogDescription>
+              {compareRows.length > 0
+                ? `Side-by-side view of your ${compareRows.length} pinned ticker${compareRows.length === 1 ? "" : "s"}. Click a column header to sort.`
+                : "Pin tickers from the screener to compare them here."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="border rounded overflow-x-auto max-h-[70vh]">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-8"></TableHead>
+                  <CH k="ticker" label="Ticker" />
+                  <TableHead>Name</TableHead>
+                  <CH k="compositeScore" label="Composite" className="text-center" />
+                  <CH k="growthScore" label="Growth" className="text-center" />
+                  <CH k="valueScore" label="Value" className="text-center" />
+                  <CH k="momentumScore" label="Mom." className="text-center" />
+                  <CH k="forwardPE" label="Fwd P/E" className="text-right" />
+                  <CH k="peg" label="PEG" className="text-right" />
+                  <CH k="epsGrowthNextYear" label="EPS Gr (+1y)" className="text-right" />
+                  <CH k="targetUpsidePct" label="Tgt Upside" className="text-right" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {compareRows.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={11} className="text-center py-12 text-muted-foreground" data-testid="text-compare-empty">
+                      <Pin className="size-5 mx-auto mb-2 text-muted-foreground/50" />
+                      Nothing pinned yet. Pin tickers from the screener table to compare them.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {compareRows.map((r) => (
+                  <TableRow key={r.ticker} data-testid={`compare-row-${r.ticker}`}>
+                    <TableCell className="w-8 p-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => togglePin(r)}
+                        className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                        title="Remove from compare (unpin)"
+                        data-testid={`button-compare-remove-${r.ticker}`}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{r.ticker}</TableCell>
+                    <TableCell className="text-xs max-w-[200px] truncate" title={r.name || ""}>{r.name || "—"}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.compositeScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.growthScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.valueScore)}</TableCell>
+                    <TableCell className="text-center">{scoreBadge(r.momentumScore)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtNum(r.forwardPE)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtNum(r.peg, 2)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtPct(r.epsGrowthNextYear)}</TableCell>
+                    <TableCell className="text-right text-xs font-mono">{fmtPct(r.targetUpsidePct)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
