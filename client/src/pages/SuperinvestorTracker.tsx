@@ -34,7 +34,7 @@ function InvestorPicker({ value, onChange, options, placeholder, testId }: { val
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[280px] p-0" align="start" side="bottom" sideOffset={4} avoidCollisions={false}>
+      <PopoverContent className="w-[280px] p-0" align="start" side="top" sideOffset={4} avoidCollisions={false}>
         <div className="flex flex-col">
           <div className="border-b p-2">
             <Input autoFocus placeholder="Search…" value={query} onChange={(e) => setQuery(e.target.value)} className="h-8" />
@@ -186,7 +186,7 @@ export default function SuperinvestorTracker() {
                 <PopoverContent
                   className="w-[--radix-popover-trigger-width] p-0"
                   align="start"
-                  side="bottom"
+                  side="top"
                   sideOffset={4}
                   avoidCollisions={false}
                 >
