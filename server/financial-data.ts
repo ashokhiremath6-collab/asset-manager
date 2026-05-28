@@ -384,9 +384,21 @@ export async function getStockNews(ticker: string, count: number = 10, market?: 
       title: n.title || "",
       source: n.publisher || "",
       url: n.link || "",
-      publishedAt: n.providerPublishTime
-        ? new Date(n.providerPublishTime * 1000).toISOString()
-        : "",
+      publishedAt: (() => {
+        const t = n.providerPublishTime;
+        if (!t) return "";
+        // yahoo-finance2 may return either Date / ms / seconds depending on version.
+        if (t instanceof Date) return t.toISOString();
+        const n0 = Number(t);
+        if (!Number.isFinite(n0) || n0 <= 0) return "";
+        // Heuristic: > 1e12 → ms, else seconds. (1e12 ms ≈ year 2001, well below any real news.)
+        const ms = n0 > 1e12 ? n0 : n0 * 1000;
+        const d = new Date(ms);
+        // Sanity: drop anything outside 1990..now+1yr to prevent year-58374 bugs.
+        const yr = d.getUTCFullYear();
+        if (yr < 1990 || yr > new Date().getUTCFullYear() + 1) return "";
+        return d.toISOString();
+      })(),
       thumbnail: n.thumbnail?.resolutions?.[0]?.url || undefined,
     }));
   } catch (err: any) {
@@ -556,22 +568,18 @@ export async function getCompanyNews(
 
   const relevant = dedupe(allCompanyRaw.filter(n => isRelevantToCompany(n.title, relevanceKeywords)));
   let companyNews = relevant.slice(0, maxPerCategory).map(n => ({ ...n, category: "company" as const }));
+  console.log(`[news] Relevance filter: ${relevant.length} relevant of ${allCompanyRaw.length} for "${cleanName}"`);
 
-  if (companyNews.length < 3) {
-    const remaining = dedupe(allCompanyRaw.filter(n => !relevant.includes(n)));
-    const fill = remaining.slice(0, maxPerCategory - companyNews.length).map(n => ({ ...n, category: "company" as const }));
-    companyNews = [...companyNews, ...fill];
-    console.log(`[news] Relevance filter: ${relevant.length} relevant + ${fill.length} fill for "${cleanName}"`);
-  }
-
+  // Yahoo fallback when Google returned nothing relevant — but STRICTLY require
+  // relevance to the company. Better to show "no news" than unrelated global headlines.
   if (companyNews.length === 0 && ticker) {
     try {
-      const yahooNews = await getStockNews(ticker, maxPerCategory, market);
+      const yahooNews = await getStockNews(ticker, maxPerCategory * 3, market);
       const yahooFiltered = yahooNews.filter(n => isRelevantToCompany(n.title, relevanceKeywords));
-      companyNews = (yahooFiltered.length > 0 ? yahooFiltered : yahooNews)
+      companyNews = yahooFiltered
         .slice(0, maxPerCategory)
         .map(n => ({ ...n, category: "company" as const }));
-      console.log(`[news] Google empty, Yahoo fallback: ${companyNews.length} items for ${ticker}`);
+      console.log(`[news] Yahoo fallback: ${yahooFiltered.length} relevant of ${yahooNews.length} for ${ticker}`);
     } catch (e: any) {
       console.error(`[news] Yahoo fallback failed for ${ticker}:`, e.message);
     }
