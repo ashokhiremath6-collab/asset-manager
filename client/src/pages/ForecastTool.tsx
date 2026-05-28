@@ -262,6 +262,29 @@ export default function ForecastTool() {
   };
   const resetCustomPE = () => setCustomPE({ bear: '', base: '', bull: '' });
 
+  // Client-side reverse-DCF solver — mirrors server logic so we can re-solve live
+  // whenever the user overrides the Base PE (the exit multiple).
+  // PV(g) = Σ(t=1..T) EPS₀(1+g)^t/(1+r)^t  +  EPS₀(1+g)^T × terminalPE/(1+r)^T
+  const solveImpliedGrowth = (
+    price: number, eps0: number, terminalPE: number, r: number, T: number
+  ): number | null => {
+    if (!price || !eps0 || price <= 0 || eps0 <= 0 || terminalPE <= 0 || T <= 0) return null;
+    const pv = (g: number): number => {
+      let s = 0;
+      for (let t = 1; t <= T; t++) s += eps0 * Math.pow(1 + g, t) / Math.pow(1 + r, t);
+      return s + eps0 * Math.pow(1 + g, T) * terminalPE / Math.pow(1 + r, T);
+    };
+    let lo = -0.50, hi = 2.00;
+    if (pv(lo) > price) return null;
+    if (pv(hi) < price) return null;
+    for (let i = 0; i < 120; i++) {
+      const mid = (lo + hi) / 2;
+      pv(mid) < price ? lo = mid : hi = mid;
+      if (hi - lo < 1e-7) break;
+    }
+    return (lo + hi) / 2;
+  };
+
   // Financial forecast assumption overrides (BANK / NBFC only)
   type FsScenarioOverrides = Partial<Record<'epsGrowth' | 'roe' | 'exitPE' | 'exitPB', string>>;
   const FS_EMPTY = { bear: {} as FsScenarioOverrides, base: {} as FsScenarioOverrides, bull: {} as FsScenarioOverrides, dividendPayoutRatio: '', currentBVPS: '', currentPB: '' };
@@ -1084,12 +1107,14 @@ export default function ForecastTool() {
                                   <span className={`text-[10px] font-medium ${color} capitalize w-9 text-right`}>{sc}</span>
                                   <div className="relative w-20">
                                     <input
-                                      type="number"
-                                      step="0.5"
-                                      min="0"
+                                      type="text"
+                                      inputMode="decimal"
                                       placeholder={modelPE.toFixed(0)}
                                       value={customPE[sc]}
-                                      onChange={e => setCustomPEScenario(sc, e.target.value)}
+                                      onChange={e => {
+                                        const v = e.target.value;
+                                        if (v === '' || /^[0-9]*\.?[0-9]*$/.test(v)) setCustomPEScenario(sc, v);
+                                      }}
                                       className={`w-full px-2 py-1 text-right text-xs font-mono rounded border bg-background focus:outline-none focus:ring-1 focus:ring-yellow-500/50 ${
                                         isOverridden ? "border-yellow-500/60 bg-yellow-500/5" : "border-border"
                                       }`}
@@ -1792,7 +1817,18 @@ export default function ForecastTool() {
                 {/* Headline */}
                 {(() => {
                   const rdcf = forecast.reverseDCF!;
-                  const implied = rdcf.impliedGrowthAtBase;
+                  // If user has overridden Base PE, re-solve live; else use server value.
+                  const effectiveBasePE = getEffectivePE('base', rdcf.baseTerminalPE);
+                  const peOverridden = effectiveBasePE !== rdcf.baseTerminalPE;
+                  const implied = peOverridden
+                    ? solveImpliedGrowth(
+                        forecast.currentPrice ?? 0,
+                        forecast.currentEPS ?? 0,
+                        effectiveBasePE,
+                        rdcf.baseDiscountRate,
+                        rdcf.horizon,
+                      )
+                    : rdcf.impliedGrowthAtBase;
                   const base = forecast.assumptions.baseEpsCAGR;
                   const bull = forecast.assumptions.bullEpsCAGR;
                   const bear = forecast.assumptions.bearEpsCAGR;
@@ -1817,7 +1853,8 @@ export default function ForecastTool() {
                       <div className="flex flex-wrap items-end gap-6">
                         <div>
                           <div className="text-[11px] text-muted-foreground uppercase tracking-wide mb-0.5">
-                            Implied EPS CAGR (12% discount · {rdcf.horizon}yr · exit PE {rdcf.baseTerminalPE})
+                            Implied EPS CAGR ({(rdcf.baseDiscountRate * 100).toFixed(0)}% discount · {rdcf.horizon}yr · exit PE {effectiveBasePE.toFixed(0)}
+                            {peOverridden && <span className="text-yellow-600 dark:text-yellow-400"> (custom)</span>})
                           </div>
                           {implied != null ? (
                             <div className={`text-3xl font-bold font-mono ${verdict ? verdictColor[verdict] : ""}`}>
@@ -1882,20 +1919,30 @@ export default function ForecastTool() {
                       </thead>
                       <tbody>
                         {[0.75, 1.00, 1.25].map((mult, rowIdx) => {
-                          const pe = Math.round(forecast.reverseDCF!.baseTerminalPE * mult);
+                          const rdcfBasePE = getEffectivePE('base', forecast.reverseDCF!.baseTerminalPE);
+                          const peOverriddenLocal = rdcfBasePE !== forecast.reverseDCF!.baseTerminalPE;
+                          const pe = Math.round(rdcfBasePE * mult);
                           return (
                             <tr key={mult} className={`border-b last:border-0 ${mult === 1.00 ? "bg-blue-500/5" : ""}`}>
                               <td className="px-3 py-2 font-medium">
                                 PE {pe}
-                                {mult === 1.00 && <span className="ml-1 text-[10px] text-muted-foreground">(base)</span>}
+                                {mult === 1.00 && <span className="ml-1 text-[10px] text-muted-foreground">(base{peOverriddenLocal ? ", custom" : ""})</span>}
                                 {mult === 0.75 && <span className="ml-1 text-[10px] text-muted-foreground">(−25%)</span>}
                                 {mult === 1.25 && <span className="ml-1 text-[10px] text-muted-foreground">(+25%)</span>}
                               </td>
                               {[0.10, 0.12, 0.14].map(r => {
-                                const cell = forecast.reverseDCF!.sensitivity.find(
-                                  s => s.discountRate === r && s.terminalPE === pe
-                                );
-                                const g = cell?.impliedGrowth ?? null;
+                                const g = peOverriddenLocal
+                                  ? solveImpliedGrowth(
+                                      forecast.currentPrice ?? 0,
+                                      forecast.currentEPS ?? 0,
+                                      pe,
+                                      r,
+                                      forecast.reverseDCF!.horizon,
+                                    )
+                                  : (forecast.reverseDCF!.sensitivity.find(
+                                      (s: { discountRate: number; terminalPE: number; impliedGrowth: number | null }) =>
+                                        s.discountRate === r && s.terminalPE === pe
+                                    )?.impliedGrowth ?? null);
                                 const baseCagr = forecast.assumptions.baseEpsCAGR;
                                 const color = g == null ? "text-muted-foreground"
                                   : g < forecast.assumptions.bearEpsCAGR ? "text-emerald-500"
@@ -1920,10 +1967,39 @@ export default function ForecastTool() {
                 </div>
 
                 {/* Method note */}
-                <p className="text-[10px] text-muted-foreground">
-                  Methodology: PV = Σ(t=1..{forecast.reverseDCF!.horizon}) [EPS₀×(1+g)^t/(1+r)^t] + EPS₀×(1+g)^{forecast.reverseDCF!.horizon}×PE/(1+r)^{forecast.reverseDCF!.horizon}.
-                  Solved numerically (bisection) for g given today's market price. EPS₀ = last reported positive EPS = {cSym}{forecast.currentEPS?.toFixed(2) ?? "—"}.
-                </p>
+                <div className="text-[10px] text-muted-foreground space-y-1.5 border-t pt-2.5">
+                  <p className="font-medium text-muted-foreground/90">How this is calculated</p>
+                  <p>
+                    Instead of forecasting EPS growth and computing a price target, we do the reverse:
+                    we ask <em>what EPS growth rate would justify today's market price?</em>
+                    The price the market is paying today must equal the present value of (a) the next {forecast.reverseDCF!.horizon} years of earnings,
+                    plus (b) a terminal value at the end of year {forecast.reverseDCF!.horizon} (= EPS in that year × exit PE).
+                    We solve numerically (bisection) for the single growth rate <code>g</code> that makes those two sides match.
+                  </p>
+                  <p className="font-mono text-[10px] text-muted-foreground/80">
+                    Price = Σ(t=1..{forecast.reverseDCF!.horizon}) [EPS₀·(1+g)<sup>t</sup> / (1+r)<sup>t</sup>] &nbsp;+&nbsp; EPS₀·(1+g)<sup>{forecast.reverseDCF!.horizon}</sup>·PE / (1+r)<sup>{forecast.reverseDCF!.horizon}</sup>
+                  </p>
+                  <p>
+                    <strong>Inputs used:</strong>{" "}
+                    EPS₀ = last reported positive EPS = {cSym}{forecast.currentEPS?.toFixed(2) ?? "—"};{" "}
+                    Price = today's market price = {cSym}{forecast.currentPrice?.toFixed(2) ?? "—"};{" "}
+                    r = discount rate (WACC), default 12%;{" "}
+                    PE = exit multiple at year {forecast.reverseDCF!.horizon} = your Base PE ({getEffectivePE('base', forecast.reverseDCF!.baseTerminalPE).toFixed(0)}
+                    {getEffectivePE('base', forecast.reverseDCF!.baseTerminalPE) !== forecast.reverseDCF!.baseTerminalPE && <span className="text-yellow-600 dark:text-yellow-400"> — your override</span>}).
+                  </p>
+                  <p>
+                    <strong>How your overrides flow in:</strong> the <strong>Base PE override</strong> above directly replaces the exit PE in this calculation
+                    (both the headline number and the sensitivity grid re-solve live). Your per-year <strong>EPS overrides</strong> apply to the forward
+                    price-target table only — they don't change EPS₀ here, because the reverse DCF anchors on the <em>last reported</em> EPS so it answers
+                    "what does the market believe?" rather than "what do I believe?". To stress-test that, change the exit PE — that's the lever the market
+                    is implicitly pricing.
+                  </p>
+                  <p>
+                    <strong>How to read the result:</strong> compare the implied CAGR to your Bear / Base / Bull EPS growth assumptions in the bar above.
+                    If implied {"<"} Base, the market expects less growth than your view (potential upside). If implied {">"} Bull, the market is already
+                    pricing in more growth than even your optimistic case (expensive).
+                  </p>
+                </div>
               </CardContent>
             </Card>
           )}
