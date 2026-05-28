@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText } from "lucide-react";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText, Clock, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
 
@@ -38,6 +38,21 @@ interface OpportunityRow {
   momentumScore: number | null;
   compositeScore: number | null;
   lastScannedAt: string | null;
+}
+
+interface RecentChip {
+  ticker: string;
+  name: string | null;
+  exchange: string | null;
+  country: string | null;
+  sector: string | null;
+  currency: string | null;
+  viewedAt: number;
+}
+
+const RECENT_MAX = 8;
+function recentStorageKey(userId: string | number | undefined): string {
+  return `screener.recentlyViewed.v1.${userId ?? "anon"}`;
 }
 
 type SortKey =
@@ -96,8 +111,88 @@ export default function OpportunityScreener() {
   const [newsRow, setNewsRow] = useState<OpportunityRow | null>(null);
   const [, setLocation] = useLocation();
   const [openingDossier, setOpeningDossier] = useState(false);
+  const [recentlyViewed, setRecentlyViewed] = useState<RecentChip[]>([]);
+
+  const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
+  const isAdmin = user?.isSystemAdmin === true;
+  const userId = user?.id;
+
+  useEffect(() => {
+    if (userId === undefined) return;
+    try {
+      const raw = localStorage.getItem(recentStorageKey(userId));
+      if (!raw) { setRecentlyViewed([]); return; }
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        setRecentlyViewed(parsed.filter((x) => x && typeof x.ticker === "string").slice(0, RECENT_MAX));
+      }
+    } catch {
+      setRecentlyViewed([]);
+    }
+  }, [userId]);
+
+  function pushRecent(row: OpportunityRow) {
+    setRecentlyViewed((prev) => {
+      const chip: RecentChip = {
+        ticker: row.ticker,
+        name: row.name,
+        exchange: row.exchange,
+        country: row.country,
+        sector: row.sector,
+        currency: row.currency,
+        viewedAt: Date.now(),
+      };
+      const deduped = [chip, ...prev.filter((c) => c.ticker !== row.ticker)].slice(0, RECENT_MAX);
+      try {
+        localStorage.setItem(recentStorageKey(userId), JSON.stringify(deduped));
+      } catch {
+        // ignore quota errors
+      }
+      return deduped;
+    });
+  }
+
+  function clearRecent() {
+    setRecentlyViewed([]);
+    try {
+      localStorage.removeItem(recentStorageKey(userId));
+    } catch {
+      // ignore
+    }
+  }
+
+  function openChip(chip: RecentChip) {
+    setNewsRow({
+      ticker: chip.ticker,
+      name: chip.name,
+      exchange: chip.exchange,
+      country: chip.country,
+      sector: chip.sector,
+      industry: null,
+      currency: chip.currency,
+      marketCap: null,
+      marketCapBucket: null,
+      price: null,
+      forwardPE: null,
+      trailingPE: null,
+      peg: null,
+      epsGrowthNextYear: null,
+      revenueGrowthTtm: null,
+      numAnalysts: null,
+      targetMean: null,
+      targetUpsidePct: null,
+      return1m: null,
+      return3m: null,
+      growthScore: null,
+      valueScore: null,
+      momentumScore: null,
+      compositeScore: null,
+      lastScannedAt: null,
+    });
+  }
 
   async function openFullDossier(row: OpportunityRow) {
+    pushRecent(row);
     setOpeningDossier(true);
     try {
       const isIN = row.ticker.endsWith(".NS") || row.ticker.endsWith(".BO");
@@ -142,9 +237,6 @@ export default function OpportunityScreener() {
     enabled: !!newsRow,
     staleTime: 5 * 60 * 1000,
   });
-
-  const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
-  const isAdmin = user?.isSystemAdmin === true;
 
   const { data: status, refetch: refetchStatus } = useQuery<any>({
     queryKey: ["/api/screener/status"],
@@ -282,6 +374,47 @@ export default function OpportunityScreener() {
           )}
         </div>
       </div>
+
+      {recentlyViewed.length > 0 && (
+        <Card data-testid="card-recently-viewed">
+          <CardContent className="py-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
+                <Clock className="size-3.5" />
+                <span>Recently viewed</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap flex-1">
+                {recentlyViewed.map((chip) => (
+                  <button
+                    key={chip.ticker}
+                    type="button"
+                    onClick={() => openChip(chip)}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-border bg-muted/30 hover:bg-muted hover:border-primary/40 transition-colors text-xs"
+                    title={chip.name || chip.ticker}
+                    data-testid={`chip-recent-${chip.ticker}`}
+                  >
+                    <span className="font-mono font-medium">{chip.ticker}</span>
+                    {chip.name && (
+                      <span className="text-muted-foreground max-w-[140px] truncate hidden sm:inline">
+                        {chip.name}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={clearRecent}
+                className="h-7 px-2 text-xs text-muted-foreground"
+                data-testid="button-clear-recent"
+              >
+                <X className="size-3 mr-1" /> Clear
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader className="pb-3">
