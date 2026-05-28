@@ -1309,3 +1309,28 @@ export const screenerMetrics = pgTable("screener_metrics", {
 export const insertScreenerMetricsSchema = createInsertSchema(screenerMetrics);
 export type ScreenerMetrics = typeof screenerMetrics.$inferSelect;
 export type InsertScreenerMetrics = z.infer<typeof insertScreenerMetricsSchema>;
+
+// ─── Superinvestor Holdings (tenant-owned; ingested from Trendlyne CSV exports) ──
+export const superinvestorHoldings = pgTable("superinvestor_holdings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  uploadedBy: varchar("uploaded_by"),
+  investorName: text("investor_name").notNull(),
+  asOfDate: text("as_of_date").notNull(),
+  ticker: text("ticker"),
+  companyName: text("company_name").notNull(),
+  sector: text("sector"),
+  holdingPct: real("holding_pct"),
+  shares: real("shares"),
+  marketValueCr: real("market_value_cr"),
+  source: text("source").notNull().default("trendlyne_csv"),
+  uploadedAt: timestamp("uploaded_at").defaultNow(),
+}, (t) => [
+  index("idx_si_holdings_tenant").on(t.tenantId),
+  index("idx_si_holdings_tenant_investor").on(t.tenantId, t.investorName),
+  index("idx_si_holdings_tenant_investor_date").on(t.tenantId, t.investorName, t.asOfDate),
+]);
+
+export const insertSuperinvestorHoldingSchema = createInsertSchema(superinvestorHoldings).omit({ id: true, uploadedAt: true });
+export type SuperinvestorHolding = typeof superinvestorHoldings.$inferSelect;
+export type InsertSuperinvestorHolding = z.infer<typeof insertSuperinvestorHoldingSchema>;

@@ -49,6 +49,7 @@ import BridgeAnalysis from "@/pages/BridgeAnalysis";
 import MfResearch from "@/pages/MfResearch";
 import EtfResearch from "@/pages/EtfResearch";
 import OpportunityScreener from "@/pages/OpportunityScreener";
+import SuperinvestorTracker from "@/pages/SuperinvestorTracker";
 import DebtResearch from "@/pages/DebtResearch";
 import SIFDirectory from "@/pages/SIFDirectory";
 import SIFDetail from "@/pages/SIFDetail";
@@ -84,6 +85,7 @@ function Router() {
         <Route path="/mf-research" component={MfResearch} />
         <Route path="/etf-research" component={EtfResearch} />
         <Route path="/opportunity-screener" component={OpportunityScreener} />
+        <Route path="/superinvestor-tracker" component={SuperinvestorTracker} />
         <Route path="/debt-research" component={DebtResearch} />
         <Route path="/sif" component={SIFDirectory} />
         <Route path="/sif/:id" component={SIFDetail} />

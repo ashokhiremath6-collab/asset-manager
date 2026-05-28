@@ -10140,6 +10140,75 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Superinvestor Tracker ───────────────────────────────────────────────
+  const siMod = await import("./superinvestor-data");
+
+  app.get("/api/superinvestors/famous", requireAuth, async (_req, res) => {
+    res.json(siMod.FAMOUS_INDIAN_INVESTORS);
+  });
+
+  app.get("/api/superinvestors/list", requireAuth, async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try { res.json(await siMod.listInvestors(tenantId)); }
+    catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/superinvestors/portfolio", requireAuth, async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const name = String(req.query.name || "").trim();
+    if (!name) { res.status(400).json({ error: "name required" }); return; }
+    const date = req.query.date ? String(req.query.date) : undefined;
+    try { res.json(await siMod.getPortfolio(tenantId, name, date)); }
+    catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/superinvestors/movement", requireAuth, async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const name = String(req.query.name || "").trim();
+    if (!name) { res.status(400).json({ error: "name required" }); return; }
+    try { res.json(await siMod.getMovement(tenantId, name)); }
+    catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.get("/api/superinvestors/overlap", requireAuth, async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const namesRaw = String(req.query.names || "").trim();
+    const names = namesRaw.split("|").map((n) => n.trim()).filter(Boolean);
+    if (names.length < 2) { res.status(400).json({ error: "at least 2 names required (separate with |)" }); return; }
+    try { res.json(await siMod.getOverlap(tenantId, names)); }
+    catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post("/api/superinvestors/upload", requireAuth, upload.single("file"), async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const investorName = String(req.body?.investorName || "").trim();
+    const asOfDate = String(req.body?.asOfDate || "").trim();
+    if (!investorName || !asOfDate) { res.status(400).json({ error: "investorName and asOfDate required" }); return; }
+    if (!req.file) { res.status(400).json({ error: "CSV file required (form field 'file')" }); return; }
+    try {
+      const text = req.file.buffer.toString("utf-8");
+      const parsed = siMod.parseTrendlyneCsv(text);
+      if (parsed.length === 0) { res.status(400).json({ error: "No valid holdings rows found. Check CSV column headers." }); return; }
+      const inserted = await siMod.replaceSnapshot({
+        tenantId, uploadedBy: getUserId(req), investorName, asOfDate, rows: parsed,
+      });
+      res.json({ ok: true, inserted, investorName, asOfDate });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.delete("/api/superinvestors/snapshot", requireAuth, async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const name = String(req.query.name || "").trim();
+    const date = String(req.query.date || "").trim();
+    if (!name || !date) { res.status(400).json({ error: "name and date required" }); return; }
+    try {
+      const deleted = await siMod.deleteSnapshot(tenantId, name, date);
+      res.json({ ok: true, deleted });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
+  });
+
   // ─── Version / build-stamp endpoint ─────────────────────────────────────
   app.get("/api/version", (_req, res) => {
     res.json({ buildTime: SERVER_BUILD_TIME });
