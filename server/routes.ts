@@ -10184,16 +10184,18 @@ Respond with ONLY valid JSON:
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const investorName = String(req.body?.investorName || "").trim();
     const asOfDate = String(req.body?.asOfDate || "").trim();
-    if (!investorName || !asOfDate) { res.status(400).json({ error: "investorName and asOfDate required" }); return; }
+    if (!investorName) { res.status(400).json({ error: "investorName required" }); return; }
     if (!req.file) { res.status(400).json({ error: "CSV file required (form field 'file')" }); return; }
     try {
       const text = req.file.buffer.toString("utf-8");
-      const parsed = siMod.parseTrendlyneCsv(text);
+      // Trendlyne CSVs are date-keyed and produce multiple snapshots from one file;
+      // asOfDate is only used as a fallback when the CSV has no date columns.
+      const parsed = siMod.parseTrendlyneCsv(text, asOfDate || new Date().toISOString().slice(0, 10));
       if (parsed.length === 0) { res.status(400).json({ error: "No valid holdings rows found. Check CSV column headers." }); return; }
-      const inserted = await siMod.replaceSnapshot({
-        tenantId, uploadedBy: getUserId(req), investorName, asOfDate, rows: parsed,
+      const result = await siMod.replaceSnapshot({
+        tenantId, uploadedBy: getUserId(req), investorName, rows: parsed,
       });
-      res.json({ ok: true, inserted, investorName, asOfDate });
+      res.json({ ok: true, inserted: result.inserted, dates: result.dates, investorName });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 

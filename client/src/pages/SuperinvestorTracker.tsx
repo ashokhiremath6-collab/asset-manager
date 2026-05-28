@@ -63,18 +63,20 @@ export default function SuperinvestorTracker() {
 
   const uploadM = useMutation({
     mutationFn: async () => {
-      if (!uploadFile || !uploadName.trim() || !uploadDate.trim()) throw new Error("Investor name, date, and CSV file are all required");
+      if (!uploadFile || !uploadName.trim()) throw new Error("Investor name and CSV file are required");
       const fd = new FormData();
       fd.append("file", uploadFile);
       fd.append("investorName", uploadName.trim());
-      fd.append("asOfDate", uploadDate.trim());
+      if (uploadDate.trim()) fd.append("asOfDate", uploadDate.trim());
       const r = await fetch("/api/superinvestors/upload", { method: "POST", body: fd });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Upload failed");
       return j;
     },
     onSuccess: (j) => {
-      toast({ title: "Upload complete", description: `${j.inserted} holdings saved for ${j.investorName} (${j.asOfDate})` });
+      const dates: string[] = j.dates || [];
+      const range = dates.length > 1 ? `${dates.length} quarters (${dates[0]} → ${dates[dates.length - 1]})` : (dates[0] || "");
+      toast({ title: "Upload complete", description: `${j.inserted} rows saved for ${j.investorName} across ${range}` });
       setUploadFile(null); setUploadName(""); setUploadDate("");
       const fi = document.getElementById("si-upload-file") as HTMLInputElement | null;
       if (fi) fi.value = "";
@@ -122,7 +124,7 @@ export default function SuperinvestorTracker() {
           <CardTitle className="flex items-center gap-2"><Upload className="h-5 w-5" /> Upload Holdings Snapshot</CardTitle>
           <CardDescription>
             Export an investor's portfolio CSV from Trendlyne (e.g. <code className="text-xs">trendlyne.com/superstars/&lt;investor-slug&gt;/</code> → "Download CSV"), then upload it here.
-            The parser auto-detects columns like <em>Company / Symbol / Holding% / Shares / Value (Cr)</em>. Each upload replaces an existing snapshot for the same investor + date.
+            A single Trendlyne CSV typically contains 4–12 quarters of history, so <strong>one upload populates the entire timeline</strong> — the Movement tab works immediately. The "As-of date" is only used as a fallback when the CSV has no date columns.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -133,14 +135,14 @@ export default function SuperinvestorTracker() {
               <datalist id="si-famous-list">{(famousQ.data || []).map((n) => <option key={n} value={n} />)}</datalist>
             </div>
             <div>
-              <Label htmlFor="si-upload-date">As-of date (quarter end)</Label>
+              <Label htmlFor="si-upload-date">As-of date <span className="text-xs text-muted-foreground">(optional fallback)</span></Label>
               <Input id="si-upload-date" data-testid="input-upload-date" type="date" value={uploadDate} onChange={(e) => setUploadDate(e.target.value)} />
             </div>
             <div>
               <Label htmlFor="si-upload-file">CSV file</Label>
               <Input id="si-upload-file" data-testid="input-upload-file" type="file" accept=".csv,text/csv" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
             </div>
-            <Button onClick={() => uploadM.mutate()} disabled={uploadM.isPending || !uploadFile || !uploadName || !uploadDate} data-testid="button-upload">
+            <Button onClick={() => uploadM.mutate()} disabled={uploadM.isPending || !uploadFile || !uploadName} data-testid="button-upload">
               {uploadM.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}Upload
             </Button>
           </div>
