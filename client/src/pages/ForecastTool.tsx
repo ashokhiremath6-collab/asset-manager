@@ -1046,12 +1046,14 @@ export default function ForecastTool() {
                               <div className="relative w-28">
                                 <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground pointer-events-none">{cSym}</span>
                                 <input
-                                  type="number"
-                                  step="0.1"
-                                  min="0"
+                                  type="text"
+                                  inputMode="decimal"
                                   placeholder={p.projectedEPS.toFixed(1)}
                                   value={customEPS[p.year] ?? ""}
-                                  onChange={e => setCustomEPSYear(p.year, e.target.value)}
+                                  onChange={e => {
+                                    const v = e.target.value;
+                                    if (v === '' || /^[0-9]*\.?[0-9]*$/.test(v)) setCustomEPSYear(p.year, v);
+                                  }}
                                   className={`w-full pl-5 pr-2 py-1 text-right text-xs font-mono rounded border bg-background focus:outline-none focus:ring-1 focus:ring-yellow-500/50 ${
                                     isOverridden ? "border-yellow-500/60 bg-yellow-500/5" : "border-border"
                                   }`}
