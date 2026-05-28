@@ -46,6 +46,7 @@ function toNum(s: string): number | null {
 }
 
 export interface ParsedHoldingRow {
+  asOfDate: string;
   companyName: string;
   ticker: string | null;
   sector: string | null;
@@ -54,18 +55,76 @@ export interface ParsedHoldingRow {
   marketValueCr: number | null;
 }
 
-export function parseTrendlyneCsv(csvText: string): ParsedHoldingRow[] {
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+const PERIOD_RE = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)_(\d{4})(?:_(holding|percent|pct))?$/;
+
+function quarterEndIso(year: number, month1: number): string {
+  const day = new Date(year, month1, 0).getDate();
+  return `${year}-${String(month1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** Parses a Trendlyne superstar CSV. Returns one row per (stock × quarter) — a single CSV typically
+ *  contains 4-12 quarters of history, so one upload populates the full historical timeline.
+ *  Falls back to a single-snapshot mode (using `fallbackAsOfDate`) when no date-keyed columns are found. */
+export function parseTrendlyneCsv(csvText: string, fallbackAsOfDate: string): ParsedHoldingRow[] {
   const rows = parseCsv(csvText);
+  if (rows.length === 0) return [];
+
+  // Detect date-keyed period columns (e.g. mar_2026_holding, dec_2025) from the header keys present.
+  const headerKeys = Object.keys(rows[0]);
+  const periodCols: Array<{ key: string; date: string }> = [];
+  for (const k of headerKeys) {
+    const m = k.match(PERIOD_RE);
+    if (!m) continue;
+    if (k.endsWith("_change")) continue;
+    const month = MONTHS[m[1]];
+    const year = Number(m[2]);
+    if (!month || !year) continue;
+    periodCols.push({ key: k, date: quarterEndIso(year, month) });
+  }
+  // Sort descending so the first entry is the latest snapshot.
+  periodCols.sort((a, b) => b.date.localeCompare(a.date));
+  const latestDate = periodCols[0]?.date;
+
   const out: ParsedHoldingRow[] = [];
   for (const r of rows) {
     const companyName = pick(r, ["company", "company_name", "stock", "stock_name", "name", "scrip", "security"]);
     if (!companyName) continue;
-    const ticker = pick(r, ["symbol", "ticker", "nse_symbol", "nse_code", "bse_code", "code"]);
-    const sector = pick(r, ["sector", "industry"]);
-    const holdingPct = toNum(pick(r, ["holding", "holding_pct", "holding_percent", "stake", "stake_pct", "pct", "percentage", "holding_in_company", "shareholding"]));
-    const shares = toNum(pick(r, ["shares", "no_of_shares", "quantity", "qty", "no_of_shares_held", "holding_qty"]));
-    const marketValueCr = toNum(pick(r, ["value_cr", "market_value_cr", "value_rs_cr", "value", "market_value", "holding_value_cr", "value_in_cr", "investment_value"]));
-    out.push({ companyName, ticker: ticker || null, sector: sector || null, holdingPct, shares, marketValueCr });
+    const ticker = pick(r, ["symbol", "ticker", "nse_symbol", "nse_code", "bse_code", "code"]) || null;
+    const sector = pick(r, ["sector", "industry"]) || null;
+
+    // `Qty Held` (with commas) and `Holding Value` (in rupees) apply to the LATEST snapshot only.
+    const sharesRaw = pick(r, ["qty_held", "qty", "quantity", "shares", "no_of_shares", "no_of_shares_held", "holding_qty"]);
+    const valueRupeesRaw = pick(r, ["holding_value", "value", "market_value", "investment_value"]);
+    const valueInCr = pick(r, ["value_cr", "market_value_cr", "value_rs_cr", "holding_value_cr", "value_in_cr"]);
+    const shares = toNum(sharesRaw);
+    let marketValueCr = toNum(valueInCr);
+    if (marketValueCr == null) {
+      const valueRupees = toNum(valueRupeesRaw);
+      if (valueRupees != null) marketValueCr = valueRupees / 1e7; // ₹ → Cr
+    }
+
+    if (periodCols.length > 0) {
+      // Emit one row per quarter using the date-keyed columns.
+      for (const pc of periodCols) {
+        const pct = toNum(r[pc.key]);
+        if (pct == null && pc.date !== latestDate) continue; // skip empty historical cells; keep the latest row even if empty
+        out.push({
+          asOfDate: pc.date,
+          companyName, ticker, sector,
+          holdingPct: pct,
+          shares: pc.date === latestDate ? shares : null,
+          marketValueCr: pc.date === latestDate ? marketValueCr : null,
+        });
+      }
+    } else {
+      // No date columns — single-snapshot fallback using legacy column aliases.
+      const pct = toNum(pick(r, ["holding", "holding_pct", "holding_percent", "stake", "stake_pct", "pct", "percentage", "holding_in_company", "shareholding"]));
+      out.push({ asOfDate: fallbackAsOfDate, companyName, ticker, sector, holdingPct: pct, shares, marketValueCr });
+    }
   }
   return out;
 }
@@ -74,29 +133,32 @@ export async function replaceSnapshot(params: {
   tenantId: string;
   uploadedBy: string | null;
   investorName: string;
-  asOfDate: string;
   rows: ParsedHoldingRow[];
-}): Promise<number> {
-  const { tenantId, uploadedBy, investorName, asOfDate, rows } = params;
+}): Promise<{ inserted: number; dates: string[] }> {
+  const { tenantId, uploadedBy, investorName, rows } = params;
+  const dates = Array.from(new Set(rows.map((r) => r.asOfDate))).sort();
   const inserts: InsertSuperinvestorHolding[] = rows.map((r) => ({
-    tenantId, uploadedBy, investorName, asOfDate,
+    tenantId, uploadedBy, investorName,
+    asOfDate: r.asOfDate,
     ticker: r.ticker, companyName: r.companyName, sector: r.sector,
     holdingPct: r.holdingPct, shares: r.shares, marketValueCr: r.marketValueCr,
     source: "trendlyne_csv",
   }));
-  // Atomic: replacement either fully succeeds or leaves prior snapshot intact.
+  // Atomic: replace all touched (investor × date) snapshots; if any insert fails, none are lost.
   await db.transaction(async (tx) => {
-    await tx.delete(superinvestorHoldings).where(and(
-      eq(superinvestorHoldings.tenantId, tenantId),
-      eq(superinvestorHoldings.investorName, investorName),
-      eq(superinvestorHoldings.asOfDate, asOfDate),
-    ));
+    if (dates.length > 0) {
+      await tx.delete(superinvestorHoldings).where(and(
+        eq(superinvestorHoldings.tenantId, tenantId),
+        eq(superinvestorHoldings.investorName, investorName),
+        inArray(superinvestorHoldings.asOfDate, dates),
+      ));
+    }
     const CHUNK = 200;
     for (let i = 0; i < inserts.length; i += CHUNK) {
       await tx.insert(superinvestorHoldings).values(inserts.slice(i, i + CHUNK));
     }
   });
-  return inserts.length;
+  return { inserted: inserts.length, dates };
 }
 
 export async function listInvestors(tenantId: string): Promise<Array<{ investorName: string; snapshots: string[]; latestDate: string; holdingsCount: number }>> {
