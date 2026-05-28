@@ -269,8 +269,17 @@ export async function deleteSnapshot(tenantId: string, investorName: string, asO
 }
 
 export const FAMOUS_INDIAN_INVESTORS = [
-  "Rakesh Jhunjhunwala", "Rekha Jhunjhunwala", "Dolly Khanna", "Vijay Kedia", "Radhakishan Damani",
-  "Ashish Kacholia", "Mukul Agrawal", "Porinju Veliyath", "Sunil Singhania", "Anil Goel",
+  "Rakesh Jhunjhunwala", "Rekha Jhunjhunwala", "Radhakishan Damani", "Dolly Khanna", "Vijay Kedia",
+  "Ashish Kacholia", "Mukul Agrawal", "Porinju Veliyath", "Sunil Singhania", "Anil Kumar Goel",
   "Ashish Dhawan", "Hiren Ved", "Madhusudan Kela", "Ramesh Damani", "Nemish Shah",
   "Akash Bhanshali", "Bharat Shah", "Basant Maheshwari", "Saurabh Mukherjea", "Shyam Sekhar",
+  "Mohnish Pabrai", "Sanjoy Bhattacharyya", "Kenneth Andrade", "Samir Arora", "Prashant Jain",
+  "S. Naren", "Pankaj Tibrewal", "Neelesh Surana", "Anand Radhakrishnan", "Sohini Andani",
+  "Vinit Sambre", "R. Janakiraman", "Harsha Upadhyaya", "Atul Bhole", "Aniruddha Naha",
+  "Manish Bhandari", "Sangeetha S", "Subramanian P", "Bhavook Tripathi", "Hitesh Doshi",
+  "Vallabh Bhansali", "Nikhil Vora", "Ricky Kirpalani", "Sandip Sabharwal", "Devang Mehta",
+  "Safir Anand", "Sanjeev Pandiya", "Ajay Piramal", "Rajiv Khanna", "Sanjeev Bhasin",
+  "Raamdeo Agrawal", "Motilal Oswal", "Nilesh Shah", "Vetri Subramaniam", "Sundeep Sikka",
+  "Mahesh Patil", "Sankaran Naren", "Krishna Sanghavi", "Roshi Jain", "Shreyash Devalkar",
+  "Manish Sonthalia", "Kalpen Parekh", "Navneet Munot", "Lakshmikanth Reddy", "Chirag Setalvad",
 ];
