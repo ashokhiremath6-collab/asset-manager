@@ -902,6 +902,15 @@ export default function ForecastTool() {
             currency={forecast.currency}
           />
 
+          {/* Screener-style Financials Panel */}
+          <FinancialsPanel
+            ticker={(forecast as any).resolvedTicker || forecast.ticker}
+            currency={forecast.currency}
+            historicals={forecast.historicals}
+            roe={forecast.roe}
+            isIndian={isIndianData}
+          />
+
           {/* EPS Chart */}
           <Card>
             <CardHeader className="pb-2">
@@ -2104,6 +2113,190 @@ function MetricTile({ label, value, sub, icon: Icon, className }: {
       <div className={`text-lg font-bold font-mono text-foreground ${className || ""}`}>{value}</div>
       {sub && <div className="text-[10px] text-foreground/65 font-medium mt-0.5">{sub}</div>}
     </div>
+  );
+}
+
+function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
+  ticker: string;
+  currency?: string;
+  historicals: { years: string[]; sales: (number | null)[]; netProfit: (number | null)[]; eps: (number | null)[]; opm: (number | null)[] };
+  roe: number | null;
+  isIndian: boolean;
+}) {
+  const { data: priceData } = useQuery<{ prices: { date: string; close: number }[] }>({
+    queryKey: ["/api/stock-prices", ticker, "10y", currency, "financials"],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ range: "10y" });
+      if (currency) qs.set("currency", currency);
+      const r = await fetch(`/api/stock-prices/${encodeURIComponent(ticker)}?${qs.toString()}`);
+      if (!r.ok) throw new Error("no prices");
+      return r.json();
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const years = historicals.years || [];
+  const sales = historicals.sales || [];
+  const netProfit = historicals.netProfit || [];
+  const eps = historicals.eps || [];
+  const opm = historicals.opm || [];
+  const n = years.length;
+
+  // Compounded growth helper: needs starts > 0 to be meaningful
+  const cagr = (series: (number | null)[], periodYears: number): number | null => {
+    if (series.length < periodYears + 1) return null;
+    const last = series[series.length - 1];
+    const first = series[series.length - 1 - periodYears];
+    if (last == null || first == null || first <= 0 || last <= 0) return null;
+    return (Math.pow(last / first, 1 / periodYears) - 1) * 100;
+  };
+
+  // YoY series (for the P&L table)
+  const yoy = (series: (number | null)[]): (number | null)[] =>
+    series.map((v, i) => {
+      if (i === 0 || v == null) return null;
+      const prev = series[i - 1];
+      if (prev == null || prev <= 0) return null;
+      return ((v - prev) / prev) * 100;
+    });
+
+  const salesYoY = yoy(sales);
+  const profitYoY = yoy(netProfit);
+  const netMargin = sales.map((s, i) => {
+    const np = netProfit[i];
+    if (s == null || s <= 0 || np == null) return null;
+    return (np / s) * 100;
+  });
+
+  // Stock price CAGR — annualised by actual elapsed years; only reports if full horizon is available
+  const MS_PER_YEAR = 365.25 * 24 * 60 * 60 * 1000;
+  const priceCAGR = (yearsBack: number): number | null => {
+    const prices = priceData?.prices || [];
+    if (prices.length < 2) return null;
+    const last = prices[prices.length - 1];
+    if (!last || last.close <= 0) return null;
+    const lastMs = new Date(last.date).getTime();
+    const earliestMs = new Date(prices[0].date).getTime();
+    const availableYears = (lastMs - earliestMs) / MS_PER_YEAR;
+    // Require enough listing history for the requested horizon (5% tolerance for trading-day gaps)
+    if (availableYears < yearsBack * 0.95) return null;
+    const cutoffMs = lastMs - yearsBack * MS_PER_YEAR;
+    // Find the price nearest to (and on/before) the cutoff date
+    let startIdx = 0;
+    for (let i = prices.length - 1; i >= 0; i--) {
+      if (new Date(prices[i].date).getTime() <= cutoffMs) { startIdx = i; break; }
+    }
+    const start = prices[startIdx];
+    if (!start || start.close <= 0) return null;
+    const elapsedYears = (lastMs - new Date(start.date).getTime()) / MS_PER_YEAR;
+    if (elapsedYears <= 0) return null;
+    if (elapsedYears < 1.01) return ((last.close - start.close) / start.close) * 100;
+    return (Math.pow(last.close / start.close, 1 / elapsedYears) - 1) * 100;
+  };
+
+  const unit = isIndian ? "Rs. Cr" : currency || "USD";
+  const SYMS: Record<string, string> = { INR: "₹", USD: "$", EUR: "€", GBP: "£", JPY: "¥", HKD: "HK$", SGD: "S$", AUD: "A$", CAD: "C$" };
+  const cSym = SYMS[(currency || "INR").toUpperCase()] || `${(currency || "INR")} `;
+
+  const fmtN = (v: number | null): string => v == null ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const fmtP = (v: number | null, dp = 1): string => v == null ? "—" : `${v >= 0 ? "" : ""}${v.toFixed(dp)}%`;
+  const fmtE = (v: number | null): string => v == null ? "—" : v.toFixed(2);
+  const fmtYoY = (v: number | null): string => v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(0)}%`;
+  const colorYoY = (v: number | null): string => v == null ? "text-foreground/60" : v >= 0 ? "text-emerald-600 dark:text-emerald-500" : "text-rose-600 dark:text-rose-500";
+
+  const rows: { label: string; cells: (string | null)[]; cellClass?: (i: number) => string; bold?: boolean }[] = [
+    { label: "Sales", cells: sales.map(fmtN), bold: true },
+    { label: "Net Profit", cells: netProfit.map(fmtN), bold: true },
+    { label: "EPS", cells: eps.map(fmtE) },
+    { label: "OPM %", cells: opm.map(v => fmtP(v, 0)) },
+    { label: "Net Margin %", cells: netMargin.map(v => fmtP(v, 1)) },
+    { label: "Sales YoY", cells: salesYoY.map(fmtYoY), cellClass: (i) => colorYoY(salesYoY[i]) },
+    { label: "Profit YoY", cells: profitYoY.map(fmtYoY), cellClass: (i) => colorYoY(profitYoY[i]) },
+  ];
+
+  const cagrBox = (title: string, items: { label: string; value: number | null }[]) => (
+    <div className="border border-border rounded-lg p-3 bg-card" data-testid={`cagr-box-${title.replace(/\s+/g, "-").toLowerCase()}`}>
+      <div className="text-xs font-semibold text-foreground mb-2">{title}</div>
+      <div className="space-y-1">
+        {items.map(it => (
+          <div key={it.label} className="flex justify-between items-center text-xs">
+            <span className="text-foreground/70">{it.label}:</span>
+            <span className={`font-mono font-semibold ${it.value == null ? "text-foreground/50" : it.value >= 0 ? "text-foreground" : "text-rose-600 dark:text-rose-500"}`}>
+              {it.value == null ? "—" : `${it.value >= 0 ? "" : ""}${it.value.toFixed(0)}%`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (n === 0) return null;
+
+  return (
+    <Card data-testid="card-financials">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2 flex-wrap">
+          <BarChart3 className="h-4 w-4 text-primary" />
+          Financials
+          <span className="text-xs font-normal text-foreground/70">Standalone figures in {unit}{!isIndian ? ` (${cSym})` : ""}</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-border">
+                <th className="text-left py-2 pr-3 font-semibold text-foreground sticky left-0 bg-card">&nbsp;</th>
+                {years.map(y => (
+                  <th key={y} className="text-right py-2 px-2 font-semibold text-foreground/80 whitespace-nowrap">{y}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rIdx) => (
+                <tr key={row.label} className={`border-b border-border/50 ${rIdx % 2 === 0 ? "" : "bg-muted/20"}`}>
+                  <td className={`py-1.5 pr-3 sticky left-0 ${rIdx % 2 === 0 ? "bg-card" : "bg-muted/20"} ${row.bold ? "font-semibold text-foreground" : "text-foreground/80"}`}>
+                    {row.label}
+                  </td>
+                  {row.cells.map((c, i) => (
+                    <td key={i} className={`text-right py-1.5 px-2 font-mono whitespace-nowrap ${row.cellClass ? row.cellClass(i) : "text-foreground"}`}>
+                      {c}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {cagrBox("Compounded Sales Growth", [
+            { label: "10 Years", value: cagr(sales, 10) },
+            { label: "5 Years", value: cagr(sales, 5) },
+            { label: "3 Years", value: cagr(sales, 3) },
+            { label: "Latest YoY", value: salesYoY[salesYoY.length - 1] ?? null },
+          ])}
+          {cagrBox("Compounded Profit Growth", [
+            { label: "10 Years", value: cagr(netProfit, 10) },
+            { label: "5 Years", value: cagr(netProfit, 5) },
+            { label: "3 Years", value: cagr(netProfit, 3) },
+            { label: "Latest YoY", value: profitYoY[profitYoY.length - 1] ?? null },
+          ])}
+          {cagrBox("Stock Price CAGR", [
+            { label: "10 Years", value: priceCAGR(10) },
+            { label: "5 Years", value: priceCAGR(5) },
+            { label: "3 Years", value: priceCAGR(3) },
+            { label: "1 Year", value: priceCAGR(1) },
+          ])}
+          {cagrBox("Return on Equity", [
+            { label: "Latest", value: roe },
+            { label: "10 Years", value: null },
+            { label: "5 Years", value: null },
+            { label: "3 Years", value: null },
+          ])}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

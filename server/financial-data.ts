@@ -1108,6 +1108,7 @@ export interface StockForecast {
     sales: (number | null)[];
     netProfit: (number | null)[];
     eps: (number | null)[];
+    opm: (number | null)[];
     normalizedEps: (number | null)[];
   };
   disruption: {
@@ -1557,7 +1558,7 @@ export function computeStockForecast(
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
     currency: h.currency ?? 'INR',
     message: 'Need at least 2 years of positive EPS data.',
-    historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, normalizedEps: [] },
+    historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, opm: h.opm, normalizedEps: [] },
     disruption: { detected: false, disruptedYears: [], description: '' },
     projections: [], assumptions: emptyAssumptions,
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS: null,
@@ -1737,7 +1738,7 @@ export function computeStockForecast(
   return {
     ticker: h.ticker, companyName: h.companyName, status: 'ok',
     currency: h.currency ?? 'INR',
-    historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, normalizedEps },
+    historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, opm: h.opm, normalizedEps },
     disruption: { detected: disruptedYears.length > 0, disruptedYears, description: disruptionDesc },
     projections,
     assumptions: {
