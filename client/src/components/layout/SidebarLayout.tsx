@@ -71,6 +71,7 @@ const PORTFOLIO_TYPES = [
 const OTHER_NAV_ITEMS = [
   { label: "AI Insights", icon: Sparkles, href: "/ai-insights" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },
+  { label: "Smart Investor Tracker", icon: Users, href: "/superinvestor-tracker" },
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Research", icon: Search, href: "/research" },
   { label: "MF Decision Engine", icon: Brain, href: "/mf-decision-engine" },
@@ -96,7 +97,6 @@ const OTHER_NAV_ITEMS = [
   { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "Opportunity Explorer", icon: Telescope, href: "/opportunities" },
   { label: "Opportunity Screener", icon: TrendingUp, href: "/opportunity-screener" },
-  { label: "Smart Investor Tracker", icon: Users, href: "/superinvestor-tracker" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
   { label: "Decision Journal", icon: BookOpen, href: "/journal" },
   { label: "CAS Import", icon: Upload, href: "/cas-import" },
