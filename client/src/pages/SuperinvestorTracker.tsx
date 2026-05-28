@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Upload, Trash2, Users, TrendingUp, TrendingDown, Minus, ChevronsUpDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -158,33 +157,46 @@ export default function SuperinvestorTracker() {
                   sideOffset={4}
                   avoidCollisions={false}
                 >
-                  <Command>
-                    <CommandInput
-                      placeholder="Search investor or type a new name…"
-                      value={uploadName}
-                      onValueChange={setUploadName}
-                    />
-                    <CommandList style={{ maxHeight: 320, overflowY: "auto" }}>
-                      <CommandEmpty>
-                        <div className="px-2 py-1.5 text-sm">
-                          No match. Press <kbd className="px-1 rounded bg-muted text-xs">Enter</kbd> to use "{uploadName}" as a new investor.
-                        </div>
-                      </CommandEmpty>
-                      <CommandGroup>
-                        {(famousQ.data || []).map((n) => (
-                          <CommandItem
+                  <div className="flex flex-col">
+                    <div className="border-b p-2">
+                      <Input
+                        autoFocus
+                        placeholder="Search or type a new name…"
+                        value={uploadName}
+                        onChange={(e) => setUploadName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") setNameOpen(false); }}
+                        className="h-8"
+                      />
+                    </div>
+                    <div style={{ maxHeight: 320, overflowY: "auto" }} className="py-1">
+                      {(() => {
+                        const q = uploadName.trim().toLowerCase();
+                        const filtered = (famousQ.data || []).filter((n) => !q || n.toLowerCase().includes(q));
+                        if (filtered.length === 0) {
+                          return (
+                            <div className="px-3 py-2 text-sm text-muted-foreground">
+                              No match. Click Upload to use "{uploadName}" as a new investor.
+                            </div>
+                          );
+                        }
+                        return filtered.map((n) => (
+                          <button
                             key={n}
-                            value={n}
-                            onSelect={(v) => { setUploadName(v); setNameOpen(false); }}
+                            type="button"
                             data-testid={`option-investor-${n}`}
+                            onClick={() => { setUploadName(n); setNameOpen(false); }}
+                            className="flex w-full items-center px-3 py-1.5 text-sm hover:bg-accent text-left"
                           >
-                            <Check className={cn("mr-2 h-4 w-4", uploadName === n ? "opacity-100" : "opacity-0")} />
-                            {n}
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
+                            <Check className={cn("mr-2 h-4 w-4 shrink-0", uploadName === n ? "opacity-100" : "opacity-0")} />
+                            <span className="truncate">{n}</span>
+                          </button>
+                        ));
+                      })()}
+                    </div>
+                    <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">
+                      {(famousQ.data || []).length} investors · scroll for more
+                    </div>
+                  </div>
                 </PopoverContent>
               </Popover>
             </div>
