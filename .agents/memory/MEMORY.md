@@ -1,0 +1,1 @@
+- [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
