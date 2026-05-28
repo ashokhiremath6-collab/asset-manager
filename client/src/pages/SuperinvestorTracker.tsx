@@ -151,14 +151,20 @@ export default function SuperinvestorTracker() {
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                <PopoverContent
+                  className="w-[--radix-popover-trigger-width] p-0"
+                  align="start"
+                  side="bottom"
+                  sideOffset={4}
+                  avoidCollisions={false}
+                >
                   <Command>
                     <CommandInput
                       placeholder="Search investor or type a new name…"
                       value={uploadName}
                       onValueChange={setUploadName}
                     />
-                    <CommandList className="max-h-72">
+                    <CommandList style={{ maxHeight: 320, overflowY: "auto" }}>
                       <CommandEmpty>
                         <div className="px-2 py-1.5 text-sm">
                           No match. Press <kbd className="px-1 rounded bg-muted text-xs">Enter</kbd> to use "{uploadName}" as a new investor.
