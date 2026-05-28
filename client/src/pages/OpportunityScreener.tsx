@@ -6,7 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2, RefreshCw, TrendingUp, ArrowUpDown } from "lucide-react";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 interface OpportunityRow {
@@ -90,6 +91,24 @@ export default function OpportunityScreener() {
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("compositeScore");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [newsRow, setNewsRow] = useState<OpportunityRow | null>(null);
+
+  const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; research: any[] }>({
+    queryKey: ["/api/screener/news", newsRow?.ticker],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        ticker: newsRow!.ticker,
+        name: newsRow!.name || newsRow!.ticker,
+        ...(newsRow!.sector ? { sector: newsRow!.sector } : {}),
+        ...(newsRow!.country ? { market: newsRow!.country } : {}),
+      });
+      const r = await fetch(`/api/screener/news?${params.toString()}`, { credentials: "include" });
+      if (!r.ok) throw new Error("news fetch failed");
+      return r.json();
+    },
+    enabled: !!newsRow,
+    staleTime: 5 * 60 * 1000,
+  });
 
   const { data: user } = useQuery<any>({ queryKey: ["/api/user"] });
   const isAdmin = user?.isSystemAdmin === true;
@@ -314,7 +333,12 @@ export default function OpportunityScreener() {
                   </TableCell></TableRow>
                 )}
                 {filtered.map((r) => (
-                  <TableRow key={r.ticker} data-testid={`row-${r.ticker}`}>
+                  <TableRow
+                    key={r.ticker}
+                    data-testid={`row-${r.ticker}`}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onClick={() => setNewsRow(r)}
+                  >
                     <TableCell className="font-mono text-xs">{r.ticker}</TableCell>
                     <TableCell className="text-xs max-w-[200px] truncate" title={r.name || ""}>{r.name || "—"}</TableCell>
                     <TableCell className="text-xs">{[r.country, r.exchange].filter(Boolean).join(" / ") || "—"}</TableCell>
@@ -338,6 +362,102 @@ export default function OpportunityScreener() {
           </div>
         </CardContent>
       </Card>
+
+      <Sheet open={!!newsRow} onOpenChange={(o) => !o && setNewsRow(null)}>
+        <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto">
+          {newsRow && (
+            <>
+              <SheetHeader>
+                <SheetTitle className="flex items-center gap-2" data-testid="text-news-title">
+                  <Newspaper className="size-4 text-primary" />
+                  <span className="font-mono text-sm">{newsRow.ticker}</span>
+                  <span className="text-muted-foreground">·</span>
+                  <span className="truncate">{newsRow.name || newsRow.ticker}</span>
+                </SheetTitle>
+                <SheetDescription>
+                  {[newsRow.country, newsRow.exchange, newsRow.sector].filter(Boolean).join(" · ") || "Latest news and analyst research"}
+                </SheetDescription>
+              </SheetHeader>
+
+              <div className="mt-6 space-y-6">
+                {newsLoading ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin inline mr-2" />Loading news…
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <h3 className="text-sm font-semibold mb-2 flex items-center gap-1.5">
+                        <Newspaper className="size-3.5 text-blue-500" /> Company News
+                      </h3>
+                      {(newsData?.company || []).length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">No company-specific news found.</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {(newsData?.company || []).map((n: any, i: number) => (
+                            <li key={i}>
+                              <a
+                                href={n.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-start gap-2 text-xs hover:bg-muted/50 rounded p-2 -m-2 transition-colors"
+                                data-testid={`link-screener-news-${i}`}
+                              >
+                                <ExternalLink className="size-3 text-muted-foreground mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="font-medium leading-snug">{n.title}</div>
+                                  {(n.source || n.publishedAt) && (
+                                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                                      {[n.source, n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : null].filter(Boolean).join(" · ")}
+                                    </div>
+                                  )}
+                                </div>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div>
+                      <h3 className="text-sm font-semibold mb-2 flex items-center gap-1.5">
+                        <Newspaper className="size-3.5 text-emerald-500" /> Analyst / Research
+                      </h3>
+                      {(newsData?.research || []).length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-2">No analyst research found.</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {(newsData?.research || []).map((n: any, i: number) => (
+                            <li key={i}>
+                              <a
+                                href={n.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-start gap-2 text-xs hover:bg-muted/50 rounded p-2 -m-2 transition-colors"
+                                data-testid={`link-screener-research-${i}`}
+                              >
+                                <ExternalLink className="size-3 text-muted-foreground mt-0.5 shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="font-medium leading-snug">{n.title}</div>
+                                  {(n.source || n.publishedAt) && (
+                                    <div className="text-[10px] text-muted-foreground mt-0.5">
+                                      {[n.source, n.publishedAt ? new Date(n.publishedAt).toLocaleDateString() : null].filter(Boolean).join(" · ")}
+                                    </div>
+                                  )}
+                                </div>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

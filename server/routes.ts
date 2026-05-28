@@ -10076,6 +10076,24 @@ Respond with ONLY valid JSON:
     res.json({ message: "Scan started", started: true });
   });
 
+  app.get("/api/screener/news", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const ticker = String(req.query.ticker || "").trim();
+      const name = String(req.query.name || "").trim() || ticker;
+      const sector = req.query.sector ? String(req.query.sector) : null;
+      const market = req.query.market ? String(req.query.market) : (ticker.toUpperCase().endsWith(".NS") || ticker.toUpperCase().endsWith(".BO") ? "India" : "US");
+      if (!ticker && !name) {
+        res.status(400).json({ error: "ticker or name required" });
+        return;
+      }
+      const news = await getCompanyNews(name, ticker || null, sector, 8, market);
+      res.json(news);
+    } catch (e: any) {
+      console.error("[screener/news]", e.message);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   app.post("/api/screener/recompute-scores", requireSystemAdmin, async (_req: Request, res: Response) => {
     try {
       const result = await screenerMod.recomputeScores();
