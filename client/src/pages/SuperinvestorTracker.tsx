@@ -8,8 +8,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Upload, Trash2, Users, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { Loader2, Upload, Trash2, Users, TrendingUp, TrendingDown, Minus, ChevronsUpDown, Check } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface InvestorSummary { investorName: string; snapshots: string[]; latestDate: string; holdingsCount: number; }
 interface Holding { id: string; investorName: string; asOfDate: string; ticker: string | null; companyName: string; sector: string | null; holdingPct: number | null; shares: number | null; marketValueCr: number | null; }
@@ -30,6 +33,7 @@ export default function SuperinvestorTracker() {
   const [uploadName, setUploadName] = useState("");
   const [uploadDate, setUploadDate] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [nameOpen, setNameOpen] = useState(false);
 
   const famousQ = useQuery<string[]>({ queryKey: ["/api/superinvestors/famous"], staleTime: 60_000, refetchOnMount: true });
   const investorsQ = useQuery<InvestorSummary[]>({ queryKey: ["/api/superinvestors/list"] });
@@ -131,8 +135,52 @@ export default function SuperinvestorTracker() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
             <div>
               <Label htmlFor="si-upload-name">Investor name</Label>
-              <Input id="si-upload-name" data-testid="input-upload-name" list="si-famous-list" value={uploadName} onChange={(e) => setUploadName(e.target.value)} placeholder="e.g. Rakesh Jhunjhunwala" />
-              <datalist id="si-famous-list">{(famousQ.data || []).map((n) => <option key={n} value={n} />)}</datalist>
+              <Popover open={nameOpen} onOpenChange={setNameOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    id="si-upload-name"
+                    data-testid="input-upload-name"
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={nameOpen}
+                    className="w-full justify-between font-normal"
+                  >
+                    <span className={cn("truncate", !uploadName && "text-muted-foreground")}>
+                      {uploadName || "Pick or type an investor"}
+                    </span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                  <Command>
+                    <CommandInput
+                      placeholder="Search investor or type a new name…"
+                      value={uploadName}
+                      onValueChange={setUploadName}
+                    />
+                    <CommandList className="max-h-72">
+                      <CommandEmpty>
+                        <div className="px-2 py-1.5 text-sm">
+                          No match. Press <kbd className="px-1 rounded bg-muted text-xs">Enter</kbd> to use "{uploadName}" as a new investor.
+                        </div>
+                      </CommandEmpty>
+                      <CommandGroup>
+                        {(famousQ.data || []).map((n) => (
+                          <CommandItem
+                            key={n}
+                            value={n}
+                            onSelect={(v) => { setUploadName(v); setNameOpen(false); }}
+                            data-testid={`option-investor-${n}`}
+                          >
+                            <Check className={cn("mr-2 h-4 w-4", uploadName === n ? "opacity-100" : "opacity-0")} />
+                            {n}
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
             </div>
             <div>
               <Label htmlFor="si-upload-date">As-of date <span className="text-xs text-muted-foreground">(optional fallback)</span></Label>
