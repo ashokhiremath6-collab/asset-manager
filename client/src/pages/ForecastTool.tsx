@@ -2119,7 +2119,27 @@ function MetricTile({ label, value, sub, icon: Icon, className }: {
 function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
   ticker: string;
   currency?: string;
-  historicals: { years: string[]; sales: (number | null)[]; netProfit: (number | null)[]; eps: (number | null)[]; opm: (number | null)[] };
+  historicals: {
+    years: string[];
+    sales: (number | null)[];
+    netProfit: (number | null)[];
+    eps: (number | null)[];
+    opm: (number | null)[];
+    expenses?: (number | null)[];
+    operatingProfit?: (number | null)[];
+    otherIncome?: (number | null)[];
+    interest?: (number | null)[];
+    depreciation?: (number | null)[];
+    profitBeforeTax?: (number | null)[];
+    taxPct?: (number | null)[];
+    dividendPayoutPct?: (number | null)[];
+    ttm?: {
+      sales: number | null; expenses: number | null; operatingProfit: number | null;
+      opm: number | null; otherIncome: number | null; interest: number | null;
+      depreciation: number | null; profitBeforeTax: number | null; taxPct: number | null;
+      netProfit: number | null; eps: number | null; dividendPayoutPct: number | null;
+    } | null;
+  };
   roe: number | null;
   isIndian: boolean;
 }) {
@@ -2140,6 +2160,15 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
   const netProfit = historicals.netProfit || [];
   const eps = historicals.eps || [];
   const opm = historicals.opm || [];
+  const expenses = historicals.expenses || [];
+  const operatingProfit = historicals.operatingProfit || [];
+  const otherIncome = historicals.otherIncome || [];
+  const interest = historicals.interest || [];
+  const depreciation = historicals.depreciation || [];
+  const profitBeforeTax = historicals.profitBeforeTax || [];
+  const taxPct = historicals.taxPct || [];
+  const dividendPayoutPct = historicals.dividendPayoutPct || [];
+  const ttm = historicals.ttm || null;
   const n = years.length;
 
   // Compounded growth helper: needs starts > 0 to be meaningful
@@ -2204,15 +2233,73 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
   const fmtYoY = (v: number | null): string => v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(0)}%`;
   const colorYoY = (v: number | null): string => v == null ? "text-foreground/60" : v >= 0 ? "text-emerald-600 dark:text-emerald-500" : "text-rose-600 dark:text-rose-500";
 
-  const rows: { label: string; cells: (string | null)[]; cellClass?: (i: number) => string; bold?: boolean }[] = [
-    { label: "Sales", cells: sales.map(fmtN), bold: true },
-    { label: "Net Profit", cells: netProfit.map(fmtN), bold: true },
-    { label: "EPS", cells: eps.map(fmtE) },
-    { label: "OPM %", cells: opm.map(v => fmtP(v, 0)) },
-    { label: "Net Margin %", cells: netMargin.map(v => fmtP(v, 1)) },
-    { label: "Sales YoY", cells: salesYoY.map(fmtYoY), cellClass: (i) => colorYoY(salesYoY[i]) },
-    { label: "Profit YoY", cells: profitYoY.map(fmtYoY), cellClass: (i) => colorYoY(profitYoY[i]) },
+  // Helper: row is present only if any cell has data (so non-Indian/Yahoo doesn't show empty rows)
+  const hasAny = (arr: (number | null)[]): boolean => arr.some(v => v != null);
+
+  // TTM column values aligned to each row
+  const ttmCellByRow: Record<string, number | null> = ttm ? {
+    "Sales": ttm.sales,
+    "Expenses": ttm.expenses,
+    "Operating Profit": ttm.operatingProfit,
+    "OPM %": ttm.opm,
+    "Other Income": ttm.otherIncome,
+    "Interest": ttm.interest,
+    "Depreciation": ttm.depreciation,
+    "Profit before tax": ttm.profitBeforeTax,
+    "Tax %": ttm.taxPct,
+    "Net Profit": ttm.netProfit,
+    "EPS": ttm.eps,
+    "Net Margin %": ttm.sales && ttm.sales > 0 && ttm.netProfit != null ? (ttm.netProfit / ttm.sales) * 100 : null,
+    "Sales YoY": ttm.sales != null && sales[sales.length - 1] != null && (sales[sales.length - 1] as number) > 0 ? ((ttm.sales - (sales[sales.length - 1] as number)) / (sales[sales.length - 1] as number)) * 100 : null,
+    "Profit YoY": ttm.netProfit != null && netProfit[netProfit.length - 1] != null && (netProfit[netProfit.length - 1] as number) > 0 ? ((ttm.netProfit - (netProfit[netProfit.length - 1] as number)) / (netProfit[netProfit.length - 1] as number)) * 100 : null,
+    "Dividend Payout %": ttm.dividendPayoutPct,
+  } : {};
+
+  type Row = { label: string; cells: (string | null)[]; ttmCell?: string; cellClass?: (i: number) => string; ttmClass?: string; bold?: boolean; show: boolean };
+
+  const makeRow = (label: string, series: (number | null)[], formatter: (v: number | null) => string, opts: { bold?: boolean; cellClass?: (i: number) => string; ttmClass?: string } = {}): Row => {
+    const ttmVal = ttmCellByRow[label];
+    return {
+      label,
+      cells: series.map(formatter),
+      ttmCell: ttm ? formatter(ttmVal ?? null) : undefined,
+      cellClass: opts.cellClass,
+      ttmClass: opts.ttmClass ?? (opts.cellClass ? opts.cellClass(-1) : undefined),
+      bold: opts.bold,
+      show: hasAny(series) || ttmVal != null,
+    };
+  };
+
+  const rows: Row[] = [
+    makeRow("Sales", sales, fmtN, { bold: true }),
+    makeRow("Expenses", expenses, fmtN),
+    makeRow("Operating Profit", operatingProfit, fmtN, { bold: true }),
+    makeRow("OPM %", opm, v => fmtP(v, 0)),
+    makeRow("Other Income", otherIncome, fmtN),
+    makeRow("Interest", interest, fmtN),
+    makeRow("Depreciation", depreciation, fmtN),
+    makeRow("Profit before tax", profitBeforeTax, fmtN, { bold: true }),
+    {
+      label: "Tax %",
+      cells: taxPct.map(v => fmtP(v, 0)),
+      ttmCell: ttm ? fmtP(ttm.taxPct, 0) : undefined,
+      bold: false,
+      show: hasAny(taxPct) || ttm?.taxPct != null,
+    },
+    makeRow("Net Profit", netProfit, fmtN, { bold: true }),
+    makeRow("EPS", eps, fmtE),
+    makeRow("Net Margin %", netMargin, v => fmtP(v, 1)),
+    makeRow("Sales YoY", salesYoY, fmtYoY, { cellClass: (i) => i < 0 ? colorYoY(ttmCellByRow["Sales YoY"]) : colorYoY(salesYoY[i]) }),
+    makeRow("Profit YoY", profitYoY, fmtYoY, { cellClass: (i) => i < 0 ? colorYoY(ttmCellByRow["Profit YoY"]) : colorYoY(profitYoY[i]) }),
+    {
+      label: "Dividend Payout %",
+      cells: dividendPayoutPct.map(v => fmtP(v, 0)),
+      ttmCell: ttm ? fmtP(ttm.dividendPayoutPct, 0) : undefined,
+      show: hasAny(dividendPayoutPct) || ttm?.dividendPayoutPct != null,
+    },
   ];
+
+  const visibleRows = rows.filter(r => r.show);
 
   const cagrBox = (title: string, items: { label: string; value: number | null }[]) => (
     <div className="border border-border rounded-lg p-3 bg-card" data-testid={`cagr-box-${title.replace(/\s+/g, "-").toLowerCase()}`}>
@@ -2250,10 +2337,13 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
                 {years.map(y => (
                   <th key={y} className="text-right py-2 px-2 font-semibold text-foreground/80 whitespace-nowrap">{y}</th>
                 ))}
+                {ttm && (
+                  <th className="text-right py-2 px-2 font-semibold text-primary whitespace-nowrap border-l border-border" data-testid="th-ttm">TTM</th>
+                )}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, rIdx) => (
+              {visibleRows.map((row, rIdx) => (
                 <tr key={row.label} className={`border-b border-border/50 ${rIdx % 2 === 0 ? "" : "bg-muted/20"}`}>
                   <td className={`py-1.5 pr-3 sticky left-0 ${rIdx % 2 === 0 ? "bg-card" : "bg-muted/20"} ${row.bold ? "font-semibold text-foreground" : "text-foreground/80"}`}>
                     {row.label}
@@ -2263,6 +2353,11 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
                       {c}
                     </td>
                   ))}
+                  {ttm && (
+                    <td className={`text-right py-1.5 px-2 font-mono whitespace-nowrap border-l border-border font-semibold ${row.ttmClass || "text-foreground"}`} data-testid={`td-ttm-${row.label.replace(/\s+/g, "-").toLowerCase()}`}>
+                      {row.ttmCell ?? "—"}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -2274,13 +2369,13 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
             { label: "10 Years", value: cagr(sales, 10) },
             { label: "5 Years", value: cagr(sales, 5) },
             { label: "3 Years", value: cagr(sales, 3) },
-            { label: "Latest YoY", value: salesYoY[salesYoY.length - 1] ?? null },
+            { label: ttm ? "TTM" : "Latest YoY", value: ttm ? (ttmCellByRow["Sales YoY"] ?? null) : (salesYoY[salesYoY.length - 1] ?? null) },
           ])}
           {cagrBox("Compounded Profit Growth", [
             { label: "10 Years", value: cagr(netProfit, 10) },
             { label: "5 Years", value: cagr(netProfit, 5) },
             { label: "3 Years", value: cagr(netProfit, 3) },
-            { label: "Latest YoY", value: profitYoY[profitYoY.length - 1] ?? null },
+            { label: ttm ? "TTM" : "Latest YoY", value: ttm ? (ttmCellByRow["Profit YoY"] ?? null) : (profitYoY[profitYoY.length - 1] ?? null) },
           ])}
           {cagrBox("Stock Price CAGR", [
             { label: "10 Years", value: priceCAGR(10) },

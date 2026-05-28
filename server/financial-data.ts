@@ -1077,6 +1077,28 @@ export interface ScreenerHistoricals {
   netProfit: (number | null)[];
   eps: (number | null)[];
   opm: (number | null)[];
+  expenses?: (number | null)[];
+  operatingProfit?: (number | null)[];
+  otherIncome?: (number | null)[];
+  interest?: (number | null)[];
+  depreciation?: (number | null)[];
+  profitBeforeTax?: (number | null)[];
+  taxPct?: (number | null)[];
+  dividendPayoutPct?: (number | null)[];
+  ttm?: {
+    sales: number | null;
+    expenses: number | null;
+    operatingProfit: number | null;
+    opm: number | null;
+    otherIncome: number | null;
+    interest: number | null;
+    depreciation: number | null;
+    profitBeforeTax: number | null;
+    taxPct: number | null;
+    netProfit: number | null;
+    eps: number | null;
+    dividendPayoutPct: number | null;
+  } | null;
   currentPrice: number | null;
   currentPE: number | null;
   marketCap: number | null;
@@ -1109,6 +1131,15 @@ export interface StockForecast {
     netProfit: (number | null)[];
     eps: (number | null)[];
     opm: (number | null)[];
+    expenses?: (number | null)[];
+    operatingProfit?: (number | null)[];
+    otherIncome?: (number | null)[];
+    interest?: (number | null)[];
+    depreciation?: (number | null)[];
+    profitBeforeTax?: (number | null)[];
+    taxPct?: (number | null)[];
+    dividendPayoutPct?: (number | null)[];
+    ttm?: ScreenerHistoricals['ttm'];
     normalizedEps: (number | null)[];
   };
   disruption: {
@@ -1324,7 +1355,8 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
 
   const empty: ScreenerHistoricals = {
     ticker: key, companyName: null, years: [], sales: [], netProfit: [],
-    eps: [], opm: [], currentPrice: null, currentPE: null, marketCap: null, bookValue: null, roe: null,
+    eps: [], opm: [], ttm: null,
+    currentPrice: null, currentPE: null, marketCap: null, bookValue: null, roe: null,
   };
 
   try {
@@ -1367,16 +1399,49 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
     const validCount = ttmIdx >= 0 ? ttmIdx : rawYears.length;
     const years = rawYears.slice(0, validCount);
     const slice = (arr?: (number | null)[]) => arr ? arr.slice(0, validCount) : new Array(validCount).fill(null);
+    const ttmOf = (arr?: (number | null)[]): number | null =>
+      ttmIdx >= 0 && arr && arr[ttmIdx] != null ? arr[ttmIdx] : null;
 
+    // Note: parseScreenerTableSection strips % from labels, so "Tax %" → "Tax", "OPM %" → "OPM"
     const salesRow = rows['Sales'] ?? rows['Revenue from operations'] ?? rows['Revenue'];
+    const expensesRow = rows['Expenses'];
+    const opProfitRow = rows['Operating Profit'];
+    const otherIncomeRow = rows['Other Income'];
+    const interestRow = rows['Interest'];
+    const depreciationRow = rows['Depreciation'];
+    const pbtRow = rows['Profit before tax'] ?? rows['Profit Before Tax'] ?? rows['PBT'];
+    const taxRow = rows['Tax'];
     const npRow = rows['Net Profit'] ?? rows['Profit after tax'] ?? rows['PAT'];
     const epsRow = rows['EPS in Rs'] ?? rows['EPS (in Rs)'] ?? rows['EPS'];
     const opmRow = rows['OPM'] ?? rows['OPM %'];
+    const divPayoutRow = rows['Dividend Payout'];
 
     const data: ScreenerHistoricals = {
       ticker: key, companyName, years,
       sales: slice(salesRow), netProfit: slice(npRow),
       eps: slice(epsRow), opm: slice(opmRow),
+      expenses: slice(expensesRow),
+      operatingProfit: slice(opProfitRow),
+      otherIncome: slice(otherIncomeRow),
+      interest: slice(interestRow),
+      depreciation: slice(depreciationRow),
+      profitBeforeTax: slice(pbtRow),
+      taxPct: slice(taxRow),
+      dividendPayoutPct: slice(divPayoutRow),
+      ttm: ttmIdx >= 0 ? {
+        sales: ttmOf(salesRow),
+        expenses: ttmOf(expensesRow),
+        operatingProfit: ttmOf(opProfitRow),
+        opm: ttmOf(opmRow),
+        otherIncome: ttmOf(otherIncomeRow),
+        interest: ttmOf(interestRow),
+        depreciation: ttmOf(depreciationRow),
+        profitBeforeTax: ttmOf(pbtRow),
+        taxPct: ttmOf(taxRow),
+        netProfit: ttmOf(npRow),
+        eps: ttmOf(epsRow),
+        dividendPayoutPct: ttmOf(divPayoutRow),
+      } : null,
       currentPrice, currentPE, marketCap, bookValue, roe,
     };
     screenerHistCache[key] = { data, ts: Date.now() };
@@ -1398,7 +1463,8 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
 
   const empty: ScreenerHistoricals = {
     ticker: key, companyName: null, years: [], sales: [], netProfit: [],
-    eps: [], opm: [], currentPrice: null, currentPE: null, marketCap: null,
+    eps: [], opm: [], ttm: null,
+    currentPrice: null, currentPE: null, marketCap: null,
     bookValue: null, roe: null, currency: null,
   };
 
@@ -1493,6 +1559,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
       netProfit,
       eps,
       opm: new Array(years.length).fill(null),
+      ttm: null,
       currentPrice,
       currentPE,
       marketCap: marketCapNorm,
@@ -1558,7 +1625,13 @@ export function computeStockForecast(
     ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
     currency: h.currency ?? 'INR',
     message: 'Need at least 2 years of positive EPS data.',
-    historicals: { years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, opm: h.opm, normalizedEps: [] },
+    historicals: {
+      years: h.years, sales: h.sales, netProfit: h.netProfit, eps: h.eps, opm: h.opm,
+      expenses: h.expenses, operatingProfit: h.operatingProfit, otherIncome: h.otherIncome,
+      interest: h.interest, depreciation: h.depreciation, profitBeforeTax: h.profitBeforeTax,
+      taxPct: h.taxPct, dividendPayoutPct: h.dividendPayoutPct, ttm: h.ttm,
+      normalizedEps: [],
+    },
     disruption: { detected: false, disruptedYears: [], description: '' },
     projections: [], assumptions: emptyAssumptions,
     currentPrice: h.currentPrice, currentPE: h.currentPE, currentEPS: null,
@@ -1738,7 +1811,13 @@ export function computeStockForecast(
   return {
     ticker: h.ticker, companyName: h.companyName, status: 'ok',
     currency: h.currency ?? 'INR',
-    historicals: { years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, opm: h.opm, normalizedEps },
+    historicals: {
+      years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, opm: h.opm,
+      expenses: h.expenses, operatingProfit: h.operatingProfit, otherIncome: h.otherIncome,
+      interest: h.interest, depreciation: h.depreciation, profitBeforeTax: h.profitBeforeTax,
+      taxPct: h.taxPct, dividendPayoutPct: h.dividendPayoutPct, ttm: h.ttm,
+      normalizedEps,
+    },
     disruption: { detected: disruptedYears.length > 0, disruptedYears, description: disruptionDesc },
     projections,
     assumptions: {
