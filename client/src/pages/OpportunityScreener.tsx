@@ -140,18 +140,60 @@ export default function OpportunityScreener() {
     } catch {
       setRecentlyViewed([]);
     }
-    try {
-      const raw = localStorage.getItem(pinnedStorageKey(userId));
-      if (!raw) { setPinned([]); }
-      else {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setPinned(parsed.filter((x) => x && typeof x.ticker === "string").slice(0, PINNED_MAX));
+    // Load pins from server with localStorage fallback + one-time migration
+    (async () => {
+      let localPins: RecentChip[] = [];
+      try {
+        const raw = localStorage.getItem(pinnedStorageKey(userId));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            localPins = parsed.filter((x) => x && typeof x.ticker === "string").slice(0, PINNED_MAX);
+          }
         }
+      } catch { /* ignore */ }
+
+      try {
+        const r = await fetch("/api/screener/pins", { credentials: "include" });
+        if (!r.ok) throw new Error("pins fetch failed");
+        const serverPins: any[] = await r.json();
+        let merged: RecentChip[] = serverPins.map((p) => ({
+          ticker: p.ticker,
+          name: p.name ?? null,
+          exchange: p.exchange ?? null,
+          country: p.country ?? null,
+          sector: p.sector ?? null,
+          currency: p.currency ?? null,
+          viewedAt: p.pinnedAt ? new Date(p.pinnedAt).getTime() : Date.now(),
+        }));
+        // Migrate any localStorage pins not yet on the server (one-time)
+        const serverTickers = new Set(merged.map((p) => p.ticker));
+        const toMigrate = localPins.filter((p) => !serverTickers.has(p.ticker));
+        if (toMigrate.length > 0) {
+          await Promise.all(toMigrate.map((chip) =>
+            fetch("/api/screener/pins", {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ticker: chip.ticker,
+                name: chip.name,
+                exchange: chip.exchange,
+                country: chip.country,
+                sector: chip.sector,
+                currency: chip.currency,
+              }),
+            }).catch(() => null),
+          ));
+          merged = [...toMigrate, ...merged].slice(0, PINNED_MAX);
+        }
+        setPinned(merged);
+        try { localStorage.setItem(pinnedStorageKey(userId), JSON.stringify(merged)); } catch { /* ignore */ }
+      } catch {
+        // Offline: fall back to localStorage
+        setPinned(localPins);
       }
-    } catch {
-      setPinned([]);
-    }
+    })();
   }, [userId]);
 
   const pinnedSet = useMemo(() => new Set(pinned.map((p) => p.ticker)), [pinned]);
@@ -162,6 +204,10 @@ export default function OpportunityScreener() {
       let next: RecentChip[];
       if (exists) {
         next = prev.filter((p) => p.ticker !== row.ticker);
+        fetch(`/api/screener/pins/${encodeURIComponent(row.ticker)}`, {
+          method: "DELETE",
+          credentials: "include",
+        }).catch(() => null);
       } else {
         const chip: RecentChip = {
           ticker: row.ticker,
@@ -173,6 +219,19 @@ export default function OpportunityScreener() {
           viewedAt: Date.now(),
         };
         next = [chip, ...prev].slice(0, PINNED_MAX);
+        fetch("/api/screener/pins", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ticker: chip.ticker,
+            name: chip.name,
+            exchange: chip.exchange,
+            country: chip.country,
+            sector: chip.sector,
+            currency: chip.currency,
+          }),
+        }).catch(() => null);
       }
       try {
         localStorage.setItem(pinnedStorageKey(userId), JSON.stringify(next));

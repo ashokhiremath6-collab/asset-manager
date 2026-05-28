@@ -10094,6 +10094,42 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // ─── Screener Pins (per-user, tenant-scoped shortlist) ─────────────────
+  app.get("/api/screener/pins", requireAuth, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = getUserId(req);
+    const pins = await storage.getScreenerPins(tenantId, userId);
+    res.json(pins);
+  });
+
+  app.post("/api/screener/pins", requireAuth, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const userId = getUserId(req);
+    const ticker = String(req.body?.ticker || "").trim();
+    if (!ticker) { res.status(400).json({ error: "ticker required" }); return; }
+    const pin = await storage.upsertScreenerPin({
+      tenantId,
+      userId,
+      ticker,
+      name: req.body?.name ?? null,
+      exchange: req.body?.exchange ?? null,
+      country: req.body?.country ?? null,
+      sector: req.body?.sector ?? null,
+      currency: req.body?.currency ?? null,
+    });
+    res.json(pin);
+  });
+
+  app.delete("/api/screener/pins/:ticker", requireAuth, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const userId = getUserId(req);
+    const ticker = decodeURIComponent(param(req, "ticker"));
+    await storage.removeScreenerPin(tenantId, userId, ticker);
+    res.json({ ok: true });
+  });
+
   app.post("/api/screener/recompute-scores", requireSystemAdmin, async (_req: Request, res: Response) => {
     try {
       const result = await screenerMod.recomputeScores();

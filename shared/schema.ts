@@ -292,6 +292,27 @@ export const insertWatchlistSchema = createInsertSchema(watchlist).omit({ id: tr
 export type WatchlistItem = typeof watchlist.$inferSelect;
 export type InsertWatchlistItem = z.infer<typeof insertWatchlistSchema>;
 
+// ─── Screener Pins (tenant-owned shortlist for Opportunity Screener) ────────
+export const screenerPins = pgTable("screener_pins", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  userId: varchar("user_id").notNull(),
+  ticker: text("ticker").notNull(),
+  name: text("name"),
+  exchange: text("exchange"),
+  country: text("country"),
+  sector: text("sector"),
+  currency: text("currency"),
+  pinnedAt: timestamp("pinned_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_screener_pins_tenant_user").on(t.tenantId, t.userId),
+  uniqueIndex("uq_screener_pins_tenant_user_ticker").on(t.tenantId, t.userId, t.ticker),
+]);
+
+export const insertScreenerPinSchema = createInsertSchema(screenerPins).omit({ id: true, pinnedAt: true });
+export type ScreenerPin = typeof screenerPins.$inferSelect;
+export type InsertScreenerPin = z.infer<typeof insertScreenerPinSchema>;
+
 // ─── Themes / Opportunities ────────────────────────────
 export const themes = pgTable("themes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

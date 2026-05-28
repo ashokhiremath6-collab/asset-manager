@@ -14,6 +14,7 @@ import {
   triggers, type Trigger, type InsertTrigger,
   decisions, type Decision, type InsertDecision,
   watchlist, type WatchlistItem, type InsertWatchlistItem,
+  screenerPins, type ScreenerPin, type InsertScreenerPin,
   themes, type Theme, type InsertTheme,
   themeCompanies, type ThemeCompany, type InsertThemeCompany,
   themeSources, type ThemeSource, type InsertThemeSource,
@@ -134,6 +135,9 @@ export interface IStorage {
   addToWatchlist(item: InsertWatchlistItem): Promise<WatchlistItem>;
   updateWatchlistItem(id: string, data: Partial<InsertWatchlistItem>): Promise<WatchlistItem | undefined>;
   removeFromWatchlist(id: string): Promise<void>;
+  getScreenerPins(tenantId: string, userId: string): Promise<ScreenerPin[]>;
+  upsertScreenerPin(pin: InsertScreenerPin): Promise<ScreenerPin>;
+  removeScreenerPin(tenantId: string, userId: string, ticker: string): Promise<void>;
   getThemes(userId?: UserIdFilter, tenantId?: string): Promise<Theme[]>;
   getTheme(id: string): Promise<Theme | undefined>;
   createTheme(theme: InsertTheme): Promise<Theme>;
@@ -696,6 +700,35 @@ export class DatabaseStorage implements IStorage {
   }
   async removeFromWatchlist(id: string): Promise<void> {
     await db.delete(watchlist).where(eq(watchlist.id, id));
+  }
+
+  // ─── Screener Pins ──────────────────────────────────
+  async getScreenerPins(tenantId: string, userId: string): Promise<ScreenerPin[]> {
+    return db.select().from(screenerPins)
+      .where(and(eq(screenerPins.tenantId, tenantId), eq(screenerPins.userId, userId)))
+      .orderBy(desc(screenerPins.pinnedAt));
+  }
+  async upsertScreenerPin(pin: InsertScreenerPin): Promise<ScreenerPin> {
+    const [row] = await db.insert(screenerPins).values(pin)
+      .onConflictDoUpdate({
+        target: [screenerPins.tenantId, screenerPins.userId, screenerPins.ticker],
+        set: {
+          name: pin.name ?? null,
+          exchange: pin.exchange ?? null,
+          country: pin.country ?? null,
+          sector: pin.sector ?? null,
+          currency: pin.currency ?? null,
+        },
+      })
+      .returning();
+    return row;
+  }
+  async removeScreenerPin(tenantId: string, userId: string, ticker: string): Promise<void> {
+    await db.delete(screenerPins).where(and(
+      eq(screenerPins.tenantId, tenantId),
+      eq(screenerPins.userId, userId),
+      eq(screenerPins.ticker, ticker),
+    ));
   }
 
   // ─── Themes ─────────────────────────────────────────
