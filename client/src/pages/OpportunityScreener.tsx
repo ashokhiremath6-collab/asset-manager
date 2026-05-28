@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,8 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink } from "lucide-react";
+import { Loader2, RefreshCw, TrendingUp, ArrowUpDown, Newspaper, ExternalLink, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { api } from "@/lib/api";
 
 interface OpportunityRow {
   ticker: string;
@@ -92,6 +94,37 @@ export default function OpportunityScreener() {
   const [sortKey, setSortKey] = useState<SortKey>("compositeScore");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [newsRow, setNewsRow] = useState<OpportunityRow | null>(null);
+  const [, setLocation] = useLocation();
+  const [openingDossier, setOpeningDossier] = useState(false);
+
+  async function openFullDossier(row: OpportunityRow) {
+    setOpeningDossier(true);
+    try {
+      const isIN = row.ticker.endsWith(".NS") || row.ticker.endsWith(".BO");
+      const exchange = row.exchange || (isIN ? (row.ticker.endsWith(".BO") ? "BSE" : "NSE") : "US");
+      const market = isIN ? "India" : (row.country || "US");
+      const currency = row.currency || (isIN ? "INR" : "USD");
+      const result: any = await api.addEquityForResearch({
+        name: row.name || row.ticker,
+        ticker: row.ticker,
+        exchange,
+        market,
+        currency,
+      });
+      const companyId = result?.company?.id;
+      if (!companyId) throw new Error("No company id returned");
+      setNewsRow(null);
+      setLocation(`/research?id=${encodeURIComponent(companyId)}`);
+    } catch (err: any) {
+      toast({
+        title: "Could not open dossier",
+        description: err?.message || "Failed to create or find company record.",
+        variant: "destructive",
+      });
+    } finally {
+      setOpeningDossier(false);
+    }
+  }
 
   const { data: newsData, isLoading: newsLoading } = useQuery<{ company: any[]; research: any[] }>({
     queryKey: ["/api/screener/news", newsRow?.ticker],
@@ -377,6 +410,22 @@ export default function OpportunityScreener() {
                 <SheetDescription>
                   {[newsRow.country, newsRow.exchange, newsRow.sector].filter(Boolean).join(" · ") || "Latest news and analyst research"}
                 </SheetDescription>
+                <div className="mt-3">
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => openFullDossier(newsRow)}
+                    disabled={openingDossier}
+                    data-testid="button-view-full-dossier"
+                  >
+                    {openingDossier ? (
+                      <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                    ) : (
+                      <FileText className="size-3.5 mr-1.5" />
+                    )}
+                    {openingDossier ? "Opening..." : "View full dossier"}
+                  </Button>
+                </div>
               </SheetHeader>
 
               <div className="mt-6 space-y-6">
