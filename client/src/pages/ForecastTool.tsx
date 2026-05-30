@@ -957,7 +957,7 @@ export default function ForecastTool() {
                 </ComposedChart>
               </ResponsiveContainer>
               <p className="text-[11px] text-muted-foreground text-center mt-1">
-                Orange line = raw regression trend (reference only). Green bars = base forecast — mean-reverted to 60% of trend + 40% long-run rate, more conservative.
+                Orange line = robust trend (Theil–Sen, winsorized — reference only). Green bars = base forecast — mean-reverted to 60% of trend + 40% long-run rate, more conservative.
               </p>
             </CardContent>
           </Card>

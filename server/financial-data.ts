@@ -1681,19 +1681,39 @@ export function computeStockForecast(
 
   if (validPts.length < 2) return emptyForecast;
 
-  // Log-linear regression: ln(EPS) = a + b*t
+  // ── Robust log-linear trend: ln(EPS) = a + b*t via Theil–Sen ──────────────
+  // Plain OLS on ln(EPS) is extremely sensitive to (a) near-zero early EPS,
+  // whose logs blow up and inflate the slope into a runaway "trend", and
+  // (b) one-off spikes/troughs (e.g. a single windfall year). We therefore:
+  //   1. winsorize each EPS into a band around the median — compressing both
+  //      pre-profitability years and outlier spikes before taking logs, and
+  //   2. use the Theil–Sen estimator (slope = median of pairwise slopes),
+  //      which resists any remaining outliers far better than least-squares.
   const n = validPts.length;
+  const medianOf = (arr: number[]): number => {
+    if (arr.length === 0) return 0;
+    const s = [...arr].sort((p, q) => p - q);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  const medEPS = medianOf(validPts.map(p => p.eps));
+  const epsLo = Math.max(medEPS * 0.25, 1e-6);          // floor: tames near-zero early years
+  const epsHi = Math.max(medEPS * 4, epsLo);             // cap: tames spikes (guard: never below floor)
+  const winsor = (v: number) => Math.min(Math.max(v, epsLo), epsHi);
   const xs = validPts.map(p => p.i);
-  const ys = validPts.map(p => Math.log(p.eps));
-  const sumX = xs.reduce((s, x) => s + x, 0);
-  const sumY = ys.reduce((s, y) => s + y, 0);
-  const sumXY = xs.reduce((s, x, i) => s + x * ys[i], 0);
-  const sumX2 = xs.reduce((s, x) => s + x * x, 0);
-  const denom = n * sumX2 - sumX * sumX;
-  if (Math.abs(denom) < 1e-10) return { ...emptyForecast, message: 'Cannot compute regression' };
+  const ys = validPts.map(p => Math.log(winsor(p.eps)));
 
-  const b = (n * sumXY - sumX * sumY) / denom;
-  const a = (sumY - b * sumX) / n;
+  // Theil–Sen: slope = median of all pairwise slopes; intercept = median(y − b·x).
+  const pairSlopes: number[] = [];
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = xs[j] - xs[i];
+      if (dx !== 0) pairSlopes.push((ys[j] - ys[i]) / dx);
+    }
+  }
+  if (pairSlopes.length === 0) return { ...emptyForecast, message: 'Cannot compute regression' };
+  const b = medianOf(pairSlopes);
+  const a = medianOf(ys.map((y, i) => y - b * xs[i]));
   const rawEpsCAGR = Math.exp(b) - 1;
 
   const normalizedEps: (number | null)[] = years.map((_, i) => Math.exp(a + b * i));
@@ -1744,20 +1764,27 @@ export function computeStockForecast(
   const bullPE = basePE * 1.15;   // ~15% re-rating: market rewards sustained execution
 
   // ── Scenario EPS growth rates (mean reversion applied) ───────────────────
-  // Bear: only 35% of the historical trend survives; capped at 8%.
-  //   Rationale: high-growth periods rarely repeat; disruption risk, competition.
-  const bearEpsCAGR = Math.max(0, Math.min(rawEpsCAGR * 0.35, 0.08));
+  // Bear: only 35% of the historical trend survives; floored at −5% so genuine
+  //   downside (cyclicals, structural decliners) is representable, capped at +8%.
+  const bearEpsCAGR = Math.max(-0.05, Math.min(rawEpsCAGR * 0.35, 0.08));
 
   // Base: 60% weight on historical trend + 40% weight on long-run mean.
-  //   Rationale: Damodaran mean-reversion — fast growers converge toward market rates.
-  const baseEpsCAGR = Math.min(rawEpsCAGR * 0.60 + longRunEpsCAGR * 0.40, 0.18);
+  //   Rationale: Damodaran mean-reversion — fast growers converge toward market
+  //   rates. Floored at −10% so a depressed trend can still show decline without
+  //   cratering to an implausible figure.
+  const baseEpsCAGR = Math.max(-0.10, Math.min(rawEpsCAGR * 0.60 + longRunEpsCAGR * 0.40, 0.18));
 
   // Bull: full historical trend rate, capped at 22% (very few businesses sustain more).
   const bullEpsCAGR = Math.min(Math.max(rawEpsCAGR, 0), 0.22);
 
-  // Starting point: normalized EPS at last historical FY (removes single-year noise).
-  // This is the trend value — so all three scenarios start from the same clean base.
-  const startEPS = Math.exp(a + b * lastIdx);
+  // Starting point: blend the actual latest EPS (winsorized so a spike year does
+  // not re-introduce noise) 50/50 with the trend value at the last FY. Pure trend
+  // can visibly disconnect from the last real bar; blending keeps the first
+  // projected bar continuous with reported history.
+  const trendAtLast = Math.exp(a + b * lastIdx);
+  const startEPS = currentEPS != null
+    ? 0.5 * winsor(currentEPS) + 0.5 * trendAtLast
+    : trendAtLast;
 
   const projections: ForecastScenario[] = [1, 2, 3].map(yr => {
     const trendEPS     = Math.exp(a + b * (lastIdx + yr));           // pure regression (reference)
@@ -1782,7 +1809,7 @@ export function computeStockForecast(
     ? ((projections[2].priceTargetBull - h.currentPrice) / h.currentPrice) * 100 : null;
 
   const disruptionDesc = disruptedYears.length > 0
-    ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Trend line normalized; all scenarios start from the regression baseline.`
+    ? `${disruptedYears.length} disrupted year(s) detected (${disruptedYears.join(', ')}). Trend fitted with a robust (Theil–Sen, winsorized) estimator; scenarios start from a blend of the latest actual EPS and the trend value.`
     : 'No significant disruption detected in the historical EPS series.';
 
   // ── Reverse DCF ───────────────────────────────────────────────────────────
