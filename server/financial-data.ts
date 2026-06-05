@@ -1328,24 +1328,48 @@ export async function searchScreenerAll(query: string): Promise<{ slug: string; 
     'Accept': 'application/json',
     'Referer': 'https://www.screener.in/',
   };
-  try {
-    const url = `https://www.screener.in/api/company/search/?q=${encodeURIComponent(query)}&index=on`;
-    const res = await fetch(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const results: { slug: string; name: string }[] = [];
+  const parseResults = (data: any): { slug: string; name: string }[] => {
+    const out: { slug: string; name: string }[] = [];
     for (const item of (Array.isArray(data) ? data : [])) {
       if (!item.url) continue;
       const parts = (item.url as string).split('/').filter(Boolean);
       // Include both alpha slugs (e.g. AGARWALEYE) and numeric BSE codes (e.g. 526783)
       if (parts.length >= 2 && parts[0] === 'company') {
-        results.push({ slug: parts[1].toUpperCase(), name: item.name || item.company_name || parts[1] });
+        out.push({ slug: parts[1].toUpperCase(), name: item.name || item.company_name || parts[1] });
       }
     }
-    return results;
-  } catch {
-    return [];
+    return out;
+  };
+
+  // Try the full query first, then progressively drop trailing words ("aris infra" → "aris"),
+  // across both search endpoints — Screener's index search often misses multi-word queries.
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  const candidates: string[] = [query.trim()];
+  for (let drop = 1; drop < words.length; drop++) {
+    candidates.push(words.slice(0, words.length - drop).join(' '));
   }
+
+  for (const q of candidates) {
+    if (!q) continue;
+    const endpoints = [
+      `https://www.screener.in/api/company/search/?q=${encodeURIComponent(q)}&index=on`,
+      `https://www.screener.in/api/company/search/?q=${encodeURIComponent(q)}&v=3&fts=1`,
+    ];
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const results = parseResults(data);
+        if (results.length) {
+          // Dedupe by slug, preserving order
+          const seen = new Set<string>();
+          return results.filter(r => (seen.has(r.slug) ? false : (seen.add(r.slug), true)));
+        }
+      } catch {}
+    }
+  }
+  return [];
 }
 
 export async function getScreenerHistoricals(screenerTicker: string): Promise<ScreenerHistoricals> {

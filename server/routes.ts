@@ -8765,19 +8765,28 @@ Respond with ONLY valid JSON:
       }
 
       if (looksLikeUSTicker) {
-        console.log(`[forecast] Bare US-style ticker "${upperTicker}" — trying Yahoo Finance first`);
-        const [yahooHist, yahooPeerPE] = await Promise.all([
+        console.log(`[forecast] Bare US-style ticker "${upperTicker}" — checking Screener (India) + Yahoo (foreign) in parallel`);
+        // Slug collisions exist: e.g. "ARIS" is the Screener slug for Arisinfra Solutions (India)
+        // AND the bare Yahoo ticker for Aris Mining (US). For an India-first desk, defer to a
+        // genuine Indian company whenever Screener has real data for the exact slug.
+        const [yahooHist, yahooPeerPE, screenerCheck] = await Promise.all([
           getYahooHistoricals(upperTicker),
           getYahooPeerMedianPE(upperTicker),
+          getScreenerHistoricals(raw).catch(() => null),
         ]);
-        if (yahooHist.companyName && yahooHist.currency && yahooHist.currency !== 'INR') {
+        const hasIndianMatch = !!(screenerCheck && screenerCheck.companyName &&
+          (screenerCheck.eps?.length || screenerCheck.netProfit?.length));
+        if (hasIndianMatch) {
+          console.log(`[forecast] "${raw}" has a genuine Indian Screener company (${screenerCheck!.companyName}) — using Screener path`);
+        } else if (yahooHist.companyName && yahooHist.currency && yahooHist.currency !== 'INR') {
           const longRun = getForecastLongRunCAGR(upperTicker, yahooHist.currency);
           const forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
           console.log(`[forecast] Yahoo first result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
           const analystForecast = await fetchAnalystForecastForCandidates([upperTicker, yahooHist.ticker]);
           return res.json({ ...forecast, resolvedTicker: yahooHist.ticker, analystForecast });
+        } else {
+          console.log(`[forecast] Yahoo first miss for "${upperTicker}" (no company or INR currency) — falling back to Screener`);
         }
-        console.log(`[forecast] Yahoo first miss for "${upperTicker}" (no company or INR currency) — falling back to Screener`);
       }
 
       // Resolve ticker: Screener search → Yahoo Finance fallback (Indian)
