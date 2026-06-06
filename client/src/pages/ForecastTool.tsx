@@ -35,6 +35,10 @@ function fmtPct(n: number | null | undefined, dec = 1): string {
   if (n == null) return "—";
   return `${n >= 0 ? "+" : ""}${n.toFixed(dec)}%`;
 }
+// Guard against NaN/Infinity leaking into the UI (fmt only handles null/undefined).
+function nz(n: number | null | undefined): number | null {
+  return typeof n === "number" && isFinite(n) ? n : null;
+}
 function formatYear(y: string): string {
   // Screener format: "Mar 2023" → "FY23"
   const m1 = y.match(/(\w+)\s+(\d{4})/);
@@ -1815,6 +1819,331 @@ export default function ForecastTool() {
 
             </>
           )}
+
+          {/* ── Advanced Driver-Based Analysis (equity path only) ────────────── */}
+          {(forecast as any).advanced && (() => {
+            const adv = (forecast as any).advanced;
+            const dr = adv.drivers;
+            const sg = adv.sustainableGrowth;
+            const val = adv.valuation;
+            const er = adv.expectedReturn;
+            const mc = adv.monteCarlo;
+            const ql = adv.quality;
+            const bt = adv.backtest;
+            const px = nz(forecast.currentPrice);
+
+            const verdictMeta: Record<string, { cls: string; bg: string; label: string }> = {
+              attractive: { cls: "text-emerald-400", bg: "bg-emerald-500/10 border-emerald-500/30", label: "Attractive" },
+              fair:       { cls: "text-amber-400",   bg: "bg-amber-500/10 border-amber-500/30",     label: "Fairly Valued" },
+              expensive:  { cls: "text-red-400",     bg: "bg-red-500/10 border-red-500/30",         label: "Expensive" },
+            };
+            const vm = verdictMeta[er?.verdict] || verdictMeta.fair;
+            const revUnit = isIndianData ? " Cr" : "";
+            const fmtRev = (v: number | null | undefined) => {
+              const x = nz(v); if (x == null) return "—";
+              return `${cSym}${fmt(x, 0)}${revUnit}`;
+            };
+
+            // Triangulation rows
+            const triRows = [
+              { k: "Forward DCF (FCFE)", v: val?.forwardDCF?.value, note: `CAPM cost of equity ${fmtPct((nz(val?.costOfEquity) ?? 0) * 100, 1)}` },
+              { k: "Justified P/E (Gordon)", v: val?.justifiedPE?.value, note: val?.justifiedPE?.pe != null ? `fair P/E ${nz(val.justifiedPE.pe)?.toFixed(1)}×` : "—" },
+              { k: "Relative P/E (peers)", v: val?.relativePE?.value, note: val?.relativePE?.pe != null ? `applied P/E ${nz(val.relativePE.pe)?.toFixed(1)}×` : "—" },
+            ];
+            const blended = nz(val?.blendedFairValue);
+            const fvUpside = blended != null && px != null && px > 0 ? (blended / px - 1) * 100 : null;
+
+            return (
+            <>
+              {/* Expected return banner */}
+              <Card className={`border ${vm.bg}`}>
+                <CardContent className="pt-5 pb-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1 flex items-center gap-1.5">
+                        <Target className="h-3.5 w-3.5" /> Forward Valuation Verdict
+                      </div>
+                      <div className={`text-2xl font-bold ${vm.cls}`} data-testid="text-advanced-verdict">{vm.label}</div>
+                      {er?.pricedForPerfection && (
+                        <Badge variant="outline" className="mt-1.5 border-red-500/40 text-red-400 text-[10px]">
+                          Priced for perfection
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-x-8 gap-y-2 text-right">
+                      <div>
+                        <div className="text-[11px] text-muted-foreground">Blended Fair Value</div>
+                        <div className="text-lg font-bold font-mono" data-testid="text-blended-fair-value">{blended != null ? `${cSym}${fmt(blended, 0)}` : "—"}</div>
+                        {fvUpside != null && (
+                          <div className={`text-xs font-mono ${fvUpside >= 0 ? "text-emerald-400" : "text-red-400"}`}>{fmtPct(fvUpside, 1)} vs price</div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-muted-foreground">3yr Target (Base)</div>
+                        <div className="text-lg font-bold font-mono">{er?.target != null ? `${cSym}${fmt(nz(er.target), 0)}` : "—"}</div>
+                        <div className={`text-xs font-mono ${(nz(er?.annualizedReturn) ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                          {er?.annualizedReturn != null ? `${fmtPct((nz(er.annualizedReturn) ?? 0) * 100, 1)} p.a.` : "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-muted-foreground">Hurdle (Cost of Equity)</div>
+                        <div className="text-lg font-bold font-mono">{val?.costOfEquity != null ? fmtPct((nz(val.costOfEquity) ?? 0) * 100, 1) : "—"}</div>
+                        <div className="text-xs text-muted-foreground">CAPM</div>
+                      </div>
+                    </div>
+                  </div>
+                  {er?.commentary && <p className={`text-sm mt-3 ${vm.cls}`}>{er.commentary}</p>}
+                </CardContent>
+              </Card>
+
+              {/* Valuation triangulation */}
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                    <Calculator className="h-4 w-4" /> Valuation Triangulation
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="overflow-auto">
+                    <table className="w-full text-xs border rounded-md overflow-hidden">
+                      <thead>
+                        <tr className="bg-muted/40 border-b">
+                          <th className="text-left px-3 py-2 text-muted-foreground font-medium">Method</th>
+                          <th className="text-right px-3 py-2 text-muted-foreground font-medium">Fair Value</th>
+                          <th className="text-right px-3 py-2 text-muted-foreground font-medium">vs Price</th>
+                          <th className="text-left px-3 py-2 text-muted-foreground font-medium">Basis</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {triRows.map((r) => {
+                          const fv = nz(r.v);
+                          const up = fv != null && px != null && px > 0 ? (fv / px - 1) * 100 : null;
+                          return (
+                            <tr key={r.k} className="border-b last:border-0">
+                              <td className="px-3 py-2 font-medium">{r.k}</td>
+                              <td className="px-3 py-2 text-right font-mono font-semibold">{fv != null ? `${cSym}${fmt(fv, 0)}` : "—"}</td>
+                              <td className={`px-3 py-2 text-right font-mono ${up == null ? "text-muted-foreground" : up >= 0 ? "text-emerald-400" : "text-red-400"}`}>{up != null ? fmtPct(up, 1) : "—"}</td>
+                              <td className="px-3 py-2 text-muted-foreground">{r.note}</td>
+                            </tr>
+                          );
+                        })}
+                        <tr className="border-t-2 bg-blue-500/5">
+                          <td className="px-3 py-2 font-semibold">Blended Fair Value</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">{blended != null ? `${cSym}${fmt(blended, 0)}` : "—"}</td>
+                          <td className={`px-3 py-2 text-right font-mono font-semibold ${fvUpside == null ? "text-muted-foreground" : fvUpside >= 0 ? "text-emerald-400" : "text-red-400"}`}>{fvUpside != null ? fmtPct(fvUpside, 1) : "—"}</td>
+                          <td className="px-3 py-2 text-muted-foreground">current price {px != null ? `${cSym}${fmt(px, 0)}` : "—"}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  {val?.commentary && <p className="text-[11px] text-muted-foreground">{val.commentary}</p>}
+                </CardContent>
+              </Card>
+
+              {/* Driver build-up */}
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                    <BarChart3 className="h-4 w-4" /> Driver-Based Earnings Build-Up
+                    {dr?.usedFullBuildUp === false && (
+                      <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-400">simplified (net-margin path)</Badge>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="overflow-auto">
+                    <table className="w-full text-xs border rounded-md overflow-hidden">
+                      <thead>
+                        <tr className="bg-muted/40 border-b">
+                          <th className="text-left px-3 py-2 text-muted-foreground font-medium">Driver</th>
+                          {(dr?.years || []).map((y: string) => (
+                            <th key={y} className="text-right px-3 py-2 text-muted-foreground font-medium">{formatYear(y)}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr className="border-b">
+                          <td className="px-3 py-2 font-medium">Revenue</td>
+                          {(dr?.revenue || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono">{fmtRev(v)}</td>)}
+                        </tr>
+                        <tr className="border-b">
+                          <td className="px-3 py-2 text-muted-foreground">Revenue growth</td>
+                          {(dr?.revenueGrowth || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono text-muted-foreground">{fmtPct((nz(v) ?? 0) * 100, 1)}</td>)}
+                        </tr>
+                        {dr?.usedFullBuildUp !== false && (
+                          <tr className="border-b">
+                            <td className="px-3 py-2 text-muted-foreground">EBIT margin</td>
+                            {(dr?.ebitMargin || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono text-muted-foreground">{nz(v) != null ? fmtPct((nz(v) ?? 0) * 100, 1).replace("+", "") : "—"}</td>)}
+                          </tr>
+                        )}
+                        <tr className="border-b">
+                          <td className="px-3 py-2 text-muted-foreground">Net margin</td>
+                          {(dr?.netMargin || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono text-muted-foreground">{nz(v) != null ? fmtPct((nz(v) ?? 0) * 100, 1).replace("+", "") : "—"}</td>)}
+                        </tr>
+                        <tr className="border-b">
+                          <td className="px-3 py-2 text-muted-foreground">Net income</td>
+                          {(dr?.netIncome || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono text-muted-foreground">{fmtRev(v)}</td>)}
+                        </tr>
+                        <tr className="bg-blue-500/5">
+                          <td className="px-3 py-2 font-semibold">EPS</td>
+                          {(dr?.eps || []).map((v: number, i: number) => <td key={i} className="px-3 py-2 text-right font-mono font-semibold">{cSym}{nz(v) != null ? (nz(v) as number).toFixed(2) : "—"}</td>)}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  {sg && (
+                    <div className="text-[11px] text-muted-foreground border-t pt-2.5 space-y-1">
+                      <div className="flex flex-wrap gap-x-6 gap-y-1">
+                        <span>ROE <span className="font-mono text-foreground">{sg.roe != null ? fmtPct((nz(sg.roe) ?? 0) * 100, 1).replace("+", "") : "—"}</span></span>
+                        <span>Retention <span className="font-mono text-foreground">{sg.retention != null ? fmtPct((nz(sg.retention) ?? 0) * 100, 0).replace("+", "") : "—"}</span></span>
+                        <span>Sustainable growth (ROE×retention) <span className="font-mono text-foreground">{sg.sgr != null ? fmtPct((nz(sg.sgr) ?? 0) * 100, 1).replace("+", "") : "—"}</span></span>
+                        {sg.constraintBinding && <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-400">growth capped to sustainable rate</Badge>}
+                      </div>
+                      {sg.note && <p>{sg.note}</p>}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Monte Carlo */}
+              {mc && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                      <Zap className="h-4 w-4" /> Monte Carlo — 3yr Price Distribution
+                      <span className="text-[10px] text-muted-foreground font-normal">({fmt(mc.runs, 0)} simulations)</span>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="grid grid-cols-3 md:grid-cols-5 gap-3">
+                      {[
+                        { l: "P10 (bear)", v: mc.p10, c: "text-red-400" },
+                        { l: "P25", v: mc.p25, c: "text-amber-400" },
+                        { l: "P50 (median)", v: mc.p50, c: "text-foreground" },
+                        { l: "P75", v: mc.p75, c: "text-emerald-400" },
+                        { l: "P90 (bull)", v: mc.p90, c: "text-emerald-400" },
+                      ].map((s) => (
+                        <div key={s.l} className="rounded-md border bg-muted/20 px-3 py-2">
+                          <div className="text-[10px] text-muted-foreground">{s.l}</div>
+                          <div className={`text-base font-bold font-mono ${s.c}`}>{nz(s.v) != null ? `${cSym}${fmt(nz(s.v), 0)}` : "—"}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-x-8 gap-y-2 text-xs">
+                      <div><span className="text-muted-foreground">Prob. of loss (3yr): </span><span className={`font-mono font-semibold ${(nz(mc.probLoss) ?? 0) > 0.4 ? "text-red-400" : "text-foreground"}`}>{fmtPct((nz(mc.probLoss) ?? 0) * 100, 0).replace("+", "")}</span></div>
+                      <div><span className="text-muted-foreground">Prob. beat hurdle: </span><span className={`font-mono font-semibold ${(nz(mc.probBeatHurdle) ?? 0) > 0.5 ? "text-emerald-400" : "text-foreground"}`}>{fmtPct((nz(mc.probBeatHurdle) ?? 0) * 100, 0).replace("+", "")}</span></div>
+                    </div>
+                    {Array.isArray(mc.histogram) && mc.histogram.length > 0 && (
+                      <div className="h-48">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={mc.histogram} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                            <XAxis dataKey="x" tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} tickFormatter={(v: number) => `${cSym}${fmt(v, 0)}`} interval="preserveStartEnd" />
+                            <YAxis tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }} allowDecimals={false} />
+                            <Tooltip
+                              contentStyle={{ background: "hsl(var(--background))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 11 }}
+                              formatter={(v: number) => [`${v} runs`, "Frequency"]}
+                              labelFormatter={(v: number) => `~${cSym}${fmt(v, 0)}`}
+                            />
+                            {px != null && <ReferenceLine x={mc.histogram.reduce((a: any, b: any) => Math.abs(b.x - px) < Math.abs(a.x - px) ? b : a).x} stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" label={{ value: "price", fontSize: 9, fill: "hsl(var(--muted-foreground))" }} />}
+                            <Bar dataKey="count" radius={[2, 2, 0, 0]}>
+                              {mc.histogram.map((h: any, i: number) => (
+                                <Cell key={i} fill={px != null && h.x < px ? "hsl(0 72% 51% / 0.55)" : "hsl(160 60% 45% / 0.6)"} />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Quality overlay */}
+              {ql && (Array.isArray(ql.flags) && ql.flags.length > 0 || ql.beneishScore != null || ql.qualityAdjustedTarget != null) && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4" /> Earnings-Quality Overlay
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+                      <div><span className="text-muted-foreground">Beneish M-Score: </span><span className="font-mono font-semibold">{nz(ql.beneishScore) != null ? (nz(ql.beneishScore) as number).toFixed(2) : "—"}</span></div>
+                      <div><span className="text-muted-foreground">Cash conversion (CFO/PAT): </span><span className="font-mono font-semibold">{nz(ql.cashConversion) != null ? (nz(ql.cashConversion) as number).toFixed(2) : "—"}</span></div>
+                      <div><span className="text-muted-foreground">Accrual ratio: </span><span className="font-mono font-semibold">{nz(ql.accrualRatio) != null ? (nz(ql.accrualRatio) as number).toFixed(2) : "—"}</span></div>
+                      {nz(ql.confidenceHaircut) != null && (nz(ql.confidenceHaircut) as number) > 0 && (
+                        <div><span className="text-muted-foreground">Target haircut: </span><span className="font-mono font-semibold text-red-400">−{fmtPct((nz(ql.confidenceHaircut) ?? 0) * 100, 0).replace("+", "")}</span></div>
+                      )}
+                    </div>
+                    {nz(ql.qualityAdjustedTarget) != null && (
+                      <div className="text-xs">
+                        <span className="text-muted-foreground">Quality-adjusted 3yr target: </span>
+                        <span className="font-mono font-semibold">{cSym}{fmt(nz(ql.qualityAdjustedTarget), 0)}</span>
+                      </div>
+                    )}
+                    {Array.isArray(ql.flags) && ql.flags.length > 0 && (
+                      <ul className="space-y-1.5">
+                        {ql.flags.map((f: any, i: number) => (
+                          <li key={i} className="flex items-start gap-2 text-xs">
+                            <span className={`mt-1.5 h-1.5 w-1.5 rounded-full flex-shrink-0 ${f.severity === "high" ? "bg-red-500" : f.severity === "medium" ? "bg-amber-500" : "bg-yellow-500"}`} />
+                            <span className={f.severity === "high" ? "text-red-400" : f.severity === "medium" ? "text-amber-400" : "text-muted-foreground"}>{f.label}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {(!Array.isArray(ql.flags) || ql.flags.length === 0) && (
+                      <p className="text-xs text-emerald-400 flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5" /> No earnings-quality red flags detected.</p>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Backtest */}
+              {bt?.available && Array.isArray(bt.rows) && bt.rows.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                      <BarChart3 className="h-4 w-4" /> Backtest — Model Replayed on Past Data
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="flex flex-wrap gap-x-8 gap-y-2 text-xs">
+                      <div><span className="text-muted-foreground">Median abs. error: </span><span className="font-mono font-semibold">{nz(bt.medianAbsErrorPct) != null ? `${(nz(bt.medianAbsErrorPct) as number).toFixed(1)}%` : "—"}</span></div>
+                      <div><span className="text-muted-foreground">Directional accuracy: </span><span className="font-mono font-semibold">{nz(bt.directionalAccuracy) != null ? `${(nz(bt.directionalAccuracy) as number).toFixed(0)}%` : "—"}</span></div>
+                    </div>
+                    <div className="overflow-auto">
+                      <table className="w-full text-xs border rounded-md overflow-hidden">
+                        <thead>
+                          <tr className="bg-muted/40 border-b">
+                            <th className="text-left px-3 py-2 text-muted-foreground font-medium">As of</th>
+                            <th className="text-right px-3 py-2 text-muted-foreground font-medium">Predicted EPS</th>
+                            <th className="text-right px-3 py-2 text-muted-foreground font-medium">Actual EPS</th>
+                            <th className="text-right px-3 py-2 text-muted-foreground font-medium">Error</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bt.rows.map((r: any, i: number) => {
+                            const err = nz(r.errorPct);
+                            return (
+                              <tr key={i} className="border-b last:border-0">
+                                <td className="px-3 py-2">{r.year ? formatYear(String(r.year)) : "—"}</td>
+                                <td className="px-3 py-2 text-right font-mono">{nz(r.predicted) != null ? `${cSym}${(nz(r.predicted) as number).toFixed(2)}` : "—"}</td>
+                                <td className="px-3 py-2 text-right font-mono">{nz(r.actual) != null ? `${cSym}${(nz(r.actual) as number).toFixed(2)}` : "—"}</td>
+                                <td className={`px-3 py-2 text-right font-mono ${err == null ? "text-muted-foreground" : Math.abs(err) <= 15 ? "text-emerald-400" : Math.abs(err) <= 30 ? "text-amber-400" : "text-red-400"}`}>{err != null ? `${err >= 0 ? "+" : ""}${err.toFixed(1)}%` : "—"}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">Replays the same driver model using data available 3 years ago and compares its EPS projection against what actually happened — a sanity check on model reliability for this company.</p>
+                  </CardContent>
+                </Card>
+              )}
+            </>
+            );
+          })()}
 
           {/* ── Reverse DCF ──────────────────────────────────────────────────── */}
           {forecast.reverseDCF && (

@@ -21,7 +21,8 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
+import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
@@ -8685,6 +8686,62 @@ Respond with ONLY valid JSON:
     return null;
   }
 
+  // ── Advanced forecast response builder ────────────────────────────────────
+  // Attaches the multi-method engine (driver model, valuation triangulation,
+  // Monte Carlo, quality overlay, backtest) and — for non-financials — replaces
+  // the visible projections with the driver-based model. BANK/NBFC keep the
+  // legacy projections because the client renders its own sector model for them.
+  // Keep in lockstep with client classifyFinancialSector (BANK + NBFC keyword sets) so the
+  // server only attaches `advanced` when the client renders the equity (non-financial) UI.
+  const FORECAST_FIN_KEYWORDS = [
+    "bank", "small finance bank", "banking",
+    "finance", "financial services", "nbfc", "housing finance",
+    "capital", "credit", "microfinance", "investment and finance",
+    "lending", "fincorp", "finserv", "insurance",
+  ];
+  const marketFromCurrency = (cur?: string | null): Market => {
+    const c = (cur || "INR").toUpperCase();
+    if (c === "INR") return "IN";
+    if (c === "USD") return "US";
+    return "ASIA";
+  };
+  const buildForecastResponse = async (
+    forecast: StockForecast,
+    historicals: ScreenerHistoricals,
+    peerMedianPE: number | null,
+    analystForecast: AnalystForecast,
+    resolvedTicker: string | null,
+  ) => {
+    const fallback = { ...forecast, resolvedTicker, analystForecast };
+    try {
+      if (forecast.status !== "ok") return fallback;
+      const market = marketFromCurrency(forecast.currency);
+      // Forensic (Beneish/cash-conversion) data is Screener-based → India only.
+      const forensic = market === "IN"
+        ? await fetchForensicData(historicals.ticker).catch(() => null)
+        : null;
+      const adv = computeAdvancedForecast(historicals, forecast, {
+        peerMedianPE,
+        market,
+        forensic,
+        analystTargetMean: analystForecast?.targetMean ?? null,
+      });
+      if (!adv) return fallback;
+      const isFinancial = FORECAST_FIN_KEYWORDS.some(k => (forecast.companyName || "").toLowerCase().includes(k));
+      return {
+        ...forecast,
+        projections: isFinancial ? forecast.projections : adv.projections,
+        assumptions: isFinancial ? forecast.assumptions : { ...forecast.assumptions, ...adv.assumptionPatch },
+        advanced: isFinancial ? undefined : adv.detail,
+        resolvedTicker,
+        analystForecast,
+      };
+    } catch (e: any) {
+      console.error(`[forecast] advanced engine failed: ${e?.message}`);
+      return fallback;
+    }
+  };
+
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {
       const { ticker } = req.params;
@@ -8708,7 +8765,7 @@ Respond with ONLY valid JSON:
         const forecast = computeStockForecast(historicals, peerMedianPE, longRun);
         console.log(`[forecast] Yahoo result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
         const analystForecast = await fetchAnalystForecastForCandidates([upperTicker, historicals.ticker]);
-        return res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
+        return res.json(await buildForecastResponse(forecast, historicals, peerMedianPE ?? null, analystForecast, historicals.ticker));
       }
 
       // ── Path B: US bare ticker (no suffix, looks like US stock: all alpha, ≤5 chars) ──
@@ -8753,7 +8810,7 @@ Respond with ONLY valid JSON:
               const forecast = computeStockForecast(historicals, peerMedianPE, longRun);
               console.log(`[forecast] Yahoo name-resolved result for ${yTicker}: status=${forecast.status}, company=${forecast.companyName}`);
               const analystForecast = await fetchAnalystForecastForCandidates([yTicker, historicals.ticker]);
-              return res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
+              return res.json(await buildForecastResponse(forecast, historicals, peerMedianPE ?? null, analystForecast, historicals.ticker));
             }
             console.log(`[forecast] Yahoo name match ${yTicker} returned no historicals — falling through`);
           } else {
@@ -8783,7 +8840,7 @@ Respond with ONLY valid JSON:
           const forecast = computeStockForecast(yahooHist, yahooPeerPE, longRun);
           console.log(`[forecast] Yahoo first result for ${upperTicker}: status=${forecast.status}, company=${forecast.companyName}, currency=${forecast.currency}`);
           const analystForecast = await fetchAnalystForecastForCandidates([upperTicker, yahooHist.ticker]);
-          return res.json({ ...forecast, resolvedTicker: yahooHist.ticker, analystForecast });
+          return res.json(await buildForecastResponse(forecast, yahooHist, yahooPeerPE ?? null, analystForecast, yahooHist.ticker));
         } else {
           console.log(`[forecast] Yahoo first miss for "${upperTicker}" (no company or INR currency) — falling back to Screener`);
         }
@@ -8904,7 +8961,7 @@ Respond with ONLY valid JSON:
       const slug = (historicals.ticker || screenerTicker).replace(/\.(NS|BO|BSE|NSE)$/i, "");
       const analystForecast = await fetchAnalystForecastForCandidates([`${slug}.NS`, `${slug}.BO`]);
 
-      res.json({ ...forecast, resolvedTicker: historicals.ticker, analystForecast });
+      res.json(await buildForecastResponse(forecast, historicals, peerMedianPE ?? null, analystForecast, historicals.ticker));
     } catch (err: any) {
       console.error(`[forecast] Error:`, err);
       res.status(500).json({ error: err.message || "Forecast failed" });

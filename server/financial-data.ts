@@ -1182,6 +1182,9 @@ export interface StockForecast {
       impliedGrowth: number | null;
     }>;
   };
+  // Advanced multi-method engine (driver model, valuation triangulation,
+  // Monte Carlo, quality overlay, backtest). Optional — attached by the route.
+  advanced?: import('./forecastEngine').AdvancedForecast;
 }
 
 function parseScreenerTableSection(html: string, sectionId: string): {
