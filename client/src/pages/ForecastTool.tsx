@@ -2130,7 +2130,7 @@ export default function ForecastTool() {
                                 <td className="px-3 py-2">{r.year ? formatYear(String(r.year)) : "—"}</td>
                                 <td className="px-3 py-2 text-right font-mono">{nz(r.predicted) != null ? `${cSym}${(nz(r.predicted) as number).toFixed(2)}` : "—"}</td>
                                 <td className="px-3 py-2 text-right font-mono">{nz(r.actual) != null ? `${cSym}${(nz(r.actual) as number).toFixed(2)}` : "—"}</td>
-                                <td className={`px-3 py-2 text-right font-mono ${err == null ? "text-muted-foreground" : Math.abs(err) <= 15 ? "text-emerald-400" : Math.abs(err) <= 30 ? "text-amber-400" : "text-red-400"}`}>{err != null ? `${err >= 0 ? "+" : ""}${err.toFixed(1)}%` : "—"}</td>
+                                <td className={`px-3 py-2 text-right font-mono ${err == null ? "text-muted-foreground" : err < 0 ? "text-red-400" : err <= 15 ? "text-emerald-400" : "text-amber-400"}`}>{err != null ? `${err >= 0 ? "+" : ""}${err.toFixed(1)}%` : "—"}</td>
                               </tr>
                             );
                           })}

@@ -635,7 +635,9 @@ function runBacktest(years: string[], eps: (number | null)[], sales: (number | n
     if (idx >= n) break;
     const predicted = startEps * Math.pow(1 + baseG, j);
     const actual = fin(eps[idx]) ? (eps[idx] as number) : null;
-    const errorPct = fin(actual) && (actual as number) !== 0 ? (predicted - (actual as number)) / Math.abs(actual as number) * 100 : null;
+    // Error from the investor's perspective: actual vs predicted. Negative => model
+    // over-predicted (actual EPS came in below forecast), shown red on the client.
+    const errorPct = fin(actual) && (actual as number) !== 0 ? ((actual as number) - predicted) / Math.abs(actual as number) * 100 : null;
     if (fin(errorPct)) errs.push(Math.abs(errorPct as number));
     if (fin(actual)) {
       dirTot++;
