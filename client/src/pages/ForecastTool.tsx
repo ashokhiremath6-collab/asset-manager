@@ -39,6 +39,20 @@ function fmtPct(n: number | null | undefined, dec = 1): string {
 function nz(n: number | null | undefined): number | null {
   return typeof n === "number" && isFinite(n) ? n : null;
 }
+// Market cap arrives in absolute currency units. India → ₹ Cr / L Cr; others → M/B/T.
+function fmtMarketCap(mc: number | null | undefined, cSym: string, isIndian: boolean): string {
+  const v = nz(mc);
+  if (v == null || v <= 0) return "—";
+  if (isIndian) {
+    const cr = v / 1e7; // 1 crore = 1e7
+    if (cr >= 1e5) return `${cSym}${(cr / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L Cr`;
+    return `${cSym}${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+  }
+  if (v >= 1e12) return `${cSym}${(v / 1e12).toFixed(2)}T`;
+  if (v >= 1e9) return `${cSym}${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${cSym}${(v / 1e6).toFixed(2)}M`;
+  return `${cSym}${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
 function formatYear(y: string): string {
   // Screener format: "Mar 2023" → "FY23"
   const m1 = y.match(/(\w+)\s+(\d{4})/);
@@ -742,8 +756,9 @@ export default function ForecastTool() {
           </div>
 
           {/* Key metric tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">
             <MetricTile label="Current Price" value={forecast.currentPrice != null ? `${cSym}${fmt(forecast.currentPrice)}` : "—"} icon={IndianRupee} />
+            <MetricTile label="Market Cap" value={fmtMarketCap(forecast.marketCap, cSym, isIndianData)} icon={BarChart3} />
             <MetricTile label="Current PE" value={fmt(forecast.currentPE)} icon={BarChart3}
               sub={forecast.currentPE != null && forecast.currentPE < 15 ? "Cheap" : forecast.currentPE != null && forecast.currentPE > 40 ? "Expensive" : "Fair"} />
             <MetricTile label={`Latest EPS (${cSym})`} value={fmt(forecast.currentEPS, 2)} icon={TrendingUp} />

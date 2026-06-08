@@ -1,2 +1,3 @@
 - [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
 - [Forecast engine gating](forecast-engine-gating.md) — /forecast advanced engine routing + payload field names must stay in lockstep with client classifyFinancialSector & ForecastTool reads.
+- [Financial data units](financial-data-units.md) — Screener reports market cap in ₹ Crore, Yahoo in absolute units; normalize at the builder (×1e7), never by currency.

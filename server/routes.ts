@@ -8712,7 +8712,7 @@ Respond with ONLY valid JSON:
     analystForecast: AnalystForecast,
     resolvedTicker: string | null,
   ) => {
-    const fallback = { ...forecast, resolvedTicker, analystForecast };
+    const fallback = { ...forecast, marketCap: historicals.marketCap ?? null, resolvedTicker, analystForecast };
     try {
       if (forecast.status !== "ok") return fallback;
       const market = marketFromCurrency(forecast.currency);
@@ -8730,6 +8730,7 @@ Respond with ONLY valid JSON:
       const isFinancial = FORECAST_FIN_KEYWORDS.some(k => (forecast.companyName || "").toLowerCase().includes(k));
       return {
         ...forecast,
+        marketCap: historicals.marketCap ?? null,
         projections: isFinancial ? forecast.projections : adv.projections,
         assumptions: isFinancial ? forecast.assumptions : { ...forecast.assumptions, ...adv.assumptionPatch },
         advanced: isFinancial ? undefined : adv.detail,

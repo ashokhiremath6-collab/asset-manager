@@ -1124,6 +1124,7 @@ export interface StockForecast {
   companyName: string | null;
   status: 'ok' | 'insufficient_data' | 'error';
   currency?: string;
+  marketCap?: number | null;
   message?: string;
   historicals: {
     years: string[];
@@ -1416,7 +1417,10 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
     const ratiosSection = ratiosIdx > -1 ? html.substring(ratiosIdx, ratiosIdx + 5000) : '';
     const currentPE = extractRatioValue(ratiosSection, 'Stock P/E');
     const currentPrice = extractRatioValue(ratiosSection, 'Current Price');
-    const marketCap = extractRatioValue(ratiosSection, 'Market Cap');
+    // Screener reports Market Cap in ₹ Crore; normalize to absolute currency units
+    // to match getYahooHistoricals (which returns absolute units).
+    const marketCapCr = extractRatioValue(ratiosSection, 'Market Cap');
+    const marketCap = marketCapCr != null ? marketCapCr * 1e7 : null;
     const bookValue = extractRatioValue(ratiosSection, 'Book Value');
     const roe = extractRatioValue(ratiosSection, 'ROE');
 
