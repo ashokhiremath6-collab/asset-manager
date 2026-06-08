@@ -70,6 +70,44 @@ const SCENARIOS: Scenario[] = [
   },
 ];
 
+// How an asset class behaves in a crisis / black-swan event.
+type AssetBehavior = "equity" | "debt" | "cash" | "commodity" | "private" | "insurance";
+
+const BEHAVIOR_LABELS: Record<AssetBehavior, string> = {
+  equity: "Equity",
+  debt: "Debt / Fixed income",
+  cash: "Cash",
+  commodity: "Commodity",
+  private: "Private equity",
+  insurance: "Insurance",
+};
+
+// Classify a portfolio line into a crisis behaviour bucket. Server-synthesised entries
+// carry an authoritative `type`; user-created manual portfolios (e.g. "LRS – Bank Cash",
+// "LRS – Bonds and Debentures") only carry a generic equity-style type, so fall back to
+// keyword detection on the portfolio name.
+function classifyAsset(type: string, name: string): AssetBehavior {
+  const t = (type || "").toUpperCase();
+  if (t === "DEBT_FUND" || t === "FIXED_INCOME") return "debt";
+  if (t === "INSURANCE") return "insurance";
+  if (t === "PRIVATE_INVESTMENT" || t === "PRIVATE_EQUITY") return "private";
+
+  const n = (name || "").toLowerCase();
+  if (/\b(cash|savings?|liquid|money\s?market|current account|bank balance|overnight)\b/.test(n)) return "cash";
+  // Commodities (incl. gold-linked SGBs) rise in a flight to safety — check before debt
+  // so "Sovereign Gold Bond" isn't mis-classified as a plain bond.
+  if (/(gold|silver|bullion|commodit|\bsgb\b|sovereign gold|precious metal|platinum)/.test(n)) return "commodity";
+  if (/(bond|debenture|\bncd\b|debt|gilt|g-?sec|treasury|fixed deposit|\bfd\b|\bppf\b|\bepf\b|provident|gov(ernment)? securit)/.test(n)) return "debt";
+  if (/(insurance|ulip|endowment|term plan|\blic\b|polic(y|ies))/.test(n)) return "insurance";
+  return "equity";
+}
+
+// In a crash, commodities (gold) typically rally as a flight to safety. Scale the upside
+// to ~a quarter of the crash magnitude, capped at +20%.
+function commodityMove(equityDrawdown: number): number {
+  return Math.min(20, Math.abs(equityDrawdown) * 0.25) / 100;
+}
+
 interface StressResult {
   currentValue: number;
   stressedValue: number;
@@ -79,12 +117,14 @@ interface StressResult {
   portfolioBreakdown: Array<{
     name: string;
     type: string;
+    behavior: AssetBehavior;
     currentValue: number;
     stressedValue: number;
     impact: number;
     impactPct: number;
   }>;
   mostVulnerable: string;
+  mostVulnerableImpactPct: number;
 }
 
 export default function StressTest() {
@@ -118,49 +158,60 @@ export default function StressTest() {
 
     const portfolioBreakdown = (dashboardData.portfolioBreakdown || []).map((p: any) => {
       const val = p.valueInr || p.value || 0;
-      if (val <= 0) return { name: p.name, type: p.type, currentValue: 0, stressedValue: 0, impact: 0, impactPct: 0 };
-      let drawdown = scenario.equityDrawdown / 100;
-      if (p.type === "PRIVATE_INVESTMENT" || p.type === "PRIVATE_EQUITY") {
-        drawdown = drawdown * 0.5;
-      }
+      const behavior = classifyAsset(p.type, p.name);
+      if (val <= 0) return { name: p.name, type: p.type, behavior, currentValue: 0, stressedValue: 0, impact: 0, impactPct: 0 };
 
-      if (scenario.sectorDrawdowns && classData?.sectorBreakdown && p.type !== "PRIVATE_INVESTMENT" && p.type !== "PRIVATE_EQUITY") {
-        const sectorTotal = Object.values(classData.sectorBreakdown as Record<string, number>).reduce((s: number, v: number) => s + v, 0);
-        if (sectorTotal > 0) {
-          let weightedDrawdown = 0;
-          let matchedWeight = 0;
-          for (const [sector, sectorValue] of Object.entries(classData.sectorBreakdown as Record<string, number>)) {
-            const weight = sectorValue / sectorTotal;
-            const sectorDd = Object.entries(scenario.sectorDrawdowns).find(([key]) =>
-              sector.toLowerCase().includes(key.toLowerCase())
-            );
-            if (sectorDd) {
-              weightedDrawdown += weight * (sectorDd[1] / 100);
-              matchedWeight += weight;
-            } else {
-              weightedDrawdown += weight * (scenario.equityDrawdown / 100);
-            }
-          }
-          drawdown = weightedDrawdown;
-        }
-      }
+      let drawdown: number;
 
-      if (scenario.mcapDrawdowns && p.type !== "MUTUAL_FUND") {
-        const mcapBreakdown = classData?.mcapBreakdown as Record<string, number> | undefined;
-        if (mcapBreakdown) {
-          const mcapTotal = Object.values(mcapBreakdown).reduce((s: number, v: number) => s + v, 0);
-          if (mcapTotal > 0) {
+      if (behavior === "cash" || behavior === "debt" || behavior === "insurance") {
+        // Capital-preserving / fixed-value assets hold steady in a crisis.
+        drawdown = 0;
+      } else if (behavior === "commodity") {
+        // Commodities (gold) rally in a flight to safety.
+        drawdown = commodityMove(scenario.equityDrawdown);
+      } else if (behavior === "private") {
+        // Private equity is marked down less and more slowly — roughly half the public drop.
+        drawdown = (scenario.equityDrawdown / 100) * 0.5;
+      } else {
+        // Equities (direct, MF, PMS, foreign): full drawdown, refined by sector / market-cap shocks.
+        drawdown = scenario.equityDrawdown / 100;
+
+        if (scenario.sectorDrawdowns && classData?.sectorBreakdown) {
+          const sectorTotal = Object.values(classData.sectorBreakdown as Record<string, number>).reduce((s: number, v: number) => s + v, 0);
+          if (sectorTotal > 0) {
             let weightedDrawdown = 0;
-            for (const [cap, capValue] of Object.entries(mcapBreakdown)) {
-              const weight = capValue / mcapTotal;
-              const capDd = scenario.mcapDrawdowns[cap];
-              if (capDd !== undefined) {
-                weightedDrawdown += weight * (capDd / 100);
+            for (const [sector, sectorValue] of Object.entries(classData.sectorBreakdown as Record<string, number>)) {
+              const weight = sectorValue / sectorTotal;
+              const sectorDd = Object.entries(scenario.sectorDrawdowns).find(([key]) =>
+                sector.toLowerCase().includes(key.toLowerCase())
+              );
+              if (sectorDd) {
+                weightedDrawdown += weight * (sectorDd[1] / 100);
               } else {
                 weightedDrawdown += weight * (scenario.equityDrawdown / 100);
               }
             }
             drawdown = weightedDrawdown;
+          }
+        }
+
+        if (scenario.mcapDrawdowns && p.type !== "MUTUAL_FUND") {
+          const mcapBreakdown = classData?.mcapBreakdown as Record<string, number> | undefined;
+          if (mcapBreakdown) {
+            const mcapTotal = Object.values(mcapBreakdown).reduce((s: number, v: number) => s + v, 0);
+            if (mcapTotal > 0) {
+              let weightedDrawdown = 0;
+              for (const [cap, capValue] of Object.entries(mcapBreakdown)) {
+                const weight = capValue / mcapTotal;
+                const capDd = scenario.mcapDrawdowns[cap];
+                if (capDd !== undefined) {
+                  weightedDrawdown += weight * (capDd / 100);
+                } else {
+                  weightedDrawdown += weight * (scenario.equityDrawdown / 100);
+                }
+              }
+              drawdown = weightedDrawdown;
+            }
           }
         }
       }
@@ -171,6 +222,7 @@ export default function StressTest() {
       return {
         name: p.name,
         type: p.type,
+        behavior,
         currentValue: val,
         stressedValue: Math.max(0, stressedValue),
         impact,
@@ -194,6 +246,7 @@ export default function StressTest() {
       recoveryMonths: scenario.recoveryMonths,
       portfolioBreakdown,
       mostVulnerable: mostVulnerable?.name || "N/A",
+      mostVulnerableImpactPct: mostVulnerable?.impactPct || 0,
     });
     setActiveScenario(scenario);
     setShowResults(true);
@@ -273,7 +326,7 @@ export default function StressTest() {
               {result?.mostVulnerable || "Run a scenario"}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {result ? `${result.impactPct.toFixed(1)}% potential loss` : "Click Run Scenario to analyze"}
+              {result ? `${result.mostVulnerableImpactPct.toFixed(1)}% potential loss` : "Click Run Scenario to analyze"}
             </p>
           </CardContent>
         </Card>
@@ -391,11 +444,15 @@ export default function StressTest() {
               <div className="grid grid-cols-3 gap-4">
                 <div className="text-center p-3 rounded-lg bg-muted/50" data-testid="result-total-impact">
                   <p className="text-xs text-muted-foreground">Total Impact</p>
-                  <p className="text-lg font-bold font-mono text-red-600 dark:text-red-400">-{formatCurrency(result.impact)}</p>
+                  <p className={`text-lg font-bold font-mono ${result.impact > 0.5 ? "text-red-600 dark:text-red-400" : result.impact < -0.5 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`}>
+                    {result.impact > 0.5 ? "-" : result.impact < -0.5 ? "+" : ""}{formatCurrency(Math.abs(result.impact))}
+                  </p>
                 </div>
                 <div className="text-center p-3 rounded-lg bg-muted/50" data-testid="result-impact-pct">
                   <p className="text-xs text-muted-foreground">Impact %</p>
-                  <p className="text-lg font-bold font-mono text-red-600 dark:text-red-400">-{result.impactPct.toFixed(1)}%</p>
+                  <p className={`text-lg font-bold font-mono ${result.impactPct > 0.05 ? "text-red-600 dark:text-red-400" : result.impactPct < -0.05 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`}>
+                    {result.impactPct > 0.05 ? "-" : result.impactPct < -0.05 ? "+" : ""}{Math.abs(result.impactPct).toFixed(1)}%
+                  </p>
                 </div>
                 <div className="text-center p-3 rounded-lg bg-muted/50" data-testid="result-recovery">
                   <p className="text-xs text-muted-foreground">Est. Recovery</p>
@@ -408,21 +465,40 @@ export default function StressTest() {
                 <div className="space-y-2">
                   {result.portfolioBreakdown
                     .sort((a, b) => b.impactPct - a.impactPct)
-                    .map((p, i) => (
-                      <div key={i} className="flex items-center justify-between py-2 px-3 rounded-lg border" data-testid={`result-portfolio-${i}`}>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{p.name}</p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <Progress value={Math.min(p.impactPct, 100)} className="h-1.5 flex-1 max-w-[120px]" />
-                            <span className="text-xs font-mono text-red-600 dark:text-red-400">-{p.impactPct.toFixed(1)}%</span>
+                    .map((p, i) => {
+                      const isGain = p.impact < -0.5;
+                      const isFlat = !isGain && Math.abs(p.impactPct) < 0.05;
+                      const color = isGain
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : isFlat
+                        ? "text-muted-foreground"
+                        : "text-red-600 dark:text-red-400";
+                      const sign = isGain ? "+" : isFlat ? "" : "-";
+                      return (
+                        <div key={i} className="flex items-center justify-between py-2 px-3 rounded-lg border" data-testid={`result-portfolio-${i}`}>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <p className="text-sm font-medium truncate">{p.name}</p>
+                              <Badge variant="outline" className="text-[10px] shrink-0">{BEHAVIOR_LABELS[p.behavior]}</Badge>
+                            </div>
+                            <div className="flex items-center gap-2 mt-1">
+                              <Progress value={Math.min(Math.abs(p.impactPct), 100)} className="h-1.5 flex-1 max-w-[120px]" />
+                              <span className={`text-xs font-mono ${color}`}>{sign}{Math.abs(p.impactPct).toFixed(1)}%</span>
+                            </div>
+                          </div>
+                          <div className="text-right ml-4">
+                            <p className="text-xs text-muted-foreground font-mono">{formatCurrency(p.currentValue)} → {formatCurrency(p.stressedValue)}</p>
+                            <p className={`text-xs font-mono ${color}`}>{sign}{formatCurrency(Math.abs(p.impact))}</p>
                           </div>
                         </div>
-                        <div className="text-right ml-4">
-                          <p className="text-xs text-muted-foreground font-mono">{formatCurrency(p.currentValue)} → {formatCurrency(p.stressedValue)}</p>
-                          <p className="text-xs font-mono text-red-600 dark:text-red-400">-{formatCurrency(p.impact)}</p>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
+                </div>
+                <div className="mt-3 text-[11px] text-muted-foreground leading-relaxed">
+                  <span className="font-medium">Asset-class assumptions:</span> equities take the full
+                  scenario drawdown (refined by sector / market-cap shocks); private equity is marked down
+                  ~half as much; debt &amp; fixed income, insurance and cash hold their value; commodities
+                  rise in a flight to safety.
                 </div>
               </div>
 
