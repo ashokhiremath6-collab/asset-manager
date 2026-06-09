@@ -56,8 +56,8 @@ function fmtPct(n: number | null | undefined): string {
 }
 function fmtInr(n: number | null | undefined): string {
   if (n == null) return "—";
-  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
-  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(0)} L`;
   return `₹${n.toLocaleString("en-IN")}`;
 }
 

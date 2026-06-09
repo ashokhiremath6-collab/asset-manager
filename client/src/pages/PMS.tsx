@@ -39,8 +39,8 @@ type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCoun
 function fmtValue(val: number, currency = "INR") {
   if (!val) return "—";
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
-  if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(2)} Cr`;
-  if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(2)} L`;
+  if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(0)} Cr`;
+  if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(0)} L`;
   return `${sym}${val.toLocaleString("en-IN")}`;
 }
 

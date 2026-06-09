@@ -31,7 +31,7 @@ function fmt(n: number | null | undefined, dec = 0): string {
   if (n == null) return "—";
   return n.toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
-function fmtPct(n: number | null | undefined, dec = 1): string {
+function fmtPct(n: number | null | undefined, dec = 2): string {
   if (n == null) return "—";
   return `${n >= 0 ? "+" : ""}${n.toFixed(dec)}%`;
 }
@@ -45,12 +45,12 @@ function fmtMarketCap(mc: number | null | undefined, cSym: string, isIndian: boo
   if (v == null || v <= 0) return "—";
   if (isIndian) {
     const cr = v / 1e7; // 1 crore = 1e7
-    if (cr >= 1e5) return `${cSym}${(cr / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 2 })} L Cr`;
+    if (cr >= 1e5) return `${cSym}${(cr / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 0 })} L Cr`;
     return `${cSym}${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
   }
-  if (v >= 1e12) return `${cSym}${(v / 1e12).toFixed(2)}T`;
-  if (v >= 1e9) return `${cSym}${(v / 1e9).toFixed(2)}B`;
-  if (v >= 1e6) return `${cSym}${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e12) return `${cSym}${(v / 1e12).toFixed(0)}T`;
+  if (v >= 1e9) return `${cSym}${(v / 1e9).toFixed(0)}B`;
+  if (v >= 1e6) return `${cSym}${(v / 1e6).toFixed(0)}M`;
   return `${cSym}${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 function formatYear(y: string): string {
@@ -65,20 +65,20 @@ function formatYear(y: string): string {
 
 function fmtRevAxis(v: number, isIndian: boolean): string {
   if (isIndian) {
-    if (Math.abs(v) >= 100000) return `${(v / 100000).toFixed(1)}L`;
+    if (Math.abs(v) >= 100000) return `${(v / 100000).toFixed(0)}L`;
     return `${(v / 1000).toFixed(0)}k`;
   }
-  if (Math.abs(v) >= 1e12) return `${(v / 1e12).toFixed(1)}T`;
-  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (Math.abs(v) >= 1e12) return `${(v / 1e12).toFixed(0)}T`;
+  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toFixed(0)}B`;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(0)}M`;
   return v.toFixed(0);
 }
 
 function fmtRevTooltip(v: number, isIndian: boolean, cSym: string): string {
   if (isIndian) return `${cSym}${(v / 1).toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
-  if (Math.abs(v) >= 1e12) return `${cSym}${(v / 1e12).toFixed(2)}T`;
-  if (Math.abs(v) >= 1e9) return `${cSym}${(v / 1e9).toFixed(2)}B`;
-  if (Math.abs(v) >= 1e6) return `${cSym}${(v / 1e6).toFixed(2)}M`;
+  if (Math.abs(v) >= 1e12) return `${cSym}${(v / 1e12).toFixed(0)}T`;
+  if (Math.abs(v) >= 1e9) return `${cSym}${(v / 1e9).toFixed(0)}B`;
+  if (Math.abs(v) >= 1e6) return `${cSym}${(v / 1e6).toFixed(0)}M`;
   return `${cSym}${v.toFixed(0)}`;
 }
 

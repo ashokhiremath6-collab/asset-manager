@@ -70,7 +70,7 @@ function fmtMultiple(val: number | null | undefined) {
 
 function fmtPct(val: number | null | undefined) {
   if (val == null) return "—";
-  return `${val >= 0 ? "+" : ""}${val.toFixed(1)}%`;
+  return `${val >= 0 ? "+" : ""}${val.toFixed(2)}%`;
 }
 
 export default function PrivateEquity() {
@@ -571,7 +571,7 @@ export default function PrivateEquity() {
                           {fund.nav ? fmtCurrency(fund.nav, fund.currency || "INR") : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.irr != null ? `${fund.irr.toFixed(1)}%` : "—"}
+                          {fund.irr != null ? `${fund.irr.toFixed(2)}%` : "—"}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline" className="text-[10px]">{fund.currency || "INR"}</Badge>
@@ -633,7 +633,7 @@ export default function PrivateEquity() {
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   Called: {fmtCurrency(summary?.totalCalled)}
-                  {calledPct > 0 && <span className="ml-1.5 text-blue-600">{calledPct.toFixed(0)}% drawn</span>}
+                  {calledPct > 0 && <span className="ml-1.5 text-blue-600">{calledPct.toFixed(2)}% drawn</span>}
                 </p>
               </div>
               <div className="size-9 rounded-lg bg-emerald-500/10 flex items-center justify-center flex-shrink-0 ml-3">

@@ -355,7 +355,7 @@ export default function Reports() {
                     </p>
                     {bestPerformer && (
                       <p className="text-xs text-emerald-700 font-mono">
-                        +{bestPerformer.gainPct?.toFixed(1)}%
+                        +{bestPerformer.gainPct?.toFixed(2)}%
                       </p>
                     )}
                   </div>
@@ -366,7 +366,7 @@ export default function Reports() {
                     </p>
                     {worstPerformer && (
                       <p className="text-xs text-red-600 font-mono">
-                        {worstPerformer.gainPct?.toFixed(1)}%
+                        {worstPerformer.gainPct?.toFixed(2)}%
                       </p>
                     )}
                   </div>
@@ -396,7 +396,7 @@ export default function Reports() {
                             {formatCurrency(p.valueInr || p.value)}
                           </TableCell>
                           <TableCell className="text-right font-mono">
-                            {((( p.valueInr || p.value) / (totalValue || 1)) * 100).toFixed(1)}%
+                            {((( p.valueInr || p.value) / (totalValue || 1)) * 100).toFixed(2)}%
                           </TableCell>
                         </TableRow>
                       ))}
@@ -432,7 +432,7 @@ export default function Reports() {
                         </TableCell>
                         <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
                           {h.gainPct !== null && h.gainPct !== undefined
-                            ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(1)}%`
+                            ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(2)}%`
                             : "—"}
                         </TableCell>
                       </TableRow>
@@ -470,7 +470,7 @@ export default function Reports() {
                                 {formatCurrency(value)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {((value / (sectorTotal || 1)) * 100).toFixed(1)}%
+                                {((value / (sectorTotal || 1)) * 100).toFixed(2)}%
                               </TableCell>
                             </TableRow>
                           );
@@ -504,7 +504,7 @@ export default function Reports() {
                                 {formatCurrency(value)}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                {((value / (mcapTotal || 1)) * 100).toFixed(1)}%
+                                {((value / (mcapTotal || 1)) * 100).toFixed(2)}%
                               </TableCell>
                             </TableRow>
                           );
@@ -535,7 +535,7 @@ export default function Reports() {
                               {formatCurrency(value)}
                             </TableCell>
                             <TableCell className="text-right font-mono">
-                              {((value / (totalValue || 1)) * 100).toFixed(1)}%
+                              {((value / (totalValue || 1)) * 100).toFixed(2)}%
                             </TableCell>
                           </TableRow>
                         ))}
@@ -617,7 +617,7 @@ export default function Reports() {
                             </TableCell>
                             <TableCell className="text-right font-mono">
                               <span className={pct >= 75 ? "text-emerald-700 font-semibold" : pct >= 50 ? "text-amber-600" : "text-red-600"}>
-                                {pct.toFixed(1)}%
+                                {pct.toFixed(2)}%
                               </span>
                             </TableCell>
                             <TableCell className="font-mono text-sm">

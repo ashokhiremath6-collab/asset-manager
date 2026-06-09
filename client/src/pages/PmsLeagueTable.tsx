@@ -163,7 +163,7 @@ function computeSignal(s: PmsScheme, allSchemes: PmsScheme[]): { label: string; 
 
 const fmtPct = (v: number | null | undefined) => {
   if (v == null) return "—";
-  return `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 };
 
 const fmtNum = (v: number | null | undefined, decimals = 2) => {

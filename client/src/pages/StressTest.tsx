@@ -326,7 +326,7 @@ export default function StressTest() {
               {result?.mostVulnerable || "Run a scenario"}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {result ? `${result.mostVulnerableImpactPct.toFixed(1)}% potential loss` : "Click Run Scenario to analyze"}
+              {result ? `${result.mostVulnerableImpactPct.toFixed(2)}% potential loss` : "Click Run Scenario to analyze"}
             </p>
           </CardContent>
         </Card>
@@ -451,7 +451,7 @@ export default function StressTest() {
                 <div className="text-center p-3 rounded-lg bg-muted/50" data-testid="result-impact-pct">
                   <p className="text-xs text-muted-foreground">Impact %</p>
                   <p className={`text-lg font-bold font-mono ${result.impactPct > 0.05 ? "text-red-600 dark:text-red-400" : result.impactPct < -0.05 ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}`}>
-                    {result.impactPct > 0.05 ? "-" : result.impactPct < -0.05 ? "+" : ""}{Math.abs(result.impactPct).toFixed(1)}%
+                    {result.impactPct > 0.05 ? "-" : result.impactPct < -0.05 ? "+" : ""}{Math.abs(result.impactPct).toFixed(2)}%
                   </p>
                 </div>
                 <div className="text-center p-3 rounded-lg bg-muted/50" data-testid="result-recovery">
@@ -483,7 +483,7 @@ export default function StressTest() {
                             </div>
                             <div className="flex items-center gap-2 mt-1">
                               <Progress value={Math.min(Math.abs(p.impactPct), 100)} className="h-1.5 flex-1 max-w-[120px]" />
-                              <span className={`text-xs font-mono ${color}`}>{sign}{Math.abs(p.impactPct).toFixed(1)}%</span>
+                              <span className={`text-xs font-mono ${color}`}>{sign}{Math.abs(p.impactPct).toFixed(2)}%</span>
                             </div>
                           </div>
                           <div className="text-right ml-4">

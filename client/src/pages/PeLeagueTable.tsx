@@ -55,13 +55,13 @@ const fmtMultiple = (v: number | null | undefined) => {
 
 const fmtPct = (v: number | null | undefined) => {
   if (v == null) return "—";
-  return `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
 };
 
 const fmtCr = (v: number | null | undefined) => {
   if (v == null) return "—";
   if (Math.abs(v) >= 100) return `₹${(v).toFixed(0)} Cr`;
-  return `₹${v.toFixed(1)} Cr`;
+  return `₹${v.toFixed(0)} Cr`;
 };
 
 function colorClass(v: number | null | undefined, threshold: number = 0) {
@@ -341,7 +341,7 @@ function ExpandedDetail({ fund: f }: { fund: PeIndustryFund }) {
         <div className="grid grid-cols-2 gap-2 text-xs">
           <MetricItem label="Fund Size" value={fmtCr(f.fundSizeCr)} />
           <MetricItem label="Deployed" value={fmtCr(f.deployedCr)} />
-          <MetricItem label="Deploy %" value={deployPct != null ? `${deployPct.toFixed(0)}%` : "—"} />
+          <MetricItem label="Deploy %" value={deployPct != null ? `${deployPct.toFixed(2)}%` : "—"} />
           <MetricItem label="Realized" value={fmtCr(f.realizedValueCr)} />
           <MetricItem label="Unrealized" value={fmtCr(f.unrealizedValueCr)} />
           <MetricItem label="Total Value" value={fmtCr(totalValue)} />

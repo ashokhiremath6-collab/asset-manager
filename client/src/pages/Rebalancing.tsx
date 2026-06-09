@@ -309,9 +309,9 @@ export default function Rebalancing() {
                       </div>
                     </div>
                     <div className="flex items-center gap-4 text-xs">
-                      <span>Target: <strong>{t.targetPct.toFixed(1)}%</strong></span>
-                      <span>Actual: <strong>{t.actualPct.toFixed(1)}%</strong></span>
-                      <span className={t.status.color}>Drift: <strong>{t.drift >= 0 ? "+" : ""}{t.drift.toFixed(1)}%</strong></span>
+                      <span>Target: <strong>{t.targetPct.toFixed(2)}%</strong></span>
+                      <span>Actual: <strong>{t.actualPct.toFixed(2)}%</strong></span>
+                      <span className={t.status.color}>Drift: <strong>{t.drift >= 0 ? "+" : ""}{t.drift.toFixed(2)}%</strong></span>
                     </div>
                     <div className="relative h-2 bg-muted rounded-full overflow-hidden">
                       <div
@@ -366,10 +366,10 @@ export default function Rebalancing() {
                           <Badge variant="outline" className="text-xs">{t.dimension}</Badge>
                         </TableCell>
                         <TableCell className="font-medium">{t.name}</TableCell>
-                        <TableCell className="text-right font-mono">{t.targetPct.toFixed(1)}%</TableCell>
-                        <TableCell className="text-right font-mono">{t.actualPct.toFixed(1)}%</TableCell>
+                        <TableCell className="text-right font-mono">{t.targetPct.toFixed(2)}%</TableCell>
+                        <TableCell className="text-right font-mono">{t.actualPct.toFixed(2)}%</TableCell>
                         <TableCell className={`text-right font-mono font-semibold ${t.status.color}`}>
-                          {t.drift >= 0 ? "+" : ""}{t.drift.toFixed(1)}%
+                          {t.drift >= 0 ? "+" : ""}{t.drift.toFixed(2)}%
                         </TableCell>
                         <TableCell>
                           <Badge className={t.status.badgeClass}>{t.status.label}</Badge>

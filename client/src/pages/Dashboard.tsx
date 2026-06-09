@@ -151,7 +151,7 @@ export default function Dashboard() {
                       <div className="text-right" data-private>
                         <span className="text-sm font-mono font-medium">{formatCurrency(value as number)}</span>
                         <span className="text-xs text-muted-foreground ml-2">
-                          ({(((value as number) / (data.totalValue || 1)) * 100).toFixed(1)}%)
+                          ({(((value as number) / (data.totalValue || 1)) * 100).toFixed(2)}%)
                         </span>
                       </div>
                     </div>
@@ -235,7 +235,7 @@ export default function Dashboard() {
                       <span className="text-sm font-medium">{t.name}</span>
                       <span className="text-sm font-mono text-muted-foreground" data-private>{formatCurrency(t.value)}</span>
                       <span className="text-xs text-muted-foreground" data-private>
-                        ({((t.value / (data.totalValue || 1)) * 100).toFixed(1)}%)
+                        ({((t.value / (data.totalValue || 1)) * 100).toFixed(2)}%)
                       </span>
                     </div>
                   ))}
@@ -277,7 +277,7 @@ export default function Dashboard() {
                       <p className="text-[10px] text-muted-foreground font-mono">1 {p.currency} = ₹{p.fxRate.toFixed(2)}</p>
                     )}
                     <p className="text-xs text-muted-foreground font-mono">
-                      {((p.valueInr / (data.totalValue || 1)) * 100).toFixed(1)}%
+                      {((p.valueInr / (data.totalValue || 1)) * 100).toFixed(2)}%
                     </p>
                   </div>
                 </div>
@@ -332,7 +332,7 @@ export default function Dashboard() {
                           <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                           <span className="font-medium">{e.name}</span>
                           <span className="font-mono text-muted-foreground">
-                            {((e.value / total) * 100).toFixed(1)}%
+                            {((e.value / total) * 100).toFixed(2)}%
                           </span>
                         </div>
                       ))}
@@ -371,7 +371,7 @@ export default function Dashboard() {
                     {h.gainPct !== null && (
                       <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
-                        {h.gainPct?.toFixed(1)}%
+                        {h.gainPct?.toFixed(2)}%
                       </p>
                     )}
                   </div>
@@ -400,7 +400,7 @@ export default function Dashboard() {
                     </div>
                     <div className="text-right" data-private>
                       <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                        {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(1)}%
+                        {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(2)}%
                       </div>
                       <p className="text-xs text-muted-foreground font-mono">{formatCurrency(h.gainValue)}</p>
                     </div>
@@ -454,7 +454,7 @@ export default function Dashboard() {
                           <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                           <span className="font-medium">{e.name}</span>
                           <span className="font-mono text-muted-foreground">
-                            {((e.value / total) * 100).toFixed(1)}%
+                            {((e.value / total) * 100).toFixed(2)}%
                           </span>
                         </div>
                       ))}

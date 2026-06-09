@@ -72,7 +72,7 @@ function fmtMoic(val: number | null | undefined) {
 
 function fmtPct(val: number | null | undefined) {
   if (val == null) return "—";
-  return `${val.toFixed(1)}%`;
+  return `${val.toFixed(2)}%`;
 }
 
 function gainPct(invested: number | null | undefined, current: number | null | undefined) {
@@ -567,7 +567,7 @@ export default function PrivateInvestments() {
                           {inv.moic ? `${inv.moic.toFixed(2)}x` : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.irr != null ? `${inv.irr.toFixed(1)}%` : "—"}
+                          {inv.irr != null ? `${inv.irr.toFixed(2)}%` : "—"}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline" className="text-[10px]">{inv.currency || "INR"}</Badge>
@@ -630,7 +630,7 @@ export default function PrivateInvestments() {
                 {totalUnrealizedGainPct !== 0 && (
                   <p className={`text-xs mt-0.5 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600 font-semibold" : "text-red-600"}`}>
                     {totalUnrealizedGainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
-                    {Math.abs(totalUnrealizedGainPct).toFixed(1)}% unrealized
+                    {Math.abs(totalUnrealizedGainPct).toFixed(2)}% unrealized
                   </p>
                 )}
               </div>
@@ -783,14 +783,14 @@ export default function PrivateInvestments() {
                             <TableCell className="text-right font-mono text-xs">
                               {gPct !== null ? (
                                 <span className={gPct >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}>
-                                  {gPct >= 0 ? "+" : ""}{gPct.toFixed(1)}%
+                                  {gPct >= 0 ? "+" : ""}{gPct.toFixed(2)}%
                                 </span>
                               ) : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs" data-testid={`text-pi-irr-${inv.id}`}>
                               {inv.irr != null ? (
                                 <span className={inv.irr >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}>
-                                  {inv.irr >= 0 ? "+" : ""}{inv.irr.toFixed(1)}%
+                                  {inv.irr >= 0 ? "+" : ""}{inv.irr.toFixed(2)}%
                                 </span>
                               ) : "—"}
                             </TableCell>

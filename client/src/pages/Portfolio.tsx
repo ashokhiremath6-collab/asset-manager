@@ -111,7 +111,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   });
 
   const fmtPct = (v: number | null | undefined, sign = true) =>
-    v != null ? `${sign && v >= 0 ? "+" : ""}${v.toFixed(1)}%` : "—";
+    v != null ? `${sign && v >= 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
 
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
@@ -409,7 +409,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 const ret3y = perf?.return3y;
                                 return (
                                   <>
-                                    <TableCell className="text-right font-mono text-sm">{alloc != null ? `${alloc.toFixed(1)}%` : "—"}</TableCell>
+                                    <TableCell className="text-right font-mono text-sm">{alloc != null ? `${alloc.toFixed(2)}%` : "—"}</TableCell>
                                     <TableCell className={`text-right font-mono text-sm font-semibold ${ret1y == null ? "text-muted-foreground" : ret1y >= 0 ? "text-emerald-600" : "text-red-500"}`}>
                                       {isLoading ? <span className="text-muted-foreground">...</span> : fmtPct(ret1y)}
                                     </TableCell>
@@ -424,7 +424,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                     {isCash ? "—" : formatNumberOnly(h.gainValue, portfolioCurrency)}
                                   </TableCell>
                                   <TableCell className={`text-right font-mono text-xs ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                                    {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(1)}%` : "---")}
+                                    {isCash ? "—" : (h.gainPct !== null ? `${h.gainPct?.toFixed(2)}%` : "---")}
                                   </TableCell>
                                   <TableCell className="text-right font-mono text-xs">
                                     {(() => {
@@ -433,7 +433,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                       if (irr === null) return <span className="text-muted-foreground text-xs">—</span>;
                                       return (
                                         <span className={`font-semibold ${irr >= 0 ? "text-emerald-700 dark:text-emerald-600" : "text-red-600 dark:text-red-400"}`}>
-                                          {irr.toFixed(1)}%
+                                          {irr.toFixed(2)}%
                                         </span>
                                       );
                                     })()}
@@ -443,7 +443,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                       const alloc = (h.allocationPct !== null && h.allocationPct !== undefined)
                                         ? h.allocationPct
                                         : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : null);
-                                      return alloc !== null ? `${alloc.toFixed(1)}%` : "---";
+                                      return alloc !== null ? `${alloc.toFixed(2)}%` : "---";
                                     })()}
                                   </TableCell>
                                 </>
@@ -467,7 +467,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                 {filteredHoldings.reduce((s: number, h: any) => {
                                   const alloc = (h.allocationPct != null) ? h.allocationPct : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
                                   return s + alloc;
-                                }, 0).toFixed(1)}%
+                                }, 0).toFixed(2)}%
                               </TableCell>
                               {isCasSnapshot && <><TableCell /><TableCell /></>}
                             </>
@@ -491,7 +491,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                       {formatNumberOnly(totalGain, portfolioCurrency)}
                                     </TableCell>
                                     <TableCell className={`text-right font-mono text-sm ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
-                                      {totalGainPct.toFixed(1)}%
+                                      {totalGainPct.toFixed(2)}%
                                     </TableCell>
                                     <TableCell />
                                   </>
@@ -503,7 +503,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                     ? h.allocationPct
                                     : (totalCurrentValue > 0 && h.currentValue ? (h.currentValue / totalCurrentValue) * 100 : 0);
                                   return s + alloc;
-                                }, 0).toFixed(1)}%
+                                }, 0).toFixed(2)}%
                               </TableCell>
                             </>
                           )}
@@ -631,7 +631,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.purchaseValue, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatNumberOnly(h.currentValue, portfolioCurrency)}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(1)}%` : "—"}
+                          {h.allocationPct !== null && h.allocationPct !== undefined ? `${Number(h.allocationPct).toFixed(2)}%` : "—"}
                         </TableCell>
                         {!isSubPortfolio && (
                           <TableCell>
@@ -687,7 +687,7 @@ function ClassificationView({ data, currency = "INR" as CurrencyCode }: { data: 
   const pieData = Object.entries(capGroups).map(([name, g]) => ({
     name,
     value: g.count,
-    pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+    pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.0",
     fill: CAP_COLORS[name] || "#94a3b8",
   }));
 
@@ -767,7 +767,7 @@ function ClassificationView({ data, currency = "INR" as CurrencyCode }: { data: 
                       </div>
                       <div className="text-right">
                         <p className="text-sm font-mono">{formatCurrencyPlain(g.value, currency)}</p>
-                        <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.0"}%</p>
                       </div>
                     </div>
                   ));
@@ -873,7 +873,7 @@ function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[];
     .map(([name, g], i) => ({
       name,
       value: g.count,
-      pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+      pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.0",
       fill: INDUSTRY_COLORS[i % INDUSTRY_COLORS.length],
     }));
 
@@ -971,7 +971,7 @@ function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[];
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-mono font-semibold">{formatCurrencyPlain(group.value, currency)}</p>
-                    <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                    <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(2) : "0.0"}%</p>
                   </div>
                 </button>
                 {expandedIndustry === industry && (

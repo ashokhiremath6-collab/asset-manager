@@ -57,7 +57,7 @@ export function fmtPctForPeriod(
   value: number | null | undefined,
   inceptionDate: string | number | null | undefined,
   periodYears: number,
-  decimals = 1,
+  decimals = 2,
 ): string {
   if (!isOldEnoughFor(inceptionDate, periodYears)) return "—";
   if (value == null) return "—";
@@ -97,7 +97,7 @@ export function fmtPctForAge(
   value: number | null | undefined,
   ageYears: number | null,
   periodYears: number,
-  decimals = 1,
+  decimals = 2,
 ): string {
   if (!ageYearsOldEnoughFor(ageYears, periodYears)) return "—";
   if (value == null) return "—";

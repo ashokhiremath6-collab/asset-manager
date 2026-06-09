@@ -10,14 +10,14 @@ export type CurrencyCode = "INR" | "USD" | "EUR" | "GBP" | "SGD";
 export function formatCurrency(value: number | null | undefined, currency: CurrencyCode = "INR"): string {
   if (value === null || value === undefined) return "---";
   if (currency === "INR") {
-    if (Math.abs(value) >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
-    if (Math.abs(value) >= 100000) return `₹${(value / 100000).toFixed(2)} L`;
+    if (Math.abs(value) >= 10000000) return `₹${(value / 10000000).toFixed(0)} Cr`;
+    if (Math.abs(value) >= 100000) return `₹${(value / 100000).toFixed(0)} L`;
     return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
   }
   const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
-  if (Math.abs(value) >= 1e9) return `${sym}${(value / 1e9).toFixed(2)}B`;
-  if (Math.abs(value) >= 1e6) return `${sym}${(value / 1e6).toFixed(2)}M`;
-  if (Math.abs(value) >= 1e3) return `${sym}${(value / 1e3).toFixed(1)}K`;
+  if (Math.abs(value) >= 1e9) return `${sym}${(value / 1e9).toFixed(0)}B`;
+  if (Math.abs(value) >= 1e6) return `${sym}${(value / 1e6).toFixed(0)}M`;
+  if (Math.abs(value) >= 1e3) return `${sym}${(value / 1e3).toFixed(0)}K`;
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
@@ -42,14 +42,14 @@ export function formatMarketCap(value: number | null | undefined, currency: Curr
   if (!value) return "—";
   if (currency === "INR") {
     const cr = value / 1e7;
-    if (cr >= 100000) return `₹${(cr / 100000).toFixed(1)}L Cr`;
+    if (cr >= 100000) return `₹${(cr / 100000).toFixed(0)}L Cr`;
     if (cr >= 1) return `₹${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
-    return `₹${(value / 100000).toFixed(1)} L`;
+    return `₹${(value / 100000).toFixed(0)} L`;
   }
   const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
-  if (value >= 1e12) return `${sym}${(value / 1e12).toFixed(2)}T`;
-  if (value >= 1e9) return `${sym}${(value / 1e9).toFixed(1)}B`;
-  if (value >= 1e6) return `${sym}${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e12) return `${sym}${(value / 1e12).toFixed(0)}T`;
+  if (value >= 1e9) return `${sym}${(value / 1e9).toFixed(0)}B`;
+  if (value >= 1e6) return `${sym}${(value / 1e6).toFixed(0)}M`;
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 

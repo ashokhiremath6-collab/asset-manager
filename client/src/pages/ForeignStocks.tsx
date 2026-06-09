@@ -59,8 +59,8 @@ export default function ForeignStocks() {
   });
 
   const fmtCr = (val: number) => {
-    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(0)} L`;
     return `₹${val.toLocaleString("en-IN")}`;
   };
 
@@ -441,13 +441,13 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
 
   const formatVal = (val: number) => {
     if (isInr) {
-      if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-      if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+      if (val >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
+      if (val >= 1e5) return `₹${(val / 1e5).toFixed(0)} L`;
       return `₹${val.toLocaleString("en-IN")}`;
     }
-    if (val >= 1e9) return `${currencySymbol}${(val / 1e9).toFixed(2)}B`;
-    if (val >= 1e6) return `${currencySymbol}${(val / 1e6).toFixed(2)}M`;
-    if (val >= 1e3) return `${currencySymbol}${(val / 1e3).toFixed(1)}K`;
+    if (val >= 1e9) return `${currencySymbol}${(val / 1e9).toFixed(0)}B`;
+    if (val >= 1e6) return `${currencySymbol}${(val / 1e6).toFixed(0)}M`;
+    if (val >= 1e3) return `${currencySymbol}${(val / 1e3).toFixed(0)}K`;
     return `${currencySymbol}${val.toLocaleString("en-US")}`;
   };
 

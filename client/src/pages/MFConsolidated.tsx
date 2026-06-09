@@ -103,8 +103,8 @@ export default function MFConsolidated() {
 
   const fmt = (val: number | null | undefined) => {
     if (val == null) return "--";
-    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(0)} L`;
     return `₹${val.toLocaleString("en-IN")}`;
   };
 
@@ -180,7 +180,7 @@ export default function MFConsolidated() {
                     <span className="text-sm font-medium">{name}</span>
                     <span className="text-sm text-muted-foreground">{fmt(value)}</span>
                     <span className="text-xs text-muted-foreground">
-                      ({((value / (consolidated.totalValue || 1)) * 100).toFixed(1)}%)
+                      ({((value / (consolidated.totalValue || 1)) * 100).toFixed(2)}%)
                     </span>
                   </div>
                 ))}
@@ -227,7 +227,7 @@ export default function MFConsolidated() {
                   <div>
                     <p className="text-sm font-semibold">{fmt(entityTotal)}</p>
                     <p className={`text-xs ${entityGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                      {entityGain >= 0 ? "+" : ""}{fmt(entityGain)} ({entityGainPct.toFixed(1)}%)
+                      {entityGain >= 0 ? "+" : ""}{fmt(entityGain)} ({entityGainPct.toFixed(2)}%)
                     </p>
                   </div>
                 </div>
@@ -260,9 +260,9 @@ export default function MFConsolidated() {
                             <TableCell className="text-right text-sm">{fmt(h.purchaseValue)}</TableCell>
                             <TableCell className="text-right text-sm font-medium">{fmt(h.currentValue)}</TableCell>
                             <TableCell className={`text-right text-sm font-medium ${(h.gainPct || 0) >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                              {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(1)}%` : "--"}
+                              {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(2)}%` : "--"}
                             </TableCell>
-                            <TableCell className="text-right text-sm">{alloc.toFixed(1)}%</TableCell>
+                            <TableCell className="text-right text-sm">{alloc.toFixed(2)}%</TableCell>
                           </TableRow>
                         );
                       })}

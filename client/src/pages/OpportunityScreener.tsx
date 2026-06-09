@@ -65,7 +65,7 @@ type SortKey =
   | "forwardPE" | "peg" | "epsGrowthNextYear" | "revenueGrowthTtm"
   | "numAnalysts" | "targetUpsidePct" | "marketCap" | "price" | "ticker";
 
-function fmtPct(v: number | null | undefined, decimals = 1): string {
+function fmtPct(v: number | null | undefined, decimals = 2): string {
   if (v == null || !isFinite(v)) return "—";
   return `${(v * 100).toFixed(decimals)}%`;
 }
@@ -82,13 +82,13 @@ function fmtMcap(v: number | null | undefined, country: string | null): string {
   if (country === "India") {
     // raw is currency units; convert paise→rupees may not apply. Yahoo returns INR directly for .NS
     const cr = v / 1e7;
-    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(2)} L Cr`;
-    if (cr >= 1e3) return `₹${(cr / 1e3).toFixed(2)} K Cr`;
+    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(0)} L Cr`;
+    if (cr >= 1e3) return `₹${(cr / 1e3).toFixed(0)} K Cr`;
     return `₹${cr.toFixed(0)} Cr`;
   }
-  if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}T`;
-  if (v >= 1e9) return `$${(v / 1e9).toFixed(2)}B`;
-  if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(0)}T`;
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(0)}B`;
+  if (v >= 1e6) return `$${(v / 1e6).toFixed(0)}M`;
   return `$${v.toFixed(0)}`;
 }
 function scoreBadge(v: number | null | undefined) {

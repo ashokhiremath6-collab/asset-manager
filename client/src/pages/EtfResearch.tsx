@@ -359,8 +359,8 @@ function fmtPrice(v: number | null, currency = "USD") {
 
 function fmtAum(v: number | null) {
   if (v == null) return "—";
-  if (v >= 1e12) return `$${(v / 1e12).toFixed(1)}T`;
-  if (v >= 1e9) return `$${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(0)}T`;
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(0)}B`;
   if (v >= 1e6) return `$${(v / 1e6).toFixed(0)}M`;
   return `$${v.toFixed(0)}`;
 }
@@ -376,7 +376,7 @@ function ReturnCell({ v }: { v: number | null }) {
   if (v == null) return <span className="text-muted-foreground">—</span>;
   return (
     <span className={cn("font-mono tabular-nums text-xs font-semibold", v >= 0 ? "text-emerald-400" : "text-red-400")}>
-      {v >= 0 ? "+" : ""}{v.toFixed(1)}%
+      {v >= 0 ? "+" : ""}{v.toFixed(2)}%
     </span>
   );
 }
@@ -390,7 +390,7 @@ function ReturnPill({ v, label, tooYoung }: { v: number | null; label: string; t
         : v == null
         ? <p className="text-lg font-bold text-muted-foreground">—</p>
         : <p className={cn("text-lg font-bold tabular-nums", v >= 0 ? "text-emerald-400" : "text-red-400")}>
-            {v >= 0 ? "+" : ""}{v.toFixed(1)}%
+            {v >= 0 ? "+" : ""}{v.toFixed(2)}%
           </p>}
     </div>
   );
@@ -1005,7 +1005,7 @@ export default function EtfResearch() {
                           <div key={i}>
                             <div className="flex justify-between text-xs mb-1">
                               <span className="text-muted-foreground">{SECTOR_LABELS[s.sector] || s.sector}</span>
-                              <span className="font-mono font-medium">{s.pct?.toFixed(1)}%</span>
+                              <span className="font-mono font-medium">{s.pct?.toFixed(2)}%</span>
                             </div>
                             <div className="h-1.5 bg-muted rounded-full overflow-hidden">
                               <div

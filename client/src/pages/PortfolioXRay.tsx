@@ -248,7 +248,7 @@ export default function PortfolioXRay() {
           </CardHeader>
           <CardContent>
             <div className={`text-2xl font-bold font-mono ${topConcentration > 10 ? "text-amber-500" : "text-emerald-700 dark:text-emerald-700 font-semibold"}`} data-testid="text-top-concentration">
-              {topConcentration.toFixed(1)}%
+              {topConcentration.toFixed(2)}%
             </div>
             <p className="text-xs text-muted-foreground mt-1">
               {aggregatedStocks.length > 0 ? aggregatedStocks[0].companyName : "—"}
@@ -317,7 +317,7 @@ export default function PortfolioXRay() {
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-2">
                               <Progress value={Math.min(stock.pctOfTotal, 100)} className="w-16 h-1.5" />
-                              <span className="font-mono text-sm w-14 text-right">{stock.pctOfTotal.toFixed(1)}%</span>
+                              <span className="font-mono text-sm w-14 text-right">{stock.pctOfTotal.toFixed(2)}%</span>
                             </div>
                           </TableCell>
                           <TableCell>
@@ -333,14 +333,14 @@ export default function PortfolioXRay() {
                             {stock.pctOfTotal > 10 ? (
                               <Badge variant="destructive" className="text-[10px]" data-testid={`badge-concentration-${i}`}>
                                 <AlertTriangle className="size-3 mr-1" />
-                                {stock.pctOfTotal.toFixed(1)}%
+                                {stock.pctOfTotal.toFixed(2)}%
                               </Badge>
                             ) : stock.pctOfTotal > 5 ? (
                               <Badge variant="secondary" className="text-[10px] bg-amber-500/10 text-amber-600 border-amber-500/20">
-                                {stock.pctOfTotal.toFixed(1)}%
+                                {stock.pctOfTotal.toFixed(2)}%
                               </Badge>
                             ) : (
-                              <span className="font-mono text-xs text-muted-foreground">{stock.pctOfTotal.toFixed(1)}%</span>
+                              <span className="font-mono text-xs text-muted-foreground">{stock.pctOfTotal.toFixed(2)}%</span>
                             )}
                           </TableCell>
                         </TableRow>
@@ -397,7 +397,7 @@ export default function PortfolioXRay() {
                         <div key={i} className="flex items-center gap-2 text-xs">
                           <div className="size-2.5 rounded-full" style={{ backgroundColor: s.fill }} />
                           <span className="font-medium">{s.sector}</span>
-                          <span className="font-mono text-muted-foreground">{s.pctOfTotal.toFixed(1)}%</span>
+                          <span className="font-mono text-muted-foreground">{s.pctOfTotal.toFixed(2)}%</span>
                         </div>
                       ))}
                     </div>
@@ -432,7 +432,7 @@ export default function PortfolioXRay() {
                           </div>
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">{formatCurrency(s.totalValue)}</TableCell>
-                        <TableCell className="text-right font-mono text-sm">{s.pctOfTotal.toFixed(1)}%</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{s.pctOfTotal.toFixed(2)}%</TableCell>
                         <TableCell className="text-right font-mono text-sm">{s.stockCount}</TableCell>
                       </TableRow>
                     ))}
@@ -481,7 +481,7 @@ export default function PortfolioXRay() {
                         <div key={i} className="flex items-center gap-2 text-xs">
                           <div className="size-2.5 rounded-full" style={{ backgroundColor: a.fill }} />
                           <span className="font-medium">{a.label}</span>
-                          <span className="font-mono text-muted-foreground">{a.pctOfTotal.toFixed(1)}%</span>
+                          <span className="font-mono text-muted-foreground">{a.pctOfTotal.toFixed(2)}%</span>
                         </div>
                       ))}
                     </div>
@@ -506,7 +506,7 @@ export default function PortfolioXRay() {
                       </div>
                       <div className="text-right">
                         <span className="font-mono text-sm font-medium">{formatCurrency(a.totalValue)}</span>
-                        <span className="text-xs text-muted-foreground ml-2">({a.pctOfTotal.toFixed(1)}%)</span>
+                        <span className="text-xs text-muted-foreground ml-2">({a.pctOfTotal.toFixed(2)}%)</span>
                       </div>
                     </div>
                     <Progress value={a.pctOfTotal} className="h-2" />

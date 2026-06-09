@@ -99,7 +99,7 @@ function fmtPlain(v: number | null | undefined, dec = 2) {
 
 function fmtAum(v: number | null | undefined) {
   if (v == null) return "—";
-  if (v >= 1000) return `₹${(v / 1000).toFixed(1)}k Cr`;
+  if (v >= 1000) return `₹${(v / 1000).toFixed(0)}k Cr`;
   return `₹${v.toFixed(0)} Cr`;
 }
 
@@ -118,11 +118,11 @@ function ReturnCell({ val, bm, tooYoung }: { val: number | null; bm: number | nu
   return (
     <div>
       <span className={val >= 0 ? "text-emerald-400 font-medium" : "text-red-400 font-medium"}>
-        {val >= 0 ? "+" : ""}{val.toFixed(1)}%
+        {val >= 0 ? "+" : ""}{val.toFixed(2)}%
       </span>
       {alpha != null && (
         <span className={cn("ml-1.5 text-xs", alpha >= 0 ? "text-emerald-400/70" : "text-red-400/70")}>
-          ({alpha >= 0 ? "+" : ""}{alpha.toFixed(1)}α)
+          ({alpha >= 0 ? "+" : ""}{alpha.toFixed(2)}α)
         </span>
       )}
     </div>
@@ -133,7 +133,7 @@ function RCell({ v, tooYoung }: { v: number | null; tooYoung?: boolean }) {
   if (tooYoung) return <span className="text-amber-600/80 font-mono text-xs tabular-nums" title="Fund younger than this period">—</span>;
   if (v == null) return <span className="text-muted-foreground text-xs">—</span>;
   return <span className={cn("font-mono text-xs tabular-nums", v >= 0 ? "text-emerald-400" : "text-red-400")}>
-    {v >= 0 ? "+" : ""}{v.toFixed(1)}%
+    {v >= 0 ? "+" : ""}{v.toFixed(2)}%
   </span>;
 }
 
@@ -566,7 +566,7 @@ export default function MfResearch() {
                             <td className="py-2.5 text-muted-foreground">{label}</td>
                             <td className="py-2.5 text-right"><ReturnCell val={val} bm={null} tooYoung={tooYoung} /></td>
                             <td className="py-2.5 text-right text-muted-foreground text-xs">
-                              {tooYoung ? "—" : (bm != null ? `${bm >= 0 ? "+" : ""}${bm.toFixed(1)}%` : "—")}
+                              {tooYoung ? "—" : (bm != null ? `${bm >= 0 ? "+" : ""}${bm.toFixed(2)}%` : "—")}
                             </td>
                           </tr>
                           );
@@ -589,7 +589,7 @@ export default function MfResearch() {
                         { label: "Sharpe Ratio",  val: fmtPlain(d.risk.sharpeRatio) },
                         { label: "Sortino Ratio", val: fmtPlain(d.risk.sortinoRatio) },
                         { label: "Std Deviation", val: d.risk.stdDeviation != null ? `${d.risk.stdDeviation.toFixed(1)}%` : "—" },
-                        { label: "Max Drawdown",  val: d.risk.maxDrawdown != null ? `${d.risk.maxDrawdown.toFixed(1)}%` : "—" },
+                        { label: "Max Drawdown",  val: d.risk.maxDrawdown != null ? `${d.risk.maxDrawdown.toFixed(2)}%` : "—" },
                       ].map(m => (
                         <div key={m.label} className="rounded-lg bg-muted/30 p-3 border border-border/40">
                           <p className="text-xs text-muted-foreground">{m.label}</p>
@@ -675,8 +675,8 @@ export default function MfResearch() {
                       <span className="text-xs text-muted-foreground">as of {d.portfolioDate}</span>
                     )}
                     <div className="flex gap-3 text-xs text-muted-foreground ml-auto items-center">
-                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
-                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
+                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(2)}%</span>}
+                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(2)}%</span>}
                       {d.totalHoldings != null && <span>{d.totalHoldings} stocks</span>}
                       {d.holdings.length > 0 && (
                         <span className="flex items-center gap-1 text-primary/70">
@@ -696,7 +696,7 @@ export default function MfResearch() {
                           <div key={i} className="flex items-center justify-between text-xs py-0.5">
                             <span className="truncate mr-2 text-foreground" title={h.companyName}>{h.companyName}</span>
                             <span className="font-mono text-muted-foreground shrink-0">
-                              {h.percentage != null ? `${h.percentage.toFixed(1)}%` : "—"}
+                              {h.percentage != null ? `${h.percentage.toFixed(2)}%` : "—"}
                             </span>
                           </div>
                         ))}
@@ -713,7 +713,7 @@ export default function MfResearch() {
                           <div className="flex flex-wrap gap-2 mt-1.5">
                             {d.topSectors.map((s, i) => (
                               <Badge key={i} variant="outline" className="text-xs font-mono">
-                                {s.sector} {s.pct.toFixed(1)}%
+                                {s.sector} {s.pct.toFixed(2)}%
                               </Badge>
                             ))}
                           </div>
@@ -734,8 +734,8 @@ export default function MfResearch() {
                     </DialogTitle>
                     <div className="flex flex-wrap gap-3 text-xs text-muted-foreground mt-1">
                       {d.portfolioDate && <span>as of {d.portfolioDate}</span>}
-                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(1)}%</span>}
-                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(1)}%</span>}
+                      {d.equityPct != null && <span>Equity: {d.equityPct.toFixed(2)}%</span>}
+                      {(d.debtPct ?? 0) > 0 && <span>Debt: {d.debtPct!.toFixed(2)}%</span>}
                       <span className="font-medium text-foreground">{d.holdings.length} holdings shown</span>
                       {d.totalHoldings != null && d.totalHoldings > d.holdings.length && (
                         <span>({d.totalHoldings} total in portfolio)</span>
@@ -788,7 +788,7 @@ export default function MfResearch() {
                       <div className="flex flex-wrap gap-2">
                         {d.topSectors.map((s, i) => (
                           <Badge key={i} variant="outline" className="text-xs font-mono">
-                            {s.sector} {s.pct.toFixed(1)}%
+                            {s.sector} {s.pct.toFixed(2)}%
                           </Badge>
                         ))}
                       </div>
@@ -932,7 +932,7 @@ export default function MfResearch() {
                           </td>
                           <td className="py-2.5 pr-2 text-right">
                             <span className={cn("font-mono text-xs tabular-nums", f.maxDrawdown != null && f.maxDrawdown < -15 ? "text-red-400" : "text-muted-foreground")}>
-                              {f.maxDrawdown != null ? `${f.maxDrawdown.toFixed(1)}%` : "—"}
+                              {f.maxDrawdown != null ? `${f.maxDrawdown.toFixed(2)}%` : "—"}
                             </span>
                           </td>
                           <td className="py-2.5 pr-4 text-right">

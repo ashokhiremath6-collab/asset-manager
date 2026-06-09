@@ -186,8 +186,8 @@ export default function MutualFunds() {
 
   const formatCurrency = (val: number | null | undefined) => {
     if (val == null) return "--";
-    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    if (val >= 1e7) return `₹${(val / 1e7).toFixed(0)} Cr`;
+    if (val >= 1e5) return `₹${(val / 1e5).toFixed(0)} L`;
     return `₹${val.toLocaleString("en-IN")}`;
   };
 
@@ -466,7 +466,7 @@ export default function MutualFunds() {
                               <span>
                                 Value difference: {v.valueDifference! > 0 ? "+" : ""}
                                 {formatCurrency(Math.abs(v.valueDifference!))}
-                                {" "}({(valuePctDiff * 100).toFixed(1)}%)
+                                {" "}({(valuePctDiff * 100).toFixed(2)}%)
                                 {valuePctDiff > 0.05
                                   ? " — significant discrepancy, please review individual holdings below"
                                   : " — minor, likely rounding"}
@@ -546,7 +546,7 @@ export default function MutualFunds() {
                         <div className="text-right" data-private>
                           <p className="font-semibold text-sm">{formatCurrency(totalValue)}</p>
                           <p className={`text-xs ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                            {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(1)}%)
+                            {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(2)}%)
                           </p>
                         </div>
                       </div>
@@ -600,7 +600,7 @@ export default function MutualFunds() {
                                       {formatCurrency(h.currentValue)}
                                     </TableCell>
                                     <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                                      {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${Number(h.gainPct).toFixed(1)}%` : "--"}
+                                      {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${Number(h.gainPct).toFixed(2)}%` : "--"}
                                     </TableCell>
                                   </TableRow>
                                 ))}
@@ -648,8 +648,8 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
   });
 
   const formatCurrency = (val: number) => {
-    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
+    if (val >= 1e7) return `${(val / 1e7).toFixed(0)} Cr`;
+    if (val >= 1e5) return `${(val / 1e5).toFixed(0)} L`;
     return val.toLocaleString("en-IN");
   };
 
@@ -724,8 +724,8 @@ function ConsolidatedMFCard() {
   });
 
   const formatCurrency = (val: number) => {
-    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
+    if (val >= 1e7) return `${(val / 1e7).toFixed(0)} Cr`;
+    if (val >= 1e5) return `${(val / 1e5).toFixed(0)} L`;
     return val.toLocaleString("en-IN");
   };
 

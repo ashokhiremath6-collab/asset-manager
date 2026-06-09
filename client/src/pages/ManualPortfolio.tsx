@@ -24,8 +24,8 @@ const fmtPct = (n: number | null | undefined) =>
 
 const fmtCr = (n: number | null | undefined) => {
   if (n == null) return "—";
-  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
-  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr`;
+  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(0)} L`;
   return `₹${n.toFixed(0)}`;
 };
 
@@ -141,7 +141,7 @@ interface StockSearchResult {
 
 function XirrBadge({ value }: { value?: number | null }) {
   if (value == null) return <span className="text-muted-foreground text-xs">—</span>;
-  const pct = (value * 100).toFixed(1);
+  const pct = (value * 100).toFixed(2);
   const positive = value >= 0;
   return (
     <span className={cn("text-xs font-semibold", positive ? "text-emerald-500" : "text-red-500")}>
@@ -641,7 +641,7 @@ export default function ManualPortfolio() {
                     />
                     <SummaryCard
                       label="Total Portfolio XIRR"
-                      value={totalSummary.xirr != null ? `${(totalSummary.xirr * 100).toFixed(1)}%` : "—"}
+                      value={totalSummary.xirr != null ? `${(totalSummary.xirr * 100).toFixed(2)}%` : "—"}
                       color={totalSummary.xirr != null ? (totalSummary.xirr >= 0 ? "text-emerald-500" : "text-red-500") : undefined}
                     />
                   </div>

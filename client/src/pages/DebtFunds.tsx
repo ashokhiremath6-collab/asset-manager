@@ -728,7 +728,7 @@ export default function DebtFunds() {
                                 <TableCell className="text-right font-mono text-sm">
                                   {irr === null
                                     ? <span className="text-muted-foreground">—</span>
-                                    : <span className={`font-semibold ${irr >= 0 ? "text-emerald-700" : "text-red-500"}`}>{irr.toFixed(1)}%</span>
+                                    : <span className={`font-semibold ${irr >= 0 ? "text-emerald-700" : "text-red-500"}`}>{irr.toFixed(2)}%</span>
                                   }
                                 </TableCell>
                               );
@@ -819,7 +819,7 @@ export default function DebtFunds() {
                                           { label: "Cash", val: f.creditQualityCash, color: "bg-gray-400" },
                                         ].filter(s => s.val && s.val > 0).map(s => (
                                           <div key={s.label} className={`${s.color} flex items-center justify-center text-white text-[10px] font-medium`}
-                                            style={{ width: `${s.val}%` }} title={`${s.label}: ${s.val?.toFixed(1)}%`}>
+                                            style={{ width: `${s.val}%` }} title={`${s.label}: ${s.val?.toFixed(2)}%`}>
                                             {s.val! > 8 ? `${s.label} ${s.val?.toFixed(0)}%` : ""}
                                           </div>
                                         ))}
@@ -890,7 +890,7 @@ export default function DebtFunds() {
                             <span className="font-medium">{item.label}</span>
                             <span className="text-xs text-muted-foreground ml-2">{item.desc}</span>
                           </div>
-                          <span className="font-mono">{item.val.toFixed(1)}%</span>
+                          <span className="font-mono">{item.val.toFixed(2)}%</span>
                         </div>
                         <div className="h-3 bg-muted rounded-full overflow-hidden">
                           <div className={`h-full ${item.color} rounded-full transition-all`} style={{ width: `${Math.min(item.val, 100)}%` }} />
@@ -925,12 +925,12 @@ export default function DebtFunds() {
                     {funds.filter((f: any) => f.creditQualityAAA != null || f.creditQualitySovereign != null).map((f: any) => (
                       <TableRow key={f.id}>
                         <TableCell className="text-sm font-medium max-w-[200px] truncate">{f.fundName}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualitySovereign != null ? `${f.creditQualitySovereign.toFixed(0)}%` : "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAAA != null ? `${f.creditQualityAAA.toFixed(0)}%` : "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAA != null ? `${f.creditQualityAA.toFixed(0)}%` : "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualityA != null ? `${f.creditQualityA.toFixed(0)}%` : "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBBB != null ? `${f.creditQualityBBB.toFixed(0)}%` : "—"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBelowBBB != null ? `${f.creditQualityBelowBBB.toFixed(0)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualitySovereign != null ? `${f.creditQualitySovereign.toFixed(2)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAAA != null ? `${f.creditQualityAAA.toFixed(2)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityAA != null ? `${f.creditQualityAA.toFixed(2)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityA != null ? `${f.creditQualityA.toFixed(2)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBBB != null ? `${f.creditQualityBBB.toFixed(2)}%` : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{f.creditQualityBelowBBB != null ? `${f.creditQualityBelowBBB.toFixed(2)}%` : "—"}</TableCell>
                       </TableRow>
                     ))}
                     {funds.filter((f: any) => f.creditQualityAAA != null || f.creditQualitySovereign != null).length === 0 && (
@@ -1122,7 +1122,7 @@ export default function DebtFunds() {
                               {catGain >= 0 ? "+" : ""}{fmtCurrency(catGain)}
                             </span>
                           )}
-                          <Badge variant="outline">{catPct.toFixed(1)}% of portfolio</Badge>
+                          <Badge variant="outline">{catPct.toFixed(2)}% of portfolio</Badge>
                         </div>
                       </div>
                     </CardHeader>
@@ -1245,7 +1245,7 @@ export default function DebtFunds() {
                                 </TableCell>
                                 <TableCell className="text-right font-mono text-sm">{h.corpusPct.toFixed(2)}%</TableCell>
                                 <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                                  {h.marketValueCr != null ? `₹${h.marketValueCr.toFixed(2)} Cr` : "—"}
+                                  {h.marketValueCr != null ? `₹${h.marketValueCr.toFixed(0)} Cr` : "—"}
                                 </TableCell>
                               </TableRow>
                             ))}

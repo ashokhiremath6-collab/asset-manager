@@ -21,14 +21,14 @@ import MutualFundDossier from "@/components/MutualFundDossier";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
   if (val === null || val === undefined || isNaN(val)) return "—";
-  if (opts?.pct) return `${(val * 100).toFixed(opts.decimals ?? 1)}%`;
+  if (opts?.pct) return `${(val * 100).toFixed(opts.decimals ?? 2)}%`;
   if (opts?.crore) {
     return formatMarketCap(val, opts.currency || "INR");
   }
   if (opts?.compact) {
-    if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(1)}B`;
-    if (Math.abs(val) >= 1e6) return `${(val / 1e6).toFixed(1)}M`;
-    if (Math.abs(val) >= 1e3) return `${(val / 1e3).toFixed(1)}K`;
+    if (Math.abs(val) >= 1e9) return `${(val / 1e9).toFixed(0)}B`;
+    if (Math.abs(val) >= 1e6) return `${(val / 1e6).toFixed(0)}M`;
+    if (Math.abs(val) >= 1e3) return `${(val / 1e3).toFixed(0)}K`;
   }
   return val.toFixed(opts?.decimals ?? 2);
 }
@@ -845,7 +845,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                             <span>{fmtPct(mf?.return1y)}</span>
                             {mf?.return1y != null && benchmarkData?.return1y != null && (
                               <span className={`text-[9px] ${(mf.return1y - benchmarkData.return1y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
-                                {(mf.return1y - benchmarkData.return1y) >= 0 ? "+" : ""}{(mf.return1y - benchmarkData.return1y).toFixed(1)}α
+                                {(mf.return1y - benchmarkData.return1y) >= 0 ? "+" : ""}{(mf.return1y - benchmarkData.return1y).toFixed(2)}α
                               </span>
                             )}
                           </div>
@@ -855,7 +855,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                             <span>{fmtPct(mf?.return3y)}</span>
                             {mf?.return3y != null && benchmarkData?.return3y != null && (
                               <span className={`text-[9px] ${(mf.return3y - benchmarkData.return3y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
-                                {(mf.return3y - benchmarkData.return3y) >= 0 ? "+" : ""}{(mf.return3y - benchmarkData.return3y).toFixed(1)}α
+                                {(mf.return3y - benchmarkData.return3y) >= 0 ? "+" : ""}{(mf.return3y - benchmarkData.return3y).toFixed(2)}α
                               </span>
                             )}
                           </div>
@@ -865,7 +865,7 @@ function MutualFundResearchTable({ companies, isLoading, isError, onSelectCompan
                             <span>{fmtPct(mf?.return5y)}</span>
                             {mf?.return5y != null && benchmarkData?.return5y != null && (
                               <span className={`text-[9px] ${(mf.return5y - benchmarkData.return5y) >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}`}>
-                                {(mf.return5y - benchmarkData.return5y) >= 0 ? "+" : ""}{(mf.return5y - benchmarkData.return5y).toFixed(1)}α
+                                {(mf.return5y - benchmarkData.return5y) >= 0 ? "+" : ""}{(mf.return5y - benchmarkData.return5y).toFixed(2)}α
                               </span>
                             )}
                           </div>
@@ -1617,9 +1617,9 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                     {mfHoldings.holdingsSource === "approximate" && <span className="ml-1 text-amber-600">(approximate)</span>}
                   </div>
                   <div className="flex gap-3 text-xs text-muted-foreground">
-                    {mfHoldings.equityPct > 0 && <span>Equity {mfHoldings.equityPct.toFixed(1)}%</span>}
-                    {mfHoldings.debtPct > 0 && <span>Debt {mfHoldings.debtPct.toFixed(1)}%</span>}
-                    {mfHoldings.otherPct > 0 && <span>Other {mfHoldings.otherPct.toFixed(1)}%</span>}
+                    {mfHoldings.equityPct > 0 && <span>Equity {mfHoldings.equityPct.toFixed(2)}%</span>}
+                    {mfHoldings.debtPct > 0 && <span>Debt {mfHoldings.debtPct.toFixed(2)}%</span>}
+                    {mfHoldings.otherPct > 0 && <span>Other {mfHoldings.otherPct.toFixed(2)}%</span>}
                   </div>
                 </div>
                 {mfHoldings.sourceNote && (
@@ -1654,7 +1654,7 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                       {mfHoldings.topSectors.map((s: any) => (
                         <div key={s.sector} className="flex justify-between text-sm">
                           <span className="text-muted-foreground">{s.sector}</span>
-                          <span className="font-mono font-medium">{s.pct?.toFixed(1)}%</span>
+                          <span className="font-mono font-medium">{s.pct?.toFixed(2)}%</span>
                         </div>
                       ))}
                     </CardContent>
@@ -2216,7 +2216,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
   const pieData = Object.entries(capGroups).map(([name, g]) => ({
     name,
     value: g.count,
-    pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+    pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.00",
     fill: CAP_COLORS[name] || "#94a3b8",
   }));
 
@@ -2295,7 +2295,7 @@ function ResearchClassificationView({ data }: { data: any[] }) {
                       </div>
                       <div className="text-right">
                         <p className="text-sm font-mono">{formatCurrencyPlain(g.value)}</p>
-                        <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.00"}%</p>
                       </div>
                     </div>
                   ));
@@ -2386,7 +2386,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
     .map(([name, g], i) => ({
       name,
       value: g.count,
-      pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(1) : "0.0",
+      pct: totalValue > 0 ? ((g.value / totalValue) * 100).toFixed(2) : "0.00",
       fill: INDUSTRY_COLORS[i % INDUSTRY_COLORS.length],
     }));
 
@@ -2484,7 +2484,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-mono font-semibold">{formatCurrencyPlain(group.value)}</p>
-                    <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(1) : "0.0"}%</p>
+                    <p className="text-[10px] text-muted-foreground font-mono">{totalValue > 0 ? ((group.value / totalValue) * 100).toFixed(2) : "0.00"}%</p>
                   </div>
                 </button>
                 {expandedIndustry === industry && (

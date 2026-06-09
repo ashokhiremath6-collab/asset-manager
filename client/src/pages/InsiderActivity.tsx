@@ -141,7 +141,7 @@ export default function InsiderActivity() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold" data-testid="text-avg-institutional">
-              {stats.avgInstitutional.toFixed(1)}%
+              {stats.avgInstitutional.toFixed(2)}%
             </div>
             <p className="text-xs text-muted-foreground mt-1">Institutional holdings</p>
           </CardContent>
@@ -154,7 +154,7 @@ export default function InsiderActivity() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold" data-testid="text-avg-promoter">
-              {stats.avgPromoter.toFixed(1)}%
+              {stats.avgPromoter.toFixed(2)}%
             </div>
             <p className="text-xs text-muted-foreground mt-1">Promoter holdings</p>
           </CardContent>
@@ -218,17 +218,17 @@ export default function InsiderActivity() {
                       <TableCell className="text-right font-mono">
                         {item.promoterPct !== null ? (
                           <span className={item.promoterPct > 50 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : item.promoterPct < 25 ? "text-red-600 dark:text-red-400" : ""}>
-                            {item.promoterPct.toFixed(1)}%
+                            {item.promoterPct.toFixed(2)}%
                           </span>
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono">
-                        {item.institutionalPct !== null ? `${item.institutionalPct.toFixed(1)}%` : <span className="text-muted-foreground">—</span>}
+                        {item.institutionalPct !== null ? `${item.institutionalPct.toFixed(2)}%` : <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell className="text-right font-mono">
-                        {item.floatPct !== null ? `${item.floatPct.toFixed(1)}%` : <span className="text-muted-foreground">—</span>}
+                        {item.floatPct !== null ? `${item.floatPct.toFixed(2)}%` : <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell className="text-right font-mono">
                         {item.insiderCount !== null ? item.insiderCount : <span className="text-muted-foreground">—</span>}

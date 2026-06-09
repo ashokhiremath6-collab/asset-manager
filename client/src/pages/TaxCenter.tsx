@@ -528,7 +528,7 @@ export default function TaxCenter() {
                           {formatInrNum(p.gainLoss)}
                         </td>
                         <td className={`p-2 align-middle text-right font-mono text-sm ${p.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
-                          {p.gainPct.toFixed(1)}%
+                          {p.gainPct.toFixed(2)}%
                         </td>
                         <td className="p-2 align-middle text-center">
                           <Badge
@@ -666,7 +666,7 @@ export default function TaxCenter() {
                               {formatInrNum(p.unrealizedLoss)}
                             </TableCell>
                             <TableCell className="text-right font-mono text-sm text-red-600 dark:text-red-400">
-                              {p.lossPct.toFixed(1)}%
+                              {p.lossPct.toFixed(2)}%
                             </TableCell>
                             <TableCell className="text-center">
                               <Badge

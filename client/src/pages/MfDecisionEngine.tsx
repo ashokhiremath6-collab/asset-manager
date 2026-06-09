@@ -157,7 +157,7 @@ const fmtINR = (v: number | null) => {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(v);
 };
 
-const fmtPct = (v: number | null, decimals = 1) => {
+const fmtPct = (v: number | null, decimals = 2) => {
   if (v == null) return "--";
   if (v > 9999) return ">9999%";
   if (v < -9999) return "<-9999%";
@@ -171,7 +171,7 @@ const fmtNum = (v: number | null, decimals = 2) => {
 
 const fmtLacs = (v: number | null) => {
   if (v == null) return "--";
-  return (v / 100000).toFixed(1) + "L";
+  return (v / 100000).toFixed(0) + "L";
 };
 const fmtLakhs = fmtLacs;
 
@@ -341,8 +341,8 @@ function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCod
           <span className="text-xs text-muted-foreground">as of {data.portfolioDate}</span>
         )}
         <div className="flex gap-3 text-xs text-muted-foreground ml-auto">
-          <span>Equity: {data.equityPct?.toFixed(1)}%</span>
-          {data.debtPct > 0 && <span>Debt: {data.debtPct?.toFixed(1)}%</span>}
+          <span>Equity: {data.equityPct?.toFixed(2)}%</span>
+          {data.debtPct > 0 && <span>Debt: {data.debtPct?.toFixed(2)}%</span>}
           <span>{data.totalHoldings} stocks</span>
         </div>
       </div>
@@ -350,7 +350,7 @@ function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCod
         {allHoldings.map((h: any, i: number) => (
           <div key={i} className="flex items-center justify-between text-xs py-0.5" data-testid={`holding-stock-${i}`}>
             <span className="truncate mr-2 text-foreground" title={h.companyName} data-testid={`text-stock-name-${i}`}>{h.companyName}</span>
-            <span className="font-mono text-muted-foreground shrink-0" data-testid={`text-stock-pct-${i}`}>{h.corpusPct.toFixed(1)}%</span>
+            <span className="font-mono text-muted-foreground shrink-0" data-testid={`text-stock-pct-${i}`}>{h.corpusPct.toFixed(2)}%</span>
           </div>
         ))}
       </div>
@@ -359,7 +359,7 @@ function FundHoldingsPanel({ schemeCode, fundName, managerHistory }: { schemeCod
           <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Top Sectors</span>
           <div className="flex flex-wrap gap-2 mt-1">
             {data.topSectors.slice(0, 6).map((s: any, i: number) => (
-              <Badge key={i} variant="outline" className="text-xs font-mono">{s.sector} {s.pct.toFixed(1)}%</Badge>
+              <Badge key={i} variant="outline" className="text-xs font-mono">{s.sector} {s.pct.toFixed(2)}%</Badge>
             ))}
           </div>
         </div>
@@ -680,9 +680,9 @@ function CompareTable({ portfolioFunds, marketFunds, benchmarkReturns, portfolio
                   const a5 = computedPortfolioReturns.return5y != null && benchmarkReturns.return5y != null ? Math.round((computedPortfolioReturns.return5y - benchmarkReturns.return5y) * 100) / 100 : null;
                   return (
                     <>
-                      <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(a1 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a1 != null ? (a1 >= 0 ? "+" : "") + a1.toFixed(1) + "%" : "—"}</span></span>
-                      <span className="text-muted-foreground">3Y: <span className={`font-mono font-semibold ${(a3 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a3 != null ? (a3 >= 0 ? "+" : "") + a3.toFixed(1) + "%" : "—"}</span></span>
-                      <span className="text-muted-foreground">5Y: <span className={`font-mono font-semibold ${(a5 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a5 != null ? (a5 >= 0 ? "+" : "") + a5.toFixed(1) + "%" : "—"}</span></span>
+                      <span className="text-muted-foreground">1Y: <span className={`font-mono font-semibold ${(a1 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a1 != null ? (a1 >= 0 ? "+" : "") + a1.toFixed(2) + "%" : "—"}</span></span>
+                      <span className="text-muted-foreground">3Y: <span className={`font-mono font-semibold ${(a3 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a3 != null ? (a3 >= 0 ? "+" : "") + a3.toFixed(2) + "%" : "—"}</span></span>
+                      <span className="text-muted-foreground">5Y: <span className={`font-mono font-semibold ${(a5 ?? 0) >= 0 ? "text-emerald-700" : "text-red-500"}`}>{a5 != null ? (a5 >= 0 ? "+" : "") + a5.toFixed(2) + "%" : "—"}</span></span>
                     </>
                   );
                 })()}

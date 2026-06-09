@@ -20,7 +20,7 @@ interface OverlapRow { companyName: string; ticker: string | null; sector: strin
 
 const fmtPct = (n: number | null) => n == null ? "—" : `${n.toFixed(2)}%`;
 const fmtNum = (n: number | null) => n == null ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-const fmtCr = (n: number | null) => n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 1 })} Cr`;
+const fmtCr = (n: number | null) => n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
 
 function InvestorPicker({ value, onChange, options, placeholder, testId }: { value: string; onChange: (v: string) => void; options: string[]; placeholder: string; testId: string }) {
   const [open, setOpen] = useState(false);
@@ -382,7 +382,7 @@ export default function SuperinvestorTracker() {
                         <TableCell className="text-center"><Badge variant="default">{r.count}</Badge></TableCell>
                         <TableCell className="font-medium">{r.companyName}</TableCell>
                         <TableCell className="font-mono text-xs">{r.ticker || "—"}</TableCell>
-                        <TableCell><div className="flex flex-wrap gap-1">{r.investors.map((inv) => <Badge key={inv.investorName} variant="secondary" className="text-xs">{inv.investorName} {inv.holdingPct != null ? `(${inv.holdingPct.toFixed(1)}%)` : ""}</Badge>)}</div></TableCell>
+                        <TableCell><div className="flex flex-wrap gap-1">{r.investors.map((inv) => <Badge key={inv.investorName} variant="secondary" className="text-xs">{inv.investorName} {inv.holdingPct != null ? `(${inv.holdingPct.toFixed(2)}%)` : ""}</Badge>)}</div></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

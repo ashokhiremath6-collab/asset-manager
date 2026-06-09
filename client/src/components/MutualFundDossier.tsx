@@ -62,7 +62,7 @@ function ReturnBadge({ value, label, benchmarkValue, tooYoung }: { value: number
           <p className="text-[9px] text-muted-foreground">N500: {fmtPct(benchmarkValue)}</p>
           {alpha != null && (
             <p className={`text-[10px] font-mono font-medium ${alphaPositive ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-              {alphaPositive ? "+" : ""}{alpha.toFixed(1)}% α
+              {alphaPositive ? "+" : ""}{alpha.toFixed(2)}% α
             </p>
           )}
         </div>
@@ -189,26 +189,26 @@ function computeFundAssessment(perf: any): FundAssessment | null {
   const strengths: string[] = [];
   const watchouts: string[] = [];
 
-  if (alpha3y != null && alpha3y > 2) strengths.push(`Consistent alpha generator (${alpha3y > 0 ? "+" : ""}${alpha3y.toFixed(1)}% over benchmark on 3Y)`);
-  else if (alpha1y != null && alpha1y > 3) strengths.push(`Strong recent alpha (${alpha1y > 0 ? "+" : ""}${alpha1y.toFixed(1)}% vs benchmark)`);
+  if (alpha3y != null && alpha3y > 2) strengths.push(`Consistent alpha generator (${alpha3y > 0 ? "+" : ""}${alpha3y.toFixed(2)}% over benchmark on 3Y)`);
+  else if (alpha1y != null && alpha1y > 3) strengths.push(`Strong recent alpha (${alpha1y > 0 ? "+" : ""}${alpha1y.toFixed(2)}% vs benchmark)`);
 
   if (perf.sharpeRatio != null && perf.sharpeRatio > 1) strengths.push(`Excellent risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
   else if (perf.sharpeRatio != null && perf.sharpeRatio > 0.7) strengths.push(`Good risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
 
   if (perf.stdDeviation != null && perf.stdDeviation < 12) strengths.push("Low volatility fund");
-  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) < 8) strengths.push(`Strong downside protection (Max DD: ${perf.maxDrawdown.toFixed(1)}%)`);
+  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) < 8) strengths.push(`Strong downside protection (Max DD: ${perf.maxDrawdown.toFixed(2)}%)`);
 
   if (consistencyScore >= 75 && returns.length >= 2) strengths.push("Consistent performance across time periods");
 
-  if (perf.return3y != null && perf.return3y > 18) strengths.push(`Strong 3Y return of ${perf.return3y.toFixed(1)}% CAGR`);
+  if (perf.return3y != null && perf.return3y > 18) strengths.push(`Strong 3Y return of ${perf.return3y.toFixed(2)}% CAGR`);
   if (perf.sortinoRatio != null && perf.sortinoRatio > 1.5) strengths.push(`Excellent downside-adjusted returns (Sortino: ${perf.sortinoRatio.toFixed(2)})`);
 
-  if (alpha3y != null && alpha3y < -2) watchouts.push(`Underperforming benchmark by ${Math.abs(alpha3y).toFixed(1)}% on 3Y basis`);
-  else if (alpha1y != null && alpha1y < -3) watchouts.push(`Recent underperformance vs benchmark (${alpha1y.toFixed(1)}% alpha)`);
+  if (alpha3y != null && alpha3y < -2) watchouts.push(`Underperforming benchmark by ${Math.abs(alpha3y).toFixed(2)}% on 3Y basis`);
+  else if (alpha1y != null && alpha1y < -3) watchouts.push(`Recent underperformance vs benchmark (${alpha1y.toFixed(2)}% alpha)`);
 
   if (perf.sharpeRatio != null && perf.sharpeRatio < 0.3) watchouts.push(`Poor risk-adjusted returns (Sharpe: ${perf.sharpeRatio.toFixed(2)})`);
   if (perf.stdDeviation != null && perf.stdDeviation > 18) watchouts.push(`High volatility (${perf.stdDeviation.toFixed(1)}% annualized)`);
-  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) > 15) watchouts.push(`Significant drawdown risk (${perf.maxDrawdown.toFixed(1)}%)`);
+  if (perf.maxDrawdown != null && Math.abs(perf.maxDrawdown) > 15) watchouts.push(`Significant drawdown risk (${perf.maxDrawdown.toFixed(2)}%)`);
   if (consistencyScore < 40) watchouts.push("Inconsistent performance across time periods");
   if (perf.return1y != null && perf.return3y != null && perf.return1y < perf.return3y - 8) watchouts.push("Recent returns deteriorating vs long-term average");
 
@@ -678,20 +678,20 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               <div data-testid="text-investment-value">
                 <span className="text-[10px] text-muted-foreground block">Current Value</span>
                 <span className="font-mono text-sm font-semibold">
-                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCurrentValue / (perf.investmentCurrentValue >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCurrentValue >= 10000000 ? "Cr" : "L"}
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCurrentValue / (perf.investmentCurrentValue >= 10000000 ? 10000000 : 100000)).toFixed(0)} {perf.investmentCurrentValue >= 10000000 ? "Cr" : "L"}
                 </span>
               </div>
               <div data-testid="text-invested-cost">
                 <span className="text-[10px] text-muted-foreground block">Invested</span>
                 <span className="font-mono text-sm text-muted-foreground">
-                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCost / (perf.investmentCost >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCost >= 10000000 ? "Cr" : "L"}
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCost / (perf.investmentCost >= 10000000 ? 10000000 : 100000)).toFixed(0)} {perf.investmentCost >= 10000000 ? "Cr" : "L"}
                 </span>
               </div>
               {perf.investmentCurrentValue && perf.investmentCost && perf.investmentCost > 0 && (
                 <div data-testid="text-investment-gain">
                   <span className="text-[10px] text-muted-foreground block">Gain</span>
                   <span className={`font-mono text-sm font-medium ${(perf.investmentCurrentValue - perf.investmentCost) >= 0 ? "text-emerald-700 font-semibold" : "text-red-600"}`}>
-                    {((perf.investmentCurrentValue - perf.investmentCost) / perf.investmentCost * 100).toFixed(1)}%
+                    {((perf.investmentCurrentValue - perf.investmentCost) / perf.investmentCost * 100).toFixed(2)}%
                   </span>
                 </div>
               )}
@@ -1320,10 +1320,10 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                     <TableCell className="text-xs text-muted-foreground">{fund.subCategory || fund.category || "—"}</TableCell>
                                     <TableCell className="text-xs text-right font-mono">{fund.categoryRank1y != null ? `#${fund.categoryRank1y}` : "—"}</TableCell>
                                     <TableCell className={`text-xs text-right font-mono font-medium ${(fund.return1y || 0) > 0 ? "text-emerald-700 font-semibold" : (fund.return1y || 0) < 0 ? "text-red-600" : ""}`}>
-                                      {fund.return1y != null ? `${fund.return1y >= 0 ? "+" : ""}${Number(fund.return1y).toFixed(1)}%` : "—"}
+                                      {fund.return1y != null ? `${fund.return1y >= 0 ? "+" : ""}${Number(fund.return1y).toFixed(2)}%` : "—"}
                                     </TableCell>
                                     <TableCell className={`text-xs text-right font-mono ${(fund.return3y || 0) > 0 ? "text-emerald-700 font-semibold" : (fund.return3y || 0) < 0 ? "text-red-600" : ""}`}>
-                                      {fund.return3y != null ? `${fund.return3y >= 0 ? "+" : ""}${Number(fund.return3y).toFixed(1)}%` : "—"}
+                                      {fund.return3y != null ? `${fund.return3y >= 0 ? "+" : ""}${Number(fund.return3y).toFixed(2)}%` : "—"}
                                     </TableCell>
                                   </TableRow>
                                 ))}
@@ -1699,13 +1699,13 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                       if (curr.r3y != null && peer.r3y != null) {
                         const diff = curr.r3y - peer.r3y;
                         score += diff > 3 ? 2 : diff > 1 ? 1 : diff > -1 ? 0 : diff > -3 ? -1 : -2;
-                        factors.push(`3Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(1)} pp)`);
+                        factors.push(`3Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(2)} pp)`);
                         factorCount++;
                       }
                       if (curr.r5y != null && peer.r5y != null) {
                         const diff = curr.r5y - peer.r5y;
                         score += diff > 2 ? 1 : diff < -2 ? -1 : 0;
-                        factors.push(`5Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(1)} pp)`);
+                        factors.push(`5Y CAGR: ${diff > 0 ? "Current leads" : diff < 0 ? "Alternative leads" : "Even"} (${diff > 0 ? "+" : ""}${diff.toFixed(2)} pp)`);
                         factorCount++;
                       }
                       if (curr.sharpe != null && peer.sharpe != null) {
@@ -1719,7 +1719,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                         const peerDD = Math.abs(peer.dd);
                         const diff = peerDD - currDD;
                         score += diff > 3 ? 1 : diff < -3 ? -1 : 0;
-                        factors.push(`Drawdown: ${diff > 0 ? "Current safer" : diff < 0 ? "Alternative safer" : "Similar"} (${curr.dd.toFixed(1)}% vs ${peer.dd.toFixed(1)}%)`);
+                        factors.push(`Drawdown: ${diff > 0 ? "Current safer" : diff < 0 ? "Alternative safer" : "Similar"} (${curr.dd.toFixed(2)}% vs ${peer.dd.toFixed(2)}%)`);
                         factorCount++;
                       }
                       if (curr.vol != null && peer.vol != null) {
@@ -2266,15 +2266,15 @@ function HoldingsTab({ companyId }: { companyId: string }) {
         </div>
         <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Equity</p>
-          <p className="text-lg font-mono font-semibold text-emerald-700 font-semibold">{data.equityPct.toFixed(1)}%</p>
+          <p className="text-lg font-mono font-semibold text-emerald-700 font-semibold">{data.equityPct.toFixed(2)}%</p>
         </div>
         <div className="bg-blue-500/5 border border-blue-500/20 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Debt</p>
-          <p className="text-lg font-mono font-semibold text-blue-500">{data.debtPct.toFixed(1)}%</p>
+          <p className="text-lg font-mono font-semibold text-blue-500">{data.debtPct.toFixed(2)}%</p>
         </div>
         <div className="bg-muted/30 rounded-lg p-3 text-center">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Other / Cash</p>
-          <p className="text-lg font-mono font-semibold">{data.otherPct.toFixed(1)}%</p>
+          <p className="text-lg font-mono font-semibold">{data.otherPct.toFixed(2)}%</p>
         </div>
         {data.portfolioDate && (
           <div className="bg-muted/30 rounded-lg p-3 text-center">
@@ -2296,7 +2296,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
               {data.topSectors.map((s: any) => (
                 <div key={s.sector} className="flex items-center justify-between bg-muted/20 rounded px-2.5 py-1.5">
                   <span className="text-xs truncate mr-2">{s.sector}</span>
-                  <span className="text-xs font-mono font-medium text-muted-foreground whitespace-nowrap">{s.pct.toFixed(1)}%</span>
+                  <span className="text-xs font-mono font-medium text-muted-foreground whitespace-nowrap">{s.pct.toFixed(2)}%</span>
                 </div>
               ))}
             </div>
@@ -2386,7 +2386,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-muted-foreground">
-                        {h.marketValueCr != null ? `₹${h.marketValueCr.toLocaleString("en-IN", { maximumFractionDigits: 1 })}` : "—"}
+                        {h.marketValueCr != null ? `₹${h.marketValueCr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "—"}
                       </TableCell>
                     </TableRow>
                   ))

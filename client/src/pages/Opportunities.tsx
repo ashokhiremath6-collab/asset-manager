@@ -328,14 +328,14 @@ export default function Opportunities() {
                               <TableCell className="text-right font-mono text-xs">{fmtNum(f.trailingPE)}</TableCell>
                               <TableCell className="text-right font-mono text-xs">{fmtNum(f.priceToBook)}</TableCell>
                               <TableCell className="text-right font-mono text-xs">{fmtNum(f.evToEbitda)}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roce ? f.roce * 100 : null, 15, 10)}`}>{fmtNum(f.roce ? f.roce * 100 : null, { pct: true })}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roe ? f.roe * 100 : null, 15, 10)}`}>{fmtNum(f.roe ? f.roe * 100 : null, { pct: true })}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.operatingMargin ? f.operatingMargin * 100 : null, 15, 8)}`}>{fmtNum(f.operatingMargin ? f.operatingMargin * 100 : null, { pct: true })}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.netMargin ? f.netMargin * 100 : null, 10, 5)}`}>{fmtNum(f.netMargin ? f.netMargin * 100 : null, { pct: true })}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.revenueGrowth ? f.revenueGrowth * 100 : null, 15, 5)}`}>{fmtNum(f.revenueGrowth ? f.revenueGrowth * 100 : null, { pct: true })}</TableCell>
-                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.epsGrowth ? f.epsGrowth * 100 : null, 15, 0)}`}>{fmtNum(f.epsGrowth ? f.epsGrowth * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roce ? f.roce * 100 : null, 15, 10)}`}>{fmtNum(f.roce ? f.roce * 100 : null, { pct: true, decimals: 2 })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.roe ? f.roe * 100 : null, 15, 10)}`}>{fmtNum(f.roe ? f.roe * 100 : null, { pct: true, decimals: 2 })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.operatingMargin ? f.operatingMargin * 100 : null, 15, 8)}`}>{fmtNum(f.operatingMargin ? f.operatingMargin * 100 : null, { pct: true, decimals: 2 })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.netMargin ? f.netMargin * 100 : null, 10, 5)}`}>{fmtNum(f.netMargin ? f.netMargin * 100 : null, { pct: true, decimals: 2 })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.revenueGrowth ? f.revenueGrowth * 100 : null, 15, 5)}`}>{fmtNum(f.revenueGrowth ? f.revenueGrowth * 100 : null, { pct: true, decimals: 2 })}</TableCell>
+                              <TableCell className={`text-right font-mono text-xs ${colorVal(f.epsGrowth ? f.epsGrowth * 100 : null, 15, 0)}`}>{fmtNum(f.epsGrowth ? f.epsGrowth * 100 : null, { pct: true, decimals: 2 })}</TableCell>
                               <TableCell className="text-right font-mono text-xs">{fmtNum(f.debtToEquity)}</TableCell>
-                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.dividendYield != null ? f.dividendYield * 100 : null, { pct: true })}</TableCell>
+                              <TableCell className="text-right font-mono text-xs">{fmtNum(f.dividendYield != null ? f.dividendYield * 100 : null, { pct: true, decimals: 2 })}</TableCell>
                             </TableRow>
                           ))}
                       </TableBody>
@@ -409,13 +409,13 @@ function SectorSnapshot({ financials }: { financials: any[] }) {
 
   const metrics = [
     { label: "Median P/E", value: median(pe), fmt: (v: number) => v.toFixed(1) + "x", color: (v: number) => v < 20 ? "text-emerald-700 font-semibold" : v < 35 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg ROCE", value: avg(roce), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 10 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg ROE", value: avg(roe), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 10 ? "text-amber-600" : "text-red-600" },
-    { label: "Avg OPM", value: avg(opm), fmt: (v: number) => v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 8 ? "text-amber-600" : "text-red-600" },
-    { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 5 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROCE", value: avg(roce), fmt: (v: number) => v.toFixed(2) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg ROE", value: avg(roe), fmt: (v: number) => v.toFixed(2) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 10 ? "text-amber-600" : "text-red-600" },
+    { label: "Avg OPM", value: avg(opm), fmt: (v: number) => v.toFixed(2) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 8 ? "text-amber-600" : "text-red-600" },
+    { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 5 ? "text-amber-600" : "text-red-600" },
     { label: "Avg D/E", value: avg(de), fmt: (v: number) => v.toFixed(2), color: (v: number) => v < 0.5 ? "text-emerald-700 font-semibold" : v < 1 ? "text-amber-600" : "text-red-600" },
     { label: "Avg Div Yield", value: avg(divYld), fmt: (v: number) => v.toFixed(2) + "%", color: () => "" },
-    { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(1) + "L Cr" : v.toFixed(0) + " Cr", color: () => "" },
+    { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(0) + "L Cr" : v.toFixed(0) + " Cr", color: () => "" },
   ];
 
   const peRange = range(pe);
@@ -436,7 +436,7 @@ function SectorSnapshot({ financials }: { financials: any[] }) {
       {peRange && (
         <div className="text-[11px] text-muted-foreground px-1">
           P/E range: <span className="font-mono">{peRange.min.toFixed(1)}x</span> – <span className="font-mono">{peRange.max.toFixed(1)}x</span>
-          {roceRange && <> &nbsp;|&nbsp; ROCE range: <span className="font-mono">{roceRange.min.toFixed(1)}%</span> – <span className="font-mono">{roceRange.max.toFixed(1)}%</span></>}
+          {roceRange && <> &nbsp;|&nbsp; ROCE range: <span className="font-mono">{roceRange.min.toFixed(2)}%</span> – <span className="font-mono">{roceRange.max.toFixed(2)}%</span></>}
         </div>
       )}
     </div>

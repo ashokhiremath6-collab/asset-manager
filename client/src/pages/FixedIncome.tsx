@@ -43,8 +43,8 @@ const INSTRUMENT_TYPES = [
 
 function fmtINR(v: number | null | undefined): string {
   if (v == null) return "—";
-  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
-  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
+  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(0)} Cr`;
+  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(0)} L`;
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
@@ -453,7 +453,7 @@ export default function FixedIncome() {
                         <div className="flex-1 h-5 bg-muted rounded-full overflow-hidden">
                           <div className="h-full bg-primary/60 rounded-full" style={{ width: `${pct}%` }} />
                         </div>
-                        <div className="w-20 text-right text-sm font-medium">{pct.toFixed(1)}%</div>
+                        <div className="w-20 text-right text-sm font-medium">{pct.toFixed(2)}%</div>
                         <div className="w-24 text-right text-sm text-muted-foreground">{fmtINR(groupTotal)}</div>
                       </div>
                     );

@@ -32,8 +32,8 @@ interface User {
 
 function formatInr(n: number | null | undefined, suffix = ""): string {
   if (n == null) return "—";
-  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr${suffix}`;
-  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L${suffix}`;
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr${suffix}`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(0)} L${suffix}`;
   return `₹${n.toLocaleString("en-IN")}${suffix}`;
 }
 

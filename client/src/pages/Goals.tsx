@@ -257,7 +257,7 @@ export default function Goals() {
             <Target className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono" data-testid="text-avg-progress">{avgProgress.toFixed(1)}%</div>
+            <div className="text-2xl font-bold font-mono" data-testid="text-avg-progress">{avgProgress.toFixed(2)}%</div>
             <Progress value={avgProgress} className="mt-2 h-2" />
           </CardContent>
         </Card>
@@ -336,7 +336,7 @@ export default function Goals() {
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs text-muted-foreground">Progress</span>
                       <span className="text-xs font-mono font-semibold" data-testid={`text-progress-${goal.id}`}>
-                        {goal.progressPct.toFixed(1)}%
+                        {goal.progressPct.toFixed(2)}%
                       </span>
                     </div>
                     <div className="h-2.5 rounded-full bg-muted overflow-hidden" data-testid={`progress-bar-${goal.id}`}>
