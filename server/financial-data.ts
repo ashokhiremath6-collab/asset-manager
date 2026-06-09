@@ -1105,6 +1105,8 @@ export interface ScreenerHistoricals {
   bookValue: number | null;
   roe: number | null;
   currency?: string | null;
+  about?: string | null;       // short company description / "About" writeup
+  keyPoints?: string | null;   // longer "Key Points" / business commentary
 }
 
 export interface ForecastScenario {
@@ -1122,6 +1124,8 @@ export interface ForecastScenario {
 export interface StockForecast {
   ticker: string;
   companyName: string | null;
+  about?: string | null;       // short company description / "About" writeup
+  keyPoints?: string | null;   // longer "Key Points" / business commentary
   status: 'ok' | 'insufficient_data' | 'error';
   currency?: string;
   marketCap?: number | null;
@@ -1376,6 +1380,34 @@ export async function searchScreenerAll(query: string): Promise<{ slug: string; 
   return [];
 }
 
+// Extract the "About" description and "Key Points" commentary from a Screener
+// company page. Both live inside <div class="company-profile">: the about text in
+// a `...about` div and the commentary in a `...commentary` div. Citation
+// superscripts and all other markup are stripped to plain text.
+function extractScreenerProfile(html: string): { about: string | null; keyPoints: string | null } {
+  const profIdx = html.indexOf('company-profile');
+  if (profIdx === -1) return { about: null, keyPoints: null };
+  const section = html.substring(profIdx, profIdx + 20000);
+  const clean = (raw: string): string | null => {
+    const t = raw
+      .replace(/<sup>[\s\S]*?<\/sup>/g, '')   // drop citation superscripts
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')               // drop all remaining tags
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return t.length > 0 ? t : null;
+  };
+  // Match regardless of attribute order (class need not be the first attribute).
+  const aboutMatch = section.match(/<div\b[^>]*\bclass="[^"]*\babout\b[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+  const keyMatch = section.match(/<div\b[^>]*\bclass="[^"]*\bcommentary\b[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+  return {
+    about: aboutMatch ? clean(aboutMatch[1]) : null,
+    keyPoints: keyMatch ? clean(keyMatch[1]) : null,
+  };
+}
+
 export async function getScreenerHistoricals(screenerTicker: string): Promise<ScreenerHistoricals> {
   const key = screenerTicker.toUpperCase();
   const cached = screenerHistCache[key];
@@ -1412,6 +1444,8 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
 
     const nameMatch = html.match(/<h1[^>]*>\s*([^<\n]+)/);
     const companyName = nameMatch?.[1]?.trim().replace(/\s+/g, ' ') || null;
+
+    const { about, keyPoints } = extractScreenerProfile(html);
 
     const ratiosIdx = html.indexOf('id="top-ratios"');
     const ratiosSection = ratiosIdx > -1 ? html.substring(ratiosIdx, ratiosIdx + 5000) : '';
@@ -1474,6 +1508,7 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
         dividendPayoutPct: ttmOf(divPayoutRow),
       } : null,
       currentPrice, currentPE, marketCap, bookValue, roe,
+      about, keyPoints,
     };
     screenerHistCache[key] = { data, ts: Date.now() };
     return data;
@@ -1502,7 +1537,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
   try {
     const result = await withTimeout(
       yahooFinance.quoteSummary(key, {
-        modules: ['incomeStatementHistory', 'earnings', 'price', 'defaultKeyStatistics', 'summaryDetail'] as any,
+        modules: ['incomeStatementHistory', 'earnings', 'price', 'defaultKeyStatistics', 'summaryDetail', 'assetProfile'] as any,
       }, { validateResult: false } as any),
       18000,
       `yahooHistoricals(${key})`
@@ -1511,6 +1546,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
 
     const r = result as any;
     const companyName: string | null = r.price?.longName || r.price?.shortName || null;
+    const about: string | null = r.assetProfile?.longBusinessSummary?.trim() || null;
     let currency: string = r.price?.currency || 'USD';
     // London-listed pence-denominated stocks return currency "GBp" or "GBX" with price in pence.
     // Normalize to GBP (divide price-like fields by 100) so downstream consumers see a single sane unit.
@@ -1557,7 +1593,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
     }
 
     if (yearMap.size < 2) {
-      const partial = { ...empty, companyName, currency, currentPrice, currentPE, marketCap: marketCapNorm, bookValue };
+      const partial = { ...empty, companyName, about, currency, currentPrice, currentPE, marketCap: marketCapNorm, bookValue };
       yahooHistCache[key] = { data: partial, ts: Date.now() };
       return partial;
     }
@@ -1597,6 +1633,7 @@ export async function getYahooHistoricals(yahooTicker: string): Promise<Screener
       bookValue,
       roe: null,
       currency,
+      about,
     };
 
     yahooHistCache[key] = { data, ts: Date.now() };
@@ -1653,7 +1690,9 @@ export function computeStockForecast(
     rawCurrentPE: null, peerMedianPE: peerMedianPE ?? null, lastFY: '',
   };
   const emptyForecast: StockForecast = {
-    ticker: h.ticker, companyName: h.companyName, status: 'insufficient_data',
+    ticker: h.ticker, companyName: h.companyName,
+    about: h.about ?? null, keyPoints: h.keyPoints ?? null,
+    status: 'insufficient_data',
     currency: h.currency ?? 'INR',
     message: 'Need at least 2 years of positive EPS data.',
     historicals: {
@@ -1867,7 +1906,9 @@ export function computeStockForecast(
   }
 
   return {
-    ticker: h.ticker, companyName: h.companyName, status: 'ok',
+    ticker: h.ticker, companyName: h.companyName,
+    about: h.about ?? null, keyPoints: h.keyPoints ?? null,
+    status: 'ok',
     currency: h.currency ?? 'INR',
     historicals: {
       years, sales: h.sales, netProfit: h.netProfit, eps: epsSeries, opm: h.opm,

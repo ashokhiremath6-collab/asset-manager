@@ -20,7 +20,7 @@ import {
 import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
-  Pencil, X, Calculator,
+  Pencil, X, Calculator, Building2,
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
@@ -754,6 +754,35 @@ export default function ForecastTool() {
               {fmtPct(forecast.upside.baseCase)} 3Y base upside
             </Badge>
           </div>
+
+          {/* Company profile / About writeup */}
+          {(forecast.about || forecast.keyPoints) && (
+            <Card data-testid="card-company-about">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                  About {forecast.companyName || forecast.ticker}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {forecast.about && (
+                  <p className="text-sm leading-relaxed text-foreground/85" data-testid="text-company-about">
+                    {forecast.about}
+                  </p>
+                )}
+                {forecast.keyPoints && (
+                  <div className="pt-1 border-t border-border/60">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">
+                      Key Points
+                    </div>
+                    <p className="text-sm leading-relaxed text-foreground/75" data-testid="text-company-keypoints">
+                      {forecast.keyPoints}
+                    </p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Key metric tiles */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">
