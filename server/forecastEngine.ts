@@ -575,7 +575,10 @@ function runMonteCarlo(p: {
 
 // ── quality overlay from forensic report ────────────────────────────────────
 function buildQuality(fr: ForensicReport | null, target: number | null): AdvancedForecast["quality"] {
-  if (!fr) return {
+  // Guard against both a missing report AND a structured error report
+  // (fetchForensicData returns a {status:'error'} object — not null — on failure).
+  // Treating an error object as "available" would wrongly emit a clean bill of health.
+  if (!fr || fr.status !== "ok") return {
     available: false, beneishScore: null, beneishVerdict: null, cashConversion: null,
     accrualRatio: null, flags: [], confidenceHaircut: 0, qualityAdjustedTarget: target,
     note: "Earnings-quality data unavailable.",
