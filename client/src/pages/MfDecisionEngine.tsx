@@ -1401,7 +1401,7 @@ export default function MfDecisionEngine() {
                               {alpha != null && (
                                 <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-semibold ${beating ? "bg-emerald-500/10 text-emerald-700" : "bg-red-500/10 text-red-500"}`}>
                                   {beating ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
-                                  {alpha >= 0 ? "+" : ""}{alpha.toFixed(1)}% alpha
+                                  {alpha >= 0 ? "+" : ""}{alpha.toFixed(2)}% alpha
                                 </div>
                               )}
                             </div>
@@ -1511,7 +1511,7 @@ export default function MfDecisionEngine() {
                             <div key={f.fundName} className="flex items-center justify-between text-xs" data-testid={`expense-${f.fundName}`}>
                               <span className="truncate max-w-[140px] text-muted-foreground" title={f.fundName}>{f.fundName}</span>
                               <div className="flex items-center gap-2 shrink-0">
-                                <span className="text-[10px] text-muted-foreground/70">{f.weight.toFixed(1)}%</span>
+                                <span className="text-[10px] text-muted-foreground/70">{f.weight.toFixed(2)}%</span>
                                 <span className={`font-mono font-medium ${(f.expenseRatio ?? 0) <= 0.5 ? "text-emerald-700 font-semibold" : (f.expenseRatio ?? 0) <= 1.0 ? "text-foreground" : "text-red-500"}`}>
                                   {f.expenseRatio != null ? `${f.expenseRatio.toFixed(2)}%` : "--"}
                                 </span>

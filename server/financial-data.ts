@@ -1421,12 +1421,27 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
 
   try {
     await new Promise(r => setTimeout(r, Math.random() * 400 + 200));
-    const fetchPage = async (url: string) => {
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
-        redirect: 'follow',
-      });
-      return res.ok ? res.text() : '';
+    // Screener rate-limits aggressively (429) and the connection can intermittently
+    // time out. A single failed fetch must not surface as "Company Not Found" for a
+    // company that actually exists, so retry transient failures with backoff.
+    const fetchPage = async (url: string, attempts = 3): Promise<string> => {
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const res = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.ok) return res.text();
+          // 404 is definitive (no such company) — don't waste retries on it.
+          if (res.status === 404) return '';
+          // 429 / 5xx are transient — fall through to backoff + retry.
+        } catch {
+          // network/timeout error — fall through to backoff + retry.
+        }
+        if (i < attempts - 1) await new Promise(r => setTimeout(r, 700 * (i + 1) + Math.random() * 300));
+      }
+      return '';
     };
 
     let html = await fetchPage(`https://www.screener.in/company/${key}/consolidated/`);

@@ -4,3 +4,4 @@
 - [portfolioBreakdown asset typing](dashboard-breakdown-types.md) — /api/dashboard lines mix authoritative server types with generic user types; classify by type + name keywords, never type alone.
 - [Forensic data error object](forensic-error-object.md) — fetchForensicData returns a {status:'error'} object, not null; gate on status==='ok', not just null.
 - [Screener company profile](screener-company-profile.md) — About/Key Points live in .company-profile divs; bare tickers 404, resolve to numeric slug via searchScreenerSlug.
+- [Screener fetch resilience](screener-fetch-resilience.md) — external single-fetch failures must not surface as "not found"; retry 429/5xx/timeout, bail only on 404.

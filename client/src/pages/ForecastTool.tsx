@@ -2789,9 +2789,9 @@ function Return5YTile({ ticker, currency }: { ticker: string; currency?: string 
     ? (Math.pow(last! / first!, 1 / 5) - 1) * 100
     : null;
 
-  const value = isLoading ? "…" : pct != null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : "—";
+  const value = isLoading ? "…" : pct != null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : "—";
   const sub = annualised != null
-    ? `${annualised >= 0 ? "+" : ""}${annualised.toFixed(1)}% p.a.`
+    ? `${annualised >= 0 ? "+" : ""}${annualised.toFixed(2)}% p.a.`
     : "Insufficient history";
   const cls = pct == null ? "text-foreground" : pct >= 0 ? "text-emerald-500" : "text-red-400";
 

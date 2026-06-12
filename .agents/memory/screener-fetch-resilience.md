@@ -1,0 +1,11 @@
+---
+name: Screener fetch resilience
+description: Why getScreenerHistoricals retries transient failures instead of returning empty
+---
+External data-source single-fetch failures must NOT surface to the user as a definitive "Company Not Found".
+
+**Rule:** When fetching a company/profile page from an external source (Screener.in, etc.), retry transient failures (HTTP 429, 5xx, network/connect timeouts) with backoff before giving up. Bail immediately only on 404 (definitive not-found).
+
+**Why:** ANTELOPUS (a real, fully-populated company) intermittently showed "Company Not Found" on /forecast. Root cause: getScreenerHistoricals fetched the page with no retry; a single Screener rate-limit (429) or connect-timeout returned empty HTML, which the route reported as company-not-found. The slug resolution and parsing were fine — only the network call was flaky. This environment exhibits frequent external-API flakiness (mfapi.in connect-timeouts appear in boot logs too).
+
+**How to apply:** Any new external-fetch helper whose empty result is interpreted downstream as "does not exist" needs the same transient-retry/definitive-404 distinction.
