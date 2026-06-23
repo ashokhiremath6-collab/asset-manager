@@ -124,6 +124,9 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
       );
     `);
 
+    // Required so express-session trusts the X-Forwarded-Proto header from
+    // Replit's HTTPS proxy; without it, `secure: true` cookies are never set.
+    app.set("trust proxy", 1);
     app.use(
       session({
         store: new PgStore({
@@ -142,8 +145,12 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
         cookie: {
           maxAge: 30 * 24 * 60 * 60 * 1000,
           httpOnly: true,
-          secure: false,
-          sameSite: "lax",
+          // The app is served over HTTPS on Replit (both the dev preview and
+          // deployments) and is embedded in a cross-site iframe. Cookies must be
+          // `secure` + `sameSite: "none"` to be stored/sent in that context;
+          // `sameSite: "lax"` is dropped inside the iframe, forcing re-login.
+          secure: true,
+          sameSite: "none",
         },
       })
     );
