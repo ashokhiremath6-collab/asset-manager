@@ -5,3 +5,4 @@
 - [Forensic data error object](forensic-error-object.md) — fetchForensicData returns a {status:'error'} object, not null; gate on status==='ok', not just null.
 - [Screener company profile](screener-company-profile.md) — About/Key Points live in .company-profile divs; bare tickers 404, resolve to numeric slug via searchScreenerSlug.
 - [Screener fetch resilience](screener-fetch-resilience.md) — external single-fetch failures must not surface as "not found"; retry 429/5xx/timeout, bail only on 404.
+- [Screener consolidated vs standalone](screener-consolidated-vs-standalone.md) — prefer standalone when /consolidated/ page is stale; some firms stop consolidated reporting but keep standalone current.

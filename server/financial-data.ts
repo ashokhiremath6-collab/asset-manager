@@ -1444,13 +1444,31 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
       return '';
     };
 
+    const maxYearOf = (ys: string[]) => ys.reduce((mx, y) => {
+      const n = parseInt(y.replace(/[^0-9]/g, '').slice(-4)) || 0;
+      return n > mx ? n : mx;
+    }, 0);
+    const nowY = new Date().getFullYear();
+
     let html = await fetchPage(`https://www.screener.in/company/${key}/consolidated/`);
-    // Fall back to standalone if consolidated page has no data (empty cells)
-    // Strategy: parse the consolidated table; if no years found, use standalone
+    // Choose the freshest statement type:
+    //  - If the consolidated page has no data, fall back to standalone.
+    //  - If the consolidated data is stale (last FY older than last year), some
+    //    companies (e.g. ASI Industries / ASOCSTONE) stop consolidated reporting
+    //    but keep their STANDALONE statements current — prefer standalone when it
+    //    is genuinely fresher. The extra fetch only happens for stale-consolidated
+    //    companies, so the common (fresh) case still does a single request.
     if (html && html.includes('id="profit-loss"')) {
-      const { years: testYears } = parseScreenerTableSection(html, 'profit-loss');
-      if (testYears.length === 0) {
+      const { years: consYears } = parseScreenerTableSection(html, 'profit-loss');
+      const consLast = maxYearOf(consYears);
+      if (consYears.length === 0) {
         html = await fetchPage(`https://www.screener.in/company/${key}/`);
+      } else if (consLast > 0 && consLast < nowY - 1) {
+        const standaloneHtml = await fetchPage(`https://www.screener.in/company/${key}/`);
+        if (standaloneHtml && standaloneHtml.includes('id="profit-loss"')) {
+          const { years: saYears } = parseScreenerTableSection(standaloneHtml, 'profit-loss');
+          if (maxYearOf(saYears) > consLast) html = standaloneHtml;
+        }
       }
     } else {
       html = await fetchPage(`https://www.screener.in/company/${key}/`);
