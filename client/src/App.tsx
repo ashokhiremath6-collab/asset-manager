@@ -43,6 +43,7 @@ import FixedIncome from "@/pages/FixedIncome";
 import InsurancePolicies from "@/pages/InsurancePolicies";
 import CasImport from "@/pages/CasImport";
 import GroupsPage from "@/pages/GroupsPage";
+import SharingPage from "@/pages/SharingPage";
 import ForecastTool from "@/pages/ForecastTool";
 import ForensicAnalysis from "@/pages/ForensicAnalysis";
 import BridgeAnalysis from "@/pages/BridgeAnalysis";
@@ -113,6 +114,7 @@ function Router() {
         <Route path="/manual-portfolio" component={ManualPortfolio} />
         <Route path="/cas-import" component={CasImport} />
         <Route path="/groups" component={GroupsPage} />
+        <Route path="/sharing" component={SharingPage} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>

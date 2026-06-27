@@ -1,4 +1,5 @@
 - [Follow-up task discipline](followup-discipline.md) — only propose follow-ups that genuinely improve functioning; do not pad to fill slots.
+- [Workspace sharing / tenant model](workspace-sharing-model.md) — single shared tenant; new registrants get no membership (invite-only); analyst role = view+edit; share = add tenant_member.
 - [Forecast engine gating](forecast-engine-gating.md) — /forecast advanced engine routing + payload field names must stay in lockstep with client classifyFinancialSector & ForecastTool reads.
 - [Financial data units](financial-data-units.md) — Screener reports market cap in ₹ Crore, Yahoo in absolute units; normalize at the builder (×1e7), never by currency.
 - [portfolioBreakdown asset typing](dashboard-breakdown-types.md) — /api/dashboard lines mix authoritative server types with generic user types; classify by type + name keywords, never type alone.

@@ -42,6 +42,7 @@ import {
   RefreshCw,
   BookMarked,
   EyeOff,
+  Share2,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -95,6 +96,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Research", icon: Search, href: "/research" },
   { label: "Sector Heatmap", icon: BarChart3, href: "/sector-heatmap" },
   { label: "Settings", icon: Settings, href: "/settings" },
+  { label: "Sharing & Access", icon: Share2, href: "/sharing" },
   { label: "SIF Research", icon: Microscope, href: "/sif" },
   { label: "Simulations", icon: FlaskConical, href: "/simulations" },
   { label: "Smart Investor Tracker", icon: Users, href: "/superinvestor-tracker" },

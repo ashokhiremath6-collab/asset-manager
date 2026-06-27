@@ -406,6 +406,91 @@ export async function registerRoutes(
     res.json({ id: user.id, username: user.username, isSystemAdmin: user.isSystemAdmin === true });
   });
 
+  // ─── Workspace sharing / access management ──────────────────────────────
+  // The active workspace (tenant) is resolved server-side. Any active member
+  // can view who has access; only admin+ can add/change/remove members.
+  const WORKSPACE_ROLES = ["viewer", "analyst", "admin"] as const;
+
+  app.get("/api/workspace/members", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const me = (req.user as any).id as string;
+    const [tenant, mine, members] = await Promise.all([
+      storage.getTenant(tenantId),
+      storage.getTenantMember(tenantId, me),
+      storage.getTenantMembers(tenantId),
+    ]);
+    res.json({
+      tenantName: tenant?.name ?? "Workspace",
+      myRole: mine?.role ?? "viewer",
+      members: members
+        .filter((m) => m.status === "active")
+        .map((m) => ({ userId: m.userId, username: m.username, role: m.role, status: m.status })),
+    });
+  });
+
+  app.post("/api/workspace/members", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!(await checkTenantRole(req, res, tenantId, "admin"))) return;
+    const { username, role } = req.body ?? {};
+    if (!username || typeof username !== "string" || !username.trim()) {
+      res.status(400).json({ message: "Username is required" }); return;
+    }
+    let newRole = "analyst";
+    if (role !== undefined && role !== null && role !== "") {
+      if (typeof role !== "string" || !(WORKSPACE_ROLES as readonly string[]).includes(role)) {
+        res.status(400).json({ message: "Invalid role" }); return;
+      }
+      newRole = role;
+    }
+    const target = await storage.getUserByUsername(username.trim());
+    if (!target) {
+      res.status(404).json({ message: `No app user found with username "${username.trim()}". They must create an account in this app first.` });
+      return;
+    }
+    const existing = await storage.getTenantMember(tenantId, target.id);
+    if (existing) {
+      if (existing.status === "active") {
+        res.status(400).json({ message: "That user already has access to this workspace" }); return;
+      }
+      const updated = await storage.updateTenantMember(existing.id, { role: newRole, status: "active" });
+      res.json({ userId: target.id, username: target.username, role: updated?.role ?? newRole, status: "active" });
+      return;
+    }
+    const me = (req.user as any).id as string;
+    await storage.createTenantMember({
+      tenantId, userId: target.id, role: newRole, status: "active", invitedBy: me, joinedAt: new Date(),
+    });
+    res.json({ userId: target.id, username: target.username, role: newRole, status: "active" });
+  });
+
+  app.patch("/api/workspace/members/:userId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!(await checkTenantRole(req, res, tenantId, "admin"))) return;
+    const { role } = req.body ?? {};
+    if (!(WORKSPACE_ROLES as readonly string[]).includes(role)) {
+      res.status(400).json({ message: "Invalid role" }); return;
+    }
+    const member = await storage.getTenantMember(tenantId, req.params.userId);
+    if (!member) { res.status(404).json({ message: "Member not found" }); return; }
+    if (member.role === "owner") {
+      res.status(400).json({ message: "The workspace owner's access level cannot be changed" }); return;
+    }
+    const updated = await storage.updateTenantMember(member.id, { role });
+    res.json({ userId: member.userId, role: updated?.role ?? role });
+  });
+
+  app.delete("/api/workspace/members/:userId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!(await checkTenantRole(req, res, tenantId, "admin"))) return;
+    const member = await storage.getTenantMember(tenantId, req.params.userId);
+    if (!member) { res.status(404).json({ message: "Member not found" }); return; }
+    if (member.role === "owner") {
+      res.status(400).json({ message: "The workspace owner cannot be removed" }); return;
+    }
+    await storage.deleteTenantMember(tenantId, member.userId);
+    res.json({ message: "Removed" });
+  });
+
   // ─── Admin user management (system admins only) ─────────────────────────
   // Phase A: uses DB-backed `users.is_system_admin` flag via requireSystemAdmin.
   // The previous hardcoded ADMIN_USER_ID has been removed. System-admin status

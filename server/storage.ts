@@ -272,6 +272,7 @@ export interface IStorage {
   getTenantMember(tenantId: string, userId: string): Promise<TenantMember | undefined>;
   getTenantMembers(tenantId: string): Promise<(TenantMember & { username: string })[]>;
   updateTenantMember(id: string, data: Partial<InsertTenantMember>): Promise<TenantMember | undefined>;
+  deleteTenantMember(tenantId: string, userId: string): Promise<void>;
 
   // ─── Tenant Invitations ───────────────────────────────
   createTenantInvitation(data: InsertTenantInvitation): Promise<TenantInvitation>;
@@ -1428,6 +1429,12 @@ export class DatabaseStorage implements IStorage {
       .where(eq(tenantMembers.id, id))
       .returning();
     return row;
+  }
+
+  async deleteTenantMember(tenantId: string, userId: string): Promise<void> {
+    await db
+      .delete(tenantMembers)
+      .where(and(eq(tenantMembers.tenantId, tenantId), eq(tenantMembers.userId, userId)));
   }
 
   // ─── Tenant Invitations ───────────────────────────────
