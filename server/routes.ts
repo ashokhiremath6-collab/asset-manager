@@ -18,6 +18,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
+import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
@@ -1301,6 +1302,8 @@ export async function registerRoutes(
         return;
       }
 
+      const flaggedCount = annotateHoldings(result.holdings as any[]);
+
       const entityGroups: Record<string, typeof result.holdings> = {};
       for (const h of result.holdings) {
         const key = (h.entityName || "Unknown").trim();
@@ -1316,6 +1319,7 @@ export async function registerRoutes(
         errors: result.errors,
         totalHoldings: result.holdings.length,
         entityCount: Object.keys(entityGroups).length,
+        flaggedCount,
         verification: {
           sourceTotalValue: null,
           sourceTotalCount: null,
@@ -1358,6 +1362,8 @@ export async function registerRoutes(
         return;
       }
 
+      const flaggedCount = annotateHoldings(result.holdings as any[]);
+
       const entityGroups: Record<string, typeof result.holdings> = {};
       for (const h of result.holdings) {
         const key = (h.entityName || "Unknown").trim();
@@ -1373,6 +1379,7 @@ export async function registerRoutes(
         errors: result.errors,
         totalHoldings: result.holdings.length,
         entityCount: Object.keys(entityGroups).length,
+        flaggedCount,
         verification: {
           sourceTotalValue: result.sourceTotalValue,
           sourceTotalCount: result.sourceTotalCount,
@@ -1402,6 +1409,7 @@ export async function registerRoutes(
       const allEntities = await storage.getEntities(undefined, tenantId);
       const allPortfolios = await storage.getPortfolios(undefined, tenantId);
       const results: Array<{ entityName: string; portfolioId: string; portfolioName: string; holdingsCount: number }> = [];
+      const droppedStockRows: string[] = [];
 
       for (const [entityName, holdings] of Object.entries(entityGroups) as [string, any[]][]) {
         if (!holdings || holdings.length === 0) continue;
@@ -1433,9 +1441,34 @@ export async function registerRoutes(
           allPortfolios.push(portfolio);
         }
 
+        const safeNum = (v: any): number | null => {
+          if (v == null) return null;
+          const n = Number(v);
+          return isNaN(n) ? null : n;
+        };
+
+        // Defense-in-depth: independently re-classify each row server-side.
+        // Rows that look like direct equity stocks are dropped unless the
+        // client explicitly flagged them as an intentional override
+        // (forceInclude), so non-fund rows can never silently land in a
+        // mutual fund portfolio even from a stale/tampered client.
+        const acceptedHoldings = holdings.filter((h: any) => {
+          const qty = safeNum(h.quantity);
+          if (!h.companyName || !qty || qty <= 0) return false;
+          const cls = classifyImportedHolding(h.companyName);
+          if (cls.likelyStock && !h.forceInclude) {
+            droppedStockRows.push(`${entityName}: ${String(h.companyName).trim()}`);
+            return false;
+          }
+          return true;
+        });
+
+        if (acceptedHoldings.length === 0) continue;
+
         let totalValue = 0;
-        for (const h of holdings) {
-          if (h.currentValue) totalValue += Number(h.currentValue);
+        for (const h of acceptedHoldings) {
+          const cv = safeNum(h.currentValue);
+          if (cv) totalValue += cv;
         }
 
         const snapshot = await storage.createSnapshot({
@@ -1445,16 +1478,10 @@ export async function registerRoutes(
           portfolioId: portfolio.id,
         });
 
-        const safeNum = (v: any): number | null => {
-          if (v == null) return null;
-          const n = Number(v);
-          return isNaN(n) ? null : n;
-        };
-
         const holdingsToInsert = [];
-        for (const h of holdings) {
+        for (const h of acceptedHoldings) {
           const qty = safeNum(h.quantity);
-          if (!h.companyName || !qty || qty <= 0) continue;
+          if (qty == null) continue;
           holdingsToInsert.push({
             snapshotId: snapshot.id,
             entityId: entityId,
@@ -1484,13 +1511,17 @@ export async function registerRoutes(
           entityName,
           portfolioId: portfolio.id,
           portfolioName: portfolio.name,
-          holdingsCount: holdings.length,
+          holdingsCount: holdingsToInsert.length,
         });
+      }
+
+      if (droppedStockRows.length > 0) {
+        console.warn(`[bulk-mf-confirm] Dropped ${droppedStockRows.length} non-fund row(s):`, droppedStockRows.join("; "));
       }
 
       seedCompaniesFromHoldings().catch(() => {});
 
-      res.json({ results, totalPortfolios: results.length });
+      res.json({ results, totalPortfolios: results.length, droppedStockRows });
     } catch (err: any) {
       console.error("[bulk-mf-confirm] Error:", err);
       res.status(500).json({ message: err.message || "Failed to save MF holdings" });

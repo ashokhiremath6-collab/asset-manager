@@ -77,13 +77,25 @@ export default function MutualFunds() {
     },
   });
 
+  const markDefaultExclusions = (result: any) => {
+    if (result?.entityGroups) {
+      for (const key of Object.keys(result.entityGroups)) {
+        result.entityGroups[key] = (result.entityGroups[key] || []).map((h: any) => ({
+          ...h,
+          excluded: !!h.likelyStock,
+        }));
+      }
+    }
+    return result;
+  };
+
   const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     const allFiles = Array.from(files);
     setUploading(true);
     try {
-      const result = await api.bulkMfImport(allFiles);
+      const result = markDefaultExclusions(await api.bulkMfImport(allFiles));
       setBulkPreview(result);
       setShowBulkPreview(true);
       setImportSource("MF Screenshot Import");
@@ -102,7 +114,7 @@ export default function MutualFunds() {
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
-      const result = await api.bulkMfImportExcel(files[0]);
+      const result = markDefaultExclusions(await api.bulkMfImportExcel(files[0]));
       setBulkPreview(result);
       setShowBulkPreview(true);
       setImportSource("MF Excel Import");
@@ -120,8 +132,17 @@ export default function MutualFunds() {
     if (!bulkPreview) return;
     setConfirming(true);
     try {
+      const cleanedGroups: Record<string, any[]> = {};
+      let savedCount = 0;
+      for (const [key, hs] of Object.entries(bulkPreview.entityGroups || {})) {
+        const active = (hs as any[]).filter((h) => !h.excluded);
+        if (active.length > 0) {
+          cleanedGroups[key] = active;
+          savedCount += active.length;
+        }
+      }
       const result = await api.bulkMfConfirm({
-        entityGroups: bulkPreview.entityGroups,
+        entityGroups: cleanedGroups,
         asOfDate: bulkPreview.asOfDate,
         sourceName: importSource,
       });
@@ -129,7 +150,7 @@ export default function MutualFunds() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast({
         title: "Import successful",
-        description: `Created ${result.totalPortfolios} portfolio(s) with ${bulkPreview.totalHoldings} fund schemes`,
+        description: `Created ${result.totalPortfolios} portfolio(s) with ${savedCount} fund schemes`,
       });
       setShowBulkPreview(false);
       setBulkPreview(null);
@@ -154,7 +175,7 @@ export default function MutualFunds() {
 
     const allHoldings = Object.values(newEntityGroups).flat() as any[];
     const newTotalHoldings = allHoldings.length;
-    const newParsedValue = allHoldings.reduce((sum: number, h: any) => sum + (h.currentValue || 0), 0);
+    const newParsedValue = allHoldings.reduce((sum: number, h: any) => { const v = Number(h.currentValue); return sum + (Number.isFinite(v) ? v : 0); }, 0);
 
     const newVerification = bulkPreview.verification ? {
       ...bulkPreview.verification,
@@ -173,6 +194,22 @@ export default function MutualFunds() {
       entityCount: Object.keys(newEntityGroups).length,
       verification: newVerification,
     });
+  };
+
+  const toggleExcludeHolding = (entityName: string, holdingIndex: number) => {
+    if (!bulkPreview) return;
+    const newEntityGroups = { ...bulkPreview.entityGroups };
+    const entityHoldings = [...(newEntityGroups[entityName] || [])];
+    if (!entityHoldings[holdingIndex]) return;
+    const nextExcluded = !entityHoldings[holdingIndex].excluded;
+    entityHoldings[holdingIndex] = {
+      ...entityHoldings[holdingIndex],
+      excluded: nextExcluded,
+      // Explicit user override so the server keeps a flagged row when re-included.
+      forceInclude: entityHoldings[holdingIndex].likelyStock ? !nextExcluded : undefined,
+    };
+    newEntityGroups[entityName] = entityHoldings;
+    setBulkPreview({ ...bulkPreview, entityGroups: newEntityGroups });
   };
 
   const toggleEntity = (name: string) => {
@@ -400,7 +437,19 @@ export default function MutualFunds() {
 
           {bulkPreview && (
             <div className="space-y-4">
-              {bulkPreview.verification && (
+              {bulkPreview.verification && (() => {
+                const activeAll = (Object.values(bulkPreview.entityGroups || {}).flat() as any[]).filter((h: any) => !h.excluded);
+                const effParsedValue = activeAll.reduce((s: number, h: any) => { const v = Number(h.currentValue); return s + (Number.isFinite(v) ? v : 0); }, 0);
+                const effParsedCount = activeAll.length;
+                const src = bulkPreview.verification;
+                const verification = {
+                  ...src,
+                  parsedTotalValue: effParsedValue,
+                  parsedTotalCount: effParsedCount,
+                  valueDifference: src.sourceTotalValue != null ? effParsedValue - src.sourceTotalValue : null,
+                  countDifference: src.sourceTotalCount != null ? effParsedCount - src.sourceTotalCount : null,
+                };
+                return (
                 <Card className="border-2" data-testid="card-verification">
                   <CardContent className="pt-4 pb-3">
                     <div className="flex items-center gap-2 mb-3">
@@ -411,33 +460,33 @@ export default function MutualFunds() {
                       <div className="bg-muted/50 rounded-lg p-2.5">
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Source Total</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-source-total">
-                          {bulkPreview.verification.sourceTotalValue != null
-                            ? formatCurrency(bulkPreview.verification.sourceTotalValue)
+                          {verification.sourceTotalValue != null
+                            ? formatCurrency(verification.sourceTotalValue)
                             : "Not detected"}
                         </p>
                       </div>
                       <div className="bg-muted/50 rounded-lg p-2.5">
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Parsed Total</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-parsed-total">
-                          {formatCurrency(bulkPreview.verification.parsedTotalValue)}
+                          {formatCurrency(verification.parsedTotalValue)}
                         </p>
                       </div>
                       <div className="bg-muted/50 rounded-lg p-2.5">
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Source Count</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-source-count">
-                          {bulkPreview.verification.sourceTotalCount ?? "Not detected"}
+                          {verification.sourceTotalCount ?? "Not detected"}
                         </p>
                       </div>
                       <div className="bg-muted/50 rounded-lg p-2.5">
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Parsed Count</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-parsed-count">
-                          {bulkPreview.verification.parsedTotalCount}
+                          {verification.parsedTotalCount}
                         </p>
                       </div>
                     </div>
 
                     {(() => {
-                      const v = bulkPreview.verification;
+                      const v = verification;
                       const hasSourceValue = v.sourceTotalValue != null && v.sourceTotalValue > 0;
                       const hasSourceCount = v.sourceTotalCount != null && v.sourceTotalCount > 0;
                       const valuePctDiff = hasSourceValue ? Math.abs(v.valueDifference!) / v.sourceTotalValue! : 0;
@@ -496,7 +545,8 @@ export default function MutualFunds() {
                     })()}
                   </CardContent>
                 </Card>
-              )}
+                );
+              })()}
 
               <div className="flex items-center gap-4 text-sm">
                 <Badge variant="outline" className="gap-1">
@@ -504,7 +554,7 @@ export default function MutualFunds() {
                   {bulkPreview.entityCount} {bulkPreview.entityCount === 1 ? "entity" : "entities"}
                 </Badge>
                 <Badge variant="outline">
-                  {bulkPreview.totalHoldings} fund schemes
+                  {(Object.values(bulkPreview.entityGroups || {}).flat() as any[]).filter((h: any) => !h.excluded).length} fund schemes
                 </Badge>
                 {bulkPreview.asOfDate && (
                   <Badge variant="secondary">As of {bulkPreview.asOfDate}</Badge>
@@ -517,6 +567,30 @@ export default function MutualFunds() {
                 </div>
               )}
 
+              {(() => {
+                const allHoldings = Object.values(bulkPreview.entityGroups || {}).flat() as any[];
+                const flagged = allHoldings.filter((h) => h.likelyStock);
+                const excludedFlagged = flagged.filter((h) => h.excluded);
+                if (flagged.length === 0) return null;
+                return (
+                  <div
+                    className="bg-red-500/10 border border-red-500/30 rounded-lg p-3 text-sm text-red-700 dark:text-red-400 space-y-1"
+                    data-testid="banner-likely-stocks"
+                  >
+                    <div className="flex items-center gap-2 font-semibold">
+                      <AlertTriangle className="size-4 shrink-0" />
+                      <span>
+                        {flagged.length} row{flagged.length === 1 ? "" : "s"} look like direct equity stocks, not mutual funds
+                        {excludedFlagged.length > 0 ? ` — ${excludedFlagged.length} excluded by default` : ""}
+                      </span>
+                    </div>
+                    <p className="text-xs text-red-700/80 dark:text-red-400/80">
+                      These are marked in red below and won't be imported into the fund portfolio. If any is genuinely a fund, click "Include" on that row to add it back.
+                    </p>
+                  </div>
+                );
+              })()}
+
               <p className="text-sm text-muted-foreground">
                 A separate mutual fund portfolio will be created for each entity below. Review the extracted data and confirm to import.
               </p>
@@ -524,8 +598,9 @@ export default function MutualFunds() {
               <div className="space-y-3">
                 {Object.entries(bulkPreview.entityGroups || {}).map(([entityName, holdings]: [string, any]) => {
                   const isExpanded = expandedEntities.has(entityName);
-                  const totalValue = (holdings as any[]).reduce((sum: number, h: any) => sum + (h.currentValue || 0), 0);
-                  const totalPurchase = (holdings as any[]).reduce((sum: number, h: any) => sum + (h.purchaseValue || 0), 0);
+                  const activeHoldings = (holdings as any[]).filter((h: any) => !h.excluded);
+                  const totalValue = activeHoldings.reduce((sum: number, h: any) => { const v = Number(h.currentValue); return sum + (Number.isFinite(v) ? v : 0); }, 0);
+                  const totalPurchase = activeHoldings.reduce((sum: number, h: any) => { const v = Number(h.purchaseValue); return sum + (Number.isFinite(v) ? v : 0); }, 0);
                   const totalGain = totalValue - totalPurchase;
                   const gainPct = totalPurchase > 0 ? ((totalGain / totalPurchase) * 100) : 0;
 
@@ -540,7 +615,12 @@ export default function MutualFunds() {
                           {isExpanded ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                           <div>
                             <h3 className="font-semibold text-sm">{entityName}</h3>
-                            <p className="text-xs text-muted-foreground">{(holdings as any[]).length} schemes</p>
+                            <p className="text-xs text-muted-foreground">
+                              {activeHoldings.length} schemes
+                              {activeHoldings.length !== (holdings as any[]).length
+                                ? ` · ${(holdings as any[]).length - activeHoldings.length} excluded`
+                                : ""}
+                            </p>
                           </div>
                         </div>
                         <div className="text-right" data-private>
@@ -569,7 +649,11 @@ export default function MutualFunds() {
                               </TableHeader>
                               <TableBody data-private>
                                 {(holdings as any[]).map((h: any, i: number) => (
-                                  <TableRow key={i} className="text-xs group">
+                                  <TableRow
+                                    key={i}
+                                    className={`text-xs group ${h.excluded ? "opacity-50 bg-red-500/5" : ""}`}
+                                    data-testid={`row-preview-holding-${i}`}
+                                  >
                                     <TableCell className="p-1">
                                       <Button
                                         variant="ghost"
@@ -581,8 +665,29 @@ export default function MutualFunds() {
                                         <Trash2 className="size-3 text-destructive" />
                                       </Button>
                                     </TableCell>
-                                    <TableCell className="font-medium max-w-[250px] truncate" title={h.companyName}>
-                                      {h.companyName}
+                                    <TableCell className="font-medium max-w-[260px]">
+                                      <div className={`truncate ${h.excluded ? "line-through" : ""}`} title={h.companyName}>
+                                        {h.companyName}
+                                      </div>
+                                      {h.likelyStock && (
+                                        <div className="flex items-center gap-2 mt-1">
+                                          <Badge
+                                            variant="outline"
+                                            className="gap-1 border-red-500/40 text-red-600 dark:text-red-400 text-[10px] py-0"
+                                          >
+                                            <AlertTriangle className="size-2.5" />
+                                            Likely stock
+                                          </Badge>
+                                          <button
+                                            type="button"
+                                            className="text-[10px] underline text-muted-foreground hover:text-foreground"
+                                            onClick={() => toggleExcludeHolding(entityName, i)}
+                                            data-testid={`button-toggle-exclude-${i}`}
+                                          >
+                                            {h.excluded ? "Include" : "Exclude"}
+                                          </button>
+                                        </div>
+                                      )}
                                     </TableCell>
                                     <TableCell className="text-right font-mono">
                                       {h.quantity != null ? Number(h.quantity).toFixed(h.quantity % 1 ? 3 : 0) : "--"}
@@ -629,7 +734,7 @@ export default function MutualFunds() {
               ) : (
                 <>
                   <CheckCircle className="size-4 mr-2" />
-                  Confirm Import ({bulkPreview?.totalHoldings || 0} schemes)
+                  Confirm Import ({(Object.values(bulkPreview?.entityGroups || {}).flat() as any[]).filter((h: any) => !h.excluded).length} schemes)
                 </>
               )}
             </Button>
