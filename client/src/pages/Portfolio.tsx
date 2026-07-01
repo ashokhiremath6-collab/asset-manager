@@ -84,6 +84,12 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     enabled: !!activeSnapshotId,
   });
 
+  const { data: entitiesList } = useQuery({
+    queryKey: ["/api/entities"],
+    queryFn: api.getEntities,
+    staleTime: 5 * 60 * 1000,
+  });
+
   const { data: classification, isLoading: loadingClassification } = useQuery({
     queryKey: ["classification", activeSnapshotId],
     queryFn: () => api.getSnapshotClassification(activeSnapshotId!),
@@ -113,6 +119,19 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const fmtPct = (v: number | null | undefined, sign = true) =>
     v != null ? `${sign && v >= 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
+
+  const updateHoldingEntityMut = useMutation({
+    mutationFn: ({ id, entityId }: { id: string; entityId: string | null }) =>
+      api.updateHolding(id, { entityId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["holdings", activeSnapshotId] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: "Entity updated" });
+    },
+    onError: () => {
+      toast({ title: "Could not update entity", description: "You may not have permission to edit this portfolio.", variant: "destructive" });
+    },
+  });
 
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
@@ -223,7 +242,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   });
 
   const entityOptions = Array.from(new Set((holdings || []).map((h: any) => h.entityName).filter(Boolean))).sort() as string[];
-  const showEntityColumn = entityOptions.length > 0;
+  const entityChoices = (entitiesList || []) as { id: string; name: string }[];
+  const showEntityColumn = (holdings?.length ?? 0) > 0 && (entityChoices.length > 0 || entityOptions.length > 0);
 
   useEffect(() => {
     if (entityFilter !== "all" && !entityOptions.includes(entityFilter)) {
@@ -329,7 +349,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Select>
                 ) : null;
               })()}
-              {showEntityColumn && (
+              {entityOptions.length > 0 && (
                 <Select value={entityFilter} onValueChange={setEntityFilter}>
                   <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
                     <SelectValue placeholder="All Entities" />
@@ -413,7 +433,26 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               </TableCell>
                               {showEntityColumn && (
                                 <TableCell className="whitespace-nowrap">
-                                  <span className="text-xs text-muted-foreground">{h.entityName || "—"}</span>
+                                  {entityChoices.length > 0 ? (
+                                    <Select
+                                      value={h.entityId || "none"}
+                                      onValueChange={(val) =>
+                                        updateHoldingEntityMut.mutate({ id: h.id, entityId: val === "none" ? null : val })
+                                      }
+                                    >
+                                      <SelectTrigger className="h-7 w-[160px] text-xs" data-testid={`select-entity-${h.id}`}>
+                                        <SelectValue placeholder="Unassigned" />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="none">Unassigned</SelectItem>
+                                        {entityChoices.map((e) => (
+                                          <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">{h.entityName || "—"}</span>
+                                  )}
                                 </TableCell>
                               )}
                               <TableCell className="whitespace-nowrap">

@@ -1664,11 +1664,14 @@ export async function registerRoutes(
   });
 
   app.get("/api/snapshots/:id/holdings", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const snapId = param(req, "id");
+    const snap = await storage.getSnapshot(snapId);
+    if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    const portfolio = await storage.getPortfolio(snap.portfolioId);
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const holdings = await storage.getHoldingsBySnapshot(snapId);
     const allCompanies = await storage.getCompanies();
-    const snap = await storage.getSnapshot(snapId);
-    const portfolio = snap ? await storage.getPortfolio(snap.portfolioId) : null;
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
     for (const e of allEntities) entityMap[e.id] = e.name;
@@ -1946,8 +1949,19 @@ export async function registerRoutes(
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const { tenantId: _t, ...body } = req.body;
-    const updated = await storage.updateHolding(id, body);
+    const update: Record<string, any> = {};
+    if ("entityId" in req.body) {
+      const entityId = req.body.entityId || null;
+      if (entityId) {
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        if (!tenantEntities.some((e) => e.id === entityId)) {
+          res.status(400).json({ message: "Invalid entity for this workspace" });
+          return;
+        }
+      }
+      update.entityId = entityId;
+    }
+    const updated = await storage.updateHolding(id, update);
     res.json(updated);
   });
 
