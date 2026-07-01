@@ -730,6 +730,16 @@ export interface ScreenerData {
 const screenerCache: Record<string, { data: ScreenerData; ts: number }> = {};
 const SCREENER_CACHE_TTL = 30 * 60 * 1000;
 
+export interface ScreenerConcall {
+  date: string;
+  transcriptUrl: string | null;
+  pptUrl: string | null;
+  recUrl: string | null;
+  aiSummaryUrl: string | null;
+}
+
+const concallsCache: Record<string, { data: ScreenerConcall[]; ts: number }> = {};
+
 function extractRatioValue(html: string, label: string): number | null {
   const escapedLabel = label.replace(/[\/]/g, '\\/');
   const regex = new RegExp(escapedLabel + '[\\s\\S]*?<span class="number">([\\d,.]+)<\\/span>', 'i');
@@ -866,6 +876,111 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
   } catch (err: any) {
     console.error(`[screener] Error fetching ${screenerTicker}:`, err.message);
     return emptyResult;
+  }
+}
+
+function extractScreenerConcalls(html: string): ScreenerConcall[] {
+  const concallDivIdx = html.indexOf('documents concalls');
+  if (concallDivIdx === -1) return [];
+  const ulStart = html.indexOf('<ul class="list-links">', concallDivIdx);
+  if (ulStart === -1) return [];
+  const ulEnd = html.indexOf('</ul>', ulStart);
+  if (ulEnd === -1) return [];
+  const block = html.substring(ulStart, ulEnd);
+
+  const liParts = block.split('<li').slice(1);
+  const concalls: ScreenerConcall[] = [];
+
+  for (const li of liParts) {
+    const dateM = li.match(/nowrap"\s*[^>]*>\s*([A-Za-z]{3,}\s+\d{4})\s*<\/div>/);
+    const date = dateM ? dateM[1].trim() : '';
+    if (!date) continue;
+
+    let transcriptUrl: string | null = null;
+    let pptUrl: string | null = null;
+    let recUrl: string | null = null;
+    let aiSummaryUrl: string | null = null;
+
+    const anchorRe = /<a\s+[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+    let m: RegExpExecArray | null;
+    while ((m = anchorRe.exec(li)) !== null) {
+      const href = m[1].trim();
+      const label = m[2].replace(/<[^>]*>/g, '').trim().toLowerCase();
+      if (!href || href === '#') continue;
+      if (label.includes('transcript')) transcriptUrl = href;
+      else if (label.includes('ppt')) pptUrl = href;
+      else if (label.includes('rec')) recUrl = href;
+    }
+
+    const aiM = li.match(/data-url="(\/concalls\/summary\/[^"]+)"/);
+    if (aiM) aiSummaryUrl = `https://www.screener.in${aiM[1]}`;
+
+    if (transcriptUrl || pptUrl || recUrl || aiSummaryUrl) {
+      concalls.push({ date, transcriptUrl, pptUrl, recUrl, aiSummaryUrl });
+    }
+  }
+
+  return concalls;
+}
+
+export async function getScreenerConcalls(screenerTicker: string): Promise<ScreenerConcall[]> {
+  const cached = concallsCache[screenerTicker];
+  if (cached && Date.now() - cached.ts < SCREENER_CACHE_TTL) {
+    return cached.data;
+  }
+
+  try {
+    await new Promise(r => setTimeout(r, Math.random() * 400 + 200));
+    // Screener rate-limits (429) and can time out intermittently. A single failed
+    // fetch must not surface as "no concalls" for a company that actually has them,
+    // so retry transient failures with backoff and only treat 404 as definitive.
+    const fetchPage = async (url: string, attempts = 3): Promise<string> => {
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const res = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.ok) return res.text();
+          if (res.status === 404) return '';
+          // 429 / 5xx are transient — fall through to backoff + retry.
+        } catch {
+          // network/timeout error — fall through to backoff + retry.
+        }
+        if (i < attempts - 1) await new Promise(r => setTimeout(r, 700 * (i + 1) + Math.random() * 300));
+      }
+      return '';
+    };
+
+    // Prefer whichever statement page lists the most recent concall. Some firms stop
+    // consolidated reporting but keep standalone current, so compare both when the
+    // consolidated block is missing or older. The extra fetch only happens then.
+    const latestConcallYear = (list: ScreenerConcall[]) => list.reduce((mx, c) => {
+      const n = parseInt((c.date.match(/\d{4}/) || ['0'])[0]) || 0;
+      return n > mx ? n : mx;
+    }, 0);
+    const nowY = new Date().getFullYear();
+
+    let html = await fetchPage(`https://www.screener.in/company/${screenerTicker}/consolidated/`);
+    let concalls = html ? extractScreenerConcalls(html) : [];
+
+    const consLatest = latestConcallYear(concalls);
+    if (concalls.length === 0 || (consLatest > 0 && consLatest < nowY - 1)) {
+      const standaloneHtml = await fetchPage(`https://www.screener.in/company/${screenerTicker}/`);
+      if (standaloneHtml) {
+        const standaloneConcalls = extractScreenerConcalls(standaloneHtml);
+        if (standaloneConcalls.length > 0 && latestConcallYear(standaloneConcalls) >= consLatest) {
+          concalls = standaloneConcalls;
+        }
+      }
+    }
+
+    concallsCache[screenerTicker] = { data: concalls, ts: Date.now() };
+    return concalls;
+  } catch (err: any) {
+    console.error(`[screener] Error fetching concalls for ${screenerTicker}:`, err.message);
+    return [];
   }
 }
 

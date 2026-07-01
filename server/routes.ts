@@ -23,7 +23,7 @@ import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -8925,6 +8925,43 @@ Respond with ONLY valid JSON:
       return fallback;
     }
   };
+
+  // Concall (conference/investor call) transcripts from Screener.in (Indian stocks only).
+  // Public/global reference data — readable by all logged-in users.
+  app.get("/api/concalls/:ticker", requireAuth, async (req, res) => {
+    try {
+      const { ticker } = req.params;
+      if (!ticker || ticker.length < 1) return res.status(400).json({ error: "Invalid ticker" });
+
+      const upperTicker = ticker.trim().toUpperCase();
+      // Concalls only exist for Indian (Screener) companies. Skip known foreign tickers.
+      if (isNonIndianExchangeTicker(upperTicker)) return res.json({ concalls: [] });
+
+      const raw = upperTicker.replace(/\.(NS|BO|BSE|NSE)$/i, "").trim();
+      const looksLikeName = /\s/.test(raw) || raw.length > 20;
+
+      let screenerTicker = raw;
+      if (looksLikeName) {
+        const resolved = await searchScreenerSlug(raw).catch(() => null);
+        if (resolved) screenerTicker = resolved;
+      }
+
+      let concalls = await getScreenerConcalls(screenerTicker);
+      // If nothing found and we haven't already resolved a slug, try a name/ticker search.
+      if (concalls.length === 0 && !looksLikeName) {
+        const resolved = await searchScreenerSlug(raw).catch(() => null);
+        if (resolved && resolved !== screenerTicker) {
+          screenerTicker = resolved;
+          concalls = await getScreenerConcalls(screenerTicker);
+        }
+      }
+
+      return res.json({ ticker: screenerTicker, concalls });
+    } catch (err: any) {
+      console.error("[concalls] error:", err?.message);
+      return res.status(500).json({ error: "Failed to fetch concalls" });
+    }
+  });
 
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {

@@ -20,7 +20,8 @@ import {
 import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
-  Pencil, X, Calculator, Building2,
+  Pencil, X, Calculator, Building2, FileText, Sparkles, Presentation,
+  Video, Phone, ExternalLink,
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
@@ -394,6 +395,17 @@ export default function ForecastTool() {
   };
   const cSym = SYMBOLS[rawCcy] || (rawCcy ? `${rawCcy} ` : '₹');
   const isIndianData = !rawCcy || rawCcy === 'INR';
+
+  // Concall (conference/investor call) transcripts — Screener.in, Indian stocks only
+  const concallTicker = (forecast as any)?.resolvedTicker || (forecast as any)?.ticker || ticker;
+  const { data: concallData, isLoading: concallsLoading } = useQuery<any>({
+    queryKey: ["concalls", concallTicker],
+    queryFn: () => api.getConcalls(concallTicker),
+    enabled: !!forecast && (forecast as any).status === 'ok' && isIndianData && !!concallTicker,
+    staleTime: 30 * 60 * 1000,
+    retry: 1,
+  });
+  const concalls: any[] = concallData?.concalls || [];
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
@@ -780,6 +792,78 @@ export default function ForecastTool() {
                     </p>
                   </div>
                 )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Concall (conference/investor call) transcripts — Screener.in, Indian stocks only */}
+          {isIndianData && (concallsLoading || concalls.length > 0) && (
+            <Card data-testid="card-concalls">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  Concall Transcripts
+                  {concalls.length > 0 && (
+                    <span className="text-xs font-normal text-muted-foreground">({concalls.length})</span>
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {concallsLoading ? (
+                  <div className="space-y-2">
+                    <Skeleton className="h-9 w-full" />
+                    <Skeleton className="h-9 w-full" />
+                    <Skeleton className="h-9 w-full" />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+                    {concalls.map((c: any, i: number) => (
+                      <div
+                        key={`${c.date}-${i}`}
+                        className="flex flex-wrap items-center gap-2 py-1.5 border-b border-border/50 last:border-0"
+                        data-testid={`row-concall-${i}`}
+                      >
+                        <span className="text-sm font-medium w-20 shrink-0 text-foreground/90" data-testid={`text-concall-date-${i}`}>
+                          {c.date}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {c.transcriptUrl && (
+                            <a href={c.transcriptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-transcript-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <FileText className="h-3 w-3" /> Transcript
+                              </Badge>
+                            </a>
+                          )}
+                          {c.aiSummaryUrl && (
+                            <a href={c.aiSummaryUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-summary-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <Sparkles className="h-3 w-3" /> AI Summary
+                              </Badge>
+                            </a>
+                          )}
+                          {c.pptUrl && (
+                            <a href={c.pptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-ppt-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <Presentation className="h-3 w-3" /> PPT
+                              </Badge>
+                            </a>
+                          )}
+                          {c.recUrl && (
+                            <a href={c.recUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-rec-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <Video className="h-3 w-3" /> Recording
+                              </Badge>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[11px] text-muted-foreground mt-3 flex items-center gap-1">
+                  <ExternalLink className="h-3 w-3" />
+                  Transcripts &amp; presentations open on BSE; AI summaries open on Screener.in.
+                </p>
               </CardContent>
             </Card>
           )}
