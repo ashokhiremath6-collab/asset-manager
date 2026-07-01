@@ -335,6 +335,14 @@ export const api = {
   deleteGoal: (id: string) =>
     fetchAPI(`/goals/${id}`, { method: "DELETE" }),
 
+  getStressScenarios: () => fetchAPI("/stress-scenarios"),
+  createStressScenario: (data: any) =>
+    fetchAPI("/stress-scenarios", { method: "POST", body: JSON.stringify(data) }),
+  updateStressScenario: (id: string, data: any) =>
+    fetchAPI(`/stress-scenarios/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteStressScenario: (id: string) =>
+    fetchAPI(`/stress-scenarios/${id}`, { method: "DELETE" }),
+
   getRebalanceTargets: () => fetchAPI("/rebalance-targets"),
   createRebalanceTarget: (data: any) =>
     fetchAPI("/rebalance-targets", { method: "POST", body: JSON.stringify(data) }),

@@ -31,6 +31,7 @@ import {
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
   peIndustryFunds, type PeIndustryFund, type InsertPeIndustryFund,
   goals, type Goal, type InsertGoal,
+  stressScenarios, type StressScenario, type InsertStressScenario,
   rebalanceTargets, type RebalanceTarget, type InsertRebalanceTarget,
   auditEvents, type AuditEvent, type InsertAuditEvent,
   pmsChurn, type PmsChurn, type InsertPmsChurn,
@@ -202,6 +203,11 @@ export interface IStorage {
   createGoal(data: InsertGoal): Promise<Goal>;
   updateGoal(id: string, data: Partial<InsertGoal>): Promise<Goal | undefined>;
   deleteGoal(id: string): Promise<void>;
+  getStressScenarios(userId?: UserIdFilter, tenantId?: string): Promise<StressScenario[]>;
+  getStressScenario(id: string): Promise<StressScenario | undefined>;
+  createStressScenario(data: InsertStressScenario): Promise<StressScenario>;
+  updateStressScenario(id: string, data: Partial<InsertStressScenario>): Promise<StressScenario | undefined>;
+  deleteStressScenario(id: string): Promise<void>;
   getRebalanceTargets(userId?: UserIdFilter, tenantId?: string): Promise<RebalanceTarget[]>;
   getRebalanceTarget(id: string): Promise<RebalanceTarget | undefined>;
   createRebalanceTarget(data: InsertRebalanceTarget): Promise<RebalanceTarget>;
@@ -1077,6 +1083,28 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteGoal(id: string): Promise<void> {
     await db.delete(goals).where(eq(goals.id, id));
+  }
+  // ─── Stress Test Scenarios ──────────────────────────
+  async getStressScenarios(userId?: UserIdFilter, tenantId?: string): Promise<StressScenario[]> {
+    if (tenantId) return db.select().from(stressScenarios).where(eq(stressScenarios.tenantId, tenantId)).orderBy(desc(stressScenarios.createdAt));
+    const w = userIdWhere(stressScenarios.userId, userId);
+    if (w) return db.select().from(stressScenarios).where(w).orderBy(desc(stressScenarios.createdAt));
+    return db.select().from(stressScenarios).orderBy(desc(stressScenarios.createdAt));
+  }
+  async getStressScenario(id: string): Promise<StressScenario | undefined> {
+    const [s] = await db.select().from(stressScenarios).where(eq(stressScenarios.id, id));
+    return s;
+  }
+  async createStressScenario(data: InsertStressScenario): Promise<StressScenario> {
+    const [created] = await db.insert(stressScenarios).values(data).returning();
+    return created;
+  }
+  async updateStressScenario(id: string, data: Partial<InsertStressScenario>): Promise<StressScenario | undefined> {
+    const [updated] = await db.update(stressScenarios).set({ ...data, updatedAt: new Date() }).where(eq(stressScenarios.id, id)).returning();
+    return updated;
+  }
+  async deleteStressScenario(id: string): Promise<void> {
+    await db.delete(stressScenarios).where(eq(stressScenarios.id, id));
   }
   // ─── Rebalance Targets ──────────────────────────────
   async getRebalanceTargets(userId?: UserIdFilter, tenantId?: string): Promise<RebalanceTarget[]> {

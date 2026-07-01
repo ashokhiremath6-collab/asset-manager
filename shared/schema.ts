@@ -747,6 +747,33 @@ export const insertGoalSchema = createInsertSchema(goals).omit({ id: true, creat
 export type Goal = typeof goals.$inferSelect;
 export type InsertGoal = z.infer<typeof insertGoalSchema>;
 
+// ─── Stress Test Scenarios (custom, user-defined) ────────
+export const stressScenarios = pgTable("stress_scenarios", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  name: text("name").notNull(),
+  description: text("description"),
+  equityDrawdown: real("equity_drawdown").notNull(),
+  sectorDrawdowns: jsonb("sector_drawdowns").$type<Record<string, number>>(),
+  mcapDrawdowns: jsonb("mcap_drawdowns").$type<Record<string, number>>(),
+  recoveryMonths: integer("recovery_months").notNull().default(0),
+  lastCurrentValue: real("last_current_value"),
+  lastStressedValue: real("last_stressed_value"),
+  lastImpact: real("last_impact"),
+  lastImpactPct: real("last_impact_pct"),
+  lastComputedAt: timestamp("last_computed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+}, (t) => [
+  index("idx_stress_scenarios_tenant_id").on(t.tenantId),
+  index("idx_stress_scenarios_tenant_user").on(t.tenantId, t.userId),
+]);
+
+export const insertStressScenarioSchema = createInsertSchema(stressScenarios).omit({ id: true, createdAt: true, updatedAt: true });
+export type StressScenario = typeof stressScenarios.$inferSelect;
+export type InsertStressScenario = z.infer<typeof insertStressScenarioSchema>;
+
 // ─── Rebalancing Targets ─────────────────────────────────
 export const rebalanceTargets = pgTable("rebalance_targets", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

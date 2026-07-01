@@ -7,6 +7,7 @@ import {
   insertSifHoldingsDisclosureSchema,
   insertSifDisclosureEventSchema,
   insertSifManagerHistorySchema,
+  insertStressScenarioSchema,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { type Server } from "http";
@@ -6847,6 +6848,72 @@ RULES:
     await withTenantDbContext(userId, tenantId, async () => {
       await storage.deleteGoal(id);
       await storage.createAuditEvent({ entityType: "goal", entityId: id, action: "deleted", details: "Goal deleted", userId, tenantId });
+    });
+    res.json({ success: true });
+  });
+
+  // ─── Stress Test Scenarios ──────────────────────────
+  // Server-side payload schema: tenantId/userId are set server-side, never trusted from client.
+  const stressScenarioBodySchema = insertStressScenarioSchema
+    .omit({ tenantId: true, userId: true, lastComputedAt: true })
+    .partial({ description: true, sectorDrawdowns: true, mcapDrawdowns: true, recoveryMonths: true, lastCurrentValue: true, lastStressedValue: true, lastImpact: true, lastImpactPct: true })
+    .extend({ lastComputedAt: sifZ.coerce.date().nullish() });
+
+  app.get("/api/stress-scenarios", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = getUserId(req);
+    const data = await withTenantDbContext(userId, tenantId, async () => {
+      return storage.getStressScenarios(undefined, tenantId);
+    });
+    res.json(data);
+  });
+
+  app.post("/api/stress-scenarios", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const userId = getUserId(req);
+    const parsed = stressScenarioBodySchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Invalid scenario", errors: parsed.error.flatten() }); return; }
+    const body = parsed.data;
+    const created = await withTenantDbContext(userId, tenantId, async () => {
+      const scenario = await storage.createStressScenario({ ...body, userId, tenantId });
+      await storage.createAuditEvent({ entityType: "stress_scenario", entityId: scenario.id, action: "created", details: `Stress scenario "${scenario.name}" created (equity drawdown ${scenario.equityDrawdown}%)`, userId, tenantId });
+      return scenario;
+    });
+    res.json(created);
+  });
+
+  app.put("/api/stress-scenarios/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const userId = getUserId(req);
+    const existing = await storage.getStressScenario(id);
+    if (!existing) { res.status(404).json({ message: "Scenario not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    const parsed = stressScenarioBodySchema.partial().safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Invalid scenario", errors: parsed.error.flatten() }); return; }
+    const body = parsed.data;
+    const updated = await withTenantDbContext(userId, tenantId, async () => {
+      const scenario = await storage.updateStressScenario(id, body);
+      if (scenario) await storage.createAuditEvent({ entityType: "stress_scenario", entityId: scenario.id, action: "updated", details: `Stress scenario "${scenario.name}" updated`, userId, tenantId });
+      return scenario;
+    });
+    if (!updated) { res.status(404).json({ message: "Scenario not found" }); return; }
+    res.json(updated);
+  });
+
+  app.delete("/api/stress-scenarios/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const userId = getUserId(req);
+    const existing = await storage.getStressScenario(id);
+    if (!existing) { res.status(404).json({ message: "Scenario not found" }); return; }
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await withTenantDbContext(userId, tenantId, async () => {
+      await storage.deleteStressScenario(id);
+      await storage.createAuditEvent({ entityType: "stress_scenario", entityId: id, action: "deleted", details: "Stress scenario deleted", userId, tenantId });
     });
     res.json({ success: true });
   });
