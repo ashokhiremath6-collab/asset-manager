@@ -41,6 +41,7 @@ import AiInsights from "@/pages/AiInsights";
 import DebtFunds from "@/pages/DebtFunds";
 import FixedIncome from "@/pages/FixedIncome";
 import InsurancePolicies from "@/pages/InsurancePolicies";
+import RealEstate from "@/pages/RealEstate";
 import CasImport from "@/pages/CasImport";
 import GroupsPage from "@/pages/GroupsPage";
 import SharingPage from "@/pages/SharingPage";
@@ -111,6 +112,7 @@ function Router() {
         <Route path="/debt-funds" component={DebtFunds} />
         <Route path="/fixed-income" component={FixedIncome} />
         <Route path="/insurance-policies" component={InsurancePolicies} />
+        <Route path="/real-estate" component={RealEstate} />
         <Route path="/manual-portfolio" component={ManualPortfolio} />
         <Route path="/cas-import" component={CasImport} />
         <Route path="/groups" component={GroupsPage} />

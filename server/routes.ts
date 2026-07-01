@@ -8,6 +8,7 @@ import {
   insertSifDisclosureEventSchema,
   insertSifManagerHistorySchema,
   insertStressScenarioSchema,
+  insertRealEstatePropertySchema,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { type Server } from "http";
@@ -38,6 +39,113 @@ const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceD
 const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+// Parse an uploaded Excel/CSV/PDF into candidate real-estate property rows.
+// Excel/CSV are mapped heuristically by header name; PDFs are extracted as text
+// and passed to the LLM for structured extraction. Returns rows (not persisted).
+async function parseRealEstateFile(buffer: Buffer, filename: string, mimetype: string): Promise<any[]> {
+  const name = (filename || "").toLowerCase();
+  const isPdf = mimetype.includes("pdf") || name.endsWith(".pdf");
+  const isCsv = mimetype.includes("csv") || name.endsWith(".csv");
+  const isExcel = mimetype.includes("sheet") || mimetype.includes("excel") || name.endsWith(".xlsx") || name.endsWith(".xls");
+
+  const toNum = (v: any): number | null => {
+    if (v == null || v === "") return null;
+    const n = parseFloat(String(v).replace(/[₹$,\s]/g, ""));
+    return isFinite(n) ? n : null;
+  };
+
+  if (isCsv || isExcel) {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.read(buffer, { type: "buffer" });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    if (!sheet) return [];
+    const records: any[] = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+    const pick = (row: any, keys: string[]): any => {
+      const lowered: Record<string, any> = {};
+      for (const k of Object.keys(row)) lowered[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = row[k];
+      for (const key of keys) {
+        const nk = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (lowered[nk] !== undefined && lowered[nk] !== "") return lowered[nk];
+      }
+      return "";
+    };
+    return records.map((row) => ({
+      propertyName: String(pick(row, ["propertyName", "property", "name", "propertyname", "title"]) || "").trim(),
+      propertyType: String(pick(row, ["propertyType", "type", "category"]) || "").trim() || null,
+      address: String(pick(row, ["address", "location"]) || "").trim() || null,
+      city: String(pick(row, ["city", "town"]) || "").trim() || null,
+      purchasePrice: toNum(pick(row, ["purchasePrice", "purchase", "purchasevalue", "buyprice", "cost", "costprice"])),
+      currentValue: toNum(pick(row, ["currentValue", "current", "currentprice", "marketvalue", "value", "presentvalue"])),
+      purchaseDate: String(pick(row, ["purchaseDate", "date", "buydate", "dateofpurchase"]) || "").trim() || null,
+      area: String(pick(row, ["area", "size", "sqft", "carpetarea"]) || "").trim() || null,
+      ownership: String(pick(row, ["ownership", "share", "stake", "owned"]) || "").trim() || null,
+      rentalIncome: toNum(pick(row, ["rentalIncome", "rent", "monthlyrent", "rental"])),
+      loanOutstanding: toNum(pick(row, ["loanOutstanding", "loan", "mortgage", "outstanding"])),
+      status: String(pick(row, ["status"]) || "").trim() || null,
+      notes: String(pick(row, ["notes", "remarks", "comments"]) || "").trim() || null,
+      source: `Import (${isCsv ? "CSV" : "Excel"})`,
+    })).filter((r) => r.propertyName);
+  }
+
+  if (isPdf) {
+    const { PDFParse } = await import("pdf-parse");
+    let text = "";
+    try {
+      const parser = new PDFParse({ data: buffer });
+      const result = await parser.getText();
+      text = (result?.text || "").slice(0, 20000);
+    } catch {
+      text = "";
+    }
+    if (!text.trim()) throw new Error("Could not read text from PDF");
+    const { openai } = await import("./replit_integrations/image/client");
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o",
+      messages: [
+        { role: "system", content: "You extract real-estate property holdings from documents. Return strict JSON only." },
+        { role: "user", content: `Extract every real-estate property from the text below. Return JSON of the form {"rows":[{"propertyName":string,"propertyType":string|null,"address":string|null,"city":string|null,"purchasePrice":number|null,"currentValue":number|null,"purchaseDate":string|null,"area":string|null,"ownership":string|null,"rentalIncome":number|null,"loanOutstanding":number|null,"notes":string|null}]}. Amounts are plain numbers (strip currency symbols and commas). Use null when unknown. Only include actual properties.\n\nTEXT:\n${text}` },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0,
+    });
+    const content = response.choices[0]?.message?.content || "{}";
+    let parsed: any = {};
+    try { parsed = JSON.parse(content); } catch { parsed = {}; }
+    const rows: any[] = Array.isArray(parsed.rows) ? parsed.rows : [];
+    return rows.map((r) => ({
+      propertyName: String(r.propertyName || "").trim(),
+      propertyType: r.propertyType || null,
+      address: r.address || null,
+      city: r.city || null,
+      purchasePrice: toNum(r.purchasePrice),
+      currentValue: toNum(r.currentValue),
+      purchaseDate: r.purchaseDate || null,
+      area: r.area || null,
+      ownership: r.ownership || null,
+      rentalIncome: toNum(r.rentalIncome),
+      loanOutstanding: toNum(r.loanOutstanding),
+      status: null,
+      notes: r.notes || null,
+      source: "Import (PDF)",
+    })).filter((r) => r.propertyName);
+  }
+
+  throw new Error("Unsupported file type. Upload a PDF, Excel (.xlsx), or CSV file.");
+}
+
+// Validation schema for real-estate write payloads. tenantId/userId are injected
+// server-side (never trusted from the client) so they're omitted here. The monetary
+// fields are overridden with plain numbers because drizzle-zod v0.7 caps `real`
+// columns at 8,388,607, which would wrongly reject large property values (₹ crore).
+const realEstateBodySchema = insertRealEstatePropertySchema
+  .omit({ userId: true, tenantId: true })
+  .extend({
+    purchasePrice: sifZ.number().nullish(),
+    currentValue: sifZ.number().nullish(),
+    rentalIncome: sifZ.number().nullish(),
+    loanOutstanding: sifZ.number().nullish(),
+  });
 
 // Build identifier that is STABLE across server process restarts of the same deployment.
 // Using Date.now() at process start caused false "new version" banners on every cold start
@@ -3264,6 +3372,27 @@ export async function registerRoutes(
         type: "INSURANCE",
         value: insuranceTotal,
         valueInr: insuranceTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
+    const realEstateItems = await storage.getRealEstateProperties(undefined, tenantId);
+    let realEstateTotal = 0;
+    for (const re of realEstateItems) {
+      if (re.status === "Sold") continue;
+      realEstateTotal += re.currentValue || 0;
+    }
+    if (realEstateTotal > 0) {
+      grandTotal += realEstateTotal;
+      typeBreakdown["Real Estate"] = (typeBreakdown["Real Estate"] || 0) + realEstateTotal;
+      portfolioBreakdown.push({
+        name: "Real Estate",
+        type: "REAL_ESTATE",
+        value: realEstateTotal,
+        valueInr: realEstateTotal,
         snapshotDate: null,
         currency: "INR",
         market: "India",
@@ -7570,6 +7699,97 @@ Respond with ONLY valid JSON:
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteInsurancePolicy(id);
     res.json({ success: true });
+  });
+
+  // ─── Real Estate Properties ───────────────────────────────
+  app.get("/api/real-estate", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const properties = await storage.getRealEstateProperties(undefined, tenantId);
+    res.json(properties);
+  });
+
+  app.get("/api/real-estate/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const property = await storage.getRealEstateProperty(param(req, "id"));
+    if (!property) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(property, tenantId, res)) return;
+    res.json(property);
+  });
+
+  app.post("/api/real-estate", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = realEstateBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
+      const property = await storage.createRealEstateProperty({ ...parsed.data, userId: getUserId(req), tenantId });
+      res.json(property);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.put("/api/real-estate/:id", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getRealEstateProperty(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const parsed = realEstateBodySchema.partial().safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
+      const property = await storage.updateRealEstateProperty(id, parsed.data);
+      if (!property) return res.status(404).json({ message: "Not found" });
+      res.json(property);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/real-estate/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getRealEstateProperty(id);
+    if (!existing) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteRealEstateProperty(id);
+    res.json({ success: true });
+  });
+
+  // Bulk-import already-parsed rows (called after the user confirms a preview).
+  app.post("/api/real-estate/import", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
+      const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rows.length === 0) return res.status(400).json({ message: "No rows to import" });
+      const created: any[] = [];
+      for (const r of rows) {
+        const parsed = realEstateBodySchema.safeParse({ ...r, propertyName: String(r?.propertyName || "").trim() });
+        if (!parsed.success || !parsed.data.propertyName) continue;
+        created.push(await storage.createRealEstateProperty({ ...parsed.data, source: parsed.data.source || "Import", userId, tenantId }));
+      }
+      res.json({ imported: created.length, properties: created });
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  // Parse an uploaded PDF / Excel / CSV into candidate property rows (no persistence).
+  app.post("/api/real-estate/parse", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const file = req.file;
+      if (!file) return res.status(400).json({ message: "No file uploaded" });
+      const rows = await parseRealEstateFile(file.buffer, file.originalname || "", file.mimetype || "");
+      res.json({ rows });
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Could not parse file" });
+    }
   });
 
   // ─── Fixed Income Holdings ─────────────────────────────

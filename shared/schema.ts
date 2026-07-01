@@ -937,6 +937,36 @@ export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies)
 export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
 export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
 
+// ─── Real Estate Properties ──────────────────────────────
+export const realEstateProperties = pgTable("real_estate_properties", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  propertyName: text("property_name").notNull(),
+  propertyType: text("property_type"),
+  address: text("address"),
+  city: text("city"),
+  purchasePrice: real("purchase_price"),
+  currentValue: real("current_value"),
+  purchaseDate: text("purchase_date"),
+  area: text("area"),
+  ownership: text("ownership"),
+  rentalIncome: real("rental_income"),
+  loanOutstanding: real("loan_outstanding"),
+  status: text("status").default("Owned"),
+  notes: text("notes"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_real_estate_tenant_id").on(t.tenantId),
+  index("idx_real_estate_tenant_user").on(t.tenantId, t.userId),
+]);
+
+export const insertRealEstatePropertySchema = createInsertSchema(realEstateProperties).omit({ id: true, createdAt: true, updatedAt: true });
+export type RealEstateProperty = typeof realEstateProperties.$inferSelect;
+export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySchema>;
+
 // ─── Fixed Income Holdings ───────────────────────────────
 export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

@@ -38,6 +38,7 @@ import {
   aiInsights, type AiInsight, type InsertAiInsight,
   debtFunds, type DebtFund, type InsertDebtFund,
   insurancePolicies, type InsurancePolicy, type InsertInsurancePolicy,
+  realEstateProperties, type RealEstateProperty, type InsertRealEstateProperty,
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
   mfManagerHistory, type MfManagerHistory, type InsertMfManagerHistory,
@@ -244,6 +245,11 @@ export interface IStorage {
   createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy>;
   updateInsurancePolicy(id: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined>;
   deleteInsurancePolicy(id: string): Promise<void>;
+  getRealEstateProperties(userId?: UserIdFilter, tenantId?: string): Promise<RealEstateProperty[]>;
+  getRealEstateProperty(id: string): Promise<RealEstateProperty | undefined>;
+  createRealEstateProperty(data: InsertRealEstateProperty): Promise<RealEstateProperty>;
+  updateRealEstateProperty(id: string, data: Partial<InsertRealEstateProperty>): Promise<RealEstateProperty | undefined>;
+  deleteRealEstateProperty(id: string): Promise<void>;
   getAiInsights(tenantId?: string, limit?: number): Promise<AiInsight[]>;
   getAiInsightsByType(type: string, tenantId?: string): Promise<AiInsight[]>;
   getAiInsight(id: string): Promise<AiInsight | undefined>;
@@ -1243,6 +1249,28 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteInsurancePolicy(id: string): Promise<void> {
     await db.delete(insurancePolicies).where(eq(insurancePolicies.id, id));
+  }
+  // ─── Real Estate Properties ──────────────────────────────
+  async getRealEstateProperties(userId?: UserIdFilter, tenantId?: string): Promise<RealEstateProperty[]> {
+    if (tenantId) return db.select().from(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)).orderBy(desc(realEstateProperties.currentValue));
+    const w = userIdWhere(realEstateProperties.userId, userId);
+    if (w) return db.select().from(realEstateProperties).where(w).orderBy(desc(realEstateProperties.currentValue));
+    return db.select().from(realEstateProperties).orderBy(desc(realEstateProperties.currentValue));
+  }
+  async getRealEstateProperty(id: string): Promise<RealEstateProperty | undefined> {
+    const [row] = await db.select().from(realEstateProperties).where(eq(realEstateProperties.id, id));
+    return row;
+  }
+  async createRealEstateProperty(data: InsertRealEstateProperty): Promise<RealEstateProperty> {
+    const [row] = await db.insert(realEstateProperties).values(data).returning();
+    return row;
+  }
+  async updateRealEstateProperty(id: string, data: Partial<InsertRealEstateProperty>): Promise<RealEstateProperty | undefined> {
+    const [row] = await db.update(realEstateProperties).set({ ...data, updatedAt: new Date() }).where(eq(realEstateProperties.id, id)).returning();
+    return row;
+  }
+  async deleteRealEstateProperty(id: string): Promise<void> {
+    await db.delete(realEstateProperties).where(eq(realEstateProperties.id, id));
   }
   // ─── MF Performance Trackers ────────────────────────────
   async getMfPerformanceTrackers(userId?: UserIdFilter, tenantId?: string): Promise<MfPerformanceTracker[]> {

@@ -43,6 +43,7 @@ import {
   BookMarked,
   EyeOff,
   Share2,
+  Home,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,6 +68,7 @@ const PORTFOLIO_TYPES = [
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
+  { type: "REAL_ESTATE", label: "Real Estate", icon: Home, href: "/real-estate" },
 ];
 
 const OTHER_NAV_ITEMS = [
