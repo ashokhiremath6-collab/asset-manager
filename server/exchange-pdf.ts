@@ -35,7 +35,11 @@ export async function fetchExchangePdf(rawUrl: string): Promise<Buffer> {
     let r: Response;
     try {
       r = await fetch(current.toString(), {
-        headers: { "User-Agent": "Mozilla/5.0", Referer: `${current.protocol}//${current.hostname}/` },
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Accept: "application/pdf,*/*",
+          Referer: `${current.protocol}//${current.hostname}/`,
+        },
         redirect: "manual",
         signal: ctl.signal,
       });

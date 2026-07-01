@@ -19,6 +19,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
+import { fetchExchangePdf } from "./exchange-pdf";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
@@ -8932,9 +8933,9 @@ Respond with ONLY valid JSON:
   // otherwise Express matches e.g. GET /api/concalls/pdf against :ticker (ticker="pdf").
 
   // Auto summary: fetch Screener.in's own concall summary (behind Screener login).
-  // BSE blocks server-side downloads of the raw transcript PDF, so Screener's summary
-  // is the automatic source. Returns 422 (with a code) when it's unavailable so the
-  // client can offer the upload fallback.
+  // Screener's ready-made summary is the automatic source (Screener already generated
+  // it). Returns 422 (with a code) when it's unavailable so the client can offer the
+  // upload fallback.
   app.post("/api/concalls/summary", requireAuth, async (req, res) => {
     try {
       const { summaryUrl, company, date } = req.body || {};
@@ -8952,8 +8953,8 @@ Respond with ONLY valid JSON:
     }
   });
 
-  // Fallback summary: user uploads the transcript PDF (downloaded in their own
-  // browser, since BSE blocks our server) and Claude summarizes the extracted text.
+  // Fallback summary: user uploads the transcript PDF (used when Screener has no
+  // ready-made summary) and Claude summarizes the extracted text.
   app.post("/api/concalls/summary/upload", requireAuth, upload.single("file"), async (req: Request, res: Response) => {
     try {
       const file = req.file;
@@ -8969,6 +8970,30 @@ Respond with ONLY valid JSON:
       const status = code === "NO_TEXT" || code === "NOT_PDF" ? 422 : 502;
       console.error("[concalls] upload summary error:", err?.message);
       return res.status(status).json({ error: err?.message || "Failed to generate summary", code });
+    }
+  });
+
+  // PDF proxy: BSE serves transcript/PPT PDFs with X-Frame-Options: SAMEORIGIN,
+  // so they can't be embedded in an in-app viewer directly. We fetch them
+  // server-side (SSRF-safe, host-allowlisted) and stream them back from our own
+  // origin so the client can render them in a clean in-app viewer.
+  app.get("/api/concalls/pdf", requireAuth, async (req, res) => {
+    try {
+      const url = typeof req.query.url === "string" ? req.query.url : "";
+      if (!url) return res.status(400).json({ error: "Missing url" });
+      const buf = await fetchExchangePdf(url);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.end(buf);
+    } catch (err: any) {
+      const code = err?.code;
+      const status =
+        code === "URL_NOT_ALLOWED" || code === "REDIRECT_NOT_ALLOWED" ? 400 :
+        code === "TOO_LARGE" ? 413 : 502;
+      console.error("[concalls] pdf proxy error:", code || err?.message);
+      return res.status(status).json({ error: err?.message || "Failed to fetch PDF", code });
     }
   });
 

@@ -14,9 +14,14 @@ AI Summary is a `<button data-url="/concalls/summary/<id>/">`.
 no `<article>`). It DOES return a rich structured `<article>` summary when fetched WITH a
 logged-in Screener session cookie.
 
-**BSE is a dead end for server-side transcript fetches:** BSE blocks all server-side
-transcript PDF downloads (returns decoy HTML, not the PDF). Transcript/PPT/REC links only
-work in the user's own browser — link out, never fetch them server-side.
+**BSE transcript/PPT PDFs ARE fetchable server-side (earlier "decoy HTML" claim was WRONG):**
+A server-side fetch with a *browser* User-Agent (even short `Mozilla/5.0`) to the BSE
+transcript URL returns a real `%PDF` (200, application/pdf). The earlier failure was Node's
+default UA, not a BSE block. BUT the PDF cannot be embedded directly in an iframe — BSE sends
+`X-Frame-Options: SAMEORIGIN` + `frame-ancestors 'self'`, so it must be proxied through OUR
+origin. `server/exchange-pdf.ts` (`validateExchangeUrl` SSRF allowlist + `fetchExchangePdf`,
+manual redirect revalidation, 15s/40MB caps) does this; `GET /api/concalls/pdf?url=` streams
+it back inline for an in-app PDF viewer. Non-exchange PDFs (e.g. tcs.com) still open in a new tab.
 
 **Decision (current):** In-app concall summary uses **auto-first, upload fallback**:
 1. Auto: fetch the Screener `/concalls/summary/<id>/` page server-side WITH the

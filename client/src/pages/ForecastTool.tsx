@@ -41,6 +41,19 @@ function fmtPct(n: number | null | undefined, dec = 2): string {
 function nz(n: number | null | undefined): number | null {
   return typeof n === "number" && isFinite(n) ? n : null;
 }
+// Exchange-hosted PDFs (BSE/NSE) are fetched through our proxy and shown in an
+// in-app viewer; other hosts (e.g. tcs.com) are opened directly in a new tab.
+// Kept in lockstep with the server's ALLOWED_HOSTS in server/exchange-pdf.ts
+// (apex + www only) so the proxy never 400s a URL the UI routed to the viewer.
+const EXCHANGE_PDF_HOSTS = new Set(["www.bseindia.com", "bseindia.com", "www.nseindia.com", "nseindia.com"]);
+function isExchangePdf(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === "https:" && EXCHANGE_PDF_HOSTS.has(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 // Lightweight markdown renderer for AI-generated concall summaries (headings,
 // bullets, bold). Avoids pulling in a full markdown dependency.
@@ -458,6 +471,7 @@ export default function ForecastTool() {
   // In-app concall summary. Auto path pulls Screener's own summary; if that's
   // unavailable, the dialog offers an upload fallback (Claude summarizes the PDF).
   const [summaryView, setSummaryView] = useState<{ summaryUrl: string | null; transcriptUrl: string | null; company?: string; date: string } | null>(null);
+  const [pdfView, setPdfView] = useState<{ url: string; title: string } | null>(null);
   const { data: summaryData, isLoading: summaryLoading, error: summaryError, refetch: refetchSummary } = useQuery<any>({
     queryKey: ["concall-summary", summaryView?.summaryUrl],
     queryFn: () => api.getConcallSummary({ summaryUrl: summaryView!.summaryUrl!, company: summaryView?.company, date: summaryView?.date }),
@@ -907,11 +921,22 @@ export default function ForecastTool() {
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {c.transcriptUrl && (
-                            <a href={c.transcriptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-transcript-${i}`}>
-                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
-                                <FileText className="h-3 w-3" /> Transcript <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                            isExchangePdf(c.transcriptUrl) ? (
+                              <Badge
+                                variant="outline"
+                                className="cursor-pointer hover:bg-muted gap-1 font-normal"
+                                data-testid={`link-concall-transcript-${i}`}
+                                onClick={() => setPdfView({ url: c.transcriptUrl, title: `Transcript — ${c.date}` })}
+                              >
+                                <FileText className="h-3 w-3" /> Transcript
                               </Badge>
-                            </a>
+                            ) : (
+                              <a href={c.transcriptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-transcript-${i}`}>
+                                <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                  <FileText className="h-3 w-3" /> Transcript <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                                </Badge>
+                              </a>
+                            )
                           )}
                           {(c.aiSummaryUrl || c.transcriptUrl) && (
                             <Badge
@@ -928,11 +953,22 @@ export default function ForecastTool() {
                             </Badge>
                           )}
                           {c.pptUrl && (
-                            <a href={c.pptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-ppt-${i}`}>
-                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
-                                <Presentation className="h-3 w-3" /> PPT <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                            isExchangePdf(c.pptUrl) ? (
+                              <Badge
+                                variant="outline"
+                                className="cursor-pointer hover:bg-muted gap-1 font-normal"
+                                data-testid={`link-concall-ppt-${i}`}
+                                onClick={() => setPdfView({ url: c.pptUrl, title: `Presentation — ${c.date}` })}
+                              >
+                                <Presentation className="h-3 w-3" /> PPT
                               </Badge>
-                            </a>
+                            ) : (
+                              <a href={c.pptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-ppt-${i}`}>
+                                <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                  <Presentation className="h-3 w-3" /> PPT <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                                </Badge>
+                              </a>
+                            )
                           )}
                           {c.recUrl && (
                             <a href={c.recUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-rec-${i}`}>
@@ -953,6 +989,40 @@ export default function ForecastTool() {
               </CardContent>
             </Card>
           )}
+
+          {/* In-app PDF viewer for exchange-hosted transcripts/presentations. The PDF
+              is streamed through our proxy (same-origin) so it renders inside the app
+              instead of the browser's own PDF handler. */}
+          <Dialog open={!!pdfView} onOpenChange={(o) => { if (!o) setPdfView(null); }}>
+            <DialogContent className="max-w-5xl w-[95vw] h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-concall-pdf">
+              <DialogHeader className="px-4 py-3 border-b flex-row items-center gap-3 space-y-0">
+                <DialogTitle className="text-sm flex items-center gap-2 min-w-0">
+                  <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <span className="truncate" data-testid="text-pdf-title">{pdfView?.title}</span>
+                </DialogTitle>
+                {pdfView && (
+                  <a
+                    href={pdfView.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-auto mr-6 text-xs font-normal text-muted-foreground hover:text-foreground flex items-center gap-1 shrink-0"
+                    data-testid="link-pdf-newtab"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Open original
+                  </a>
+                )}
+              </DialogHeader>
+              {pdfView && (
+                <iframe
+                  key={pdfView.url}
+                  src={api.concallPdfUrl(pdfView.url)}
+                  title={pdfView.title}
+                  className="w-full flex-1 border-0 bg-muted"
+                  data-testid="iframe-concall-pdf"
+                />
+              )}
+            </DialogContent>
+          </Dialog>
 
           {/* In-app concall summary — Screener (auto) with an upload → Claude fallback */}
           <Dialog open={!!summaryView} onOpenChange={(o) => { if (!o) { setSummaryView(null); setUploadedSummary(null); setUploadError(null); } }}>

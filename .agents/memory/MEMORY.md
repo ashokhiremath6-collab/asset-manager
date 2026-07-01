@@ -7,5 +7,5 @@
 - [Screener company profile](screener-company-profile.md) — About/Key Points live in .company-profile divs; bare tickers 404, resolve to numeric slug via searchScreenerSlug.
 - [Screener fetch resilience](screener-fetch-resilience.md) — external single-fetch failures must not surface as "not found"; retry 429/5xx/timeout, bail only on 404.
 - [Screener consolidated vs standalone](screener-consolidated-vs-standalone.md) — prefer standalone when /consolidated/ page is stale; some firms stop consolidated reporting but keep standalone current.
-- [Screener concalls scraping](screener-concalls.md) — Transcript/PPT/REC are public BSE/YouTube links; AI Summary endpoint is login-gated, so link out not fetch.
+- [Screener concalls scraping](screener-concalls.md) — BSE PDFs ARE server-fetchable with a browser UA (proxy to embed, X-Frame SAMEORIGIN); Screener AI Summary is login-gated.
 - [MF import stock guardrail](mf-import-stock-guardrail.md) — direct-equity rows must be classified+dropped server-side at bulk-confirm AND in MF preview UI; totals/counts recompute from non-excluded rows only.

@@ -388,6 +388,7 @@ export const api = {
   // Stock Forecast
   getStockForecast: (ticker: string) => fetchAPI(`/forecast/${encodeURIComponent(ticker)}`),
   getConcalls: (ticker: string) => fetchAPI(`/concalls/${encodeURIComponent(ticker)}`),
+  concallPdfUrl: (url: string) => `${API_BASE}/concalls/pdf?url=${encodeURIComponent(url)}`,
   getConcallSummary: (body: { summaryUrl: string; company?: string; date?: string }) =>
     fetchAPI(`/concalls/summary`, { method: "POST", body: JSON.stringify(body) }),
   uploadConcallSummary: async (file: File, meta?: { company?: string; date?: string }) => {
