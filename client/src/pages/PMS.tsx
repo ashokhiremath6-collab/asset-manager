@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
+  Upload, Loader2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -69,6 +70,86 @@ export default function PMS() {
   const [newPms, setNewPms] = useState({
     name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
   });
+
+  // Import PMS dialog
+  const [showImport, setShowImport] = useState(false);
+  const [importEntityId, setImportEntityId] = useState("");
+  const [importName, setImportName] = useState("");
+  const [importManager, setImportManager] = useState("");
+  const [importMarket, setImportMarket] = useState("India");
+  const [importCurrency, setImportCurrency] = useState("INR");
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPassword, setImportPassword] = useState("");
+  const [importPreview, setImportPreview] = useState<any>(null);
+  const [parsing, setParsing] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  const resetImport = () => {
+    setImportEntityId(""); setImportName(""); setImportManager("");
+    setImportMarket("India"); setImportCurrency("INR");
+    setImportFile(null); setImportPassword(""); setImportPreview(null);
+    setParsing(false); setImporting(false);
+  };
+
+  const handleParse = async () => {
+    if (!importFile) return;
+    setParsing(true);
+    try {
+      const result = await api.uploadSnapshot(importFile, importPassword || undefined);
+      setImportPreview(result);
+      if (!importName.trim()) setImportName(importFile.name.replace(/\.[^.]+$/, ""));
+    } catch (err: any) {
+      if (err.code === "PASSWORD_REQUIRED") {
+        toast({ title: "Password required", description: "This PDF is protected. Enter its password and parse again.", variant: "destructive" });
+      } else {
+        toast({ title: "Could not read file", description: err.message || "Parse failed", variant: "destructive" });
+      }
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleImport = async () => {
+    if (!importPreview || !importEntityId || !(importPreview.totalHoldings > 0)) return;
+    setImporting(true);
+    let createdId: string | null = null;
+    try {
+      const portfolio = await api.createPortfolio({
+        name: importName.trim() || "Imported PMS",
+        manager: importManager.trim() || null,
+        market: importMarket,
+        currency: importCurrency,
+        entityId: importEntityId,
+        type: "PMS",
+      });
+      createdId = portfolio.id;
+      await api.confirmSnapshot({
+        holdings: importPreview.preview,
+        asOfDate: importPreview.asOfDate,
+        sourceName: importFile?.name || "PMS Import",
+        portfolioId: portfolio.id,
+      });
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: "PMS imported", description: `${importPreview.totalHoldings} holdings added` });
+      const newId = portfolio.id;
+      setShowImport(false);
+      resetImport();
+      window.location.href = `/pms/${newId}`;
+    } catch (err: any) {
+      // Confirm failed after the portfolio was created — clean up the orphaned empty portfolio.
+      if (createdId) {
+        try {
+          await api.deletePortfolio(createdId);
+        } catch { /* best-effort cleanup */ }
+        queryClient.invalidateQueries({ queryKey: ["pms-list"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      }
+      toast({ title: "Import failed", description: err.message || "Could not import", variant: "destructive" });
+      setImporting(false);
+    }
+  };
 
   // Data
   const { data: pmsList, isLoading } = useQuery<PmsItem[]>({
@@ -193,6 +274,10 @@ export default function PMS() {
             All your Portfolio Management Service investments in one view
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        <Button variant="outline" onClick={() => setShowImport(true)} data-testid="button-import-pms">
+          <Upload className="size-4 mr-2" /> Import PMS
+        </Button>
         <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-pms">
@@ -281,6 +366,7 @@ export default function PMS() {
             </div>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {/* Summary stats */}
@@ -385,9 +471,14 @@ export default function PMS() {
             <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
               Add your Portfolio Management Service holdings to track them alongside your direct equity portfolio.
             </p>
-            <Button data-testid="button-add-pms-empty" onClick={() => setShowCreate(true)}>
-              <Plus className="size-4 mr-2" /> Add Your First PMS
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" data-testid="button-import-pms-empty" onClick={() => setShowImport(true)}>
+                <Upload className="size-4 mr-2" /> Import PMS File
+              </Button>
+              <Button data-testid="button-add-pms-empty" onClick={() => setShowCreate(true)}>
+                <Plus className="size-4 mr-2" /> Add Your First PMS
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : filtered.length === 0 ? (
@@ -518,6 +609,141 @@ export default function PMS() {
           </CardContent>
         </Card>
       )}
+
+      {/* Import PMS Dialog */}
+      <Dialog open={showImport} onOpenChange={o => { setShowImport(o); if (!o) resetImport(); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Import PMS</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-2">
+            <p className="text-xs text-muted-foreground">
+              Upload a PMS holdings file from Asset Vantage or another source (Excel, CSV, or PDF).
+              Each holding's entity is auto-detected where available — you can re-bucket entities after import.
+            </p>
+
+            <div>
+              <Label>Investing Entity *</Label>
+              <Select value={importEntityId} onValueChange={setImportEntityId}>
+                <SelectTrigger data-testid="select-import-entity">
+                  <SelectValue placeholder="Select entity..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {(entities || []).map((e: any) => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>Portfolio Name</Label>
+                <Input
+                  data-testid="input-import-name"
+                  placeholder="e.g., All PMS Managers"
+                  value={importName}
+                  onChange={e => setImportName(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label>Manager / Provider</Label>
+                <Input
+                  data-testid="input-import-manager"
+                  placeholder="Optional"
+                  value={importManager}
+                  onChange={e => setImportManager(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>Market</Label>
+                <Select value={importMarket} onValueChange={setImportMarket}>
+                  <SelectTrigger data-testid="select-import-market"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="India">India</SelectItem>
+                    <SelectItem value="US">US</SelectItem>
+                    <SelectItem value="Global">Global</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Currency</Label>
+                <Select value={importCurrency} onValueChange={setImportCurrency}>
+                  <SelectTrigger data-testid="select-import-currency"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="INR">INR</SelectItem>
+                    <SelectItem value="USD">USD</SelectItem>
+                    <SelectItem value="EUR">EUR</SelectItem>
+                    <SelectItem value="GBP">GBP</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div>
+              <Label>File (Excel, CSV, PDF)</Label>
+              <Input
+                type="file"
+                accept=".xlsx,.xls,.csv,.pdf"
+                data-testid="input-import-file"
+                onChange={e => { setImportFile(e.target.files?.[0] || null); setImportPreview(null); }}
+              />
+            </div>
+
+            {importFile && importFile.name.toLowerCase().endsWith(".pdf") && (
+              <div>
+                <Label>PDF Password (if protected)</Label>
+                <Input
+                  type="password"
+                  data-testid="input-import-password"
+                  placeholder="Leave blank if none"
+                  value={importPassword}
+                  onChange={e => setImportPassword(e.target.value)}
+                />
+              </div>
+            )}
+
+            {importPreview && (
+              <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2" data-testid="import-preview-summary">
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="outline">{importPreview.totalHoldings} holdings detected</Badge>
+                  {importPreview.asOfDate && <Badge>As of: {importPreview.asOfDate}</Badge>}
+                  {importPreview.errors?.length > 0 && (
+                    <Badge variant="destructive">{importPreview.errors.length} warnings</Badge>
+                  )}
+                </div>
+                <div className="max-h-40 overflow-y-auto text-xs">
+                  {(importPreview.preview || []).slice(0, 20).map((h: any, i: number) => (
+                    <div key={i} className="flex items-center justify-between gap-2 py-0.5 border-b border-border/30 last:border-0">
+                      <span className="truncate">{h.companyName || h.name || "—"}</span>
+                      <span className="text-muted-foreground shrink-0">{h.entityName || "—"}</span>
+                    </div>
+                  ))}
+                  {(importPreview.preview?.length ?? 0) > 20 && (
+                    <div className="text-muted-foreground pt-1">+{importPreview.preview.length - 20} more…</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 justify-end pt-1">
+              <Button variant="outline" onClick={() => { setShowImport(false); resetImport(); }}>Cancel</Button>
+              {!importPreview ? (
+                <Button onClick={handleParse} disabled={!importFile || parsing} data-testid="button-parse-import">
+                  {parsing ? <><Loader2 className="size-4 mr-2 animate-spin" />Reading…</> : "Parse File"}
+                </Button>
+              ) : (
+                <Button onClick={handleImport} disabled={!importEntityId || importing || !(importPreview.totalHoldings > 0)} data-testid="button-confirm-import">
+                  {importing ? <><Loader2 className="size-4 mr-2 animate-spin" />Importing…</> : `Import ${importPreview.totalHoldings} Holdings`}
+                </Button>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={!!confirmDeleteId}
