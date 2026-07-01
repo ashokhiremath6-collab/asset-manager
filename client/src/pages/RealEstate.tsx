@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Home, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
 import type { RealEstateProperty } from "@shared/schema";
 
@@ -79,6 +80,7 @@ export default function RealEstate() {
               />
             </DialogContent>
           </Dialog>
+          <DeleteAllButton endpoint="/api/real-estate" queryKey="/api/real-estate" count={properties.length} itemLabel="property" />
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-property">

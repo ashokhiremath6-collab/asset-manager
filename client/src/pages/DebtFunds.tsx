@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Pencil, RefreshCw, Loader2,
@@ -527,6 +528,7 @@ export default function DebtFunds() {
           <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
             <Plus className="h-4 w-4 mr-1" /> Add Fund
           </Button>
+          <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={funds.length} itemLabel="fund" />
         </div>
       </div>
 

@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Trash2, Pencil, TrendingUp,
@@ -325,6 +326,7 @@ export default function PrivateEquity() {
           >
             <Image className="size-4 mr-1.5" /> Screenshot
           </Button>
+          <DeleteAllButton endpoint="/api/private-equity" queryKey="private-equity" count={allFunds?.length ?? 0} itemLabel="fund" extraInvalidateKeys={["private-equity-summary"]} />
         <Dialog open={showCreate} onOpenChange={(open) => {
           if (!open) { setShowCreate(false); setEditingId(null); setForm({ ...EMPTY_FORM }); }
           else setShowCreate(true);

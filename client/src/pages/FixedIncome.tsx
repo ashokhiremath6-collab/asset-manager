@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent } from "lucide-react";
 
 interface FixedIncomeHolding {
@@ -209,6 +210,8 @@ export default function FixedIncome() {
             Corporate bonds, government securities, SGBs, and other fixed income instruments
           </p>
         </div>
+        <div className="flex gap-2">
+        <DeleteAllButton endpoint="/api/fixed-income" queryKey="/api/fixed-income" count={holdings.length} itemLabel="holding" />
         <Dialog open={showForm} onOpenChange={(open) => { setShowForm(open); if (!open) { setEditId(null); setForm(emptyForm); } }}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-fixed-income">
@@ -307,6 +310,7 @@ export default function FixedIncome() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

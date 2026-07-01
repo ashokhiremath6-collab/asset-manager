@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Shield, Plus, Trash2, Edit2, Loader2, IndianRupee } from "lucide-react";
 import type { InsurancePolicy } from "@shared/schema";
 
@@ -50,6 +51,8 @@ export default function InsurancePolicies() {
           </h1>
           <p className="text-muted-foreground text-sm mt-1">Track your life, health, and ULIP insurance policies</p>
         </div>
+        <div className="flex gap-2">
+        <DeleteAllButton endpoint="/api/insurance-policies" queryKey="/api/insurance-policies" count={policies.length} itemLabel="policy" />
         <Dialog open={showAdd} onOpenChange={setShowAdd}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-policy">
@@ -69,6 +72,7 @@ export default function InsurancePolicies() {
             />
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

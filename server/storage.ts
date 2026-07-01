@@ -164,12 +164,14 @@ export interface IStorage {
   createPrivateInvestment(data: InsertPrivateInvestment): Promise<PrivateInvestment>;
   updatePrivateInvestment(id: string, data: Partial<InsertPrivateInvestment>): Promise<PrivateInvestment | undefined>;
   deletePrivateInvestment(id: string): Promise<void>;
+  deleteAllPrivateInvestments(tenantId: string): Promise<number>;
   getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string): Promise<PrivateEquityFund[]>;
   getPrivateEquityFund(id: string): Promise<PrivateEquityFund | undefined>;
   getPrivateEquityFundsByEntity(entityId: string): Promise<PrivateEquityFund[]>;
   createPrivateEquityFund(data: InsertPrivateEquityFund): Promise<PrivateEquityFund>;
   updatePrivateEquityFund(id: string, data: Partial<InsertPrivateEquityFund>): Promise<PrivateEquityFund | undefined>;
   deletePrivateEquityFund(id: string): Promise<void>;
+  deleteAllPrivateEquityFunds(tenantId: string): Promise<number>;
   getSimulationPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<SimulationPortfolio[]>;
   getSimulationPortfolio(id: string): Promise<SimulationPortfolio | undefined>;
   createSimulationPortfolio(data: InsertSimulationPortfolio): Promise<SimulationPortfolio>;
@@ -221,6 +223,7 @@ export interface IStorage {
   createDebtFund(data: InsertDebtFund): Promise<DebtFund>;
   updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined>;
   deleteDebtFund(id: string): Promise<void>;
+  deleteAllDebtFunds(tenantId: string): Promise<number>;
   getMfPerformanceTrackers(userId?: UserIdFilter, tenantId?: string): Promise<MfPerformanceTracker[]>;
   getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined>;
   createMfPerformanceTracker(data: InsertMfPerformanceTracker): Promise<MfPerformanceTracker>;
@@ -240,16 +243,19 @@ export interface IStorage {
   createFixedIncomeHolding(data: InsertFixedIncomeHolding): Promise<FixedIncomeHolding>;
   updateFixedIncomeHolding(id: string, data: Partial<InsertFixedIncomeHolding>): Promise<FixedIncomeHolding | undefined>;
   deleteFixedIncomeHolding(id: string): Promise<void>;
+  deleteAllFixedIncomeHoldings(tenantId: string): Promise<number>;
   getInsurancePolicies(userId?: UserIdFilter, tenantId?: string): Promise<InsurancePolicy[]>;
   getInsurancePolicy(id: string): Promise<InsurancePolicy | undefined>;
   createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy>;
   updateInsurancePolicy(id: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined>;
   deleteInsurancePolicy(id: string): Promise<void>;
+  deleteAllInsurancePolicies(tenantId: string): Promise<number>;
   getRealEstateProperties(userId?: UserIdFilter, tenantId?: string): Promise<RealEstateProperty[]>;
   getRealEstateProperty(id: string): Promise<RealEstateProperty | undefined>;
   createRealEstateProperty(data: InsertRealEstateProperty): Promise<RealEstateProperty>;
   updateRealEstateProperty(id: string, data: Partial<InsertRealEstateProperty>): Promise<RealEstateProperty | undefined>;
   deleteRealEstateProperty(id: string): Promise<void>;
+  deleteAllRealEstateProperties(tenantId: string): Promise<number>;
   getAiInsights(tenantId?: string, limit?: number): Promise<AiInsight[]>;
   getAiInsightsByType(type: string, tenantId?: string): Promise<AiInsight[]>;
   getAiInsight(id: string): Promise<AiInsight | undefined>;
@@ -890,6 +896,10 @@ export class DatabaseStorage implements IStorage {
   async deletePrivateInvestment(id: string): Promise<void> {
     await db.delete(privateInvestments).where(eq(privateInvestments.id, id));
   }
+  async deleteAllPrivateInvestments(tenantId: string): Promise<number> {
+    const rows = await db.delete(privateInvestments).where(eq(privateInvestments.tenantId, tenantId)).returning({ id: privateInvestments.id });
+    return rows.length;
+  }
   // ─── Private Equity Funds ─────────────────────────────
   async getPrivateEquityFunds(userId?: UserIdFilter, tenantId?: string): Promise<PrivateEquityFund[]> {
     if (tenantId) return db.select().from(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)).orderBy(desc(privateEquityFunds.createdAt));
@@ -914,6 +924,10 @@ export class DatabaseStorage implements IStorage {
   }
   async deletePrivateEquityFund(id: string): Promise<void> {
     await db.delete(privateEquityFunds).where(eq(privateEquityFunds.id, id));
+  }
+  async deleteAllPrivateEquityFunds(tenantId: string): Promise<number> {
+    const rows = await db.delete(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)).returning({ id: privateEquityFunds.id });
+    return rows.length;
   }
   // ─── Simulation Portfolios ─────────────────────────────
   async getSimulationPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<SimulationPortfolio[]> {
@@ -1206,6 +1220,10 @@ export class DatabaseStorage implements IStorage {
   async deleteDebtFund(id: string): Promise<void> {
     await db.delete(debtFunds).where(eq(debtFunds.id, id));
   }
+  async deleteAllDebtFunds(tenantId: string): Promise<number> {
+    const rows = await db.delete(debtFunds).where(eq(debtFunds.tenantId, tenantId)).returning({ id: debtFunds.id });
+    return rows.length;
+  }
   // ─── Fixed Income Holdings ─────────────────────────────
   async getFixedIncomeHoldings(userId?: UserIdFilter, tenantId?: string): Promise<FixedIncomeHolding[]> {
     if (tenantId) return db.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)).orderBy(desc(fixedIncomeHoldings.currentValue));
@@ -1227,6 +1245,10 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteFixedIncomeHolding(id: string): Promise<void> {
     await db.delete(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.id, id));
+  }
+  async deleteAllFixedIncomeHoldings(tenantId: string): Promise<number> {
+    const rows = await db.delete(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)).returning({ id: fixedIncomeHoldings.id });
+    return rows.length;
   }
   // ─── Insurance Policies ──────────────────────────────────
   async getInsurancePolicies(userId?: UserIdFilter, tenantId?: string): Promise<InsurancePolicy[]> {
@@ -1250,6 +1272,10 @@ export class DatabaseStorage implements IStorage {
   async deleteInsurancePolicy(id: string): Promise<void> {
     await db.delete(insurancePolicies).where(eq(insurancePolicies.id, id));
   }
+  async deleteAllInsurancePolicies(tenantId: string): Promise<number> {
+    const rows = await db.delete(insurancePolicies).where(eq(insurancePolicies.tenantId, tenantId)).returning({ id: insurancePolicies.id });
+    return rows.length;
+  }
   // ─── Real Estate Properties ──────────────────────────────
   async getRealEstateProperties(userId?: UserIdFilter, tenantId?: string): Promise<RealEstateProperty[]> {
     if (tenantId) return db.select().from(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)).orderBy(desc(realEstateProperties.currentValue));
@@ -1271,6 +1297,10 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteRealEstateProperty(id: string): Promise<void> {
     await db.delete(realEstateProperties).where(eq(realEstateProperties.id, id));
+  }
+  async deleteAllRealEstateProperties(tenantId: string): Promise<number> {
+    const rows = await db.delete(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)).returning({ id: realEstateProperties.id });
+    return rows.length;
   }
   // ─── MF Performance Trackers ────────────────────────────
   async getMfPerformanceTrackers(userId?: UserIdFilter, tenantId?: string): Promise<MfPerformanceTracker[]> {

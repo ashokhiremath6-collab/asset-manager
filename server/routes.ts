@@ -5267,6 +5267,17 @@ export async function registerRoutes(
     }
   });
 
+  app.delete("/api/private-investments", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllPrivateInvestments(tenantId);
+      res.json({ ok: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // ─── Private Equity Funds ────────────────────────────
   function computePEMetrics(fund: any) {
     const committed = fund.committedCapital || 0;
@@ -5596,6 +5607,17 @@ RULES:
       if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
       await storage.deletePrivateEquityFund(id);
       res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/private-equity", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllPrivateEquityFunds(tenantId);
+      res.json({ ok: true, deleted });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -7701,6 +7723,17 @@ Respond with ONLY valid JSON:
     res.json({ success: true });
   });
 
+  app.delete("/api/insurance-policies", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllInsurancePolicies(tenantId);
+      res.json({ success: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // ─── Real Estate Properties ───────────────────────────────
   app.get("/api/real-estate", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -7756,6 +7789,17 @@ Respond with ONLY valid JSON:
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteRealEstateProperty(id);
     res.json({ success: true });
+  });
+
+  app.delete("/api/real-estate", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllRealEstateProperties(tenantId);
+      res.json({ success: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
   });
 
   // Bulk-import already-parsed rows (called after the user confirms a preview).
@@ -7847,6 +7891,17 @@ Respond with ONLY valid JSON:
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteFixedIncomeHolding(id);
     res.json({ ok: true });
+  });
+
+  app.delete("/api/fixed-income", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllFixedIncomeHoldings(tenantId);
+      res.json({ ok: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
   });
 
   app.post("/api/fixed-income/enrich", async (req: Request, res: Response) => {
@@ -7983,6 +8038,17 @@ Respond with ONLY valid JSON:
     if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
     await storage.deleteDebtFund(id);
     res.json({ ok: true });
+  });
+
+  app.delete("/api/debt-funds", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllDebtFunds(tenantId);
+      res.json({ ok: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
   });
 
   app.post("/api/debt-funds/:id/populate", async (req: Request, res: Response) => {

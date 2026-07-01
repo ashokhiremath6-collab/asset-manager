@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -311,6 +312,7 @@ export default function PrivateInvestments() {
           >
             <Upload className="size-4 mr-2" /> Import Excel
           </Button>
+          <DeleteAllButton endpoint="/api/private-investments" queryKey="private-investments" count={allInvestments?.length ?? 0} itemLabel="investment" extraInvalidateKeys={["private-investments-summary"]} />
         <Dialog open={showCreate} onOpenChange={(open) => { setShowCreate(open); if (!open) { setEditingId(null); setForm({ ...EMPTY_FORM }); } }}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-pi">
