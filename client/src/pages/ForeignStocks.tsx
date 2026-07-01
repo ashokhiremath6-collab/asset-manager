@@ -96,7 +96,7 @@ export default function ForeignStocks() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Upload failed");
       setWealthParsed(data);
-      setWealthSelected(new Set(data.groups.map((g: any) => g.subcategory)));
+      setWealthSelected(new Set(data.groups.map((g: any) => g.groupKey || g.subcategory)));
       setWealthStep("preview");
     } catch (err: any) {
       toast({ title: "Upload failed", description: err.message, variant: "destructive" });
@@ -302,31 +302,36 @@ export default function ForeignStocks() {
                 <span className="font-medium text-foreground">Report: </span>{wealthParsed.reportTitle}
                 {wealthParsed.reportDate && <span className="ml-2">· {wealthParsed.reportDate}</span>}
               </div>
-              <p className="text-sm text-muted-foreground">Select which LRS sub-categories to import. Each will become a separate portfolio.</p>
+              <p className="text-sm text-muted-foreground">Select which sections to import. Each will become a separate portfolio.</p>
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {wealthParsed.groups.map((g: any) => {
-                  const checked = wealthSelected.has(g.subcategory);
+                  const groupKey = g.groupKey || g.subcategory;
+                  const checked = wealthSelected.has(groupKey);
                   const totalVal = g.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+                  const typeLabel = g.assetType === "MUTUAL_FUND" ? "Mutual Fund"
+                    : g.assetType === "DIRECT_EQUITY" ? "Direct Equity"
+                    : "LRS";
+                  const displayName = g.assetType === "FOREIGN_STOCKS" ? `LRS – ${g.subcategory}` : g.subcategory;
                   return (
                     <div
-                      key={g.subcategory}
+                      key={groupKey}
                       className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${checked ? "border-primary/50 bg-primary/5" : "border-muted"}`}
                       onClick={() => {
                         const next = new Set(wealthSelected);
-                        if (checked) next.delete(g.subcategory); else next.add(g.subcategory);
+                        if (checked) next.delete(groupKey); else next.add(groupKey);
                         setWealthSelected(next);
                       }}
                       data-testid={`wealth-group-${g.subcategory.replace(/\s+/g, "-")}`}
                     >
                       <Checkbox checked={checked} className="mt-0.5" onCheckedChange={() => {}} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium leading-tight">LRS – {g.subcategory}</p>
+                        <p className="text-sm font-medium leading-tight">{displayName}</p>
                         <p className="text-xs text-muted-foreground mt-0.5">
                           {g.holdings.length} holding{g.holdings.length !== 1 ? "s" : ""}
                           {totalVal > 0 && <span className="ml-2 font-medium text-foreground">{g.currency} {totalVal.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>}
                         </p>
                       </div>
-                      <Badge variant="outline" className="text-xs shrink-0">{g.currency}</Badge>
+                      <Badge variant="outline" className="text-xs shrink-0">{typeLabel}</Badge>
                     </div>
                   );
                 })}

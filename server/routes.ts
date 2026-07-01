@@ -1286,26 +1286,36 @@ export async function registerRoutes(
         res.status(400).json({ message: "No groups provided" }); return;
       }
 
-      const selectedSet = new Set<string>(selectedGroups || groups.map((g: any) => g.subcategory));
+      const groupIdOf = (g: any) => g.groupKey || g.subcategory;
+      const selectedSet = new Set<string>(selectedGroups || groups.map(groupIdOf));
       const asOfDate = reportDate || new Date().toISOString().split("T")[0];
       const created: { portfolioName: string; holdings: number }[] = [];
 
       for (const group of groups) {
-        if (!selectedSet.has(group.subcategory)) continue;
+        if (!selectedSet.has(groupIdOf(group))) continue;
         if (!group.holdings || group.holdings.length === 0) continue;
 
-        const portfolioName = `LRS – ${group.subcategory}`;
+        const assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY" =
+          group.assetType === "MUTUAL_FUND" || group.assetType === "DIRECT_EQUITY"
+            ? group.assetType
+            : "FOREIGN_STOCKS";
+        const isForeign = assetType === "FOREIGN_STOCKS";
+        const holdingMarket = isForeign ? "Global" : "India";
+        const portfolioName = isForeign ? `LRS – ${group.subcategory}` : group.subcategory;
         // Values in Wealth Register Report are already INR-denominated totals
-        const investmentCurrency = group.currency || "USD";
+        const investmentCurrency = group.currency || (isForeign ? "USD" : "INR");
+        const description = isForeign
+          ? `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`
+          : `${group.subcategory}. Imported from Wealth Register Report (${asOfDate}).`;
 
         const totalValue = group.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
         const portfolio = await storage.createPortfolio({
           name: portfolioName,
-          type: "FOREIGN_STOCKS",
-          market: "Global",
+          type: assetType,
+          market: holdingMarket,
           currency: "INR",
-          description: `LRS portfolio – ${group.subcategory}. Imported from Wealth Register Report (${asOfDate}). Investment currency: ${investmentCurrency}.`,
+          description,
           userId,
           tenantId,
         });
@@ -1326,7 +1336,7 @@ export async function registerRoutes(
             companyName: h.companyName,
             ticker: null,
             exchange: null,
-            market: "Global",
+            market: holdingMarket,
             // Values are already in INR; store original denomination in rawRowJson
             currency: "INR",
             accountId: h.accountId || null,

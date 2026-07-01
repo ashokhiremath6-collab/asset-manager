@@ -22,10 +22,27 @@ export interface WealthHolding {
 }
 
 export interface WealthGroup {
+  groupKey: string;
   subcategory: string;
+  section: string;
+  assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY";
   asOfDate: string | null;
   currency: string;
   holdings: WealthHolding[];
+}
+
+// Classify a group into an importable portfolio type based on its section/name.
+// Returns null for buckets we intentionally do not import as equity holdings
+// (Private Equity, PMS, Fixed Income, Real Estate, Cash, etc.).
+function classifyAssetType(
+  section: string,
+  name: string
+): "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY" | null {
+  if (section === "lrs") return "FOREIGN_STOCKS";
+  const n = name.toLowerCase();
+  if (n.includes("mutual fund")) return "MUTUAL_FUND";
+  if (n.includes("stock")) return "DIRECT_EQUITY";
+  return null;
 }
 
 export interface WealthRegisterResult {
@@ -163,9 +180,27 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
   const COL_GAINPCT = 11;
 
   const groups: WealthGroup[] = [];
-  let inLRS = false;
+  let currentSection = "";
   let currentGroup: WealthGroup | null = null;
   const errors: string[] = [];
+
+  const openGroup = (
+    displayName: string,
+    section: string,
+    assetType: "FOREIGN_STOCKS" | "MUTUAL_FUND" | "DIRECT_EQUITY"
+  ): WealthGroup => {
+    const g: WealthGroup = {
+      groupKey: `${section}::${displayName}`,
+      subcategory: displayName,
+      section,
+      assetType,
+      asOfDate: reportDate,
+      currency: assetType === "FOREIGN_STOCKS" ? "USD" : "INR",
+      holdings: [],
+    };
+    groups.push(g);
+    return g;
+  };
 
   for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
     const row = rawRows[i];
@@ -184,35 +219,38 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
     const hasQty = typeof qty === "number" && qty > 0;
 
     if (!hasQty) {
-      // Section header or subcategory header
-      if (nameLower === "lrs") {
-        inLRS = true;
+      // Top-level section header — reset the active group and remember the section.
+      if (TOP_LEVEL_SECTIONS.has(nameLower)) {
+        currentSection = nameLower;
+        currentGroup = null;
         continue;
       }
-      if (TOP_LEVEL_SECTIONS.has(nameLower) && nameLower !== "lrs") {
-        // Top-level non-LRS section — exit LRS mode
-        if (inLRS) {
-          inLRS = false;
-          currentGroup = null;
-        }
+      // Subcategory header — open a group only if it maps to an importable type
+      // (LRS overseas holdings, domestic mutual funds, or direct stocks).
+      const displayName = nameStr.replace(/\n/g, " ").trim();
+      const assetType = classifyAssetType(currentSection, displayName);
+      if (!assetType) {
+        currentGroup = null;
         continue;
       }
-      if (inLRS) {
-        // New LRS subcategory
-        currentGroup = {
-          subcategory: nameStr.replace(/\n/g, " ").trim(),
-          asOfDate: reportDate,
-          currency: "USD",
-          holdings: [],
-        };
-        groups.push(currentGroup);
-      }
+      currentGroup = openGroup(displayName, currentSection, assetType);
       continue;
     }
 
-    // It's a holding row
-    if (!inLRS || !currentGroup) continue;
+    // It's a holding row. If it sits directly under an importable top-level
+    // section (Equity/LRS) with no subcategory header, open a section-level
+    // group so the holding is not silently dropped.
+    if (!currentGroup) {
+      const fallbackType =
+        currentSection === "lrs" ? "FOREIGN_STOCKS"
+        : currentSection === "equity" ? "DIRECT_EQUITY"
+        : null;
+      if (!fallbackType) continue;
+      const fallbackName = currentSection === "lrs" ? "LRS" : "Equity";
+      currentGroup = openGroup(fallbackName, currentSection, fallbackType);
+    }
 
+    const defaultCurrency = currentGroup.assetType === "FOREIGN_STOCKS" ? "USD" : "INR";
     const { companyName, entityName, accountId, currency } = parseEntityBlock(nameStr);
     const irrRaw = row[COL_IRR];
     const irrPct = extractIRR(irrRaw);
@@ -239,7 +277,7 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
       companyName,
       entityName,
       accountId,
-      currency: currency || "USD",
+      currency: currency || defaultCurrency,
       quantity: qty,
       lotSize,
       avgCost,
