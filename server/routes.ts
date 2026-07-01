@@ -6856,10 +6856,20 @@ RULES:
 
   // ─── Stress Test Scenarios ──────────────────────────
   // Server-side payload schema: tenantId/userId are set server-side, never trusted from client.
+  // NOTE: drizzle-zod v0.7 caps `real` columns at 8_388_607 (the float32 mantissa
+  // limit), which wrongly rejects large portfolio snapshot amounts (₹ crore values).
+  // Override the numeric fields with plain numbers so full portfolio values validate.
   const stressScenarioBodySchema = insertStressScenarioSchema
     .omit({ tenantId: true, userId: true, lastComputedAt: true })
-    .partial({ description: true, sectorDrawdowns: true, mcapDrawdowns: true, recoveryMonths: true, lastCurrentValue: true, lastStressedValue: true, lastImpact: true, lastImpactPct: true })
-    .extend({ lastComputedAt: sifZ.coerce.date().nullish() });
+    .partial({ description: true, sectorDrawdowns: true, mcapDrawdowns: true, classDrawdowns: true, recoveryMonths: true, lastCurrentValue: true, lastStressedValue: true, lastImpact: true, lastImpactPct: true })
+    .extend({
+      equityDrawdown: sifZ.number(),
+      lastCurrentValue: sifZ.number().nullish(),
+      lastStressedValue: sifZ.number().nullish(),
+      lastImpact: sifZ.number().nullish(),
+      lastImpactPct: sifZ.number().nullish(),
+      lastComputedAt: sifZ.coerce.date().nullish(),
+    });
 
   app.get("/api/stress-scenarios", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertTriangle, TrendingDown, Shield, Activity, Play, Plus, Save, Trash2, Pencil } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -23,6 +24,7 @@ interface Scenario {
   equityDrawdown: number;
   sectorDrawdowns?: Record<string, number>;
   mcapDrawdowns?: Record<string, number>;
+  classDrawdowns?: Record<string, number>;
   recoveryMonths: number;
   isCustom?: boolean;
 }
@@ -34,6 +36,7 @@ interface SavedScenario {
   equityDrawdown: number;
   sectorDrawdowns: Record<string, number> | null;
   mcapDrawdowns: Record<string, number> | null;
+  classDrawdowns: Record<string, number> | null;
   recoveryMonths: number;
   lastCurrentValue: number | null;
   lastStressedValue: number | null;
@@ -50,6 +53,7 @@ interface CustomForm {
   recoveryMonths: string;
   sectorDrawdowns: Array<{ key: string; value: string }>;
   mcapDrawdowns: Array<{ cap: string; value: string }>;
+  classDrawdowns: Array<{ key: string; value: string }>;
 }
 
 const emptyForm = (): CustomForm => ({
@@ -60,6 +64,7 @@ const emptyForm = (): CustomForm => ({
   recoveryMonths: "10",
   sectorDrawdowns: [],
   mcapDrawdowns: [],
+  classDrawdowns: [],
 });
 
 const SCENARIOS: Scenario[] = [
@@ -121,6 +126,16 @@ const BEHAVIOR_LABELS: Record<AssetBehavior, string> = {
   insurance: "Insurance",
 };
 
+// Asset classes whose crash behaviour can be overridden per scenario. Equity is
+// driven by the main "Equity Drawdown %" field, so it's excluded here.
+const CLASS_OPTIONS: { value: AssetBehavior; label: string }[] = [
+  { value: "commodity", label: "Commodity" },
+  { value: "debt", label: "Debt / Fixed income" },
+  { value: "cash", label: "Cash" },
+  { value: "private", label: "Private equity" },
+  { value: "insurance", label: "Insurance" },
+];
+
 // Classify a portfolio line into a crisis behaviour bucket. Server-synthesised entries
 // carry an authoritative `type`; user-created manual portfolios (e.g. "LRS – Bank Cash",
 // "LRS – Bonds and Debentures") only carry a generic equity-style type, so fall back to
@@ -181,15 +196,20 @@ function computeStress(
 
     let drawdown: number;
 
+    // Per-scenario asset-class override (signed %, e.g. commodity +8 or debt -5).
+    // When present it replaces the default assumption for that behaviour.
+    const cd = scenario.classDrawdowns;
+    const override = cd && cd[behavior] !== undefined && isFinite(cd[behavior]) ? cd[behavior] / 100 : undefined;
+
     if (behavior === "cash" || behavior === "debt" || behavior === "insurance") {
-      // Capital-preserving / fixed-value assets hold steady in a crisis.
-      drawdown = 0;
+      // Capital-preserving / fixed-value assets hold steady in a crisis (unless overridden).
+      drawdown = override ?? 0;
     } else if (behavior === "commodity") {
-      // Commodities (gold) rally in a flight to safety.
-      drawdown = commodityMove(scenario.equityDrawdown);
+      // Commodities (gold) rally in a flight to safety (unless overridden).
+      drawdown = override ?? commodityMove(scenario.equityDrawdown);
     } else if (behavior === "private") {
       // Private equity is marked down less and more slowly — roughly half the public drop.
-      drawdown = (scenario.equityDrawdown / 100) * 0.5;
+      drawdown = override ?? (scenario.equityDrawdown / 100) * 0.5;
     } else {
       // Equities (direct, MF, PMS, foreign): full drawdown, refined by sector / market-cap shocks.
       drawdown = scenario.equityDrawdown / 100;
@@ -278,6 +298,7 @@ function savedToScenario(s: SavedScenario): Scenario {
     equityDrawdown: s.equityDrawdown,
     sectorDrawdowns: s.sectorDrawdowns || undefined,
     mcapDrawdowns: s.mcapDrawdowns || undefined,
+    classDrawdowns: s.classDrawdowns || undefined,
     recoveryMonths: s.recoveryMonths,
     isCustom: true,
   };
@@ -352,8 +373,17 @@ export default function StressTest() {
       const v = parseFloat(value);
       if (k && !isNaN(v)) mcapDrawdowns[k] = v > 0 ? -v : v;
     }
+    // Asset-class overrides keep the sign the user enters — commodities can rally
+    // (positive) in a flight to safety, so we don't force these to be negative.
+    const classDrawdowns: Record<string, number> = {};
+    for (const { key, value } of form.classDrawdowns) {
+      const k = key.trim();
+      const v = parseFloat(value);
+      if (k && !isNaN(v)) classDrawdowns[k] = v;
+    }
     const hasSector = Object.keys(sectorDrawdowns).length > 0;
     const hasMcap = Object.keys(mcapDrawdowns).length > 0;
+    const hasClass = Object.keys(classDrawdowns).length > 0;
 
     const scenario: Scenario = {
       id: form.id || "custom-draft",
@@ -363,6 +393,7 @@ export default function StressTest() {
       equityDrawdown,
       sectorDrawdowns: hasSector ? sectorDrawdowns : undefined,
       mcapDrawdowns: hasMcap ? mcapDrawdowns : undefined,
+      classDrawdowns: hasClass ? classDrawdowns : undefined,
       recoveryMonths,
       isCustom: true,
     };
@@ -372,6 +403,7 @@ export default function StressTest() {
       equityDrawdown,
       sectorDrawdowns: hasSector ? sectorDrawdowns : null,
       mcapDrawdowns: hasMcap ? mcapDrawdowns : null,
+      classDrawdowns: hasClass ? classDrawdowns : null,
       recoveryMonths,
     };
     return { scenario, payload };
@@ -434,6 +466,7 @@ export default function StressTest() {
       equityDrawdown: activeScenario.equityDrawdown,
       sectorDrawdowns: activeScenario.sectorDrawdowns || null,
       mcapDrawdowns: activeScenario.mcapDrawdowns || null,
+      classDrawdowns: activeScenario.classDrawdowns || null,
       recoveryMonths: activeScenario.recoveryMonths,
       lastCurrentValue: result.currentValue,
       lastStressedValue: result.stressedValue,
@@ -458,6 +491,7 @@ export default function StressTest() {
       recoveryMonths: String(s.recoveryMonths),
       sectorDrawdowns: Object.entries(s.sectorDrawdowns || {}).map(([key, value]) => ({ key, value: String(value) })),
       mcapDrawdowns: Object.entries(s.mcapDrawdowns || {}).map(([cap, value]) => ({ cap, value: String(value) })),
+      classDrawdowns: Object.entries(s.classDrawdowns || {}).map(([key, value]) => ({ key, value: String(value) })),
     });
     setShowForm(true);
   };
@@ -638,6 +672,13 @@ export default function StressTest() {
                       ))}
                     </div>
                   )}
+                  {s.classDrawdowns && Object.keys(s.classDrawdowns).length > 0 && (
+                    <div className="text-xs text-muted-foreground">
+                      {Object.entries(s.classDrawdowns).map(([cls, dd]) => (
+                        <span key={cls} className="mr-2">{BEHAVIOR_LABELS[cls as AssetBehavior] || cls}: {dd > 0 ? "+" : ""}{dd.toFixed(2)}%</span>
+                      ))}
+                    </div>
+                  )}
                   <div className="text-xs text-muted-foreground flex items-center gap-1">
                     <Activity className="size-3" />
                     Recovery: ~{s.recoveryMonths} months
@@ -754,7 +795,7 @@ export default function StressTest() {
                   <span className="font-medium">Asset-class assumptions:</span> equities take the full
                   scenario drawdown (refined by sector / market-cap shocks); private equity is marked down
                   ~half as much; debt &amp; fixed income, insurance and cash hold their value; commodities
-                  rise in a flight to safety.
+                  rise in a flight to safety. Any asset-class overrides set on this scenario replace these defaults.
                 </div>
               </div>
 
@@ -942,6 +983,72 @@ export default function StressTest() {
                   </Button>
                 </div>
               ))}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>Asset-Class Drawdowns (optional)</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setForm({ ...form, classDrawdowns: [...form.classDrawdowns, { key: "", value: "" }] })}
+                  data-testid="button-add-class"
+                >
+                  <Plus className="size-3 mr-1" /> Add
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Override how a class behaves in this scenario (e.g. Commodity +8 for a gold rally, Debt -5).
+                Leave blank to use defaults.
+              </p>
+              {form.classDrawdowns.map((row, i) => {
+                const used = new Set(form.classDrawdowns.map((r) => r.key).filter((_, j) => j !== i));
+                return (
+                  <div key={i} className="flex gap-2">
+                    <Select
+                      value={row.key}
+                      onValueChange={(val) => {
+                        const next = [...form.classDrawdowns];
+                        next[i] = { ...next[i], key: val };
+                        setForm({ ...form, classDrawdowns: next });
+                      }}
+                    >
+                      <SelectTrigger className="flex-1" data-testid={`select-class-key-${i}`}>
+                        <SelectValue placeholder="Asset class" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CLASS_OPTIONS.filter((o) => o.value === row.key || !used.has(o.value)).map((o) => (
+                          <SelectItem key={o.value} value={o.value} data-testid={`select-class-option-${o.value}-${i}`}>
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      type="number"
+                      value={row.value}
+                      onChange={(e) => {
+                        const next = [...form.classDrawdowns];
+                        next[i] = { ...next[i], value: e.target.value };
+                        setForm({ ...form, classDrawdowns: next });
+                      }}
+                      placeholder="+8"
+                      className="font-mono w-24"
+                      data-testid={`input-class-value-${i}`}
+                    />
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => setForm({ ...form, classDrawdowns: form.classDrawdowns.filter((_, j) => j !== i) })}
+                      data-testid={`button-remove-class-${i}`}
+                    >
+                      <Trash2 className="size-4 text-red-500" />
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

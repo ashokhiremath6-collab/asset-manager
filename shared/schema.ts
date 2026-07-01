@@ -756,6 +756,7 @@ export const stressScenarios = pgTable("stress_scenarios", {
   equityDrawdown: real("equity_drawdown").notNull(),
   sectorDrawdowns: jsonb("sector_drawdowns").$type<Record<string, number>>(),
   mcapDrawdowns: jsonb("mcap_drawdowns").$type<Record<string, number>>(),
+  classDrawdowns: jsonb("class_drawdowns").$type<Record<string, number>>(),
   recoveryMonths: integer("recovery_months").notNull().default(0),
   lastCurrentValue: real("last_current_value"),
   lastStressedValue: real("last_stressed_value"),
