@@ -32,8 +32,8 @@ interface User {
 
 function formatInr(n: number | null | undefined, suffix = ""): string {
   if (n == null) return "—";
-  if (n >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr${suffix}`;
-  if (n >= 1e5) return `₹${(n / 1e5).toFixed(0)} L${suffix}`;
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr${suffix}`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L${suffix}`;
   return `₹${n.toLocaleString("en-IN")}${suffix}`;
 }
 
@@ -235,7 +235,7 @@ export default function SIFDirectory() {
                         {s.expenseRatioPct != null ? `${s.expenseRatioPct.toFixed(2)}%` : "—"}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
-                        {s.aumInrCr != null ? `₹${s.aumInrCr.toLocaleString("en-IN")} Cr` : "—"}
+                        {s.aumInrCr != null ? `₹${s.aumInrCr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr` : "—"}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Link href={`/sif/${s.id}`}>

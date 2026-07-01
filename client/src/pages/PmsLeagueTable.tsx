@@ -173,7 +173,7 @@ const fmtNum = (v: number | null | undefined, decimals = 2) => {
 
 const fmtAum = (v: number | null | undefined) => {
   if (v == null) return "—";
-  return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+  return `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr`;
 };
 
 function colorClass(v: number | null | undefined, invert = false) {

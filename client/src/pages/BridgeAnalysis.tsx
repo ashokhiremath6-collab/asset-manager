@@ -15,8 +15,8 @@ function fmtCr(val: number, currency = "INR") {
   const abs = Math.abs(val);
   const sign = val < 0 ? "-" : "";
   const sym = currency === "INR" ? "₹" : "$";
-  if (abs >= 1e7) return `${sign}${sym}${(abs / 1e7).toFixed(0)} Cr`;
-  if (abs >= 1e5) return `${sign}${sym}${(abs / 1e5).toFixed(0)} L`;
+  if (abs >= 1e7) return `${sign}${sym}${(abs / 1e7).toFixed(2)} Cr`;
+  if (abs >= 1e5) return `${sign}${sym}${(abs / 1e5).toFixed(2)} L`;
   if (abs >= 1000) return `${sign}${sym}${(abs / 1e3).toFixed(0)}K`;
   return `${sign}${sym}${abs.toFixed(0)}`;
 }

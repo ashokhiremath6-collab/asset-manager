@@ -24,8 +24,8 @@ const fmtPct = (n: number | null | undefined) =>
 
 const fmtCr = (n: number | null | undefined) => {
   if (n == null) return "—";
-  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr`;
-  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(0)} L`;
+  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
   return `₹${n.toFixed(0)}`;
 };
 

@@ -171,13 +171,13 @@ const fmtNum = (v: number | null, decimals = 2) => {
 
 const fmtLacs = (v: number | null) => {
   if (v == null) return "--";
-  return (v / 100000).toFixed(0) + "L";
+  return (v / 100000).toFixed(2) + "L";
 };
 const fmtLakhs = fmtLacs;
 
 const fmtAum = (v: number | null) => {
   if (v == null) return null;
-  return `₹${Math.round(v).toLocaleString("en-IN")} Cr`;
+  return `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr`;
 };
 
 const decisionColors: Record<string, string> = {

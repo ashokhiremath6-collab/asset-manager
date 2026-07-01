@@ -99,8 +99,8 @@ function fmtPlain(v: number | null | undefined, dec = 2) {
 
 function fmtAum(v: number | null | undefined) {
   if (v == null) return "—";
-  if (v >= 1000) return `₹${(v / 1000).toFixed(0)}k Cr`;
-  return `₹${v.toFixed(0)} Cr`;
+  if (v >= 1000) return `₹${(v / 1000).toFixed(2)}k Cr`;
+  return `₹${v.toFixed(2)} Cr`;
 }
 
 const DECISION_CONFIG: Record<string, { color: string; bg: string }> = {

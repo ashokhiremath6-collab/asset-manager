@@ -60,8 +60,8 @@ const fmtPct = (v: number | null | undefined) => {
 
 const fmtCr = (v: number | null | undefined) => {
   if (v == null) return "—";
-  if (Math.abs(v) >= 100) return `₹${(v).toFixed(0)} Cr`;
-  return `₹${v.toFixed(0)} Cr`;
+  if (Math.abs(v) >= 100) return `₹${(v).toFixed(2)} Cr`;
+  return `₹${v.toFixed(2)} Cr`;
 };
 
 function colorClass(v: number | null | undefined, threshold: number = 0) {

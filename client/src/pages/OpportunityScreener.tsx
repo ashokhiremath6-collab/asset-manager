@@ -82,9 +82,9 @@ function fmtMcap(v: number | null | undefined, country: string | null): string {
   if (country === "India") {
     // raw is currency units; convert paise→rupees may not apply. Yahoo returns INR directly for .NS
     const cr = v / 1e7;
-    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(0)} L Cr`;
-    if (cr >= 1e3) return `₹${(cr / 1e3).toFixed(0)} K Cr`;
-    return `₹${cr.toFixed(0)} Cr`;
+    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(2)} L Cr`;
+    if (cr >= 1e3) return `₹${(cr / 1e3).toFixed(2)} K Cr`;
+    return `₹${cr.toFixed(2)} Cr`;
   }
   if (v >= 1e12) return `$${(v / 1e12).toFixed(0)}T`;
   if (v >= 1e9) return `$${(v / 1e9).toFixed(0)}B`;

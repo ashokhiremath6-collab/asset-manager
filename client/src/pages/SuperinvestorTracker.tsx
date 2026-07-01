@@ -20,7 +20,7 @@ interface OverlapRow { companyName: string; ticker: string | null; sector: strin
 
 const fmtPct = (n: number | null) => n == null ? "—" : `${n.toFixed(2)}%`;
 const fmtNum = (n: number | null) => n == null ? "—" : n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-const fmtCr = (n: number | null) => n == null ? "—" : `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+const fmtCr = (n: number | null) => n == null ? "—" : `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr`;
 
 function InvestorPicker({ value, onChange, options, placeholder, testId }: { value: string; onChange: (v: string) => void; options: string[]; placeholder: string; testId: string }) {
   const [open, setOpen] = useState(false);

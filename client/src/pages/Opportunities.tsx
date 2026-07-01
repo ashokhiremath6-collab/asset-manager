@@ -415,7 +415,7 @@ function SectorSnapshot({ financials }: { financials: any[] }) {
     { label: "Median Rev Growth", value: median(revGr), fmt: (v: number) => (v >= 0 ? "+" : "") + v.toFixed(2) + "%", color: (v: number) => v >= 15 ? "text-emerald-700 font-semibold" : v >= 5 ? "text-amber-600" : "text-red-600" },
     { label: "Avg D/E", value: avg(de), fmt: (v: number) => v.toFixed(2), color: (v: number) => v < 0.5 ? "text-emerald-700 font-semibold" : v < 1 ? "text-amber-600" : "text-red-600" },
     { label: "Avg Div Yield", value: avg(divYld), fmt: (v: number) => v.toFixed(2) + "%", color: () => "" },
-    { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(0) + "L Cr" : v.toFixed(0) + " Cr", color: () => "" },
+    { label: "Total MCap", value: mcap.length ? mcap.reduce((a, b) => a + b, 0) : null, fmt: (v: number) => v >= 100000 ? (v / 100000).toFixed(2) + "L Cr" : v.toFixed(2) + " Cr", color: () => "" },
   ];
 
   const peRange = range(pe);

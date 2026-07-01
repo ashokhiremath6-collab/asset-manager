@@ -44,8 +44,8 @@ const INSTRUMENT_TYPES = [
 
 function fmtINR(v: number | null | undefined): string {
   if (v == null) return "—";
-  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(0)} Cr`;
-  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(0)} L`;
+  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 

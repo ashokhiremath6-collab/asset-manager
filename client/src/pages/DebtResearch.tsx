@@ -968,9 +968,9 @@ function fmtNum(v: number | null, suffix = "", dec = 1) {
 }
 function fmtAum(v: number | null) {
   if (v == null) return <span className="text-muted-foreground">—</span>;
-  if (v >= 100000) return <span>{(v / 100000).toFixed(0)}L Cr</span>;
-  if (v >= 1000) return <span>{(v / 1000).toFixed(0)}k Cr</span>;
-  return <span>{v.toFixed(0)} Cr</span>;
+  if (v >= 100000) return <span>{(v / 100000).toFixed(2)}L Cr</span>;
+  if (v >= 1000) return <span>{(v / 1000).toFixed(2)}k Cr</span>;
+  return <span>{v.toFixed(2)} Cr</span>;
 }
 
 function LiveFundsSection({ categoryId }: { categoryId: string }) {

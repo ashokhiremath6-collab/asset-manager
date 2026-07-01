@@ -107,8 +107,8 @@ function fmtMarketCap(mc: number | null | undefined, cSym: string, isIndian: boo
   if (v == null || v <= 0) return "—";
   if (isIndian) {
     const cr = v / 1e7; // 1 crore = 1e7
-    if (cr >= 1e5) return `${cSym}${(cr / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 0 })} L Cr`;
-    return `${cSym}${cr.toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+    if (cr >= 1e5) return `${cSym}${(cr / 1e5).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L Cr`;
+    return `${cSym}${cr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr`;
   }
   if (v >= 1e12) return `${cSym}${(v / 1e12).toFixed(0)}T`;
   if (v >= 1e9) return `${cSym}${(v / 1e9).toFixed(0)}B`;
@@ -127,7 +127,7 @@ function formatYear(y: string): string {
 
 function fmtRevAxis(v: number, isIndian: boolean): string {
   if (isIndian) {
-    if (Math.abs(v) >= 100000) return `${(v / 100000).toFixed(0)}L`;
+    if (Math.abs(v) >= 100000) return `${(v / 100000).toFixed(2)}L`;
     return `${(v / 1000).toFixed(0)}k`;
   }
   if (Math.abs(v) >= 1e12) return `${(v / 1e12).toFixed(0)}T`;
@@ -137,7 +137,7 @@ function fmtRevAxis(v: number, isIndian: boolean): string {
 }
 
 function fmtRevTooltip(v: number, isIndian: boolean, cSym: string): string {
-  if (isIndian) return `${cSym}${(v / 1).toLocaleString("en-IN", { maximumFractionDigits: 0 })} Cr`;
+  if (isIndian) return `${cSym}${(v / 1).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr`;
   if (Math.abs(v) >= 1e12) return `${cSym}${(v / 1e12).toFixed(0)}T`;
   if (Math.abs(v) >= 1e9) return `${cSym}${(v / 1e9).toFixed(0)}B`;
   if (Math.abs(v) >= 1e6) return `${cSym}${(v / 1e6).toFixed(0)}M`;

@@ -87,8 +87,8 @@ interface CasResult {
 }
 
 const fmtINR = (v: number) => {
-  if (v >= 10000000) return `₹${(v / 10000000).toFixed(0)} Cr`;
-  if (v >= 100000) return `₹${(v / 100000).toFixed(0)} L`;
+  if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)} Cr`;
+  if (v >= 100000) return `₹${(v / 100000).toFixed(2)} L`;
   return `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 };
 

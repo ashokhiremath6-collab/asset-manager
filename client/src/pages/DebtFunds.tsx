@@ -765,7 +765,7 @@ export default function DebtFunds() {
                                   </div>
                                   <div>
                                     <div className="text-xs text-muted-foreground">AUM</div>
-                                    <div className="text-sm font-medium">{f.aum ? `₹${(f.aum / 100).toFixed(0)} Cr` : "—"}</div>
+                                    <div className="text-sm font-medium">{f.aum ? `₹${(f.aum / 100).toFixed(2)} Cr` : "—"}</div>
                                   </div>
                                   <div>
                                     <div className="text-xs text-muted-foreground">Expense Ratio</div>
@@ -1247,7 +1247,7 @@ export default function DebtFunds() {
                                 </TableCell>
                                 <TableCell className="text-right font-mono text-sm">{h.corpusPct.toFixed(2)}%</TableCell>
                                 <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                                  {h.marketValueCr != null ? `₹${h.marketValueCr.toFixed(0)} Cr` : "—"}
+                                  {h.marketValueCr != null ? `₹${h.marketValueCr.toFixed(2)} Cr` : "—"}
                                 </TableCell>
                               </TableRow>
                             ))}

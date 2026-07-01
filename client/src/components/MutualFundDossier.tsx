@@ -678,13 +678,13 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
               <div data-testid="text-investment-value">
                 <span className="text-[10px] text-muted-foreground block">Current Value</span>
                 <span className="font-mono text-sm font-semibold">
-                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCurrentValue / (perf.investmentCurrentValue >= 10000000 ? 10000000 : 100000)).toFixed(0)} {perf.investmentCurrentValue >= 10000000 ? "Cr" : "L"}
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCurrentValue / (perf.investmentCurrentValue >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCurrentValue >= 10000000 ? "Cr" : "L"}
                 </span>
               </div>
               <div data-testid="text-invested-cost">
                 <span className="text-[10px] text-muted-foreground block">Invested</span>
                 <span className="font-mono text-sm text-muted-foreground">
-                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCost / (perf.investmentCost >= 10000000 ? 10000000 : 100000)).toFixed(0)} {perf.investmentCost >= 10000000 ? "Cr" : "L"}
+                  {perf.investmentCurrency === "INR" ? "₹" : perf.investmentCurrency + " "}{(perf.investmentCost / (perf.investmentCost >= 10000000 ? 10000000 : 100000)).toFixed(2)} {perf.investmentCost >= 10000000 ? "Cr" : "L"}
                 </span>
               </div>
               {perf.investmentCurrentValue && perf.investmentCost && perf.investmentCost > 0 && (
@@ -1176,7 +1176,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                           <MetricRow label="Fund Manager" value={profileForm.fundManager || "—"} />
                           <MetricRow label="Benchmark" value={profileForm.benchmark || "—"} />
                           <MetricRow label="Investment Style" value={profileForm.investmentStyle || "—"} />
-                          <MetricRow label="AUM" value={profileForm.aum ? `₹${parseFloat(profileForm.aum).toLocaleString("en-IN")} Cr` : "—"} />
+                          <MetricRow label="AUM" value={profileForm.aum ? `₹${parseFloat(profileForm.aum).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr` : "—"} />
                           <MetricRow label="Expense Ratio" value={profileForm.expenseRatio ? `${profileForm.expenseRatio}%` : "—"} />
                           <MetricRow label="Exit Load" value={profileForm.exitLoad || "—"} />
                           {(!profileForm.fundManager || !profileForm.aum || !profileForm.expenseRatio) && (
@@ -1482,7 +1482,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                     </div>
                     <div>
                       <p className="text-[10px] text-muted-foreground mb-0.5">AUM</p>
-                      <p className="text-xs font-medium">{mfData?.aum ? `₹${mfData.aum.toLocaleString("en-IN")} Cr` : <span className="text-muted-foreground italic">Not set</span>}</p>
+                      <p className="text-xs font-medium">{mfData?.aum ? `₹${mfData.aum.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr` : <span className="text-muted-foreground italic">Not set</span>}</p>
                     </div>
                     <div>
                       <p className="text-[10px] text-muted-foreground mb-0.5">Expense Ratio</p>
@@ -1583,7 +1583,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                   <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
                                     <div>
                                       <p className="text-[10px] text-muted-foreground mb-0.5">AUM</p>
-                                      <p className="text-xs font-medium font-mono">{d.aum ? `₹${d.aum.toLocaleString("en-IN")} Cr` : "—"}</p>
+                                      <p className="text-xs font-medium font-mono">{d.aum ? `₹${d.aum.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr` : "—"}</p>
                                     </div>
                                     <div>
                                       <p className="text-[10px] text-muted-foreground mb-0.5">Launch Date</p>
@@ -2386,7 +2386,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
                         </div>
                       </TableCell>
                       <TableCell className="text-right font-mono text-muted-foreground">
-                        {h.marketValueCr != null ? `₹${h.marketValueCr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}` : "—"}
+                        {h.marketValueCr != null ? `₹${h.marketValueCr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                       </TableCell>
                     </TableRow>
                   ))

@@ -151,8 +151,8 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
 
   const fmtAmt = (v: number | null | undefined) => {
     if (v == null) return "--";
-    if (Math.abs(v) >= 1e7) return `${sym}${(v / 1e7).toFixed(0)} Cr`;
-    if (Math.abs(v) >= 1e5) return `${sym}${(v / 1e5).toFixed(0)} L`;
+    if (Math.abs(v) >= 1e7) return `${sym}${(v / 1e7).toFixed(2)} Cr`;
+    if (Math.abs(v) >= 1e5) return `${sym}${(v / 1e5).toFixed(2)} L`;
     return `${sym}${v.toLocaleString("en-IN")}`;
   };
 

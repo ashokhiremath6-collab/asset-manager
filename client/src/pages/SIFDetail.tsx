@@ -56,8 +56,8 @@ function fmtPct(n: number | null | undefined): string {
 }
 function fmtInr(n: number | null | undefined): string {
   if (n == null) return "—";
-  if (n >= 1e7) return `₹${(n / 1e7).toFixed(0)} Cr`;
-  if (n >= 1e5) return `₹${(n / 1e5).toFixed(0)} L`;
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
   return `₹${n.toLocaleString("en-IN")}`;
 }
 
@@ -259,7 +259,7 @@ export default function SIFDetail() {
                 <FieldCard label="Unhedged short limit" value={fmtPct(sif.unhedgedShortLimitPct)} />
                 <FieldCard label="Single issuer cap" value={fmtPct(sif.singleIssuerLimitPct)} />
                 <FieldCard label="Sector cap" value={fmtPct(sif.sectorLimitPct)} />
-                <FieldCard label="AUM" value={sif.aumInrCr != null ? `₹${sif.aumInrCr.toLocaleString("en-IN")} Cr (${sif.aumAsOf ?? "n/a"})` : null} />
+                <FieldCard label="AUM" value={sif.aumInrCr != null ? `₹${sif.aumInrCr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr (${sif.aumAsOf ?? "n/a"})` : null} />
               </div>
             </CardContent>
           </Card>

@@ -2440,7 +2440,7 @@ function ResearchIndustryView({ data }: { data: any[] }) {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barData} layout="vertical" margin={{ left: 0, right: 10, top: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                  <XAxis type="number" tickFormatter={(v) => `₹${(v / 1e7).toFixed(0)} Cr`} tick={{ fontSize: 10 }} />
+                  <XAxis type="number" tickFormatter={(v) => `₹${(v / 1e7).toFixed(2)} Cr`} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
                   <Tooltip
                     formatter={(value: number) => [formatCurrencyPlain(value), "Value"]}

@@ -60,7 +60,7 @@ interface ForensicReport {
 }
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
-const fmtCr = (v: number|null|undefined, dp = 0) =>
+const fmtCr = (v: number|null|undefined, dp = 2) =>
   v == null ? '—' : `₹${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp })} Cr`;
 const fmtX  = (v: number|null|undefined, dp = 2) => v == null ? '—' : `${v.toFixed(dp)}×`;
 const fmtPct = (v: number|null|undefined, dp = 1) => v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(dp)}%`;
@@ -346,7 +346,7 @@ export default function ForensicAnalysis() {
               <div className="flex flex-wrap gap-2 mt-2">
                 <Badge variant="outline" className="font-mono">{report.ticker}</Badge>
                 {report.currentMarketCap && (
-                  <Badge variant="secondary">Market Cap: ₹{report.currentMarketCap.toLocaleString('en-IN')} Cr</Badge>
+                  <Badge variant="secondary">Market Cap: ₹{report.currentMarketCap.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cr</Badge>
                 )}
                 <Badge variant="outline">{report.years.length} years of data</Badge>
               </div>
