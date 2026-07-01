@@ -19,7 +19,7 @@ import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
-  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2
+  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2, Trash2
 } from "lucide-react";
 
 function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
@@ -751,6 +751,11 @@ export default function DebtFunds() {
                                   onClick={() => openEdit(f)}
                                   data-testid={`button-edit-${f.id}`}>
                                   <Pencil className="h-3 w-3" />
+                                </Button>
+                                <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive"
+                                  onClick={() => setDeleteId(f.id)}
+                                  data-testid={`button-delete-${f.id}`}>
+                                  <Trash2 className="h-3 w-3" />
                                 </Button>
                               </div>
                             </TableCell>
