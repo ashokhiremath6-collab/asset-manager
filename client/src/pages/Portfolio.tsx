@@ -429,8 +429,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   <TableCell className="text-right font-mono text-xs">
                                     {(() => {
                                       if (isCash) return "—";
-                                      const irr = computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate);
-                                      if (irr === null) return <span className="text-muted-foreground text-xs">—</span>;
+                                      const irr = (h.irr !== null && h.irr !== undefined)
+                                        ? h.irr
+                                        : computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate);
+                                      if (irr === null || irr === undefined) return <span className="text-muted-foreground text-xs">—</span>;
                                       return (
                                         <span className={`font-semibold ${irr >= 0 ? "text-emerald-700 dark:text-emerald-600" : "text-red-600 dark:text-red-400"}`}>
                                           {irr.toFixed(2)}%

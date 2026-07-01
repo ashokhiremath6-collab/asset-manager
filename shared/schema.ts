@@ -141,6 +141,7 @@ export const equityHoldings = pgTable("equity_holdings", {
   currentValue: real("current_value"),
   gainValue: real("gain_value"),
   gainPct: real("gain_pct"),
+  irr: real("irr"),
   purchaseDate: text("purchase_date"),
   needsReview: boolean("needs_review").default(false).notNull(),
   rawHoldingText: text("raw_holding_text"),

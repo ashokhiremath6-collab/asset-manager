@@ -1339,6 +1339,7 @@ export async function registerRoutes(
             currentValue: h.currentValue || null,
             gainValue: h.gainValue || null,
             gainPct: h.gainPct || null,
+            irr: h.irrPct ?? null,
             purchaseDate: null,
             needsReview: h.needsReview || needsReview,
             rawHoldingText: h.rawHoldingText || h.companyName,
