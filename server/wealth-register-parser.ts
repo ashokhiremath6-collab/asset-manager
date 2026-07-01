@@ -440,3 +440,130 @@ export function parseWealthRegisterPms(buffer: Buffer): WealthPmsResult | null {
 
   return { isWealthRegister: true, reportTitle, reportDate, mandates };
 }
+
+// The Wealth Register report lists each property as a single line under the
+// "Real Estate Direct Property" subcategory, with the owning entity encoded in
+// the name as "Property Name\n(Entity:account:currency)". These share the exact
+// column layout as PMS mandates. This function extracts them so they can be
+// imported into the Real Estate module.
+
+export interface WealthRealEstateProperty {
+  propertyName: string;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  purchasePrice: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  irrPct: number | null;
+  allocationPct: number | null;
+  valuationDate: string | null;
+  rawText: string;
+}
+
+export interface WealthRealEstateResult {
+  isWealthRegister: true;
+  reportTitle: string;
+  reportDate: string | null;
+  properties: WealthRealEstateProperty[];
+}
+
+export function parseWealthRegisterRealEstate(buffer: Buffer): WealthRealEstateResult | null {
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return null;
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return null;
+  const ws = wb.Sheets[sheetName];
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+  const isWealthRegister = rawRows.slice(0, 4).some((row) =>
+    (row || []).some((cell: any) =>
+      typeof cell === "string" && cell.includes("Wealth Register Report")
+    )
+  );
+  if (!isWealthRegister) return null;
+
+  let reportDate: string | null = null;
+  let reportTitle = "Wealth Register Report";
+  const row1 = (rawRows[1] || []).find((c: any) => typeof c === "string" && c.includes("as on"));
+  if (row1) {
+    reportTitle = row1;
+    const dm = row1.match(/as on (\d{2}-\w{3}-\d{4})/i);
+    if (dm) reportDate = parseValuationDate(dm[1]) || dm[1];
+  }
+
+  let headerRowIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const col1 = String(row[1] || "").trim().toLowerCase();
+    const col3 = String(row[3] || "").trim().toLowerCase();
+    if (col1.includes("irr") && col3.includes("quantity")) { headerRowIndex = i; break; }
+  }
+  if (headerRowIndex < 0) return null;
+
+  const COL_NAME = 0, COL_IRR = 1, COL_ALLOC = 2, COL_QTY = 3;
+  const COL_VALDATE = 7, COL_PURCHVAL = 8, COL_CURVAL = 9, COL_GAINVAL = 10, COL_GAINPCT = 11;
+
+  const properties: WealthRealEstateProperty[] = [];
+  let inRealEstate = false;
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const nameRaw = row[COL_NAME];
+    if (!nameRaw || String(nameRaw).trim() === "") continue;
+
+    const nameStr = String(nameRaw).trim();
+    const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
+    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+
+    const qty = row[COL_QTY];
+    const hasQty = typeof qty === "number" && qty > 0;
+
+    if (!hasQty) {
+      // Header row: enter the Real Estate block on any "Real Estate ..." subcategory
+      // (e.g. "Real Estate Direct Property"), exit on the top-level "Real Estate"
+      // header and on any other section.
+      if (TOP_LEVEL_SECTIONS.has(nameLower)) inRealEstate = false;
+      else inRealEstate = nameLower.startsWith("real estate");
+      continue;
+    }
+
+    if (!inRealEstate) continue;
+
+    const { companyName, entityName, accountId, currency } = parseEntityBlock(nameStr);
+    const irrPct = extractIRR(row[COL_IRR]);
+    const alloc = typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null;
+    const purchasePrice = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+    const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+    const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+    let gainPct = typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null;
+    if (gainPct === null && gainValue !== null && purchasePrice && purchasePrice > 0) {
+      gainPct = (gainValue / purchasePrice) * 100;
+    }
+
+    properties.push({
+      propertyName: companyName,
+      entityName,
+      accountId,
+      currency: currency || "INR",
+      purchasePrice,
+      currentValue,
+      gainValue,
+      gainPct,
+      irrPct,
+      allocationPct: alloc != null ? alloc * 100 : null,
+      valuationDate: parseValuationDate(row[COL_VALDATE]),
+      rawText: nameStr.replace(/\n/g, " "),
+    });
+  }
+
+  return { isWealthRegister: true, reportTitle, reportDate, properties };
+}

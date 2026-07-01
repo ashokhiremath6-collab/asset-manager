@@ -17,7 +17,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
-import { tryParseWealthRegister, parseWealthRegisterPms, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
+import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -54,6 +54,30 @@ async function parseRealEstateFile(buffer: Buffer, filename: string, mimetype: s
     const n = parseFloat(String(v).replace(/[₹$,\s]/g, ""));
     return isFinite(n) ? n : null;
   };
+
+  if (isExcel) {
+    // Asset Vantage "Wealth Register Report" is a multi-section report, not a
+    // flat property table — extract its "Real Estate Direct Property" block.
+    const wr = parseWealthRegisterRealEstate(buffer);
+    if (wr && wr.properties.length > 0) {
+      return wr.properties.map((p) => ({
+        propertyName: p.propertyName,
+        propertyType: "Direct Property",
+        address: null,
+        city: null,
+        purchasePrice: p.purchasePrice,
+        currentValue: p.currentValue,
+        purchaseDate: p.valuationDate,
+        area: null,
+        ownership: p.entityName || null,
+        rentalIncome: null,
+        loanOutstanding: null,
+        status: "Owned",
+        notes: null,
+        source: "Wealth Register Report",
+      }));
+    }
+  }
 
   if (isCsv || isExcel) {
     const XLSX = await import("xlsx");
