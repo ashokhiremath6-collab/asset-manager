@@ -30,7 +30,7 @@ export default function ForeignStocksDetail() {
       <div className="text-center py-12">
         <p className="text-muted-foreground">Portfolio not found.</p>
         <Link href="/foreign-stocks">
-          <Button variant="link" className="mt-2">Back to Foreign Stocks</Button>
+          <Button variant="link" className="mt-2">Back to LRS</Button>
         </Link>
       </div>
     );
@@ -44,7 +44,7 @@ export default function ForeignStocksDetail() {
     <div className="space-y-4">
       <Link href="/foreign-stocks">
         <Button variant="ghost" size="sm" className="gap-1 text-muted-foreground" data-testid="button-back-to-foreign">
-          <ArrowLeft className="size-3.5" /> Back to Foreign Stocks
+          <ArrowLeft className="size-3.5" /> Back to LRS
         </Button>
       </Link>
       <Portfolio

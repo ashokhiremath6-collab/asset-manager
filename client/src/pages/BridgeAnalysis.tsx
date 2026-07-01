@@ -303,7 +303,7 @@ const TYPE_LABELS: Record<string, string> = {
   DIRECT_EQUITY:       "Direct Stocks",
   PMS:                 "PMS",
   MUTUAL_FUND:         "Equity Mutual Funds",
-  FOREIGN_STOCKS:      "LRS / Foreign Stocks",
+  FOREIGN_STOCKS:      "LRS",
   PRIVATE_INVESTMENTS: "Private Investments",
   PRIVATE_EQUITY:      "Private Equity",
   DEBT_FUND:           "Debt Funds",

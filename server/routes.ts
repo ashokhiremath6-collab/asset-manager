@@ -3261,7 +3261,7 @@ export async function registerRoutes(
         : portfolio.type === "MUTUAL_FUND" ? "Mutual Funds"
         : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
         : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
-        : portfolio.type === "FOREIGN_STOCKS" ? "Foreign Stocks"
+        : portfolio.type === "FOREIGN_STOCKS" ? "LRS"
         : portfolio.type;
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 

@@ -54,7 +54,7 @@ const TYPE_PRIORITY: Record<string, number> = {
 const TYPE_LABELS: Record<string, string> = {
   "DIRECT_EQUITY": "Direct Equity",
   "PMS": "PMS",
-  "FOREIGN_STOCKS": "Foreign Stocks",
+  "FOREIGN_STOCKS": "LRS",
   "MUTUAL_FUND": "Mutual Funds",
   "PRIVATE_INVESTMENT": "Private Inv.",
   "PRIVATE_EQUITY": "Private Equity",
@@ -209,7 +209,7 @@ export default function Research() {
     topTabs.push({ id: "pms", label: "PMS", Icon: Briefcase, count: pmsAllCompanyIds.length, type: "PMS" });
   }
   if (foreignGroups.length > 0) {
-    topTabs.push({ id: "foreign", label: "Foreign Stocks", Icon: Globe, count: foreignAllCompanyIds.length, type: "FOREIGN_STOCKS" });
+    topTabs.push({ id: "foreign", label: "LRS", Icon: Globe, count: foreignAllCompanyIds.length, type: "FOREIGN_STOCKS" });
   }
   mfGroups.forEach(g => {
     topTabs.push({ id: g.portfolioId, label: g.portfolioName, Icon: FolderOpen, count: g.companyIds.length, type: "MUTUAL_FUND" });

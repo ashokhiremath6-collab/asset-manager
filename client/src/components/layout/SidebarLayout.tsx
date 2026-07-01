@@ -62,7 +62,7 @@ const PORTFOLIO_TYPES = [
   { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
   { type: "FIXED_INCOME", label: "Fixed Income", icon: Scale, href: "/fixed-income" },
-  { type: "FOREIGN_STOCKS", label: "Foreign Stocks", icon: Globe, href: "/foreign-stocks" },
+  { type: "FOREIGN_STOCKS", label: "LRS", icon: Globe, href: "/foreign-stocks" },
   { type: "INSURANCE", label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
   { type: "MANUAL_PORTFOLIO", label: "My Portfolio", icon: BookOpen, href: "/manual-portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },

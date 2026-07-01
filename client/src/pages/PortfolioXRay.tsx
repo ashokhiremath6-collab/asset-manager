@@ -14,7 +14,7 @@ import { AlertTriangle, BarChart3, Layers, Target, TrendingUp } from "lucide-rea
 const TYPE_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
   PMS: "PMS",
-  FOREIGN_STOCKS: "Foreign Stocks",
+  FOREIGN_STOCKS: "LRS",
   MUTUAL_FUND: "Mutual Funds",
 };
 

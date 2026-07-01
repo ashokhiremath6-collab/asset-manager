@@ -72,7 +72,7 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setShowCreate(false);
       setNewPortfolio({ name: "", manager: "", description: "", market: "US", currency: "USD", entityId: "" });
-      toast({ title: "Foreign stocks portfolio created" });
+      toast({ title: "LRS portfolio created" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -83,7 +83,7 @@ export default function ForeignStocks() {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: "Foreign stocks portfolio deleted" });
+      toast({ title: "LRS portfolio deleted" });
     },
   });
 
@@ -144,7 +144,7 @@ export default function ForeignStocks() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight" data-testid="text-foreign-stocks-title">Foreign Stocks</h1>
+          <h1 className="text-2xl font-bold tracking-tight" data-testid="text-foreign-stocks-title">LRS</h1>
           <p className="text-muted-foreground text-sm mt-1">Track and analyze your international equity investments</p>
         </div>
         <div className="flex gap-2">
@@ -159,7 +159,7 @@ export default function ForeignStocks() {
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Add Foreign Stocks Portfolio</DialogTitle>
+              <DialogTitle>Add LRS Portfolio</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 mt-4">
               <div>
@@ -239,7 +239,7 @@ export default function ForeignStocks() {
                 disabled={!newPortfolio.name.trim() || createMutation.isPending}
                 onClick={() => createMutation.mutate(newPortfolio)}
               >
-                {createMutation.isPending ? "Creating..." : "Create Foreign Stocks Portfolio"}
+                {createMutation.isPending ? "Creating..." : "Create LRS Portfolio"}
               </Button>
             </div>
           </DialogContent>
@@ -259,7 +259,7 @@ export default function ForeignStocks() {
           {wealthStep === "upload" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                Upload your DBS Wealth Register Report Excel file. The report will be parsed and each LRS sub-category (Bank Cash, Bonds, Stocks, etc.) will become a separate Foreign Stocks portfolio.
+                Upload your DBS Wealth Register Report Excel file. The report will be parsed and each LRS sub-category (Bank Cash, Bonds, Stocks, etc.) will become a separate LRS portfolio.
               </p>
               <div
                 className="border-2 border-dashed border-muted rounded-lg p-8 text-center cursor-pointer hover:border-primary/50 transition-colors"
@@ -399,7 +399,7 @@ export default function ForeignStocks() {
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Globe className="size-12 text-muted-foreground/40 mb-4" />
-            <h3 className="text-lg font-semibold mb-2">No foreign stock portfolios yet</h3>
+            <h3 className="text-lg font-semibold mb-2">No LRS portfolios yet</h3>
             <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
               Add your international equity holdings to track them alongside your Indian portfolio.
               You can import holdings from Excel just like your other portfolios.

@@ -193,7 +193,7 @@ export interface InsightRequest {
 
 const TYPE_PROMPTS: Record<string, string> = {
   portfolio_health: `Perform a comprehensive portfolio health check. Analyze:
-1. Overall allocation across all asset classes: Direct Equity, PMS, MF, Foreign Stocks, Debt Funds, Fixed Income (bonds/NCDs/G-Secs), Insurance, Private Investments, Private Equity
+1. Overall allocation across all asset classes: Direct Equity, PMS, MF, LRS, Debt Funds, Fixed Income (bonds/NCDs/G-Secs), Insurance, Private Investments, Private Equity
 2. Equity vs Debt vs Alternatives split — is the allocation appropriate for an HNI?
 3. Concentration risk — any single stock >10% of total portfolio? Any sector >30%?
 4. Debt portfolio quality — duration risk, credit quality (AAA vs AA vs lower), YTM vs inflation
