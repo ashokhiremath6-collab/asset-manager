@@ -17,7 +17,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
-import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
+import { tryParseWealthRegister, parseWealthRegisterPms, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -1366,6 +1366,97 @@ export async function registerRoutes(
       res.json({ created });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to import portfolios" });
+    }
+  });
+
+  // ─── PMS Wealth Register Upload (preview mandates) ──────────────────────────
+  app.post("/api/pms/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const result = parseWealthRegisterPms(file.buffer);
+      if (!result) {
+        res.status(400).json({ message: "File does not appear to be a Wealth Register Report. Please upload the correct Excel file." });
+        return;
+      }
+      if (result.mandates.length === 0) {
+        res.status(400).json({ message: "No Equity PMS mandates were found in this Wealth Register Report." });
+        return;
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  // ─── PMS Wealth Register Confirm (one PMS portfolio per mandate) ────────────
+  app.post("/api/pms/confirm-wealth-register", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
+      const { mandates, reportDate } = req.body as {
+        mandates: WealthPmsMandate[];
+        reportDate: string | null;
+      };
+      if (!mandates || !Array.isArray(mandates) || mandates.length === 0) {
+        res.status(400).json({ message: "No PMS mandates provided" }); return;
+      }
+
+      const created: { portfolioName: string; entityName: string }[] = [];
+      for (const m of mandates) {
+        const { entityId, needsReview } = await resolveEntityId(m.entityName || "", userId);
+        const asOfDate = m.valuationDate || reportDate || new Date().toISOString().split("T")[0];
+
+        const portfolio = await storage.createPortfolio({
+          name: m.name,
+          type: "PMS",
+          market: "India",
+          currency: "INR",
+          description: `Imported from Wealth Register Report (${reportDate || asOfDate}).`,
+          entityId,
+          userId,
+          tenantId,
+        });
+
+        const snapshot = await storage.createSnapshot({
+          asOfDate,
+          sourceName: "Wealth Register Report",
+          totalValue: m.currentValue ?? null,
+          portfolioId: portfolio.id,
+        });
+
+        await storage.createHoldings([{
+          snapshotId: snapshot.id,
+          entityId,
+          companyName: m.name,
+          ticker: null,
+          exchange: null,
+          market: "India",
+          currency: "INR",
+          accountId: m.accountId || null,
+          quantity: 1,
+          lotSize: null,
+          avgCost: m.invested ?? null,
+          allocationPct: m.allocationPct ?? null,
+          purchaseValue: m.invested ?? null,
+          marketPrice: m.currentValue ?? null,
+          currentValue: m.currentValue ?? null,
+          gainValue: m.gainValue ?? null,
+          gainPct: m.gainPct ?? null,
+          irr: m.irrPct ?? null,
+          purchaseDate: null,
+          needsReview: !m.entityName || needsReview,
+          rawHoldingText: m.rawText || m.name,
+          rawRowJson: { irr: m.irrPct, valuationDate: m.valuationDate, accountId: m.accountId, isPmsMandate: true },
+        }]);
+
+        created.push({ portfolioName: m.name, entityName: m.entityName || "" });
+      }
+
+      res.json({ created });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to import PMS mandates" });
     }
   });
 

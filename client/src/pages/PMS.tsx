@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
-  Upload, Loader2,
+  FileSpreadsheet, Loader2,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -71,83 +71,58 @@ export default function PMS() {
     name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
   });
 
-  // Import PMS dialog
-  const [showImport, setShowImport] = useState(false);
-  const [importEntityId, setImportEntityId] = useState("");
-  const [importName, setImportName] = useState("");
-  const [importManager, setImportManager] = useState("");
-  const [importMarket, setImportMarket] = useState("India");
-  const [importCurrency, setImportCurrency] = useState("INR");
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importPassword, setImportPassword] = useState("");
-  const [importPreview, setImportPreview] = useState<any>(null);
-  const [parsing, setParsing] = useState(false);
-  const [importing, setImporting] = useState(false);
+  // Import from Wealth Register (Asset Vantage) — one PMS portfolio per mandate
+  const excelInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [wrResult, setWrResult] = useState<any>(null); // { reportTitle, reportDate, mandates: [] }
+  const [wrSelected, setWrSelected] = useState<Set<number>>(new Set());
+  const [importingWr, setImportingWr] = useState(false);
 
-  const resetImport = () => {
-    setImportEntityId(""); setImportName(""); setImportManager("");
-    setImportMarket("India"); setImportCurrency("INR");
-    setImportFile(null); setImportPassword(""); setImportPreview(null);
-    setParsing(false); setImporting(false);
-  };
-
-  const handleParse = async () => {
-    if (!importFile) return;
-    setParsing(true);
+  const handleWrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file
+    if (!file) return;
+    setUploading(true);
     try {
-      const result = await api.uploadSnapshot(importFile, importPassword || undefined);
-      setImportPreview(result);
-      if (!importName.trim()) setImportName(importFile.name.replace(/\.[^.]+$/, ""));
+      const result = await api.uploadPmsWealthRegister(file);
+      setWrResult(result);
+      setWrSelected(new Set(result.mandates.map((_: any, i: number) => i)));
     } catch (err: any) {
-      if (err.code === "PASSWORD_REQUIRED") {
-        toast({ title: "Password required", description: "This PDF is protected. Enter its password and parse again.", variant: "destructive" });
-      } else {
-        toast({ title: "Could not read file", description: err.message || "Parse failed", variant: "destructive" });
-      }
+      toast({ title: "Could not read file", description: err.message || "Parse failed", variant: "destructive" });
     } finally {
-      setParsing(false);
+      setUploading(false);
     }
   };
 
-  const handleImport = async () => {
-    if (!importPreview || !importEntityId || !(importPreview.totalHoldings > 0)) return;
-    setImporting(true);
-    let createdId: string | null = null;
+  const toggleWr = (i: number) => setWrSelected(prev => {
+    const n = new Set(prev);
+    if (n.has(i)) n.delete(i); else n.add(i);
+    return n;
+  });
+
+  const toggleWrAll = () => setWrSelected(prev =>
+    prev.size === (wrResult?.mandates.length ?? 0)
+      ? new Set()
+      : new Set((wrResult?.mandates || []).map((_: any, i: number) => i))
+  );
+
+  const closeWr = () => { setWrResult(null); setWrSelected(new Set()); setImportingWr(false); };
+
+  const handleWrImport = async () => {
+    if (!wrResult) return;
+    const selected = wrResult.mandates.filter((_: any, i: number) => wrSelected.has(i));
+    if (selected.length === 0) return;
+    setImportingWr(true);
     try {
-      const portfolio = await api.createPortfolio({
-        name: importName.trim() || "Imported PMS",
-        manager: importManager.trim() || null,
-        market: importMarket,
-        currency: importCurrency,
-        entityId: importEntityId,
-        type: "PMS",
-      });
-      createdId = portfolio.id;
-      await api.confirmSnapshot({
-        holdings: importPreview.preview,
-        asOfDate: importPreview.asOfDate,
-        sourceName: importFile?.name || "PMS Import",
-        portfolioId: portfolio.id,
-      });
+      const res = await api.confirmPmsWealthRegister({ mandates: selected, reportDate: wrResult.reportDate });
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: "PMS imported", description: `${importPreview.totalHoldings} holdings added` });
-      const newId = portfolio.id;
-      setShowImport(false);
-      resetImport();
-      window.location.href = `/pms/${newId}`;
+      toast({ title: "PMS imported", description: `${res.created?.length ?? selected.length} PMS portfolio${(res.created?.length ?? selected.length) !== 1 ? "s" : ""} created` });
+      closeWr();
     } catch (err: any) {
-      // Confirm failed after the portfolio was created — clean up the orphaned empty portfolio.
-      if (createdId) {
-        try {
-          await api.deletePortfolio(createdId);
-        } catch { /* best-effort cleanup */ }
-        queryClient.invalidateQueries({ queryKey: ["pms-list"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
-      }
       toast({ title: "Import failed", description: err.message || "Could not import", variant: "destructive" });
-      setImporting(false);
+      setImportingWr(false);
     }
   };
 
@@ -275,8 +250,9 @@ export default function PMS() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-        <Button variant="outline" onClick={() => setShowImport(true)} data-testid="button-import-pms">
-          <Upload className="size-4 mr-2" /> Import PMS
+        <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
+        <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
+          {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
         </Button>
         <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
@@ -472,8 +448,8 @@ export default function PMS() {
               Add your Portfolio Management Service holdings to track them alongside your direct equity portfolio.
             </p>
             <div className="flex items-center gap-2">
-              <Button variant="outline" data-testid="button-import-pms-empty" onClick={() => setShowImport(true)}>
-                <Upload className="size-4 mr-2" /> Import PMS File
+              <Button variant="outline" data-testid="button-import-pms-empty" onClick={() => excelInputRef.current?.click()} disabled={uploading}>
+                {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
               </Button>
               <Button data-testid="button-add-pms-empty" onClick={() => setShowCreate(true)}>
                 <Plus className="size-4 mr-2" /> Add Your First PMS
@@ -610,138 +586,73 @@ export default function PMS() {
         </Card>
       )}
 
-      {/* Import PMS Dialog */}
-      <Dialog open={showImport} onOpenChange={o => { setShowImport(o); if (!o) resetImport(); }}>
-        <DialogContent className="max-w-lg">
+      {/* Import PMS from Wealth Register — mandate selection */}
+      <Dialog open={!!wrResult} onOpenChange={o => { if (!o) closeWr(); }}>
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Import PMS</DialogTitle>
+            <DialogTitle>Import PMS from Wealth Register</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 mt-2">
-            <p className="text-xs text-muted-foreground">
-              Upload a PMS holdings file from Asset Vantage or another source (Excel, CSV, or PDF).
-              Each holding's entity is auto-detected where available — you can re-bucket entities after import.
-            </p>
-
-            <div>
-              <Label>Investing Entity *</Label>
-              <Select value={importEntityId} onValueChange={setImportEntityId}>
-                <SelectTrigger data-testid="select-import-entity">
-                  <SelectValue placeholder="Select entity..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {(entities || []).map((e: any) => (
-                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Portfolio Name</Label>
-                <Input
-                  data-testid="input-import-name"
-                  placeholder="e.g., All PMS Managers"
-                  value={importName}
-                  onChange={e => setImportName(e.target.value)}
-                />
+          {wrResult && (
+            <div className="space-y-3 mt-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge variant="outline">{wrResult.mandates.length} PMS mandate{wrResult.mandates.length !== 1 ? "s" : ""} found</Badge>
+                {wrResult.reportDate && <Badge>Report date: {wrResult.reportDate}</Badge>}
+                <span className="text-muted-foreground">Each selected mandate becomes its own PMS portfolio.</span>
               </div>
-              <div>
-                <Label>Manager / Provider</Label>
-                <Input
-                  data-testid="input-import-manager"
-                  placeholder="Optional"
-                  value={importManager}
-                  onChange={e => setImportManager(e.target.value)}
-                />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label>Market</Label>
-                <Select value={importMarket} onValueChange={setImportMarket}>
-                  <SelectTrigger data-testid="select-import-market"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="India">India</SelectItem>
-                    <SelectItem value="US">US</SelectItem>
-                    <SelectItem value="Global">Global</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>Currency</Label>
-                <Select value={importCurrency} onValueChange={setImportCurrency}>
-                  <SelectTrigger data-testid="select-import-currency"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="INR">INR</SelectItem>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="EUR">EUR</SelectItem>
-                    <SelectItem value="GBP">GBP</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div>
-              <Label>File (Excel, CSV, PDF)</Label>
-              <Input
-                type="file"
-                accept=".xlsx,.xls,.csv,.pdf"
-                data-testid="input-import-file"
-                onChange={e => { setImportFile(e.target.files?.[0] || null); setImportPreview(null); }}
-              />
-            </div>
-
-            {importFile && importFile.name.toLowerCase().endsWith(".pdf") && (
-              <div>
-                <Label>PDF Password (if protected)</Label>
-                <Input
-                  type="password"
-                  data-testid="input-import-password"
-                  placeholder="Leave blank if none"
-                  value={importPassword}
-                  onChange={e => setImportPassword(e.target.value)}
-                />
-              </div>
-            )}
-
-            {importPreview && (
-              <div className="rounded-lg border border-border/60 bg-muted/30 p-3 space-y-2" data-testid="import-preview-summary">
-                <div className="flex flex-wrap gap-2">
-                  <Badge variant="outline">{importPreview.totalHoldings} holdings detected</Badge>
-                  {importPreview.asOfDate && <Badge>As of: {importPreview.asOfDate}</Badge>}
-                  {importPreview.errors?.length > 0 && (
-                    <Badge variant="destructive">{importPreview.errors.length} warnings</Badge>
-                  )}
-                </div>
-                <div className="max-h-40 overflow-y-auto text-xs">
-                  {(importPreview.preview || []).slice(0, 20).map((h: any, i: number) => (
-                    <div key={i} className="flex items-center justify-between gap-2 py-0.5 border-b border-border/30 last:border-0">
-                      <span className="truncate">{h.companyName || h.name || "—"}</span>
-                      <span className="text-muted-foreground shrink-0">{h.entityName || "—"}</span>
-                    </div>
-                  ))}
-                  {(importPreview.preview?.length ?? 0) > 20 && (
-                    <div className="text-muted-foreground pt-1">+{importPreview.preview.length - 20} more…</div>
-                  )}
+              <div className="rounded-lg border border-border/60 overflow-hidden">
+                <div className="max-h-[22rem] overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left w-8">
+                          <input
+                            type="checkbox"
+                            checked={wrSelected.size === wrResult.mandates.length && wrResult.mandates.length > 0}
+                            onChange={toggleWrAll}
+                            data-testid="checkbox-wr-select-all"
+                          />
+                        </th>
+                        <th className="px-3 py-2 text-left">PMS</th>
+                        <th className="px-3 py-2 text-left">Entity</th>
+                        <th className="px-3 py-2 text-right">Invested</th>
+                        <th className="px-3 py-2 text-right">Current</th>
+                        <th className="px-3 py-2 text-right">IRR</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {wrResult.mandates.map((m: any, i: number) => (
+                        <tr key={i} className="border-t border-border/40 hover:bg-muted/30" data-testid={`row-wr-mandate-${i}`}>
+                          <td className="px-3 py-2">
+                            <input
+                              type="checkbox"
+                              checked={wrSelected.has(i)}
+                              onChange={() => toggleWr(i)}
+                              data-testid={`checkbox-wr-mandate-${i}`}
+                            />
+                          </td>
+                          <td className="px-3 py-2 font-medium">{m.name}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{m.entityName || "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.invested || 0)}</td>
+                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.currentValue || 0)}</td>
+                          <td className="px-3 py-2 text-right font-mono">{m.irrPct != null ? `${m.irrPct.toFixed(2)}%` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
-            )}
 
-            <div className="flex gap-2 justify-end pt-1">
-              <Button variant="outline" onClick={() => { setShowImport(false); resetImport(); }}>Cancel</Button>
-              {!importPreview ? (
-                <Button onClick={handleParse} disabled={!importFile || parsing} data-testid="button-parse-import">
-                  {parsing ? <><Loader2 className="size-4 mr-2 animate-spin" />Reading…</> : "Parse File"}
+              <div className="flex gap-2 justify-end pt-1">
+                <Button variant="outline" onClick={closeWr}>Cancel</Button>
+                <Button onClick={handleWrImport} disabled={wrSelected.size === 0 || importingWr} data-testid="button-confirm-wr-import">
+                  {importingWr
+                    ? <><Loader2 className="size-4 mr-2 animate-spin" />Importing…</>
+                    : `Import ${wrSelected.size} PMS`}
                 </Button>
-              ) : (
-                <Button onClick={handleImport} disabled={!importEntityId || importing || !(importPreview.totalHoldings > 0)} data-testid="button-confirm-import">
-                  {importing ? <><Loader2 className="size-4 mr-2 animate-spin" />Importing…</> : `Import ${importPreview.totalHoldings} Holdings`}
-                </Button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
         </DialogContent>
       </Dialog>
 

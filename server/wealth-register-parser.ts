@@ -313,3 +313,130 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
     errors,
   };
 }
+
+// ─── PMS-specific extraction ────────────────────────────────────────────────
+// The Wealth Register report lists each PMS mandate as a single line under the
+// "Equity PMS" subcategory (quantity = 1), with the investing entity encoded in
+// the name as "Fund Name\n(Entity:account:currency)". These are intentionally
+// excluded from the equity-holding importer above; this function extracts them
+// so they can be imported as PMS portfolios (one per mandate).
+
+export interface WealthPmsMandate {
+  name: string;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  invested: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  irrPct: number | null;
+  allocationPct: number | null;
+  valuationDate: string | null;
+  rawText: string;
+}
+
+export interface WealthPmsResult {
+  isWealthRegister: true;
+  reportTitle: string;
+  reportDate: string | null;
+  mandates: WealthPmsMandate[];
+}
+
+export function parseWealthRegisterPms(buffer: Buffer): WealthPmsResult | null {
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return null;
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return null;
+  const ws = wb.Sheets[sheetName];
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+  const isWealthRegister = rawRows.slice(0, 4).some((row) =>
+    (row || []).some((cell: any) =>
+      typeof cell === "string" && cell.includes("Wealth Register Report")
+    )
+  );
+  if (!isWealthRegister) return null;
+
+  let reportDate: string | null = null;
+  let reportTitle = "Wealth Register Report";
+  const row1 = (rawRows[1] || []).find((c: any) => typeof c === "string" && c.includes("as on"));
+  if (row1) {
+    reportTitle = row1;
+    const dm = row1.match(/as on (\d{2}-\w{3}-\d{4})/i);
+    // Normalize to ISO (YYYY-MM-DD) so it is safe to persist as a snapshot asOfDate.
+    if (dm) reportDate = parseValuationDate(dm[1]) || dm[1];
+  }
+
+  let headerRowIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const col1 = String(row[1] || "").trim().toLowerCase();
+    const col3 = String(row[3] || "").trim().toLowerCase();
+    if (col1.includes("irr") && col3.includes("quantity")) { headerRowIndex = i; break; }
+  }
+  if (headerRowIndex < 0) return null;
+
+  const COL_NAME = 0, COL_IRR = 1, COL_ALLOC = 2, COL_QTY = 3;
+  const COL_VALDATE = 7, COL_PURCHVAL = 8, COL_CURVAL = 9, COL_GAINVAL = 10, COL_GAINPCT = 11;
+
+  const mandates: WealthPmsMandate[] = [];
+  let inPms = false;
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const nameRaw = row[COL_NAME];
+    if (!nameRaw || String(nameRaw).trim() === "") continue;
+
+    const nameStr = String(nameRaw).trim();
+    const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
+    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+
+    const qty = row[COL_QTY];
+    const hasQty = typeof qty === "number" && qty > 0;
+
+    if (!hasQty) {
+      // Header row: enter PMS block on the "Equity PMS" subcategory, exit on any other header.
+      if (TOP_LEVEL_SECTIONS.has(nameLower)) inPms = false;
+      else inPms = nameLower === "equity pms";
+      continue;
+    }
+
+    if (!inPms) continue;
+
+    const { companyName, entityName, accountId, currency } = parseEntityBlock(nameStr);
+    const irrPct = extractIRR(row[COL_IRR]);
+    const alloc = typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null;
+    const invested = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+    const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+    const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+    let gainPct = typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null;
+    if (gainPct === null && gainValue !== null && invested && invested > 0) {
+      gainPct = (gainValue / invested) * 100;
+    }
+
+    mandates.push({
+      name: companyName,
+      entityName,
+      accountId,
+      currency: currency || "INR",
+      invested,
+      currentValue,
+      gainValue,
+      gainPct,
+      irrPct,
+      allocationPct: alloc != null ? alloc * 100 : null,
+      valuationDate: parseValuationDate(row[COL_VALDATE]),
+      rawText: nameStr.replace(/\n/g, " "),
+    });
+  }
+
+  return { isWealthRegister: true, reportTitle, reportDate, mandates };
+}

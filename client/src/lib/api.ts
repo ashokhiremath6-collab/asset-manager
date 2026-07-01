@@ -30,6 +30,18 @@ export const api = {
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
   getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
+  uploadPmsWealthRegister: async (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/pms/upload-wealth-register", { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || err.error || "Failed to parse file");
+    }
+    return res.json();
+  },
+  confirmPmsWealthRegister: (data: { mandates: any[]; reportDate: string | null }) =>
+    fetchAPI("/pms/confirm-wealth-register", { method: "POST", body: JSON.stringify(data) }),
   getForeignSummary: () => fetchAPI("/portfolios/foreign-summary"),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
 
