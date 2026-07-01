@@ -21,6 +21,21 @@ function gainPct(purchase?: number | null, current?: number | null): number | nu
   return ((current - purchase) / purchase) * 100;
 }
 
+// Annualized return (IRR / CAGR) for a single cash outflow at purchase and the
+// current market value: (current / purchase)^(1/years) - 1.
+function annualizedIRR(
+  purchase?: number | null,
+  current?: number | null,
+  purchaseDate?: string | null,
+): number | null {
+  if (purchase == null || current == null || purchase <= 0 || current <= 0 || !purchaseDate) return null;
+  const start = new Date(purchaseDate);
+  if (isNaN(start.getTime())) return null;
+  const years = (Date.now() - start.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+  if (years <= 0) return null;
+  return (Math.pow(current / purchase, 1 / years) - 1) * 100;
+}
+
 export default function RealEstate() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -160,6 +175,7 @@ export default function RealEstate() {
         <div className="space-y-3">
           {properties.map((property) => {
             const g = gainPct(property.purchasePrice, property.currentValue);
+            const irr = annualizedIRR(property.purchasePrice, property.currentValue, property.purchaseDate);
             return (
               <Card key={property.id} data-testid={`card-property-${property.id}`}>
                 <CardContent className="py-4">
@@ -189,6 +205,15 @@ export default function RealEstate() {
                         <div className="text-right">
                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Purchase</div>
                           <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-purchase-${property.id}`}>{fmtINR(property.purchasePrice)}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">IRR</div>
+                          <div
+                            className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}
+                            data-testid={`text-property-irr-${property.id}`}
+                          >
+                            {irr == null ? "—" : `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`}
+                          </div>
                         </div>
                         <div className="text-right">
                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current</div>
