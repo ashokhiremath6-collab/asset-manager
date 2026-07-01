@@ -395,10 +395,10 @@ function param(req: Request, name: string): string {
   return Array.isArray(val) ? val[0] : val;
 }
 
-async function resolveEntityId(entityName: string, userId?: string): Promise<{ entityId: string | null; needsReview: boolean }> {
+async function resolveEntityId(entityName: string, userId?: string, tenantId?: string): Promise<{ entityId: string | null; needsReview: boolean }> {
   if (!entityName) return { entityId: null, needsReview: true };
 
-  const allEntities = await storage.getEntities(userId);
+  const allEntities = await storage.getEntities(tenantId ? undefined : userId, tenantId);
   const direct = allEntities.find(
     (e) => e.name.toLowerCase() === entityName.toLowerCase()
   );
@@ -429,7 +429,7 @@ async function resolveEntityId(entityName: string, userId?: string): Promise<{ e
   }
 
   // No match found — auto-create the entity so data isn't lost
-  const newEntity = await storage.createEntity({ name: entityName, userId });
+  const newEntity = await storage.createEntity({ name: entityName, userId, tenantId });
   return { entityId: newEntity.id, needsReview: false };
 }
 
@@ -439,6 +439,9 @@ export async function registerRoutes(
 ): Promise<Server> {
   await seedEntities();
   await seedDefaultPortfolios();
+  storage.backfillEntityTenantIds()
+    .then((n) => { if (n > 0) console.log(`[seed] Backfilled tenant_id for ${n} orphan entities`); })
+    .catch((err) => console.error("[seed] entity tenant backfill error:", err.message));
   seedCompaniesFromHoldings().then(() =>
     fixGarbledEquityHoldingNames().catch((err) => {
       console.error("[seed] fixGarbledNames error:", err.message);
@@ -1405,7 +1408,7 @@ export async function registerRoutes(
 
       const created: { portfolioName: string; entityName: string }[] = [];
       for (const m of mandates) {
-        const { entityId, needsReview } = await resolveEntityId(m.entityName || "", userId);
+        const { entityId, needsReview } = await resolveEntityId(m.entityName || "", userId, tenantId);
         const asOfDate = m.valuationDate || reportDate || new Date().toISOString().split("T")[0];
 
         const portfolio = await storage.createPortfolio({

@@ -82,6 +82,7 @@ export interface IStorage {
   setAppSetting<T = unknown>(key: string, value: T): Promise<void>;
 
   getEntities(userId?: UserIdFilter, tenantId?: string): Promise<Entity[]>;
+  backfillEntityTenantIds(): Promise<number>;
   createEntity(entity: InsertEntity): Promise<Entity>;
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
@@ -425,6 +426,26 @@ export class DatabaseStorage implements IStorage {
     const w = userIdWhere(entities.userId, userId);
     if (w) return db.select().from(entities).where(w);
     return db.select().from(entities);
+  }
+  async backfillEntityTenantIds(): Promise<number> {
+    // Self-heal: entities created before tenant-aware resolution have a null
+    // tenant_id and become invisible to tenant-scoped reads (showing as "Not
+    // linked"). Reattach each orphan entity to the tenant that already
+    // references it via a portfolio. Idempotent — only touches null tenant_id.
+    const rows = await db.execute(sql`
+      UPDATE entities e
+      SET tenant_id = sub.tenant_id
+      FROM (
+        SELECT entity_id, MIN(tenant_id) AS tenant_id
+        FROM portfolios
+        WHERE entity_id IS NOT NULL AND tenant_id IS NOT NULL
+        GROUP BY entity_id
+        HAVING COUNT(DISTINCT tenant_id) = 1
+      ) sub
+      WHERE e.id = sub.entity_id AND e.tenant_id IS NULL
+      RETURNING e.id
+    `);
+    return (rows as any).rowCount ?? (rows as any).length ?? 0;
   }
   async createEntity(entity: InsertEntity): Promise<Entity> {
     const [created] = await db.insert(entities).values(entity).returning();

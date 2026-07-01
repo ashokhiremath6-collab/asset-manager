@@ -55,7 +55,7 @@ export default function PMS() {
   const [fundSearch, setFundSearch] = useState("");
 
   // Sort
-  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortKey, setSortKey] = useState<SortKey>("entityName");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
   // Delete confirm
@@ -165,15 +165,21 @@ export default function PMS() {
         (p.manager || "").toLowerCase().includes(q)
       );
     }
-    return [...rows].sort((a, b) => {
-      let av: any = a[sortKey];
-      let bv: any = b[sortKey];
+    const cmp = (a: PmsItem, b: PmsItem, key: SortKey, dir: "asc" | "desc") => {
+      let av: any = a[key];
+      let bv: any = b[key];
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
       if (typeof av === "string") av = av.toLowerCase();
       if (typeof bv === "string") bv = bv.toLowerCase();
-      return sortDir === "asc" ? (av < bv ? -1 : av > bv ? 1 : 0) : (av > bv ? -1 : av < bv ? 1 : 0);
+      return dir === "asc" ? (av < bv ? -1 : av > bv ? 1 : 0) : (av > bv ? -1 : av < bv ? 1 : 0);
+    };
+    return [...rows].sort((a, b) => {
+      const primary = cmp(a, b, sortKey, sortDir);
+      // When grouping by entity, keep each entity's funds ordered by name.
+      if (primary === 0 && sortKey === "entityName") return cmp(a, b, "name", "asc");
+      return primary;
     });
   }, [pmsList, entityFilter, fundSearch, sortKey, sortDir]);
 
