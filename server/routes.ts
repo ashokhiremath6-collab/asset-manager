@@ -5574,7 +5574,7 @@ RULES:
       const enrichedHoldings = holdings.map(h => {
         const invested = h.buyPrice * h.quantity;
         const metrics = h.ticker ? liveMetrics[h.ticker] : null;
-        const livePrice = metrics?.price || null;
+        const livePrice = metrics?.currentPrice ?? null;
         const currentValue = livePrice ? livePrice * h.quantity : invested;
         const gainValue = currentValue - invested;
         const gainPct = invested > 0 ? (gainValue / invested) * 100 : 0;
@@ -5589,9 +5589,9 @@ RULES:
           currentValue,
           gainValue,
           gainPct,
-          marketCap: metrics?.marketCap || null,
-          pe: metrics?.pe || null,
-          dayChange: metrics?.dayChangePercent || null,
+          marketCap: metrics?.marketCap ?? null,
+          pe: metrics?.trailingPE ?? null,
+          dayChange: metrics?.dayChangePercent ?? null,
         };
       });
 
