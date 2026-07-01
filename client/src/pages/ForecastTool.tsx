@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   Legend, ReferenceLine, Cell, ResponsiveContainer, BarChart,
@@ -406,6 +407,10 @@ export default function ForecastTool() {
     retry: 1,
   });
   const concalls: any[] = concallData?.concalls || [];
+
+  // In-app PDF viewer for concall transcripts / presentations (proxied to strip
+  // BSE's Adobe/browser chrome and X-Frame-Options restriction).
+  const [pdfViewer, setPdfViewer] = useState<{ url: string; title: string } | null>(null);
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
@@ -828,11 +833,14 @@ export default function ForecastTool() {
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {c.transcriptUrl && (
-                            <a href={c.transcriptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-transcript-${i}`}>
-                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
-                                <FileText className="h-3 w-3" /> Transcript
-                              </Badge>
-                            </a>
+                            <Badge
+                              variant="outline"
+                              className="cursor-pointer hover:bg-muted gap-1 font-normal"
+                              data-testid={`link-concall-transcript-${i}`}
+                              onClick={() => setPdfViewer({ url: `/api/concalls/pdf?url=${encodeURIComponent(c.transcriptUrl)}`, title: `Transcript — ${c.date}` })}
+                            >
+                              <FileText className="h-3 w-3" /> Transcript
+                            </Badge>
                           )}
                           {c.aiSummaryUrl && (
                             <a href={c.aiSummaryUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-summary-${i}`}>
@@ -842,11 +850,14 @@ export default function ForecastTool() {
                             </a>
                           )}
                           {c.pptUrl && (
-                            <a href={c.pptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-ppt-${i}`}>
-                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
-                                <Presentation className="h-3 w-3" /> PPT
-                              </Badge>
-                            </a>
+                            <Badge
+                              variant="outline"
+                              className="cursor-pointer hover:bg-muted gap-1 font-normal"
+                              data-testid={`link-concall-ppt-${i}`}
+                              onClick={() => setPdfViewer({ url: `/api/concalls/pdf?url=${encodeURIComponent(c.pptUrl)}`, title: `Presentation — ${c.date}` })}
+                            >
+                              <Presentation className="h-3 w-3" /> PPT
+                            </Badge>
                           )}
                           {c.recUrl && (
                             <a href={c.recUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-rec-${i}`}>
@@ -862,11 +873,42 @@ export default function ForecastTool() {
                 )}
                 <p className="text-[11px] text-muted-foreground mt-3 flex items-center gap-1">
                   <ExternalLink className="h-3 w-3" />
-                  Transcripts &amp; presentations open on BSE; AI summaries open on Screener.in.
+                  Transcripts &amp; presentations open in a clean in-app viewer; AI summaries open on Screener.in.
                 </p>
               </CardContent>
             </Card>
           )}
+
+          {/* Clean in-app PDF viewer for concall transcripts & presentations */}
+          <Dialog open={!!pdfViewer} onOpenChange={(o) => { if (!o) setPdfViewer(null); }}>
+            <DialogContent className="max-w-5xl w-[95vw] h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-concall-pdf">
+              <DialogHeader className="px-4 py-3 border-b">
+                <DialogTitle className="text-sm flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-muted-foreground" />
+                  <span data-testid="text-pdf-title">{pdfViewer?.title}</span>
+                  {pdfViewer && (
+                    <a
+                      href={pdfViewer.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-auto mr-6 text-xs font-normal text-muted-foreground hover:text-foreground flex items-center gap-1"
+                      data-testid="link-pdf-newtab"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Open in new tab
+                    </a>
+                  )}
+                </DialogTitle>
+              </DialogHeader>
+              {pdfViewer && (
+                <iframe
+                  src={pdfViewer.url}
+                  title={pdfViewer.title}
+                  className="w-full flex-1 border-0"
+                  data-testid="iframe-concall-pdf"
+                />
+              )}
+            </DialogContent>
+          </Dialog>
 
           {/* Key metric tiles */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">

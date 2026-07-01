@@ -8963,6 +8963,73 @@ Respond with ONLY valid JSON:
     }
   });
 
+  // Proxy concall PDFs (transcripts / presentations) so they can be embedded in a
+  // clean in-app viewer. BSE serves them with X-Frame-Options: SAMEORIGIN, which
+  // blocks direct iframe embedding — re-serving from our own origin fixes that.
+  // Restricted to known exchange hosts + https to prevent SSRF.
+  app.get("/api/concalls/pdf", requireAuth, async (req, res) => {
+    const allowedHosts = new Set([
+      "www.bseindia.com", "bseindia.com",
+      "www.nseindia.com", "nseindia.com",
+    ]);
+    const isAllowed = (u: string): URL | null => {
+      let parsed: URL;
+      try { parsed = new URL(u); } catch { return null; }
+      if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname)) return null;
+      return parsed;
+    };
+
+    let current = isAllowed(String(req.query.url || ""));
+    if (!current) return res.status(400).json({ error: "URL not allowed" });
+
+    try {
+      // Follow redirects manually, revalidating each hop against the allowlist so a
+      // crafted allowlisted URL cannot 3xx-redirect us to an internal/other host (SSRF).
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 5; hop++) {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 15000);
+        let r: Response;
+        try {
+          r = await fetch(current.toString(), {
+            headers: { "User-Agent": "Mozilla/5.0", Referer: `${current.protocol}//${current.hostname}/` },
+            redirect: "manual",
+            signal: ctl.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        if (r.status >= 300 && r.status < 400) {
+          const loc = r.headers.get("location");
+          const next = loc ? isAllowed(new URL(loc, current).toString()) : null;
+          if (!next) return res.status(400).json({ error: "Redirect not allowed" });
+          current = next;
+          continue;
+        }
+        upstream = r;
+        break;
+      }
+      if (!upstream || !upstream.ok) {
+        return res.status(502).json({ error: "Failed to fetch PDF" });
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      // Validate it is actually a PDF (content-type or %PDF magic bytes) so we never
+      // serve an HTML error/login page under an application/pdf content type.
+      const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+      const isPdf = ct.includes("application/pdf") || buf.subarray(0, 5).toString("latin1") === "%PDF-";
+      if (!isPdf) {
+        return res.status(502).json({ error: "Upstream did not return a PDF" });
+      }
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("Cache-Control", "private, max-age=1800");
+      return res.send(buf);
+    } catch (err: any) {
+      console.error("[concalls] pdf proxy error:", err?.message);
+      return res.status(502).json({ error: "Failed to fetch PDF" });
+    }
+  });
+
   app.get("/api/forecast/:ticker", async (req, res) => {
     try {
       const { ticker } = req.params;
