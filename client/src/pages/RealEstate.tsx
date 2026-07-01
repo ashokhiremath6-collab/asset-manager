@@ -176,7 +176,6 @@ export default function RealEstate() {
                         {[property.address, property.city].filter(Boolean).join(", ") || "—"}
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>
-                        {property.purchasePrice != null && <span>Purchase: {fmtINR(property.purchasePrice)}</span>}
                         {property.purchaseDate && <span>Bought: {property.purchaseDate}</span>}
                         {property.area && <span>Area: {property.area}</span>}
                         {property.ownership && <span>Ownership: {property.ownership}</span>}
@@ -185,15 +184,24 @@ export default function RealEstate() {
                         {property.source && <span className="italic">Source: {property.source}</span>}
                       </div>
                     </div>
-                    <div className="text-right shrink-0" data-private>
-                      <div className="text-lg font-bold" data-testid={`text-property-value-${property.id}`}>{fmtINR(property.currentValue)}</div>
-                      {g != null && (
-                        <div className={`text-xs flex items-center gap-1 justify-end ${g >= 0 ? "text-emerald-600" : "text-red-600"}`} data-testid={`text-property-gain-${property.id}`}>
-                          {g >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                          {g >= 0 ? "+" : ""}{g.toFixed(2)}%
+                    <div className="shrink-0 flex flex-col items-end gap-2.5" data-private>
+                      <div className="flex items-start gap-8">
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Purchase</div>
+                          <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-purchase-${property.id}`}>{fmtINR(property.purchasePrice)}</div>
                         </div>
-                      )}
-                      <div className="flex gap-1 mt-2 justify-end">
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current</div>
+                          <div className="text-lg font-bold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-value-${property.id}`}>{fmtINR(property.currentValue)}</div>
+                          {g != null && (
+                            <div className={`text-xs font-mono tabular-nums flex items-center gap-1 justify-end mt-0.5 ${g >= 0 ? "text-emerald-600" : "text-red-600"}`} data-testid={`text-property-gain-${property.id}`}>
+                              {g >= 0 ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                              {g >= 0 ? "+" : ""}{g.toFixed(2)}%
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex gap-1 justify-end">
                         <Dialog>
                           <DialogTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-7 w-7" data-testid={`button-edit-${property.id}`}>
