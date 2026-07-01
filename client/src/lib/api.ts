@@ -388,6 +388,8 @@ export const api = {
   // Stock Forecast
   getStockForecast: (ticker: string) => fetchAPI(`/forecast/${encodeURIComponent(ticker)}`),
   getConcalls: (ticker: string) => fetchAPI(`/concalls/${encodeURIComponent(ticker)}`),
+  getConcallSummary: (body: { url: string; company?: string; date?: string }) =>
+    fetchAPI(`/concalls/summary`, { method: "POST", body: JSON.stringify(body) }),
 
   // Forensic Accounting
   getForensicData: (ticker: string) => fetchAPI(`/forensic/${encodeURIComponent(ticker)}`),

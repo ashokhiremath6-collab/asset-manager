@@ -18,6 +18,8 @@ import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
+import { fetchExchangePdf, validateExchangeUrl } from "./exchange-pdf";
+import { generateConcallSummary } from "./concall-summary";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
@@ -8968,65 +8970,41 @@ Respond with ONLY valid JSON:
   // blocks direct iframe embedding — re-serving from our own origin fixes that.
   // Restricted to known exchange hosts + https to prevent SSRF.
   app.get("/api/concalls/pdf", requireAuth, async (req, res) => {
-    const allowedHosts = new Set([
-      "www.bseindia.com", "bseindia.com",
-      "www.nseindia.com", "nseindia.com",
-    ]);
-    const isAllowed = (u: string): URL | null => {
-      let parsed: URL;
-      try { parsed = new URL(u); } catch { return null; }
-      if (parsed.protocol !== "https:" || !allowedHosts.has(parsed.hostname)) return null;
-      return parsed;
-    };
-
-    let current = isAllowed(String(req.query.url || ""));
-    if (!current) return res.status(400).json({ error: "URL not allowed" });
-
     try {
-      // Follow redirects manually, revalidating each hop against the allowlist so a
-      // crafted allowlisted URL cannot 3xx-redirect us to an internal/other host (SSRF).
-      let upstream: Response | null = null;
-      for (let hop = 0; hop < 5; hop++) {
-        const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 15000);
-        let r: Response;
-        try {
-          r = await fetch(current.toString(), {
-            headers: { "User-Agent": "Mozilla/5.0", Referer: `${current.protocol}//${current.hostname}/` },
-            redirect: "manual",
-            signal: ctl.signal,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-        if (r.status >= 300 && r.status < 400) {
-          const loc = r.headers.get("location");
-          const next = loc ? isAllowed(new URL(loc, current).toString()) : null;
-          if (!next) return res.status(400).json({ error: "Redirect not allowed" });
-          current = next;
-          continue;
-        }
-        upstream = r;
-        break;
-      }
-      if (!upstream || !upstream.ok) {
-        return res.status(502).json({ error: "Failed to fetch PDF" });
-      }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      // Validate it is actually a PDF (content-type or %PDF magic bytes) so we never
-      // serve an HTML error/login page under an application/pdf content type.
-      const ct = (upstream.headers.get("content-type") || "").toLowerCase();
-      const isPdf = ct.includes("application/pdf") || buf.subarray(0, 5).toString("latin1") === "%PDF-";
-      if (!isPdf) {
-        return res.status(502).json({ error: "Upstream did not return a PDF" });
-      }
+      const buf = await fetchExchangePdf(String(req.query.url || ""));
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", "inline");
       res.setHeader("Cache-Control", "private, max-age=1800");
       return res.send(buf);
     } catch (err: any) {
+      const code = err?.code;
+      const status =
+        code === "URL_NOT_ALLOWED" || code === "REDIRECT_NOT_ALLOWED" ? 400 :
+        code === "TOO_LARGE" ? 413 : 502;
       console.error("[concalls] pdf proxy error:", err?.message);
-      return res.status(502).json({ error: "Failed to fetch PDF" });
+      return res.status(status).json({ error: err?.message || "Failed to fetch PDF" });
+    }
+  });
+
+  // Generate an in-app AI summary of a concall transcript using Claude.
+  app.post("/api/concalls/summary", requireAuth, async (req, res) => {
+    try {
+      const { url, company, date } = req.body || {};
+      const parsed = validateExchangeUrl(String(url || ""));
+      if (!parsed) return res.status(400).json({ error: "URL not allowed" });
+      const result = await generateConcallSummary(parsed.toString(), {
+        company: company ? String(company) : undefined,
+        date: date ? String(date) : undefined,
+      });
+      return res.json(result);
+    } catch (err: any) {
+      const code = err?.code;
+      const status =
+        code === "URL_NOT_ALLOWED" || code === "REDIRECT_NOT_ALLOWED" ? 400 :
+        code === "TOO_LARGE" ? 413 :
+        code === "NO_TEXT" || code === "NOT_PDF" ? 422 : 502;
+      console.error("[concalls] summary error:", err?.message);
+      return res.status(status).json({ error: err?.message || "Failed to generate summary" });
     }
   });
 

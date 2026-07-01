@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassification";
@@ -22,7 +22,7 @@ import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
   Pencil, X, Calculator, Building2, FileText, Sparkles, Presentation,
-  Video, Phone, ExternalLink,
+  Video, Phone, ExternalLink, Loader2,
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
@@ -40,6 +40,53 @@ function fmtPct(n: number | null | undefined, dec = 2): string {
 // Guard against NaN/Infinity leaking into the UI (fmt only handles null/undefined).
 function nz(n: number | null | undefined): number | null {
   return typeof n === "number" && isFinite(n) ? n : null;
+}
+
+// Lightweight markdown renderer for AI-generated concall summaries (headings,
+// bullets, bold). Avoids pulling in a full markdown dependency.
+function renderInline(text: string, keyBase: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+    p.startsWith("**") && p.endsWith("**")
+      ? <strong key={`${keyBase}-${i}`} className="font-semibold text-foreground">{p.slice(2, -2)}</strong>
+      : <span key={`${keyBase}-${i}`}>{p}</span>
+  );
+}
+function MiniMarkdown({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const blocks: ReactNode[] = [];
+  let list: string[] = [];
+  const flush = (key: string) => {
+    if (list.length) {
+      const items = list;
+      blocks.push(
+        <ul key={`ul-${key}`} className="list-disc pl-5 space-y-1 my-1.5">
+          {items.map((li, i) => <li key={i} className="text-sm text-foreground/90 leading-relaxed">{renderInline(li, `${key}-${i}`)}</li>)}
+        </ul>
+      );
+      list = [];
+    }
+  };
+  lines.forEach((raw, idx) => {
+    const line = raw.trimEnd();
+    if (/^#{1,6}\s/.test(line)) {
+      flush(`${idx}`);
+      blocks.push(
+        <h4 key={`h-${idx}`} className="text-sm font-semibold mt-4 first:mt-0 mb-1 text-foreground flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+          {line.replace(/^#{1,6}\s/, "")}
+        </h4>
+      );
+    } else if (/^[-*]\s/.test(line)) {
+      list.push(line.replace(/^[-*]\s/, ""));
+    } else if (line.trim() === "") {
+      flush(`${idx}`);
+    } else {
+      flush(`${idx}`);
+      blocks.push(<p key={`p-${idx}`} className="text-sm text-foreground/90 leading-relaxed my-1">{renderInline(line, `${idx}`)}</p>);
+    }
+  });
+  flush("end");
+  return <div data-testid="text-concall-summary-body">{blocks}</div>;
 }
 // Market cap arrives in absolute currency units. India → ₹ Cr / L Cr; others → M/B/T.
 function fmtMarketCap(mc: number | null | undefined, cSym: string, isIndian: boolean): string {
@@ -411,6 +458,17 @@ export default function ForecastTool() {
   // In-app PDF viewer for concall transcripts / presentations (proxied to strip
   // BSE's Adobe/browser chrome and X-Frame-Options restriction).
   const [pdfViewer, setPdfViewer] = useState<{ url: string; title: string } | null>(null);
+
+  // In-app AI (Claude) summary of a concall transcript.
+  const [summaryView, setSummaryView] = useState<{ url: string; company?: string; date: string } | null>(null);
+  const { data: summaryData, isLoading: summaryLoading, error: summaryError, refetch: refetchSummary } = useQuery<any>({
+    queryKey: ["concall-summary", summaryView?.url],
+    queryFn: () => api.getConcallSummary({ url: summaryView!.url, company: summaryView?.company, date: summaryView?.date }),
+    enabled: !!summaryView?.url,
+    staleTime: Infinity,
+    gcTime: 60 * 60 * 1000,
+    retry: 0,
+  });
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
@@ -842,12 +900,15 @@ export default function ForecastTool() {
                               <FileText className="h-3 w-3" /> Transcript
                             </Badge>
                           )}
-                          {c.aiSummaryUrl && (
-                            <a href={c.aiSummaryUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-summary-${i}`}>
-                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
-                                <Sparkles className="h-3 w-3" /> AI Summary
-                              </Badge>
-                            </a>
+                          {c.transcriptUrl && (
+                            <Badge
+                              variant="outline"
+                              className="cursor-pointer hover:bg-muted gap-1 font-normal border-primary/40 text-primary"
+                              data-testid={`link-concall-summary-${i}`}
+                              onClick={() => setSummaryView({ url: c.transcriptUrl, company: (forecast as any)?.companyName, date: c.date })}
+                            >
+                              <Sparkles className="h-3 w-3" /> AI Summary
+                            </Badge>
                           )}
                           {c.pptUrl && (
                             <Badge
@@ -872,8 +933,8 @@ export default function ForecastTool() {
                   </div>
                 )}
                 <p className="text-[11px] text-muted-foreground mt-3 flex items-center gap-1">
-                  <ExternalLink className="h-3 w-3" />
-                  Transcripts &amp; presentations open in a clean in-app viewer; AI summaries open on Screener.in.
+                  <Sparkles className="h-3 w-3" />
+                  Transcripts &amp; presentations open in a clean in-app viewer. AI Summary is generated on demand by Claude from the call transcript.
                 </p>
               </CardContent>
             </Card>
@@ -907,6 +968,44 @@ export default function ForecastTool() {
                   data-testid="iframe-concall-pdf"
                 />
               )}
+            </DialogContent>
+          </Dialog>
+
+          {/* In-app AI (Claude) concall summary */}
+          <Dialog open={!!summaryView} onOpenChange={(o) => { if (!o) setSummaryView(null); }}>
+            <DialogContent className="max-w-3xl w-[95vw] max-h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-concall-summary">
+              <DialogHeader className="px-4 py-3 border-b">
+                <DialogTitle className="text-sm flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  AI Summary — {summaryView?.date}
+                  <span className="text-xs font-normal text-muted-foreground">Claude</span>
+                </DialogTitle>
+              </DialogHeader>
+              <div className="overflow-y-auto px-5 py-4 flex-1">
+                {summaryLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-loading">
+                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    <p className="text-sm text-muted-foreground">Reading the transcript and generating a summary…</p>
+                    <p className="text-xs text-muted-foreground">This can take 20–40 seconds for a long call.</p>
+                  </div>
+                ) : summaryError ? (
+                  <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-error">
+                    <AlertTriangle className="h-6 w-6 text-amber-500" />
+                    <p className="text-sm text-foreground">{(summaryError as Error)?.message || "Could not generate the summary."}</p>
+                    <Button variant="outline" size="sm" onClick={() => refetchSummary()} data-testid="button-summary-retry">
+                      <RefreshCw className="h-3.5 w-3.5 mr-1" /> Try again
+                    </Button>
+                  </div>
+                ) : summaryData?.summary ? (
+                  <>
+                    <MiniMarkdown text={summaryData.summary} />
+                    <p className="text-[11px] text-muted-foreground mt-5 pt-3 border-t flex items-center gap-1">
+                      <Info className="h-3 w-3" />
+                      AI-generated from the call transcript. Verify against the source before acting.
+                    </p>
+                  </>
+                ) : null}
+              </div>
             </DialogContent>
           </Dialog>
 
