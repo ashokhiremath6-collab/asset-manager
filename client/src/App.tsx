@@ -56,6 +56,7 @@ import DebtResearch from "@/pages/DebtResearch";
 import SIFDirectory from "@/pages/SIFDirectory";
 import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
+import { PromoterInvestments, IIFL } from "@/pages/EquityHoldingsPage";
 import AuthPage from "@/pages/AuthPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
@@ -77,6 +78,8 @@ function Router() {
         <Route path="/mutual-funds/:id" component={MutualFundsDetail} />
         <Route path="/private-investments" component={PrivateInvestments} />
         <Route path="/private-equity" component={PrivateEquity} />
+        <Route path="/promoter-investments" component={PromoterInvestments} />
+        <Route path="/iifl" component={IIFL} />
         <Route path="/simulations" component={Simulations} />
         <Route path="/simulations/:id" component={SimulationDetail} />
         <Route path="/research" component={Research} />

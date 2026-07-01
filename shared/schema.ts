@@ -968,6 +968,39 @@ export const insertRealEstatePropertySchema = createInsertSchema(realEstatePrope
 export type RealEstateProperty = typeof realEstateProperties.$inferSelect;
 export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySchema>;
 
+// ─── Equity Line Holdings (Promoter Investments & IIFL) ───────────────────
+// Listed-share style holdings that don't fit the existing portfolio modules.
+// A single table with a `bucket` discriminator backs both the "Promoter
+// Investments" and "IIFL" sidebar sections. Each row is one security/line item
+// (company, quantity, cost, current value, owning entity), sourced from the
+// Wealth Register Excel or entered manually.
+export const equityLineHoldings = pgTable("equity_line_holdings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  bucket: text("bucket").notNull(), // "PROMOTER" | "IIFL"
+  name: text("name").notNull(),
+  entityName: text("entity_name"),
+  quantity: real("quantity"),
+  avgCost: real("avg_cost"),
+  marketPrice: real("market_price"),
+  purchaseValue: real("purchase_value"),
+  currentValue: real("current_value"),
+  irrPct: real("irr_pct"),
+  purchaseDate: text("purchase_date"),
+  notes: text("notes"),
+  source: text("source"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  tenantId: varchar("tenant_id").references(() => tenants.id),
+}, (t) => [
+  index("idx_equity_line_tenant_id").on(t.tenantId),
+  index("idx_equity_line_tenant_bucket").on(t.tenantId, t.bucket),
+]);
+
+export const insertEquityLineHoldingSchema = createInsertSchema(equityLineHoldings).omit({ id: true, createdAt: true, updatedAt: true });
+export type EquityLineHolding = typeof equityLineHoldings.$inferSelect;
+export type InsertEquityLineHolding = z.infer<typeof insertEquityLineHoldingSchema>;
+
 // ─── Fixed Income Holdings ───────────────────────────────
 export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

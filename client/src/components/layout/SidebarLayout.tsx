@@ -59,17 +59,29 @@ interface SidebarLayoutProps {
 
 const PORTFOLIO_TYPES = [
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
-  { type: "DIRECT_EQUITY", label: "Direct Equity", icon: TrendingUp, href: "/portfolio" },
+  { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
   { type: "FIXED_INCOME", label: "Fixed Income", icon: Scale, href: "/fixed-income" },
   { type: "FOREIGN_STOCKS", label: "LRS", icon: Globe, href: "/foreign-stocks" },
+  { type: "IIFL", label: "IIFL", icon: Building2, href: "/iifl" },
   { type: "INSURANCE", label: "Insurance Policies", icon: Shield, href: "/insurance-policies" },
   { type: "MANUAL_PORTFOLIO", label: "My Portfolio", icon: BookOpen, href: "/manual-portfolio" },
   { type: "PMS", label: "PMS", icon: Briefcase, href: "/pms" },
   { type: "PRIVATE_EQUITY", label: "Private Equity", icon: Globe, href: "/private-equity" },
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
+  { type: "PROMOTER", label: "Promoter Investments", icon: Briefcase, href: "/promoter-investments" },
   { type: "REAL_ESTATE", label: "Real Estate", icon: Home, href: "/real-estate" },
 ];
+
+// Sidebar grouping. The "Equity" accordion groups all equity-style holdings
+// (in the requested order); everything else stays at the top level of Portfolios.
+const EQUITY_TYPE_ORDER = [
+  "MUTUAL_FUND", "DIRECT_EQUITY", "PRIVATE_INVESTMENT", "PMS", "PRIVATE_EQUITY", "PROMOTER", "IIFL",
+];
+const EQUITY_ITEMS = EQUITY_TYPE_ORDER
+  .map((t) => PORTFOLIO_TYPES.find((pt) => pt.type === t))
+  .filter(Boolean) as typeof PORTFOLIO_TYPES;
+const NON_EQUITY_ITEMS = PORTFOLIO_TYPES.filter((pt) => !EQUITY_TYPE_ORDER.includes(pt.type));
 
 const OTHER_NAV_ITEMS = [
   { label: "AI Insights", icon: Sparkles, href: "/ai-insights" },
@@ -146,6 +158,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
   const mfPortfolios = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
   const [foreignExpanded, setForeignExpanded] = useState(false);
   const [mfExpanded, setMfExpanded] = useState(false);
+  const [equityExpanded, setEquityExpanded] = useState(true);
   const navScrollRef = useRef<HTMLElement>(null);
   const savedScrollRef = useRef(0);
 
@@ -161,6 +174,199 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
       savedScrollRef.current = navScrollRef.current.scrollTop;
     }
   }, []);
+
+  const renderPortfolioItem = (pt: typeof PORTFOLIO_TYPES[number]) => {
+    if (pt.type === "PMS") {
+      const isPmsActive = location.startsWith("/pms") || location.includes("tab=pms");
+      return (
+        <div key={pt.type}>
+          <div className="flex items-center">
+            <Link href="/pms" className="flex-1">
+              <div
+                data-testid="nav-pms"
+                className={cn(
+                  "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                  isPmsActive
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                )}
+              >
+                <pt.icon className={cn("size-3.5", isPmsActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                {pt.label}
+              </div>
+            </Link>
+            {pmsPortfolios.length > 0 && (
+              <button onClick={() => setPmsExpanded(!pmsExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                {pmsExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              </button>
+            )}
+          </div>
+          {pmsExpanded && pmsPortfolios.length > 0 && (
+            <div className="ml-5 mt-0.5 space-y-0.5">
+              {pmsPortfolios.map((pms: any) => {
+                const pmsHref = `/pms/${pms.id}`;
+                const isSubActive = location === pmsHref;
+                return (
+                  <Link key={pms.id} href={pmsHref}>
+                    <div
+                      data-testid={`nav-pms-${pms.id}`}
+                      className={cn(
+                        "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                        isSubActive
+                          ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                      )}
+                    >
+                      <span className="size-1.5 rounded-full bg-current opacity-60" />
+                      <span className="truncate">{pms.name}{pms.entityName ? ` · ${pms.entityName}` : ""}</span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (pt.type === "FOREIGN_STOCKS") {
+      const isForeignActive = location.startsWith("/foreign-stocks");
+      return (
+        <div key={pt.type}>
+          <div className="flex items-center">
+            <Link href="/foreign-stocks" className="flex-1">
+              <div
+                data-testid="nav-foreign-stocks"
+                className={cn(
+                  "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                  isForeignActive
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                )}
+              >
+                <pt.icon className={cn("size-3.5", isForeignActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                {pt.label}
+              </div>
+            </Link>
+            {foreignPortfolios.length > 0 && (
+              <button onClick={() => setForeignExpanded(!foreignExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                {foreignExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              </button>
+            )}
+          </div>
+          {foreignExpanded && foreignPortfolios.length > 0 && (
+            <div className="ml-5 mt-0.5 space-y-0.5">
+              {foreignPortfolios.map((fp: any) => {
+                const fpHref = `/foreign-stocks/${fp.id}`;
+                const isSubActive = location === fpHref;
+                return (
+                  <Link key={fp.id} href={fpHref}>
+                    <div
+                      data-testid={`nav-foreign-${fp.id}`}
+                      className={cn(
+                        "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                        isSubActive
+                          ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                      )}
+                    >
+                      <span className="size-1.5 rounded-full bg-current opacity-60" />
+                      <span className="truncate">{fp.name}{fp.entityName ? ` · ${fp.entityName}` : ""}</span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (pt.type === "MUTUAL_FUND") {
+      const isMfActive = location.startsWith("/mutual-funds");
+      return (
+        <div key={pt.type}>
+          <div className="flex items-center">
+            <Link href="/mutual-funds" className="flex-1">
+              <div
+                data-testid="nav-mutual-funds"
+                className={cn(
+                  "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+                  isMfActive
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                )}
+              >
+                <pt.icon className={cn("size-3.5", isMfActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+                {pt.label}
+              </div>
+            </Link>
+            {mfPortfolios.length > 0 && (
+              <button onClick={() => setMfExpanded(!mfExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
+                {mfExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+              </button>
+            )}
+          </div>
+          {mfExpanded && mfPortfolios.length > 0 && (
+            <div className="ml-5 mt-0.5 space-y-0.5">
+              {mfPortfolios.map((mf: any) => {
+                const mfHref = `/mutual-funds/${mf.id}`;
+                const isSubActive = location === mfHref;
+                return (
+                  <Link key={mf.id} href={mfHref}>
+                    <div
+                      data-testid={`nav-mf-${mf.id}`}
+                      className={cn(
+                        "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                        isSubActive
+                          ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
+                          : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
+                      )}
+                    >
+                      <span className="size-1.5 rounded-full bg-current opacity-60" />
+                      <span className="truncate">{mf.name}{mf.entityName ? ` · ${mf.entityName}` : ""}</span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if ((pt as any).disabled) {
+      return (
+        <div
+          key={pt.type}
+          data-testid={`nav-${pt.type.toLowerCase()}`}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium opacity-40 cursor-not-allowed text-sidebar-foreground/60"
+        >
+          <pt.icon className="size-3.5 text-sidebar-foreground/40" />
+          {pt.label}
+          <span className="text-[10px] opacity-60 ml-auto">Soon</span>
+        </div>
+      );
+    }
+
+    const isActive = location === pt.href || (pt.href !== "/" && location.startsWith(pt.href));
+    return (
+      <Link key={pt.type} href={pt.href}>
+        <div
+          data-testid={`nav-${pt.type.toLowerCase()}`}
+          className={cn(
+            "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
+            isActive
+              ? "bg-sidebar-accent text-sidebar-accent-foreground"
+              : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+          )}
+        >
+          <pt.icon className={cn("size-3.5", isActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
+          {pt.label}
+        </div>
+      </Link>
+    );
+  };
 
   const navContent = (
     <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border">
@@ -209,198 +415,23 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
           {portfolioExpanded && (
             <div className="ml-4 mt-1 space-y-0.5 border-l border-sidebar-border/50 pl-2">
-              {PORTFOLIO_TYPES.map((pt) => {
-                if (pt.type === "PMS") {
-                  const isPmsActive = location.startsWith("/pms") || location.includes("tab=pms");
-                  return (
-                    <div key={pt.type}>
-                      <div className="flex items-center">
-                        <Link href="/pms" className="flex-1">
-                          <div
-                            data-testid="nav-pms"
-                            className={cn(
-                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
-                              isPmsActive
-                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                            )}
-                          >
-                            <pt.icon className={cn("size-3.5", isPmsActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
-                            {pt.label}
-                          </div>
-                        </Link>
-                        {pmsPortfolios.length > 0 && (
-                          <button onClick={() => setPmsExpanded(!pmsExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
-                            {pmsExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                          </button>
-                        )}
-                      </div>
-                      {pmsExpanded && pmsPortfolios.length > 0 && (
-                        <div className="ml-5 mt-0.5 space-y-0.5">
-                          {pmsPortfolios.map((pms: any) => {
-                            const pmsHref = `/pms/${pms.id}`;
-                            const isSubActive = location === pmsHref;
-                            return (
-                              <Link key={pms.id} href={pmsHref}>
-                                <div
-                                  data-testid={`nav-pms-${pms.id}`}
-                                  className={cn(
-                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
-                                    isSubActive
-                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
-                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
-                                  )}
-                                >
-                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
-                                  <span className="truncate">{pms.name}{pms.entityName ? ` · ${pms.entityName}` : ""}</span>
-                                </div>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (pt.type === "FOREIGN_STOCKS") {
-                  const isForeignActive = location.startsWith("/foreign-stocks");
-                  return (
-                    <div key={pt.type}>
-                      <div className="flex items-center">
-                        <Link href="/foreign-stocks" className="flex-1">
-                          <div
-                            data-testid="nav-foreign-stocks"
-                            className={cn(
-                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
-                              isForeignActive
-                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                            )}
-                          >
-                            <pt.icon className={cn("size-3.5", isForeignActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
-                            {pt.label}
-                          </div>
-                        </Link>
-                        {foreignPortfolios.length > 0 && (
-                          <button onClick={() => setForeignExpanded(!foreignExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
-                            {foreignExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                          </button>
-                        )}
-                      </div>
-                      {foreignExpanded && foreignPortfolios.length > 0 && (
-                        <div className="ml-5 mt-0.5 space-y-0.5">
-                          {foreignPortfolios.map((fp: any) => {
-                            const fpHref = `/foreign-stocks/${fp.id}`;
-                            const isSubActive = location === fpHref;
-                            return (
-                              <Link key={fp.id} href={fpHref}>
-                                <div
-                                  data-testid={`nav-foreign-${fp.id}`}
-                                  className={cn(
-                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
-                                    isSubActive
-                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
-                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
-                                  )}
-                                >
-                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
-                                  <span className="truncate">{fp.name}{fp.entityName ? ` · ${fp.entityName}` : ""}</span>
-                                </div>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (pt.type === "MUTUAL_FUND") {
-                  const isMfActive = location.startsWith("/mutual-funds");
-                  return (
-                    <div key={pt.type}>
-                      <div className="flex items-center">
-                        <Link href="/mutual-funds" className="flex-1">
-                          <div
-                            data-testid="nav-mutual-funds"
-                            className={cn(
-                              "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
-                              isMfActive
-                                ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                                : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                            )}
-                          >
-                            <pt.icon className={cn("size-3.5", isMfActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
-                            {pt.label}
-                          </div>
-                        </Link>
-                        {mfPortfolios.length > 0 && (
-                          <button onClick={() => setMfExpanded(!mfExpanded)} className="p-1 text-sidebar-foreground/40 hover:text-sidebar-foreground">
-                            {mfExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-                          </button>
-                        )}
-                      </div>
-                      {mfExpanded && mfPortfolios.length > 0 && (
-                        <div className="ml-5 mt-0.5 space-y-0.5">
-                          {mfPortfolios.map((mf: any) => {
-                            const mfHref = `/mutual-funds/${mf.id}`;
-                            const isSubActive = location === mfHref;
-                            return (
-                              <Link key={mf.id} href={mfHref}>
-                                <div
-                                  data-testid={`nav-mf-${mf.id}`}
-                                  className={cn(
-                                    "flex items-center gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
-                                    isSubActive
-                                      ? "bg-sidebar-accent/70 text-sidebar-accent-foreground"
-                                      : "text-sidebar-foreground/50 hover:bg-sidebar-accent/30 hover:text-sidebar-foreground"
-                                  )}
-                                >
-                                  <span className="size-1.5 rounded-full bg-current opacity-60" />
-                                  <span className="truncate">{mf.name}{mf.entityName ? ` · ${mf.entityName}` : ""}</span>
-                                </div>
-                              </Link>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                if ((pt as any).disabled) {
-                  return (
-                    <div
-                      key={pt.type}
-                      data-testid={`nav-${pt.type.toLowerCase()}`}
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium opacity-40 cursor-not-allowed text-sidebar-foreground/60"
-                    >
-                      <pt.icon className="size-3.5 text-sidebar-foreground/40" />
-                      {pt.label}
-                      <span className="text-[10px] opacity-60 ml-auto">Soon</span>
-                    </div>
-                  );
-                }
-
-                const isActive = location === pt.href || (pt.href !== "/" && location.startsWith(pt.href));
-                return (
-                  <Link key={pt.type} href={pt.href}>
-                    <div
-                      data-testid={`nav-${pt.type.toLowerCase()}`}
-                      className={cn(
-                        "flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group",
-                        isActive
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                          : "text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                      )}
-                    >
-                      <pt.icon className={cn("size-3.5", isActive ? "text-primary" : "text-sidebar-foreground/40 group-hover:text-sidebar-foreground")} />
-                      {pt.label}
-                    </div>
-                  </Link>
-                );
-              })}
+              <div>
+                <button
+                  data-testid="nav-equity-toggle"
+                  onClick={() => setEquityExpanded(!equityExpanded)}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer group w-full text-sidebar-foreground/60 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                >
+                  <Briefcase className="size-3.5 text-sidebar-foreground/40 group-hover:text-sidebar-foreground" />
+                  <span className="flex-1 text-left">Equity</span>
+                  {equityExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                </button>
+                {equityExpanded && (
+                  <div className="ml-4 mt-1 space-y-0.5 border-l border-sidebar-border/50 pl-2">
+                    {EQUITY_ITEMS.map((pt) => renderPortfolioItem(pt))}
+                  </div>
+                )}
+              </div>
+              {NON_EQUITY_ITEMS.map((pt) => renderPortfolioItem(pt))}
             </div>
           )}
         </div>

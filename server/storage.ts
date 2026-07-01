@@ -39,6 +39,7 @@ import {
   debtFunds, type DebtFund, type InsertDebtFund,
   insurancePolicies, type InsurancePolicy, type InsertInsurancePolicy,
   realEstateProperties, type RealEstateProperty, type InsertRealEstateProperty,
+  equityLineHoldings, type EquityLineHolding, type InsertEquityLineHolding,
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
   mfManagerHistory, type MfManagerHistory, type InsertMfManagerHistory,
@@ -257,6 +258,13 @@ export interface IStorage {
   updateRealEstateProperty(id: string, data: Partial<InsertRealEstateProperty>): Promise<RealEstateProperty | undefined>;
   deleteRealEstateProperty(id: string): Promise<void>;
   deleteAllRealEstateProperties(tenantId: string): Promise<number>;
+
+  getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string): Promise<EquityLineHolding[]>;
+  getEquityLineHolding(id: string): Promise<EquityLineHolding | undefined>;
+  createEquityLineHolding(data: InsertEquityLineHolding): Promise<EquityLineHolding>;
+  updateEquityLineHolding(id: string, data: Partial<InsertEquityLineHolding>): Promise<EquityLineHolding | undefined>;
+  deleteEquityLineHolding(id: string): Promise<void>;
+  deleteAllEquityLineHoldings(bucket: string, tenantId: string): Promise<number>;
   getAiInsights(tenantId?: string, limit?: number): Promise<AiInsight[]>;
   getAiInsightsByType(type: string, tenantId?: string): Promise<AiInsight[]>;
   getAiInsight(id: string): Promise<AiInsight | undefined>;
@@ -1319,6 +1327,38 @@ export class DatabaseStorage implements IStorage {
   async deleteRealEstateProperty(id: string): Promise<void> {
     await db.delete(realEstateProperties).where(eq(realEstateProperties.id, id));
   }
+  async getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string): Promise<EquityLineHolding[]> {
+    if (tenantId) {
+      return db.select().from(equityLineHoldings)
+        .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, bucket)))
+        .orderBy(desc(equityLineHoldings.currentValue));
+    }
+    const w = userIdWhere(equityLineHoldings.userId, userId);
+    const cond = w ? and(w, eq(equityLineHoldings.bucket, bucket)) : eq(equityLineHoldings.bucket, bucket);
+    return db.select().from(equityLineHoldings).where(cond).orderBy(desc(equityLineHoldings.currentValue));
+  }
+  async getEquityLineHolding(id: string): Promise<EquityLineHolding | undefined> {
+    const [row] = await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, id));
+    return row;
+  }
+  async createEquityLineHolding(data: InsertEquityLineHolding): Promise<EquityLineHolding> {
+    const [row] = await db.insert(equityLineHoldings).values(data).returning();
+    return row;
+  }
+  async updateEquityLineHolding(id: string, data: Partial<InsertEquityLineHolding>): Promise<EquityLineHolding | undefined> {
+    const [row] = await db.update(equityLineHoldings).set({ ...data, updatedAt: new Date() }).where(eq(equityLineHoldings.id, id)).returning();
+    return row;
+  }
+  async deleteEquityLineHolding(id: string): Promise<void> {
+    await db.delete(equityLineHoldings).where(eq(equityLineHoldings.id, id));
+  }
+  async deleteAllEquityLineHoldings(bucket: string, tenantId: string): Promise<number> {
+    const rows = await db.delete(equityLineHoldings)
+      .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, bucket)))
+      .returning({ id: equityLineHoldings.id });
+    return rows.length;
+  }
+
   async deleteAllRealEstateProperties(tenantId: string): Promise<number> {
     const rows = await db.delete(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)).returning({ id: realEstateProperties.id });
     return rows.length;

@@ -567,3 +567,158 @@ export function parseWealthRegisterRealEstate(buffer: Buffer): WealthRealEstateR
 
   return { isWealthRegister: true, reportTitle, reportDate, properties };
 }
+
+// ─── Equity buckets: Promoter Investment & IIFL Investments ────────────────
+// These are subsections under the top-level "Equity" section. Each line item
+// carries the standard column layout (quantity, average cost, market price,
+// purchase value, current value). When the report is exported collapsed (the
+// common case), the subsection appears as a single summary row with no detail
+// children — in that case we fall back to importing the summary row itself so
+// the group total still lands in the module.
+
+export interface WealthEquityBucketHolding {
+  name: string;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  quantity: number | null;
+  avgCost: number | null;
+  marketPrice: number | null;
+  purchaseValue: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  irrPct: number | null;
+  allocationPct: number | null;
+  valuationDate: string | null;
+  isSummary: boolean;
+  rawText: string;
+}
+
+export interface WealthEquityBucketResult {
+  isWealthRegister: true;
+  reportTitle: string;
+  reportDate: string | null;
+  bucket: "PROMOTER" | "IIFL";
+  holdings: WealthEquityBucketHolding[];
+}
+
+const EQUITY_BUCKET_MATCHERS: Record<"PROMOTER" | "IIFL", { test: (nameLower: string) => boolean; label: string }> = {
+  PROMOTER: { test: (n) => n.startsWith("promoter investment"), label: "Promoter Investment" },
+  IIFL: { test: (n) => n.startsWith("iifl"), label: "IIFL Investments" },
+};
+
+export function parseWealthRegisterEquityBucket(
+  buffer: Buffer,
+  bucket: "PROMOTER" | "IIFL",
+): WealthEquityBucketResult | null {
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return null;
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return null;
+  const ws = wb.Sheets[sheetName];
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+  const isWealthRegister = rawRows.slice(0, 4).some((row) =>
+    (row || []).some((cell: any) =>
+      typeof cell === "string" && cell.includes("Wealth Register Report")
+    )
+  );
+  if (!isWealthRegister) return null;
+
+  let reportDate: string | null = null;
+  let reportTitle = "Wealth Register Report";
+  const row1 = (rawRows[1] || []).find((c: any) => typeof c === "string" && c.includes("as on"));
+  if (row1) {
+    reportTitle = row1;
+    const dm = row1.match(/as on (\d{2}-\w{3}-\d{4})/i);
+    if (dm) reportDate = parseValuationDate(dm[1]) || dm[1];
+  }
+
+  let headerRowIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const col1 = String(row[1] || "").trim().toLowerCase();
+    const col3 = String(row[3] || "").trim().toLowerCase();
+    if (col1.includes("irr") && col3.includes("quantity")) { headerRowIndex = i; break; }
+  }
+  if (headerRowIndex < 0) return null;
+
+  const COL_NAME = 0, COL_IRR = 1, COL_ALLOC = 2, COL_QTY = 3;
+  const COL_AVGCOST = 5, COL_MKTPRICE = 6, COL_VALDATE = 7, COL_PURCHVAL = 8, COL_CURVAL = 9, COL_GAINVAL = 10, COL_GAINPCT = 11;
+
+  const matcher = EQUITY_BUCKET_MATCHERS[bucket];
+  const num = (v: any): number | null => (typeof v === "number" ? v : null);
+  const mapRow = (row: any[], isSummary: boolean): WealthEquityBucketHolding => {
+    const nameStr = String(row[COL_NAME]).trim();
+    const parsed = parseEntityBlock(nameStr);
+    const purchaseValue = num(row[COL_PURCHVAL]);
+    const currentValue = num(row[COL_CURVAL]);
+    const gainValue = num(row[COL_GAINVAL]);
+    let gainPct = num(row[COL_GAINPCT]);
+    if (gainPct === null && gainValue !== null && purchaseValue && purchaseValue > 0) {
+      gainPct = (gainValue / purchaseValue) * 100;
+    }
+    const alloc = num(row[COL_ALLOC]);
+    return {
+      name: isSummary ? matcher.label : parsed.companyName,
+      entityName: isSummary ? "" : parsed.entityName,
+      accountId: isSummary ? "" : parsed.accountId,
+      currency: parsed.currency || "INR",
+      quantity: isSummary ? null : num(row[COL_QTY]),
+      avgCost: isSummary ? null : num(row[COL_AVGCOST]),
+      marketPrice: isSummary ? null : num(row[COL_MKTPRICE]),
+      purchaseValue,
+      currentValue,
+      gainValue,
+      gainPct,
+      irrPct: extractIRR(row[COL_IRR]),
+      allocationPct: alloc != null ? alloc * 100 : null,
+      valuationDate: isSummary ? null : parseValuationDate(row[COL_VALDATE]),
+      isSummary,
+      rawText: nameStr.replace(/\n/g, " "),
+    };
+  };
+
+  const holdings: WealthEquityBucketHolding[] = [];
+  let capturing = false;
+  let summaryRow: any[] | null = null;
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const nameRaw = row[COL_NAME];
+    if (!nameRaw || String(nameRaw).trim() === "") continue;
+
+    const nameStr = String(nameRaw).trim();
+    const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
+    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+
+    const qty = row[COL_QTY];
+    const hasQty = typeof qty === "number" && qty > 0;
+
+    if (!hasQty) {
+      // Header/summary row. Enter capture on the matched subsection; any other
+      // header ends the block.
+      if (matcher.test(nameLower)) { capturing = true; summaryRow = row; }
+      else capturing = false;
+      continue;
+    }
+
+    if (!capturing) continue;
+    holdings.push(mapRow(row, false));
+  }
+
+  // Collapsed export: no detail children — import the group summary row.
+  if (holdings.length === 0 && summaryRow) {
+    holdings.push(mapRow(summaryRow, true));
+  }
+
+  return { isWealthRegister: true, reportTitle, reportDate, bucket, holdings };
+}

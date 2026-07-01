@@ -9,5 +9,6 @@
 - [Screener consolidated vs standalone](screener-consolidated-vs-standalone.md) — prefer standalone when /consolidated/ page is stale; some firms stop consolidated reporting but keep standalone current.
 - [Screener concalls scraping](screener-concalls.md) — BSE PDFs ARE server-fetchable with a browser UA (proxy to embed, X-Frame SAMEORIGIN); Screener AI Summary is login-gated.
 - [MF import stock guardrail](mf-import-stock-guardrail.md) — direct-equity rows must be classified+dropped server-side at bulk-confirm AND in MF preview UI; totals/counts recompute from non-excluded rows only.
+- [Wealth Register equity buckets](wealth-register-equity-buckets.md) — Promoter/IIFL WR exports are collapsed (summary-row only); module-level route factory can't see registerRoutes-nested getUserId.
 - [Wealth Register importer scope](wealth-register-import.md) — section-aware; only LRS/"mutual fund"/"stock" groups import (others summary-only, skipped); group id = section::subcategory.
 - [Crore/lakh formatting](crore-lakh-formatting.md) — Cr/L formatting is scattered across ~50 sites, not centralized; changing its decimal rule needs an app-wide sweep, not just utils.ts.

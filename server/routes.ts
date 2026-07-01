@@ -9,6 +9,7 @@ import {
   insertSifManagerHistorySchema,
   insertStressScenarioSchema,
   insertRealEstatePropertySchema,
+  insertEquityLineHoldingSchema,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { type Server } from "http";
@@ -17,7 +18,7 @@ import passport from "passport";
 import { storage } from "./storage";
 import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
-import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
+import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -170,6 +171,195 @@ const realEstateBodySchema = insertRealEstatePropertySchema
     rentalIncome: sifZ.number().nullish(),
     loanOutstanding: sifZ.number().nullish(),
   });
+
+// Validation schema for equity line-holding write payloads (Promoter / IIFL).
+// tenantId/userId/bucket are injected server-side (never trusted from the client)
+// so they're omitted. Numeric fields use plain numbers to avoid drizzle-zod's
+// 8,388,607 cap on `real` columns (₹ crore values exceed it).
+const equityLineBodySchema = insertEquityLineHoldingSchema
+  .omit({ userId: true, tenantId: true, bucket: true })
+  .extend({
+    quantity: sifZ.number().nullish(),
+    avgCost: sifZ.number().nullish(),
+    marketPrice: sifZ.number().nullish(),
+    purchaseValue: sifZ.number().nullish(),
+    currentValue: sifZ.number().nullish(),
+    irrPct: sifZ.number().nullish(),
+  });
+
+// Parse an uploaded Excel/CSV into candidate equity line-holding rows for a
+// given bucket. The Wealth Register report is handled first (its "Promoter
+// Investment" / "IIFL Investments" subsection); otherwise fall back to a
+// heuristic header-mapped Excel/CSV. Returns rows (not persisted).
+async function parseEquityBucketFile(
+  buffer: Buffer,
+  filename: string,
+  mimetype: string,
+  bucket: "PROMOTER" | "IIFL",
+): Promise<any[]> {
+  const name = (filename || "").toLowerCase();
+  const isCsv = mimetype.includes("csv") || name.endsWith(".csv");
+  const isExcel = mimetype.includes("sheet") || mimetype.includes("excel") || name.endsWith(".xlsx") || name.endsWith(".xls");
+  if (!isCsv && !isExcel) {
+    throw new Error("Unsupported file type. Upload an Excel (.xlsx) or CSV file.");
+  }
+
+  const toNum = (v: any): number | null => {
+    if (v == null || v === "") return null;
+    const n = parseFloat(String(v).replace(/[₹$,%\s]/g, ""));
+    return isFinite(n) ? n : null;
+  };
+
+  if (isExcel) {
+    const wr = parseWealthRegisterEquityBucket(buffer, bucket);
+    if (wr && wr.holdings.length > 0) {
+      return wr.holdings.map((h) => ({
+        name: h.name,
+        entityName: h.entityName || null,
+        quantity: h.quantity,
+        avgCost: h.avgCost,
+        marketPrice: h.marketPrice,
+        purchaseValue: h.purchaseValue,
+        currentValue: h.currentValue,
+        irrPct: h.irrPct,
+        purchaseDate: h.valuationDate,
+        notes: h.isSummary ? "Group total (report was exported collapsed — individual holdings not listed)" : null,
+        source: "Wealth Register Report",
+      }));
+    }
+  }
+
+  const XLSX = await import("xlsx");
+  const wb = XLSX.read(buffer, { type: "buffer" });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  if (!sheet) return [];
+  const records: any[] = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+  const pick = (row: any, keys: string[]): any => {
+    const lowered: Record<string, any> = {};
+    for (const k of Object.keys(row)) lowered[k.toLowerCase().replace(/[^a-z0-9]/g, "")] = row[k];
+    for (const key of keys) {
+      const nk = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (lowered[nk] !== undefined && lowered[nk] !== "") return lowered[nk];
+    }
+    return "";
+  };
+  return records.map((row) => ({
+    name: String(pick(row, ["name", "company", "security", "holding", "scheme", "fund"]) || "").trim(),
+    entityName: String(pick(row, ["entity", "owner", "entityname", "account"]) || "").trim() || null,
+    quantity: toNum(pick(row, ["quantity", "qty", "units", "shares"])),
+    avgCost: toNum(pick(row, ["avgcost", "averagecost", "cost", "buyprice", "costprice"])),
+    marketPrice: toNum(pick(row, ["marketprice", "price", "cmp", "currentprice", "ltp"])),
+    purchaseValue: toNum(pick(row, ["purchasevalue", "invested", "investment", "purchase", "costvalue"])),
+    currentValue: toNum(pick(row, ["currentvalue", "current", "marketvalue", "value", "presentvalue"])),
+    irrPct: toNum(pick(row, ["irr", "irrpct", "return", "xirr"])),
+    purchaseDate: String(pick(row, ["purchasedate", "date", "valuationdate", "buydate"]) || "").trim() || null,
+    source: `Import (${isCsv ? "CSV" : "Excel"})`,
+  })).filter((r) => r.name);
+}
+
+// Registers a full CRUD + import/parse route set for one equity bucket. The
+// bucket is fixed server-side (never trusted from the client), satisfying the
+// multi-tenant rules for tenant-owned data.
+function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL") {
+  app.get(`${prefix}`, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
+    res.json(rows);
+  });
+
+  app.get(`${prefix}/:id`, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const row = await storage.getEquityLineHolding(param(req, "id"));
+    if (!row || row.bucket !== bucket) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
+    res.json(row);
+  });
+
+  app.post(`${prefix}`, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = equityLineBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
+      const row = await storage.createEquityLineHolding({ ...parsed.data, bucket, userId: (req.user as any)?.id || "", tenantId });
+      res.json(row);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.put(`${prefix}/:id`, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getEquityLineHolding(id);
+      if (!existing || existing.bucket !== bucket) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const parsed = equityLineBodySchema.partial().safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
+      const row = await storage.updateEquityLineHolding(id, parsed.data);
+      if (!row) return res.status(404).json({ message: "Not found" });
+      res.json(row);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.delete(`${prefix}/:id`, async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const existing = await storage.getEquityLineHolding(id);
+    if (!existing || existing.bucket !== bucket) return res.status(404).json({ message: "Not found" });
+    if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+    await storage.deleteEquityLineHolding(id);
+    res.json({ success: true });
+  });
+
+  app.delete(`${prefix}`, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const deleted = await storage.deleteAllEquityLineHoldings(bucket, tenantId);
+      res.json({ success: true, deleted });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post(`${prefix}/import`, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = (req.user as any)?.id || "";
+      const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      if (rows.length === 0) return res.status(400).json({ message: "No rows to import" });
+      const created: any[] = [];
+      for (const r of rows) {
+        const parsed = equityLineBodySchema.safeParse({ ...r, name: String(r?.name || "").trim() });
+        if (!parsed.success || !parsed.data.name) continue;
+        created.push(await storage.createEquityLineHolding({ ...parsed.data, bucket, source: parsed.data.source || "Import", userId, tenantId }));
+      }
+      res.json({ imported: created.length, holdings: created });
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  app.post(`${prefix}/parse`, upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const file = req.file;
+      if (!file) return res.status(400).json({ message: "No file uploaded" });
+      const rows = await parseEquityBucketFile(file.buffer, file.originalname || "", file.mimetype || "", bucket);
+      res.json({ rows });
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Could not parse file" });
+    }
+  });
+}
 
 // Build identifier that is STABLE across server process restarts of the same deployment.
 // Using Date.now() at process start caused false "new version" banners on every cold start
@@ -7984,6 +8174,10 @@ Respond with ONLY valid JSON:
       res.status(400).json({ message: err.message || "Could not parse file" });
     }
   });
+
+  // ─── Equity buckets: Promoter Investments & IIFL ───────
+  registerEquityBucketRoutes(app, "/api/promoter-investments", "PROMOTER");
+  registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
 
   // ─── Fixed Income Holdings ─────────────────────────────
   app.get("/api/fixed-income", async (req: Request, res: Response) => {
