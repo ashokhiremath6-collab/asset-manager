@@ -19,6 +19,8 @@ const TYPE_COLORS: Record<string, string> = {
   "Mutual Funds": "#f59e0b",
   "Private Investments": "#10b981",
   "Private Equity": "#ef4444",
+  "Promoter Investments": "#ec4899",
+  "IIFL": "#14b8a6",
 };
 
 const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];

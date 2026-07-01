@@ -3759,6 +3759,46 @@ export async function registerRoutes(
       });
     }
 
+    const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
+    let promoterTotal = 0;
+    for (const ph of promoterHoldings) {
+      promoterTotal += ph.currentValue || 0;
+    }
+    if (promoterTotal > 0) {
+      grandTotal += promoterTotal;
+      typeBreakdown["Promoter Investments"] = (typeBreakdown["Promoter Investments"] || 0) + promoterTotal;
+      portfolioBreakdown.push({
+        name: "Promoter Investments",
+        type: "PROMOTER",
+        value: promoterTotal,
+        valueInr: promoterTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
+    const iiflHoldings = await storage.getEquityLineHoldings("IIFL", undefined, tenantId);
+    let iiflTotal = 0;
+    for (const ih of iiflHoldings) {
+      iiflTotal += ih.currentValue || 0;
+    }
+    if (iiflTotal > 0) {
+      grandTotal += iiflTotal;
+      typeBreakdown["IIFL"] = (typeBreakdown["IIFL"] || 0) + iiflTotal;
+      portfolioBreakdown.push({
+        name: "IIFL",
+        type: "IIFL",
+        value: iiflTotal,
+        valueInr: iiflTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
     const pendingDecisions = (await storage.getDecisions(undefined, tenantId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
     const watchlistItems = await storage.getWatchlist(undefined, tenantId);
     const themes = await storage.getThemes(undefined, tenantId);
