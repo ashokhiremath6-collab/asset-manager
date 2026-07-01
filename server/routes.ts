@@ -18,8 +18,7 @@ import { hashPassword } from "./auth";
 import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, type WealthRegisterResult } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
-import { fetchExchangePdf, validateExchangeUrl } from "./exchange-pdf";
-import { generateConcallSummary } from "./concall-summary";
+import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
@@ -8928,7 +8927,52 @@ Respond with ONLY valid JSON:
     }
   };
 
-  // Concall (conference/investor call) transcripts from Screener.in (Indian stocks only).
+  // Concall (conference/investor call) routes.
+  // NOTE: the specific paths below MUST be registered before "/api/concalls/:ticker",
+  // otherwise Express matches e.g. GET /api/concalls/pdf against :ticker (ticker="pdf").
+
+  // Auto summary: fetch Screener.in's own concall summary (behind Screener login).
+  // BSE blocks server-side downloads of the raw transcript PDF, so Screener's summary
+  // is the automatic source. Returns 422 (with a code) when it's unavailable so the
+  // client can offer the upload fallback.
+  app.post("/api/concalls/summary", requireAuth, async (req, res) => {
+    try {
+      const { summaryUrl, company, date } = req.body || {};
+      const url = String(summaryUrl || "");
+      if (!isScreenerSummaryUrl(url)) return res.status(400).json({ error: "Summary URL not allowed" });
+      const result = await fetchScreenerConcallSummary(url);
+      return res.json(result);
+    } catch (err: any) {
+      const code = err?.code;
+      const status =
+        code === "SCREENER_NO_COOKIE" || code === "SCREENER_GATED" || code === "SCREENER_EMPTY" ? 422 :
+        code === "SCREENER_FETCH_FAILED" ? 502 : 500;
+      console.error("[concalls] summary error:", err?.message);
+      return res.status(status).json({ error: err?.message || "Failed to fetch summary", code });
+    }
+  });
+
+  // Fallback summary: user uploads the transcript PDF (downloaded in their own
+  // browser, since BSE blocks our server) and Claude summarizes the extracted text.
+  app.post("/api/concalls/summary/upload", requireAuth, upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: "No file uploaded" });
+      const { company, date } = req.body || {};
+      const result = await summarizeUploadedTranscript(file.buffer, {
+        company: company ? String(company) : undefined,
+        date: date ? String(date) : undefined,
+      });
+      return res.json(result);
+    } catch (err: any) {
+      const code = err?.code;
+      const status = code === "NO_TEXT" || code === "NOT_PDF" ? 422 : 502;
+      console.error("[concalls] upload summary error:", err?.message);
+      return res.status(status).json({ error: err?.message || "Failed to generate summary", code });
+    }
+  });
+
+  // Concall transcripts/presentations list from Screener.in (Indian stocks only).
   // Public/global reference data — readable by all logged-in users.
   app.get("/api/concalls/:ticker", requireAuth, async (req, res) => {
     try {
@@ -8962,49 +9006,6 @@ Respond with ONLY valid JSON:
     } catch (err: any) {
       console.error("[concalls] error:", err?.message);
       return res.status(500).json({ error: "Failed to fetch concalls" });
-    }
-  });
-
-  // Proxy concall PDFs (transcripts / presentations) so they can be embedded in a
-  // clean in-app viewer. BSE serves them with X-Frame-Options: SAMEORIGIN, which
-  // blocks direct iframe embedding — re-serving from our own origin fixes that.
-  // Restricted to known exchange hosts + https to prevent SSRF.
-  app.get("/api/concalls/pdf", requireAuth, async (req, res) => {
-    try {
-      const buf = await fetchExchangePdf(String(req.query.url || ""));
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", "inline");
-      res.setHeader("Cache-Control", "private, max-age=1800");
-      return res.send(buf);
-    } catch (err: any) {
-      const code = err?.code;
-      const status =
-        code === "URL_NOT_ALLOWED" || code === "REDIRECT_NOT_ALLOWED" ? 400 :
-        code === "TOO_LARGE" ? 413 : 502;
-      console.error("[concalls] pdf proxy error:", err?.message);
-      return res.status(status).json({ error: err?.message || "Failed to fetch PDF" });
-    }
-  });
-
-  // Generate an in-app AI summary of a concall transcript using Claude.
-  app.post("/api/concalls/summary", requireAuth, async (req, res) => {
-    try {
-      const { url, company, date } = req.body || {};
-      const parsed = validateExchangeUrl(String(url || ""));
-      if (!parsed) return res.status(400).json({ error: "URL not allowed" });
-      const result = await generateConcallSummary(parsed.toString(), {
-        company: company ? String(company) : undefined,
-        date: date ? String(date) : undefined,
-      });
-      return res.json(result);
-    } catch (err: any) {
-      const code = err?.code;
-      const status =
-        code === "URL_NOT_ALLOWED" || code === "REDIRECT_NOT_ALLOWED" ? 400 :
-        code === "TOO_LARGE" ? 413 :
-        code === "NO_TEXT" || code === "NOT_PDF" ? 422 : 502;
-      console.error("[concalls] summary error:", err?.message);
-      return res.status(status).json({ error: err?.message || "Failed to generate summary" });
     }
   });
 

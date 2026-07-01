@@ -22,7 +22,7 @@ import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
   Pencil, X, Calculator, Building2, FileText, Sparkles, Presentation,
-  Video, Phone, ExternalLink, Loader2,
+  Video, Phone, ExternalLink, Loader2, Upload,
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
@@ -455,20 +455,36 @@ export default function ForecastTool() {
   });
   const concalls: any[] = concallData?.concalls || [];
 
-  // In-app PDF viewer for concall transcripts / presentations (proxied to strip
-  // BSE's Adobe/browser chrome and X-Frame-Options restriction).
-  const [pdfViewer, setPdfViewer] = useState<{ url: string; title: string } | null>(null);
-
-  // In-app AI (Claude) summary of a concall transcript.
-  const [summaryView, setSummaryView] = useState<{ url: string; company?: string; date: string } | null>(null);
+  // In-app concall summary. Auto path pulls Screener's own summary; if that's
+  // unavailable, the dialog offers an upload fallback (Claude summarizes the PDF).
+  const [summaryView, setSummaryView] = useState<{ summaryUrl: string | null; transcriptUrl: string | null; company?: string; date: string } | null>(null);
   const { data: summaryData, isLoading: summaryLoading, error: summaryError, refetch: refetchSummary } = useQuery<any>({
-    queryKey: ["concall-summary", summaryView?.url],
-    queryFn: () => api.getConcallSummary({ url: summaryView!.url, company: summaryView?.company, date: summaryView?.date }),
-    enabled: !!summaryView?.url,
+    queryKey: ["concall-summary", summaryView?.summaryUrl],
+    queryFn: () => api.getConcallSummary({ summaryUrl: summaryView!.summaryUrl!, company: summaryView?.company, date: summaryView?.date }),
+    enabled: !!summaryView?.summaryUrl,
     staleTime: Infinity,
     gcTime: 60 * 60 * 1000,
     retry: 0,
   });
+
+  // Upload fallback: user-provided transcript PDF → Claude summary.
+  const [uploadedSummary, setUploadedSummary] = useState<any | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const handleUploadTranscript = async (file: File | undefined) => {
+    if (!file || !summaryView) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const result = await api.uploadConcallSummary(file, { company: summaryView.company, date: summaryView.date });
+      setUploadedSummary(result);
+    } catch (e: any) {
+      setUploadError(e?.message || "Failed to generate summary from the uploaded file.");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
@@ -891,34 +907,32 @@ export default function ForecastTool() {
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {c.transcriptUrl && (
-                            <Badge
-                              variant="outline"
-                              className="cursor-pointer hover:bg-muted gap-1 font-normal"
-                              data-testid={`link-concall-transcript-${i}`}
-                              onClick={() => setPdfViewer({ url: `/api/concalls/pdf?url=${encodeURIComponent(c.transcriptUrl)}`, title: `Transcript — ${c.date}` })}
-                            >
-                              <FileText className="h-3 w-3" /> Transcript
-                            </Badge>
+                            <a href={c.transcriptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-transcript-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <FileText className="h-3 w-3" /> Transcript <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                              </Badge>
+                            </a>
                           )}
-                          {c.transcriptUrl && (
+                          {(c.aiSummaryUrl || c.transcriptUrl) && (
                             <Badge
                               variant="outline"
                               className="cursor-pointer hover:bg-muted gap-1 font-normal border-primary/40 text-primary"
                               data-testid={`link-concall-summary-${i}`}
-                              onClick={() => setSummaryView({ url: c.transcriptUrl, company: (forecast as any)?.companyName, date: c.date })}
+                              onClick={() => {
+                                setUploadedSummary(null);
+                                setUploadError(null);
+                                setSummaryView({ summaryUrl: c.aiSummaryUrl || null, transcriptUrl: c.transcriptUrl || null, company: (forecast as any)?.companyName, date: c.date });
+                              }}
                             >
                               <Sparkles className="h-3 w-3" /> AI Summary
                             </Badge>
                           )}
                           {c.pptUrl && (
-                            <Badge
-                              variant="outline"
-                              className="cursor-pointer hover:bg-muted gap-1 font-normal"
-                              data-testid={`link-concall-ppt-${i}`}
-                              onClick={() => setPdfViewer({ url: `/api/concalls/pdf?url=${encodeURIComponent(c.pptUrl)}`, title: `Presentation — ${c.date}` })}
-                            >
-                              <Presentation className="h-3 w-3" /> PPT
-                            </Badge>
+                            <a href={c.pptUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-ppt-${i}`}>
+                              <Badge variant="outline" className="cursor-pointer hover:bg-muted gap-1 font-normal">
+                                <Presentation className="h-3 w-3" /> PPT <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                              </Badge>
+                            </a>
                           )}
                           {c.recUrl && (
                             <a href={c.recUrl} target="_blank" rel="noreferrer" data-testid={`link-concall-rec-${i}`}>
@@ -934,77 +948,118 @@ export default function ForecastTool() {
                 )}
                 <p className="text-[11px] text-muted-foreground mt-3 flex items-center gap-1">
                   <Sparkles className="h-3 w-3" />
-                  Transcripts &amp; presentations open in a clean in-app viewer. AI Summary is generated on demand by Claude from the call transcript.
+                  Transcripts, presentations &amp; recordings open on the exchange/Screener. AI Summary is pulled from Screener; if it's unavailable you can upload the transcript to summarize it with Claude.
                 </p>
               </CardContent>
             </Card>
           )}
 
-          {/* Clean in-app PDF viewer for concall transcripts & presentations */}
-          <Dialog open={!!pdfViewer} onOpenChange={(o) => { if (!o) setPdfViewer(null); }}>
-            <DialogContent className="max-w-5xl w-[95vw] h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-concall-pdf">
-              <DialogHeader className="px-4 py-3 border-b">
-                <DialogTitle className="text-sm flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-muted-foreground" />
-                  <span data-testid="text-pdf-title">{pdfViewer?.title}</span>
-                  {pdfViewer && (
-                    <a
-                      href={pdfViewer.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ml-auto mr-6 text-xs font-normal text-muted-foreground hover:text-foreground flex items-center gap-1"
-                      data-testid="link-pdf-newtab"
-                    >
-                      <ExternalLink className="h-3 w-3" /> Open in new tab
-                    </a>
-                  )}
-                </DialogTitle>
-              </DialogHeader>
-              {pdfViewer && (
-                <iframe
-                  src={pdfViewer.url}
-                  title={pdfViewer.title}
-                  className="w-full flex-1 border-0"
-                  data-testid="iframe-concall-pdf"
-                />
-              )}
-            </DialogContent>
-          </Dialog>
-
-          {/* In-app AI (Claude) concall summary */}
-          <Dialog open={!!summaryView} onOpenChange={(o) => { if (!o) setSummaryView(null); }}>
+          {/* In-app concall summary — Screener (auto) with an upload → Claude fallback */}
+          <Dialog open={!!summaryView} onOpenChange={(o) => { if (!o) { setSummaryView(null); setUploadedSummary(null); setUploadError(null); } }}>
             <DialogContent className="max-w-3xl w-[95vw] max-h-[90vh] flex flex-col p-0 gap-0" data-testid="dialog-concall-summary">
               <DialogHeader className="px-4 py-3 border-b">
                 <DialogTitle className="text-sm flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-primary" />
-                  AI Summary — {summaryView?.date}
-                  <span className="text-xs font-normal text-muted-foreground">Claude</span>
+                  Concall Summary — {summaryView?.date}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {uploadedSummary?.source === "claude" ? "Claude" : "Screener"}
+                  </span>
                 </DialogTitle>
               </DialogHeader>
               <div className="overflow-y-auto px-5 py-4 flex-1">
-                {summaryLoading ? (
-                  <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-loading">
-                    <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                    <p className="text-sm text-muted-foreground">Reading the transcript and generating a summary…</p>
-                    <p className="text-xs text-muted-foreground">This can take 20–40 seconds for a long call.</p>
-                  </div>
-                ) : summaryError ? (
-                  <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-error">
-                    <AlertTriangle className="h-6 w-6 text-amber-500" />
-                    <p className="text-sm text-foreground">{(summaryError as Error)?.message || "Could not generate the summary."}</p>
-                    <Button variant="outline" size="sm" onClick={() => refetchSummary()} data-testid="button-summary-retry">
-                      <RefreshCw className="h-3.5 w-3.5 mr-1" /> Try again
-                    </Button>
-                  </div>
-                ) : summaryData?.summary ? (
-                  <>
-                    <MiniMarkdown text={summaryData.summary} />
-                    <p className="text-[11px] text-muted-foreground mt-5 pt-3 border-t flex items-center gap-1">
-                      <Info className="h-3 w-3" />
-                      AI-generated from the call transcript. Verify against the source before acting.
-                    </p>
-                  </>
-                ) : null}
+                {(() => {
+                  const uploadFallback = (heading: string, sub?: string) => (
+                    <div className="flex flex-col items-center justify-center gap-3 py-10 text-center" data-testid="status-summary-upload">
+                      <AlertTriangle className="h-6 w-6 text-amber-500" />
+                      <p className="text-sm text-foreground max-w-md">{heading}</p>
+                      {sub && <p className="text-xs text-muted-foreground max-w-md">{sub}</p>}
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        className="hidden"
+                        data-testid="input-transcript-upload"
+                        onChange={(e) => handleUploadTranscript(e.target.files?.[0] ?? undefined)}
+                      />
+                      <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+                        {summaryView?.transcriptUrl && (
+                          <a href={summaryView.transcriptUrl} target="_blank" rel="noreferrer" data-testid="link-summary-open-transcript">
+                            <Button variant="outline" size="sm">
+                              <ExternalLink className="h-3.5 w-3.5 mr-1" /> Open transcript
+                            </Button>
+                          </a>
+                        )}
+                        <Button size="sm" onClick={() => uploadInputRef.current?.click()} data-testid="button-upload-transcript">
+                          <Upload className="h-3.5 w-3.5 mr-1" /> Upload transcript PDF
+                        </Button>
+                      </div>
+                    </div>
+                  );
+
+                  if (uploading) {
+                    return (
+                      <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-uploading">
+                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                        <p className="text-sm text-muted-foreground">Reading the transcript and generating a summary…</p>
+                        <p className="text-xs text-muted-foreground">This can take 20–40 seconds for a long call.</p>
+                      </div>
+                    );
+                  }
+                  if (uploadedSummary?.summary) {
+                    return (
+                      <>
+                        <MiniMarkdown text={uploadedSummary.summary} />
+                        <p className="text-[11px] text-muted-foreground mt-5 pt-3 border-t flex items-center gap-1">
+                          <Info className="h-3 w-3" />
+                          AI-generated by Claude from the uploaded transcript. Verify against the source before acting.
+                        </p>
+                      </>
+                    );
+                  }
+                  if (uploadError) {
+                    return uploadFallback(uploadError, "Make sure it's the transcript PDF (not a scanned image).");
+                  }
+                  // Auto path: Screener summary.
+                  if (summaryView?.summaryUrl) {
+                    if (summaryLoading) {
+                      return (
+                        <div className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="status-summary-loading">
+                          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                          <p className="text-sm text-muted-foreground">Fetching the summary from Screener…</p>
+                        </div>
+                      );
+                    }
+                    if (summaryError) {
+                      const msg = (summaryError as Error)?.message || "Screener's summary is unavailable.";
+                      return uploadFallback(
+                        msg,
+                        summaryView?.transcriptUrl ? "Open the transcript, download it, then upload it here to summarize with Claude." : undefined,
+                      );
+                    }
+                    if (summaryData?.summary) {
+                      return (
+                        <>
+                          <MiniMarkdown text={summaryData.summary} />
+                          <div className="mt-5 pt-3 border-t flex flex-wrap items-center gap-3">
+                            <p className="text-[11px] text-muted-foreground flex items-center gap-1">
+                              <Info className="h-3 w-3" />
+                              Summary sourced from Screener. Verify against the transcript before acting.
+                            </p>
+                            <Button variant="ghost" size="sm" className="ml-auto text-xs h-7" onClick={() => refetchSummary()} data-testid="button-summary-refresh">
+                              <RefreshCw className="h-3 w-3 mr-1" /> Refresh
+                            </Button>
+                          </div>
+                        </>
+                      );
+                    }
+                    return null;
+                  }
+                  // No Screener summary available for this concall → straight to upload.
+                  return uploadFallback(
+                    "No Screener summary is available for this concall.",
+                    summaryView?.transcriptUrl ? "Open the transcript, download it, then upload it here to summarize with Claude." : "Upload the transcript PDF to summarize it with Claude.",
+                  );
+                })()}
               </div>
             </DialogContent>
           </Dialog>

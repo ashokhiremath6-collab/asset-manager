@@ -388,8 +388,20 @@ export const api = {
   // Stock Forecast
   getStockForecast: (ticker: string) => fetchAPI(`/forecast/${encodeURIComponent(ticker)}`),
   getConcalls: (ticker: string) => fetchAPI(`/concalls/${encodeURIComponent(ticker)}`),
-  getConcallSummary: (body: { url: string; company?: string; date?: string }) =>
+  getConcallSummary: (body: { summaryUrl: string; company?: string; date?: string }) =>
     fetchAPI(`/concalls/summary`, { method: "POST", body: JSON.stringify(body) }),
+  uploadConcallSummary: async (file: File, meta?: { company?: string; date?: string }) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (meta?.company) form.append("company", meta.company);
+    if (meta?.date) form.append("date", meta.date);
+    const res = await fetch(`${API_BASE}/concalls/summary/upload`, { method: "POST", body: form });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.error || err.message || "Failed to generate summary");
+    }
+    return res.json();
+  },
 
   // Forensic Accounting
   getForensicData: (ticker: string) => fetchAPI(`/forensic/${encodeURIComponent(ticker)}`),
