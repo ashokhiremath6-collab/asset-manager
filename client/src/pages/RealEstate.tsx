@@ -33,7 +33,18 @@ function annualizedIRR(
   if (isNaN(start.getTime())) return null;
   const years = (Date.now() - start.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
   if (years <= 0) return null;
+  // Annualizing a sub-1-year holding produces misleading spikes
+  // (e.g. a +128% gain over 6 weeks annualizes to ~84,000%), so for
+  // holdings under a year show the absolute (non-annualized) return.
+  if (years < 1) return ((current - purchase) / purchase) * 100;
   return (Math.pow(current / purchase, 1 / years) - 1) * 100;
+}
+
+function fmtDate(d?: string | null) {
+  if (!d) return "—";
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return d;
+  return dt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 export default function RealEstate() {
@@ -192,7 +203,6 @@ export default function RealEstate() {
                         {[property.address, property.city].filter(Boolean).join(", ") || "—"}
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>
-                        {property.purchaseDate && <span>Bought: {property.purchaseDate}</span>}
                         {property.area && <span>Area: {property.area}</span>}
                         {property.ownership && <span>Ownership: {property.ownership}</span>}
                         {property.rentalIncome != null && <span>Rent: {fmtINR(property.rentalIncome)}/mo</span>}
@@ -201,13 +211,22 @@ export default function RealEstate() {
                       </div>
                     </div>
                     <div className="shrink-0 flex flex-col items-end gap-2.5" data-private>
-                      <div className="flex items-start gap-8">
+                      <div className="flex items-start gap-6">
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Purchase Date</div>
+                          <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-date-${property.id}`}>{fmtDate(property.purchaseDate)}</div>
+                        </div>
                         <div className="text-right">
                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Purchase</div>
                           <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-purchase-${property.id}`}>{fmtINR(property.purchasePrice)}</div>
                         </div>
                         <div className="text-right">
-                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">IRR</div>
+                          <div
+                            className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest cursor-help"
+                            title="Annualized return (CAGR) for holdings ≥ 1 year; absolute return for holdings under 1 year."
+                          >
+                            IRR
+                          </div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}
                             data-testid={`text-property-irr-${property.id}`}
