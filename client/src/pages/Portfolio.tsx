@@ -53,6 +53,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [confirmDeleteSnapshot, setConfirmDeleteSnapshot] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sectorFilter, setSectorFilter] = useState("all");
+  const [entityFilter, setEntityFilter] = useState("all");
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   const { data: allPortfolios } = useQuery({
@@ -216,9 +217,19 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const filteredHoldings = (holdings || []).filter((h: any) => {
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
+    if (entityFilter !== "all" && (h.entityName || "—") !== entityFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
     return true;
   });
+
+  const entityOptions = Array.from(new Set((holdings || []).map((h: any) => h.entityName).filter(Boolean))).sort() as string[];
+  const showEntityColumn = entityOptions.length > 0;
+
+  useEffect(() => {
+    if (entityFilter !== "all" && !entityOptions.includes(entityFilter)) {
+      setEntityFilter("all");
+    }
+  }, [entityFilter, entityOptions]);
 
   const totalCurrentValue = (holdings || []).reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
@@ -318,6 +329,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Select>
                 ) : null;
               })()}
+              {showEntityColumn && (
+                <Select value={entityFilter} onValueChange={setEntityFilter}>
+                  <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
+                    <SelectValue placeholder="All Entities" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Entities ({(holdings || []).length})</SelectItem>
+                    {entityOptions.map((e: string) => {
+                      const count = (holdings || []).filter((h: any) => (h.entityName || "—") === e).length;
+                      return <SelectItem key={e} value={e}>{e} ({count})</SelectItem>;
+                    })}
+                  </SelectContent>
+                </Select>
+              )}
               {!isSubPortfolio && (
                 <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
@@ -335,6 +360,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableHeader>
                         <TableRow>
                           <TableHead className="min-w-[160px]">Company</TableHead>
+                          {showEntityColumn && <TableHead className="whitespace-nowrap">Entity</TableHead>}
                           <TableHead className="whitespace-nowrap">{isCasSnapshot ? "Theme" : "Sector"}</TableHead>
                           <TableHead className="text-right w-[60px]">Qty</TableHead>
                           {isCasSnapshot ? (
@@ -385,6 +411,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   {!isSubPortfolio && h.needsReview && <AlertTriangle className="size-3.5 text-amber-500" />}
                                 </div>
                               </TableCell>
+                              {showEntityColumn && (
+                                <TableCell className="whitespace-nowrap">
+                                  <span className="text-xs text-muted-foreground">{h.entityName || "—"}</span>
+                                </TableCell>
+                              )}
                               <TableCell className="whitespace-nowrap">
                                 <span className="text-xs text-muted-foreground">
                                   {isCasSnapshot ? (performance?.[h.id]?.theme || h.sector || "—") : (h.sector || "—")}
@@ -457,6 +488,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       <TableFooter>
                         <TableRow className="bg-muted/50 font-semibold" data-private>
                           <TableCell>Total ({filteredHoldings.length} holdings)</TableCell>
+                          {showEntityColumn && <TableCell />}
                           <TableCell />
                           <TableCell />
                           {isCasSnapshot ? (

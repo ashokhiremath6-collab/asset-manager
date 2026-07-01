@@ -1664,8 +1664,14 @@ export async function registerRoutes(
   });
 
   app.get("/api/snapshots/:id/holdings", async (req: Request, res: Response) => {
-    const holdings = await storage.getHoldingsBySnapshot(param(req, "id"));
+    const snapId = param(req, "id");
+    const holdings = await storage.getHoldingsBySnapshot(snapId);
     const allCompanies = await storage.getCompanies();
+    const snap = await storage.getSnapshot(snapId);
+    const portfolio = snap ? await storage.getPortfolio(snap.portfolioId) : null;
+    const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
+    const entityMap: Record<string, string> = {};
+    for (const e of allEntities) entityMap[e.id] = e.name;
     const companyMap: Record<string, any> = {};
     for (const c of allCompanies) {
       companyMap[c.name.toLowerCase()] = c;
@@ -1675,7 +1681,7 @@ export async function registerRoutes(
     const enriched = holdings.map((h: any) => {
       const match = companyMap[h.companyName.toLowerCase()] ||
         companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];
-      return { ...h, sector: match?.sector || null };
+      return { ...h, sector: match?.sector || null, entityName: h.entityId ? (entityMap[h.entityId] || null) : null };
     });
     res.json(enriched);
   });
