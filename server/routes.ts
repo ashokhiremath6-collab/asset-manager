@@ -7865,6 +7865,249 @@ Respond with ONLY valid JSON:
     }
   });
 
+  const FI_INSTRUMENT_TYPES = ["CORPORATE_BOND", "GOVT_SECURITY", "SGB", "NCD", "ZERO_COUPON", "MONEY_MARKET", "SECURITISED", "PREFERENCE_SHARE", "TAX_FREE_BOND", "OTHER"];
+  const inferFixedIncomeType = (name: string): string => {
+    const n = (name || "").toLowerCase();
+    if (/\bsgb\b|sovereign gold/.test(n)) return "SGB";
+    if (/\bncd\b|non.?convertible/.test(n)) return "NCD";
+    if (/g-?sec|gilt|govt|government sec|treasury|t-?bill|\bsdl\b|state development|\bgoi\b|\bgs\s*\d/.test(n)) return "GOVT_SECURITY";
+    if (/zero coupon|\bzcb\b/.test(n)) return "ZERO_COUPON";
+    if (/tax.?free/.test(n)) return "TAX_FREE_BOND";
+    if (/pref.*share|preference/.test(n)) return "PREFERENCE_SHARE";
+    if (/money market|commercial paper|\bcp\b|\bcd\b/.test(n)) return "MONEY_MARKET";
+    if (/securiti[sz]ed|\bptc\b|pass.?through/.test(n)) return "SECURITISED";
+    if (/bond|debenture|\d+(?:\.\d+)?\s*%/.test(n)) return "CORPORATE_BOND";
+    return "OTHER";
+  };
+  const extractCouponRate = (name: string): string | null => {
+    const m = (name || "").match(/(\d+(?:\.\d+)?)\s*%/);
+    return m ? `${m[1]}%` : null;
+  };
+  const FI_KEYWORDS = /bond|debenture|\bncd\b|\bsgb\b|sovereign gold|g-?sec|gilt|govt|government sec|treasury|t-?bill|\bsdl\b|state development|zero coupon|\bzcb\b|tax.?free|preference|money market|commercial paper|coupon|maturity|\d+(?:\.\d+)?\s*%|\bgoi\b|securiti[sz]ed|\bptc\b/i;
+
+  app.post("/api/fixed-income/import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const file = files[0];
+      let excelBuffer = file.buffer;
+      const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
+      if (isPdf) {
+        try {
+          const pdfPassword = req.body?.password || undefined;
+          let pdfResult;
+          if (pdfPassword) {
+            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
+          } else {
+            try {
+              pdfResult = await convertPdfToExcelBuffer(file.buffer);
+            } catch (firstErr: any) {
+              if (firstErr.code === "PASSWORD_REQUIRED") {
+                const allEntities = await storage.getEntities(undefined, tenantId);
+                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
+                let unlocked = false;
+                for (const pan of panNumbers) {
+                  try { pdfResult = await convertPdfToExcelBuffer(file.buffer, pan); unlocked = true; break; } catch { continue; }
+                }
+                if (!unlocked) throw firstErr;
+              } else { throw firstErr; }
+            }
+          }
+          excelBuffer = pdfResult!.excelBuffer;
+        } catch (pdfErr: any) {
+          res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
+          return;
+        }
+      }
+
+      const result = parseExcelBuffer(excelBuffer);
+      if (result.holdings.length === 0) {
+        res.status(400).json({ message: result.errors.join(", ") || "No holdings found in the uploaded file" });
+        return;
+      }
+
+      const toItem = (h: any) => {
+        const name = h.companyName || h.rawHoldingText || "Unknown Instrument";
+        return {
+          instrumentName: name,
+          isin: null,
+          instrumentType: inferFixedIncomeType(name),
+          quantity: h.quantity || 0,
+          faceValuePerUnit: null,
+          purchasePrice: h.marketPrice || null,
+          currentValue: h.currentValue || h.purchaseValue || 0,
+          couponRate: extractCouponRate(name),
+          maturityDate: null,
+          issuer: null,
+          creditRating: null,
+          interestFrequency: null,
+          entityName: h.entityName || "",
+          accountId: h.accountId || "",
+        };
+      };
+
+      const errors = [...result.errors];
+      let items = result.holdings
+        .filter((h: any) => FI_KEYWORDS.test((h.companyName || h.rawHoldingText || "").toLowerCase()))
+        .map(toItem);
+      if (items.length === 0) {
+        items = result.holdings.map(toItem);
+        errors.push("No fixed-income-specific instruments detected. Showing all holdings — please review and remove non-fixed-income rows before importing.");
+      }
+
+      res.json({ holdings: items, total: items.length, errors, asOfDate: result.asOfDate });
+    } catch (err: any) {
+      console.error("[fixed-income-import-excel] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  app.post("/api/fixed-income/import-screenshot", upload.array("file", 10), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (!files || files.length === 0) { res.status(400).json({ message: "No files uploaded" }); return; }
+      const imageFiles = files.filter(f => f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || ""));
+      if (imageFiles.length === 0) { res.status(400).json({ message: "No image files found. Please upload screenshots." }); return; }
+
+      const { openai } = await import("./replit_integrations/image/client");
+      const FI_PROMPT = `You are a financial data extraction expert. Analyze this screenshot of a fixed-income portfolio (bonds, debentures, government securities, SGBs, NCDs, money-market instruments, etc.) and extract every instrument into structured JSON.
+
+For each instrument extract:
+- instrumentName: Full name (e.g., "7.26% GOI 2033", "HDFC Ltd NCD 8.5% 2027")
+- instrumentType: One of CORPORATE_BOND, GOVT_SECURITY, SGB, NCD, ZERO_COUPON, MONEY_MARKET, SECURITISED, PREFERENCE_SHARE, TAX_FREE_BOND, OTHER
+- isin: ISIN code if visible (e.g., "INE001A07QW1"), else null
+- quantity: Number of units/bonds held (number)
+- faceValuePerUnit: Face/par value per unit (number) or null
+- purchasePrice: Purchase price per unit (number) or null
+- currentValue: Current total market value (number)
+- couponRate: Coupon/interest rate as a string like "8.5%" or null
+- maturityDate: Maturity date as string (YYYY-MM-DD if possible) or null
+- issuer: Issuer name or null
+- creditRating: Credit rating (e.g., "AAA", "AA+") or null
+- interestFrequency: e.g., "Annual", "Semi-Annual", "Quarterly" or null
+
+RULES:
+1. Extract ALL rows — every instrument must be captured.
+2. Numbers must be plain numbers without commas or currency symbols.
+3. If a field is not visible, use null.
+4. Infer instrumentType from the name when a type column is absent.
+
+Respond with ONLY valid JSON:
+{
+  "holdings": [
+    { "instrumentName": "string", "instrumentType": "string", "isin": "string or null", "quantity": number or null, "faceValuePerUnit": number or null, "purchasePrice": number or null, "currentValue": number or null, "couponRate": "string or null", "maturityDate": "string or null", "issuer": "string or null", "creditRating": "string or null", "interestFrequency": "string or null" }
+  ],
+  "asOfDate": "string or null"
+}`;
+
+      const items: any[] = [];
+      const errors: string[] = [];
+      let asOfDate: string | null = null;
+
+      for (const img of imageFiles) {
+        try {
+          const base64Image = img.buffer.toString("base64");
+          const mediaType = img.mimetype?.startsWith("image/") ? img.mimetype : "image/png";
+          const response = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [{ role: "user", content: [
+              { type: "text", text: FI_PROMPT },
+              { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
+            ] }],
+            max_tokens: 4096,
+            temperature: 0,
+          });
+          const responseText = response.choices[0]?.message?.content || "";
+          const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            if (parsed.holdings?.length > 0) items.push(...parsed.holdings);
+            if (parsed.asOfDate && !asOfDate) asOfDate = parsed.asOfDate;
+          }
+        } catch (imgErr: any) {
+          errors.push(`Failed to parse image: ${imgErr.message}`);
+        }
+      }
+
+      if (items.length === 0) { res.status(400).json({ message: errors.join(", ") || "No fixed-income instruments found in screenshots" }); return; }
+
+      const normalized = items.map((it: any) => {
+        const name = it.instrumentName || "Unknown Instrument";
+        const type = FI_INSTRUMENT_TYPES.includes(it.instrumentType) ? it.instrumentType : inferFixedIncomeType(name);
+        return {
+          instrumentName: name,
+          isin: it.isin || null,
+          instrumentType: type,
+          quantity: it.quantity ?? 0,
+          faceValuePerUnit: it.faceValuePerUnit ?? null,
+          purchasePrice: it.purchasePrice ?? null,
+          currentValue: it.currentValue ?? 0,
+          couponRate: it.couponRate || extractCouponRate(name),
+          maturityDate: it.maturityDate || null,
+          issuer: it.issuer || null,
+          creditRating: it.creditRating || null,
+          interestFrequency: it.interestFrequency || null,
+        };
+      });
+
+      res.json({ holdings: normalized, total: normalized.length, errors, asOfDate });
+    } catch (err: any) {
+      console.error("[fixed-income-import-screenshot] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to parse screenshots" });
+    }
+  });
+
+  app.post("/api/fixed-income/import-confirm", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { holdings } = req.body;
+      if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
+        res.status(400).json({ message: "No holdings provided" });
+        return;
+      }
+      const num = (v: any): number | null => {
+        if (v === null || v === undefined || v === "") return null;
+        if (typeof v === "number") return isFinite(v) ? v : null;
+        const cleaned = String(v).replace(/[₹$,\s]/g, "").replace(/[^0-9.\-]/g, "");
+        if (cleaned === "" || cleaned === "-" || cleaned === ".") return null;
+        const n = parseFloat(cleaned);
+        return isFinite(n) ? n : null;
+      };
+      const created: any[] = [];
+      for (const h of holdings) {
+        try {
+          const holding = await storage.createFixedIncomeHolding({
+            instrumentName: h.instrumentName || "Unknown Instrument",
+            isin: h.isin || null,
+            instrumentType: FI_INSTRUMENT_TYPES.includes(h.instrumentType) ? h.instrumentType : inferFixedIncomeType(h.instrumentName || ""),
+            quantity: num(h.quantity) ?? 0,
+            faceValuePerUnit: num(h.faceValuePerUnit),
+            purchasePrice: num(h.purchasePrice),
+            currentValue: num(h.currentValue) ?? 0,
+            couponRate: h.couponRate || null,
+            maturityDate: h.maturityDate || null,
+            issuer: h.issuer || null,
+            creditRating: h.creditRating || null,
+            interestFrequency: h.interestFrequency || null,
+            notes: null,
+            userId: getUserId(req),
+            tenantId,
+          });
+          created.push(holding);
+        } catch (e: any) {
+          console.error(`[fixed-income-import-confirm] Error creating ${h.instrumentName}:`, e.message);
+        }
+      }
+      res.json({ created: created.length, total: holdings.length });
+    } catch (err: any) {
+      console.error("[fixed-income-import-confirm] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to import holdings" });
+    }
+  });
+
   app.put("/api/fixed-income/:id", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

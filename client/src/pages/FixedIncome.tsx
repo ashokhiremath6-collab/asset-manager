@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent } from "lucide-react";
+import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X } from "lucide-react";
 
 interface FixedIncomeHolding {
   id: string;
@@ -148,6 +148,87 @@ export default function FixedIncome() {
     },
   });
 
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
+  const screenshotInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [importPreview, setImportPreview] = useState<any>(null);
+  const [showImportPreview, setShowImportPreview] = useState(false);
+
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", files[0]);
+      const res = await fetch("/api/fixed-income/import-excel", { method: "POST", credentials: "include", body: formData });
+      if (!res.ok) { const err = await res.json().catch(() => ({ message: "Upload failed" })); throw new Error(err.message); }
+      const result = await res.json();
+      setImportPreview(result);
+      setShowImportPreview(true);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse file", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (excelInputRef.current) excelInputRef.current.value = "";
+    }
+  };
+
+  const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      for (const f of Array.from(files)) formData.append("file", f);
+      const res = await fetch("/api/fixed-income/import-screenshot", { method: "POST", credentials: "include", body: formData });
+      if (!res.ok) { const err = await res.json().catch(() => ({ message: "Upload failed" })); throw new Error(err.message); }
+      const result = await res.json();
+      setImportPreview(result);
+      setShowImportPreview(true);
+    } catch (err: any) {
+      toast({ title: "Upload failed", description: err.message || "Could not parse screenshots", variant: "destructive" });
+    } finally {
+      setUploading(false);
+      if (screenshotInputRef.current) screenshotInputRef.current.value = "";
+    }
+  };
+
+  const handleImportConfirm = async () => {
+    if (!importPreview?.holdings?.length) return;
+    setConfirming(true);
+    try {
+      const res = await fetch("/api/fixed-income/import-confirm", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ holdings: importPreview.holdings }) });
+      if (!res.ok) { const e = await res.json().catch(() => ({ message: "Import failed" })); throw new Error(e.message); }
+      const result = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      enrichedRef.current = false;
+      toast({ title: "Import successful", description: `Imported ${result.created} of ${result.total} holdings` });
+      setShowImportPreview(false);
+      setImportPreview(null);
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const removeFromImportPreview = (index: number) => {
+    if (!importPreview) return;
+    const next = [...importPreview.holdings];
+    next.splice(index, 1);
+    setImportPreview({ ...importPreview, holdings: next, total: next.length });
+  };
+
+  const updateImportItem = (index: number, field: string, value: string) => {
+    if (!importPreview) return;
+    const next = [...importPreview.holdings];
+    next[index] = { ...next[index], [field]: value };
+    setImportPreview({ ...importPreview, holdings: next });
+  };
+
   const totalValue = holdings.reduce((s, h) => s + h.currentValue, 0);
   const totalFaceValue = holdings.reduce((s, h) => s + (h.faceValuePerUnit || 0) * h.quantity, 0);
   const typeGroups: Record<string, FixedIncomeHolding[]> = {};
@@ -211,6 +292,14 @@ export default function FixedIncome() {
           </p>
         </div>
         <div className="flex gap-2">
+        <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleExcelUpload} data-testid="input-fi-excel-upload" />
+        <input ref={screenshotInputRef} type="file" accept=".png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleScreenshotUpload} data-testid="input-fi-screenshot-upload" />
+        <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-fi-excel">
+          {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><FileSpreadsheet className="h-4 w-4 mr-2" /> Import Excel/PDF</>}
+        </Button>
+        <Button variant="outline" onClick={() => screenshotInputRef.current?.click()} disabled={uploading} data-testid="button-import-fi-screenshot">
+          {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><Camera className="h-4 w-4 mr-2" /> Screenshot</>}
+        </Button>
         <DeleteAllButton endpoint="/api/fixed-income" queryKey="/api/fixed-income" count={holdings.length} itemLabel="holding" />
         <Dialog open={showForm} onOpenChange={(open) => { setShowForm(open); if (!open) { setEditId(null); setForm(emptyForm); } }}>
           <DialogTrigger asChild>
@@ -468,6 +557,71 @@ export default function FixedIncome() {
           )}
         </div>
       )}
+
+      <Dialog open={showImportPreview} onOpenChange={(open) => { setShowImportPreview(open); if (!open) setImportPreview(null); }}>
+        <DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Review Import ({importPreview?.holdings?.length || 0} instruments)</DialogTitle>
+          </DialogHeader>
+          {importPreview?.errors?.length > 0 && (
+            <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 rounded p-2 space-y-1">
+              {importPreview.errors.map((e: string, i: number) => <div key={i}>{e}</div>)}
+            </div>
+          )}
+          {importPreview?.asOfDate && <p className="text-xs text-muted-foreground">As of: {importPreview.asOfDate}</p>}
+          <div className="border rounded-md overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50">
+                <tr className="text-left">
+                  <th className="p-2 font-medium">Instrument</th>
+                  <th className="p-2 font-medium">Type</th>
+                  <th className="p-2 font-medium text-right">Qty</th>
+                  <th className="p-2 font-medium text-right">Coupon</th>
+                  <th className="p-2 font-medium text-right">Current Value</th>
+                  <th className="p-2"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {importPreview?.holdings?.map((h: any, i: number) => (
+                  <tr key={i} className="border-t" data-testid={`row-fi-import-${i}`}>
+                    <td className="p-2">
+                      <Input value={h.instrumentName || ""} onChange={(e) => updateImportItem(i, "instrumentName", e.target.value)} className="h-8 min-w-[200px]" data-testid={`input-fi-import-name-${i}`} />
+                    </td>
+                    <td className="p-2">
+                      <Select value={h.instrumentType || "OTHER"} onValueChange={(v) => updateImportItem(i, "instrumentType", v)}>
+                        <SelectTrigger className="h-8 w-[150px]" data-testid={`select-fi-import-type-${i}`}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {INSTRUMENT_TYPES.map((t) => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </td>
+                    <td className="p-2">
+                      <Input value={h.quantity ?? ""} onChange={(e) => updateImportItem(i, "quantity", e.target.value)} className="h-8 w-24 text-right" data-testid={`input-fi-import-qty-${i}`} />
+                    </td>
+                    <td className="p-2">
+                      <Input value={h.couponRate ?? ""} onChange={(e) => updateImportItem(i, "couponRate", e.target.value)} className="h-8 w-20 text-right" data-testid={`input-fi-import-coupon-${i}`} />
+                    </td>
+                    <td className="p-2">
+                      <Input value={h.currentValue ?? ""} onChange={(e) => updateImportItem(i, "currentValue", e.target.value)} className="h-8 w-32 text-right" data-testid={`input-fi-import-value-${i}`} />
+                    </td>
+                    <td className="p-2">
+                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={() => removeFromImportPreview(i)} data-testid={`button-fi-import-remove-${i}`}>
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setShowImportPreview(false); setImportPreview(null); }} data-testid="button-fi-import-cancel">Cancel</Button>
+            <Button onClick={handleImportConfirm} disabled={confirming || !importPreview?.holdings?.length} data-testid="button-fi-import-confirm">
+              {confirming ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Importing...</> : `Import ${importPreview?.holdings?.length || 0} Holdings`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
