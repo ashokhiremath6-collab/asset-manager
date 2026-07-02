@@ -302,6 +302,42 @@ async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
   }
 }
 
+// Lightweight batch live-quote fetch with a short in-memory cache. Used to
+// re-price listed equity holdings at dashboard-read time (quantity × live
+// price). Failures return no price and callers fall back to stored values.
+const liveQuoteCache = new Map<string, { price: number; ts: number }>();
+const LIVE_QUOTE_TTL = 5 * 60 * 1000;
+async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, number>> {
+  const prices: Record<string, number> = {};
+  const missing: string[] = [];
+  const now = Date.now();
+  for (const s of Array.from(new Set(symbols))) {
+    const cached = liveQuoteCache.get(s);
+    if (cached && now - cached.ts < LIVE_QUOTE_TTL) prices[s] = cached.price;
+    else missing.push(s);
+  }
+  if (missing.length > 0) {
+    try {
+      const yf = (await import("yahoo-finance2")).default;
+      const quotes: any = await Promise.race([
+        yf.quote(missing, {}, { validateResult: false }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
+      ]);
+      const list = Array.isArray(quotes) ? quotes : [quotes];
+      for (const q of list) {
+        const price = q?.regularMarketPrice;
+        if (q?.symbol && price && price > 0) {
+          prices[q.symbol] = price;
+          liveQuoteCache.set(q.symbol, { price, ts: now });
+        }
+      }
+    } catch (err: any) {
+      console.error(`[live-quotes] batch fetch failed (${missing.length} symbols): ${err?.message || err}`);
+    }
+  }
+  return prices;
+}
+
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
 // multi-tenant rules for tenant-owned data.
@@ -3624,12 +3660,43 @@ export async function registerRoutes(
       }
     }
 
+    // Phase 1: gather latest snapshot + holdings for every portfolio so listed
+    // equity holdings can be batch re-priced with live quotes before totalling.
+    const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
+    const isPriceableHolding = (h: any) =>
+      h.ticker && !h.ticker.includes("-UNLISTED") && (h.quantity || 0) > 0;
+    const portfolioEntries: { portfolio: any; latest: any; holdings: any[] }[] = [];
+    const liveSymbols: string[] = [];
     for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
       const latest = snaps[0];
       if (!latest) continue;
+      const holdings = await storage.getHoldingsBySnapshot(latest.id);
+      portfolioEntries.push({ portfolio, latest, holdings });
+      if (LIVE_PRICED_TYPES.has(portfolio.type)) {
+        for (const h of holdings) {
+          if (isPriceableHolding(h)) liveSymbols.push(h.ticker);
+        }
+      }
+    }
+    const livePrices = liveSymbols.length > 0 ? await getLiveQuotePrices(liveSymbols) : {};
 
-      const pValue = latest.totalValue || 0;
+    // Phase 2: total each portfolio. Listed equity holdings use quantity ×
+    // live price when available; anything unpriced falls back to the stored
+    // snapshot value so a feed outage never zeroes out the total.
+    for (const { portfolio, latest, holdings } of portfolioEntries) {
+      let pValue: number;
+      const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
+      if (usesLivePricing) {
+        pValue = holdings.reduce((sum, h) => {
+          const livePrice = isPriceableHolding(h) ? livePrices[h.ticker] : undefined;
+          const liveValue = livePrice ? livePrice * h.quantity : null;
+          if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
+          return sum + (liveValue ?? (h.currentValue || 0));
+        }, 0);
+      } else {
+        pValue = latest.totalValue || 0;
+      }
       const currency = (portfolio.currency || "INR").toUpperCase();
       const fxRate = fxRates[currency] || 1;
       const valueInr = pValue * fxRate;
@@ -3657,7 +3724,6 @@ export async function registerRoutes(
         : portfolio.type;
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
-      const holdings = await storage.getHoldingsBySnapshot(latest.id);
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
     }
 
@@ -3812,14 +3878,19 @@ export async function registerRoutes(
       });
     }
 
-    // Fire-and-forget live re-pricing (throttled): dashboard stays fast, values
-    // catch up within one refresh cycle. Only analyst+ triggers the write-back.
+    // Awaited live re-pricing (throttled to one cycle per 5 min): the grand
+    // total reflects fresh promoter values in this same response. Only
+    // analyst+ triggers the write-back; failures fall back to stored values.
     {
       const dashUserId = (req.user as any)?.id as string | undefined;
       if (dashUserId) {
-        hasRole(dashUserId, tenantId, "analyst")
-          .then((ok) => ok ? refreshPromoterHoldingValues(tenantId) : undefined)
-          .catch((err) => console.error("[promoter-reprice] dashboard refresh failed:", err?.message || err));
+        try {
+          if (await hasRole(dashUserId, tenantId, "analyst")) {
+            await refreshPromoterHoldingValues(tenantId);
+          }
+        } catch (err: any) {
+          console.error("[promoter-reprice] dashboard refresh failed:", err?.message || err);
+        }
       }
     }
     const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
