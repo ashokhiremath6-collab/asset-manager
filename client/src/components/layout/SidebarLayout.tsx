@@ -58,7 +58,7 @@ interface SidebarLayoutProps {
 }
 
 const PORTFOLIO_TYPES = [
-  { type: "BANK_CASH", label: "Bank Cash & ST Funds", icon: Banknote, href: "/bank-cash" },
+  { type: "BANK_CASH", label: "Bank Cash", icon: Banknote, href: "/bank-cash" },
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },
@@ -72,6 +72,7 @@ const PORTFOLIO_TYPES = [
   { type: "PRIVATE_INVESTMENT", label: "Private Investments", icon: Landmark, href: "/private-investments" },
   { type: "PROMOTER", label: "Promoter Investments", icon: Briefcase, href: "/promoter-investments" },
   { type: "REAL_ESTATE", label: "Real Estate", icon: Home, href: "/real-estate" },
+  { type: "SHORT_TERM_FUNDS", label: "Short Term Funds", icon: Banknote, href: "/short-term-funds" },
 ];
 
 // Sidebar grouping. The "Equity" accordion groups all equity-style holdings

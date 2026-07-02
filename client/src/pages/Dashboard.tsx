@@ -21,7 +21,8 @@ const TYPE_COLORS: Record<string, string> = {
   "Private Equity": "#ef4444",
   "Promoter Investments": "#ec4899",
   "IIFL": "#14b8a6",
-  "Bank Cash & Short Term Funds": "#84cc16",
+  "Bank Cash": "#84cc16",
+  "Short Term Funds": "#0ea5e9",
 };
 
 const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];
@@ -261,7 +262,7 @@ export default function Dashboard() {
               {portfolioData.map((p: any, i: number) => (
                 <div key={i} className="flex items-center justify-between py-2 border-b border-border last:border-0">
                   <div className="flex items-center gap-3">
-                    <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type === "FOREIGN_STOCKS" ? "LRS" : p.type === "PROMOTER" ? "Promoter Investments" : p.type === "CASH" ? "Bank Cash & Short Term Funds" : p.type] || "#94a3b8" }} />
+                    <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type === "FOREIGN_STOCKS" ? "LRS" : p.type === "PROMOTER" ? "Promoter Investments" : p.type === "CASH" ? "Bank Cash" : p.type === "STF" ? "Short Term Funds" : p.type] || "#94a3b8" }} />
                     <div>
                       <p className="text-sm font-medium">{p.name}</p>
                       {p.date && <p className="text-xs text-muted-foreground">as of {p.date}</p>}

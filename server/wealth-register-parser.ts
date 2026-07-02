@@ -595,7 +595,7 @@ export interface WealthEquityBucketHolding {
   rawText: string;
 }
 
-export type WealthEquityBucketKey = "PROMOTER" | "IIFL" | "CASH";
+export type WealthEquityBucketKey = "PROMOTER" | "IIFL" | "CASH" | "STF";
 
 export interface WealthEquityBucketResult {
   isWealthRegister: true;
@@ -608,7 +608,8 @@ export interface WealthEquityBucketResult {
 const EQUITY_BUCKET_MATCHERS: Record<WealthEquityBucketKey, { test: (nameLower: string) => boolean; label: string }> = {
   PROMOTER: { test: (n) => n.startsWith("promoter investment"), label: "Promoter Investment" },
   IIFL: { test: (n) => n.startsWith("iifl"), label: "IIFL Investments" },
-  CASH: { test: (n) => n === "cash" || n.startsWith("cash ") || n.startsWith("bank cash") || n.includes("short term"), label: "Bank Cash & Short Term Funds" },
+  CASH: { test: (n) => n === "cash" || n.startsWith("cash ") || n.startsWith("bank cash"), label: "Bank Cash" },
+  STF: { test: (n) => n.includes("short term"), label: "Short Term Funds" },
 };
 
 export function parseWealthRegisterEquityBucket(

@@ -977,7 +977,7 @@ export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySc
 export const equityLineHoldings = pgTable("equity_line_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
-  bucket: text("bucket").notNull(), // "PROMOTER" | "IIFL" | "CASH"
+  bucket: text("bucket").notNull(), // "PROMOTER" | "IIFL" | "CASH" | "STF"
   name: text("name").notNull(),
   entityName: text("entity_name"),
   quantity: real("quantity"),

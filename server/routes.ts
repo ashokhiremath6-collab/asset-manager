@@ -1,5 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import { resolveActiveTenantId, checkTenantRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import {
   insertSifMasterSchema,
@@ -195,7 +195,7 @@ async function parseEquityBucketFile(
   buffer: Buffer,
   filename: string,
   mimetype: string,
-  bucket: "PROMOTER" | "IIFL" | "CASH",
+  bucket: "PROMOTER" | "IIFL" | "CASH" | "STF",
 ): Promise<any[]> {
   const name = (filename || "").toLowerCase();
   const isCsv = mimetype.includes("csv") || name.endsWith(".csv");
@@ -257,12 +257,65 @@ async function parseEquityBucketFile(
   })).filter((r) => r.name);
 }
 
+// Promoter holdings are listed stocks — re-price them from Yahoo Finance
+// (quantity × live price) instead of relying on imported snapshot values.
+// Throttled per tenant with an in-flight lock; the TTL timestamp is only set
+// after a completed cycle so a total failure retries on the next request.
+// Per-holding failures keep the stored value. Callers must gate on analyst+
+// role: viewers are read-only and must never trigger the DB write-back.
+const promoterRepriceAt = new Map<string, number>();
+const promoterRepriceInFlight = new Map<string, Promise<void>>();
+const PROMOTER_REPRICE_TTL = 5 * 60 * 1000;
+async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
+  if (Date.now() - (promoterRepriceAt.get(tenantId) || 0) < PROMOTER_REPRICE_TTL) return;
+  const inFlight = promoterRepriceInFlight.get(tenantId);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const rows = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
+    const yf = (await import("yahoo-finance2")).default;
+    await Promise.all(rows.map(async (h) => {
+      if (!h.quantity || h.quantity <= 0) return;
+      try {
+        const symbol = await resolveYahooTicker(h.name, h.name, "India");
+        if (!symbol) {
+          console.warn(`[promoter-reprice] Could not resolve ticker for "${h.name}" — keeping imported value`);
+          return;
+        }
+        const q: any = await yf.quote(symbol);
+        const price = q?.regularMarketPrice;
+        if (!price || price <= 0) return;
+        await storage.updateEquityLineHolding(h.id, {
+          marketPrice: price,
+          currentValue: price * h.quantity,
+        });
+      } catch (err: any) {
+        console.error(`[promoter-reprice] ${h.name}: ${err?.message || err}`);
+      }
+    }));
+    promoterRepriceAt.set(tenantId, Date.now());
+  })();
+  promoterRepriceInFlight.set(tenantId, run);
+  try {
+    await run;
+  } finally {
+    promoterRepriceInFlight.delete(tenantId);
+  }
+}
+
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
 // multi-tenant rules for tenant-owned data.
-function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH") {
+function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH" | "STF") {
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (bucket === "PROMOTER") {
+      // Only analyst+ may trigger the persisted re-price; viewers are read-only.
+      const userId = (req.user as any)?.id as string | undefined;
+      if (userId && await hasRole(userId, tenantId, "analyst")) {
+        await refreshPromoterHoldingValues(tenantId).catch((err) =>
+          console.error("[promoter-reprice] refresh failed:", err?.message || err));
+      }
+    }
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
     res.json(rows);
   });
@@ -3759,6 +3812,16 @@ export async function registerRoutes(
       });
     }
 
+    // Fire-and-forget live re-pricing (throttled): dashboard stays fast, values
+    // catch up within one refresh cycle. Only analyst+ triggers the write-back.
+    {
+      const dashUserId = (req.user as any)?.id as string | undefined;
+      if (dashUserId) {
+        hasRole(dashUserId, tenantId, "analyst")
+          .then((ok) => ok ? refreshPromoterHoldingValues(tenantId) : undefined)
+          .catch((err) => console.error("[promoter-reprice] dashboard refresh failed:", err?.message || err));
+      }
+    }
     const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
@@ -3806,12 +3869,32 @@ export async function registerRoutes(
     }
     if (cashTotal > 0) {
       grandTotal += cashTotal;
-      typeBreakdown["Bank Cash & Short Term Funds"] = (typeBreakdown["Bank Cash & Short Term Funds"] || 0) + cashTotal;
+      typeBreakdown["Bank Cash"] = (typeBreakdown["Bank Cash"] || 0) + cashTotal;
       portfolioBreakdown.push({
-        name: "Bank Cash & Short Term Funds",
+        name: "Bank Cash",
         type: "CASH",
         value: cashTotal,
         valueInr: cashTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
+    const stfHoldings = await storage.getEquityLineHoldings("STF", undefined, tenantId);
+    let stfTotal = 0;
+    for (const sh of stfHoldings) {
+      stfTotal += sh.currentValue || 0;
+    }
+    if (stfTotal > 0) {
+      grandTotal += stfTotal;
+      typeBreakdown["Short Term Funds"] = (typeBreakdown["Short Term Funds"] || 0) + stfTotal;
+      portfolioBreakdown.push({
+        name: "Short Term Funds",
+        type: "STF",
+        value: stfTotal,
+        valueInr: stfTotal,
         snapshotDate: null,
         currency: "INR",
         market: "India",
@@ -8239,6 +8322,7 @@ Respond with ONLY valid JSON:
   registerEquityBucketRoutes(app, "/api/promoter-investments", "PROMOTER");
   registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
   registerEquityBucketRoutes(app, "/api/bank-cash", "CASH");
+  registerEquityBucketRoutes(app, "/api/short-term-funds", "STF");
 
   // ─── Fixed Income Holdings ─────────────────────────────
   app.get("/api/fixed-income", async (req: Request, res: Response) => {

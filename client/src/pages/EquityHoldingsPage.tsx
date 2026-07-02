@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Briefcase, Building2, Wallet, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
+import { Briefcase, Building2, Wallet, Clock, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
 import type { EquityLineHolding } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -34,7 +34,7 @@ function gainPct(purchase?: number | null, current?: number | null): number | nu
 }
 
 interface BucketConfig {
-  bucket: "PROMOTER" | "IIFL" | "CASH";
+  bucket: "PROMOTER" | "IIFL" | "CASH" | "STF";
   title: string;
   subtitle: string;
   apiBase: string;
@@ -525,12 +525,28 @@ export function BankCash() {
     <EquityHoldingsPage
       config={{
         bucket: "CASH",
-        title: "Bank Cash & Short Term Funds",
-        subtitle: "Bank balances, liquid funds and short term parking",
+        title: "Bank Cash",
+        subtitle: "Bank account balances and cash equivalents",
         apiBase: "/api/bank-cash",
         queryKey: "/api/bank-cash",
         icon: Wallet,
         itemLabel: "account",
+      }}
+    />
+  );
+}
+
+export function ShortTermFunds() {
+  return (
+    <EquityHoldingsPage
+      config={{
+        bucket: "STF",
+        title: "Short Term Funds",
+        subtitle: "Liquid, overnight and short duration fund parking",
+        apiBase: "/api/short-term-funds",
+        queryKey: "/api/short-term-funds",
+        icon: Clock,
+        itemLabel: "fund",
       }}
     />
   );
