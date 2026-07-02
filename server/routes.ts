@@ -338,6 +338,38 @@ async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, num
   return prices;
 }
 
+// Parses snapshot as-of dates like "01-Jul-2026" into epoch ms (0 if unparseable).
+function parseSnapshotDateMs(s: string | null | undefined): number {
+  if (!s) return 0;
+  const t = Date.parse(String(s).replace(/-/g, " "));
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// Deduplicates same-name portfolios of the same type across shared-group
+// users (e.g. two users importing the same "Direct Equity" register), keeping
+// the one whose latest snapshot is newest. Entity is part of the key for
+// non-MF types because the same scheme name legitimately repeats across
+// family entities (e.g. "Wallfort PMS" held by 4 entities); MUTUAL_FUND keeps
+// its historical name-only dedup behavior.
+function dedupePortfolioEntries<T extends { portfolio: any; latest: any }>(entries: T[]): T[] {
+  const byKey = new Map<string, T>();
+  for (const e of entries) {
+    const p = e.portfolio;
+    const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
+    const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, e); continue; }
+    const prevMs = parseSnapshotDateMs(prev.latest?.asOfDate);
+    const curMs = parseSnapshotDateMs(e.latest?.asOfDate);
+    const prevCreated = new Date(prev.portfolio.createdAt || 0).getTime();
+    const curCreated = new Date(p.createdAt || 0).getTime();
+    if (curMs > prevMs || (curMs === prevMs && curCreated > prevCreated)) {
+      byKey.set(key, e);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
 // multi-tenant rules for tenant-owned data.
@@ -3530,11 +3562,15 @@ export async function registerRoutes(
 
       const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
 
+      const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
       for (const portfolio of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
         const latest = snaps[0];
         if (!latest) continue;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        classEntriesRaw.push({ portfolio, latest, holdings });
+      }
+      for (const { holdings } of dedupePortfolioEntries(classEntriesRaw)) {
         for (const h of holdings) {
           if (isNonResearchable(h.companyName)) continue;
           const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
@@ -3634,18 +3670,7 @@ export async function registerRoutes(
       const n = (p.name || "").trim().toUpperCase();
       return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
     };
-    // Deduplicate MUTUAL_FUND portfolios by name across shared-group users (keep most recent — ordered by createdAt ASC so last wins)
-    const dedupedPortfolios: any[] = [];
-    const mfNameSeen = new Map<string, any>();
-    for (const p of allPortfolios.filter(p => !isConsolidatedPortfolio(p))) {
-      if (p.type === "MUTUAL_FUND") {
-        mfNameSeen.set(p.name, p);
-      } else {
-        dedupedPortfolios.push(p);
-      }
-    }
-    for (const p of mfNameSeen.values()) dedupedPortfolios.push(p);
-    const dashboardPortfolios = dedupedPortfolios;
+    const dashboardPortfolios = allPortfolios.filter(p => !isConsolidatedPortfolio(p));
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
@@ -3665,14 +3690,19 @@ export async function registerRoutes(
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
     const isPriceableHolding = (h: any) =>
       h.ticker && !h.ticker.includes("-UNLISTED") && (h.quantity || 0) > 0;
-    const portfolioEntries: { portfolio: any; latest: any; holdings: any[] }[] = [];
-    const liveSymbols: string[] = [];
+    const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
       const latest = snaps[0];
       if (!latest) continue;
       const holdings = await storage.getHoldingsBySnapshot(latest.id);
-      portfolioEntries.push({ portfolio, latest, holdings });
+      portfolioEntriesRaw.push({ portfolio, latest, holdings });
+    }
+    // Drop duplicate same-name portfolios (same register imported by more
+    // than one shared-group user) before totalling — keep the newest snapshot.
+    const portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    const liveSymbols: string[] = [];
+    for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
         for (const h of holdings) {
           if (isPriceableHolding(h)) liveSymbols.push(h.ticker);
