@@ -265,7 +265,7 @@ async function parseEquityBucketFile(
 // role: viewers are read-only and must never trigger the DB write-back.
 const promoterRepriceAt = new Map<string, number>();
 const promoterRepriceInFlight = new Map<string, Promise<void>>();
-const PROMOTER_REPRICE_TTL = 5 * 60 * 1000;
+const PROMOTER_REPRICE_TTL = 24 * 60 * 60 * 1000;
 async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
   if (Date.now() - (promoterRepriceAt.get(tenantId) || 0) < PROMOTER_REPRICE_TTL) return;
   const inFlight = promoterRepriceInFlight.get(tenantId);
@@ -306,7 +306,7 @@ async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
 // re-price listed equity holdings at dashboard-read time (quantity × live
 // price). Failures return no price and callers fall back to stored values.
 const liveQuoteCache = new Map<string, { price: number; ts: number }>();
-const LIVE_QUOTE_TTL = 5 * 60 * 1000;
+const LIVE_QUOTE_TTL = 24 * 60 * 60 * 1000;
 async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, number>> {
   const prices: Record<string, number> = {};
   const missing: string[] = [];
@@ -3878,7 +3878,7 @@ export async function registerRoutes(
       });
     }
 
-    // Awaited live re-pricing (throttled to one cycle per 5 min): the grand
+    // Awaited live re-pricing (throttled to one cycle per day): the grand
     // total reflects fresh promoter values in this same response. Only
     // analyst+ triggers the write-back; failures fall back to stored values.
     {
