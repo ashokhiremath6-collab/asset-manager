@@ -261,7 +261,7 @@ export default function Dashboard() {
               {portfolioData.map((p: any, i: number) => (
                 <div key={i} className="flex items-center justify-between py-2 border-b border-border last:border-0">
                   <div className="flex items-center gap-3">
-                    <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type === "FOREIGN_STOCKS" ? "LRS" : p.type] || "#94a3b8" }} />
+                    <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type === "FOREIGN_STOCKS" ? "LRS" : p.type === "PROMOTER" ? "Promoter Investments" : p.type === "CASH" ? "Bank Cash & Short Term Funds" : p.type] || "#94a3b8" }} />
                     <div>
                       <p className="text-sm font-medium">{p.name}</p>
                       {p.date && <p className="text-xs text-muted-foreground">as of {p.date}</p>}
