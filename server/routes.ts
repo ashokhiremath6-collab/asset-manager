@@ -195,7 +195,7 @@ async function parseEquityBucketFile(
   buffer: Buffer,
   filename: string,
   mimetype: string,
-  bucket: "PROMOTER" | "IIFL",
+  bucket: "PROMOTER" | "IIFL" | "CASH",
 ): Promise<any[]> {
   const name = (filename || "").toLowerCase();
   const isCsv = mimetype.includes("csv") || name.endsWith(".csv");
@@ -260,7 +260,7 @@ async function parseEquityBucketFile(
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
 // multi-tenant rules for tenant-owned data.
-function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL") {
+function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH") {
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
@@ -3792,6 +3792,26 @@ export async function registerRoutes(
         type: "IIFL",
         value: iiflTotal,
         valueInr: iiflTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
+
+    const cashHoldings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
+    let cashTotal = 0;
+    for (const ch of cashHoldings) {
+      cashTotal += ch.currentValue || 0;
+    }
+    if (cashTotal > 0) {
+      grandTotal += cashTotal;
+      typeBreakdown["Bank Cash & Short Term Funds"] = (typeBreakdown["Bank Cash & Short Term Funds"] || 0) + cashTotal;
+      portfolioBreakdown.push({
+        name: "Bank Cash & Short Term Funds",
+        type: "CASH",
+        value: cashTotal,
+        valueInr: cashTotal,
         snapshotDate: null,
         currency: "INR",
         market: "India",
@@ -8218,6 +8238,7 @@ Respond with ONLY valid JSON:
   // ─── Equity buckets: Promoter Investments & IIFL ───────
   registerEquityBucketRoutes(app, "/api/promoter-investments", "PROMOTER");
   registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
+  registerEquityBucketRoutes(app, "/api/bank-cash", "CASH");
 
   // ─── Fixed Income Holdings ─────────────────────────────
   app.get("/api/fixed-income", async (req: Request, res: Response) => {

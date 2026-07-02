@@ -58,6 +58,7 @@ interface SidebarLayoutProps {
 }
 
 const PORTFOLIO_TYPES = [
+  { type: "BANK_CASH", label: "Bank Cash & ST Funds", icon: Banknote, href: "/bank-cash" },
   { type: "DEBT_FUND", label: "Debt Funds", icon: Banknote, href: "/debt-funds" },
   { type: "DIRECT_EQUITY", label: "Direct Stocks", icon: TrendingUp, href: "/portfolio" },
   { type: "MUTUAL_FUND", label: "Equity Mutual Funds", icon: Building2, href: "/mutual-funds" },

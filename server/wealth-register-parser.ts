@@ -595,22 +595,25 @@ export interface WealthEquityBucketHolding {
   rawText: string;
 }
 
+export type WealthEquityBucketKey = "PROMOTER" | "IIFL" | "CASH";
+
 export interface WealthEquityBucketResult {
   isWealthRegister: true;
   reportTitle: string;
   reportDate: string | null;
-  bucket: "PROMOTER" | "IIFL";
+  bucket: WealthEquityBucketKey;
   holdings: WealthEquityBucketHolding[];
 }
 
-const EQUITY_BUCKET_MATCHERS: Record<"PROMOTER" | "IIFL", { test: (nameLower: string) => boolean; label: string }> = {
+const EQUITY_BUCKET_MATCHERS: Record<WealthEquityBucketKey, { test: (nameLower: string) => boolean; label: string }> = {
   PROMOTER: { test: (n) => n.startsWith("promoter investment"), label: "Promoter Investment" },
   IIFL: { test: (n) => n.startsWith("iifl"), label: "IIFL Investments" },
+  CASH: { test: (n) => n === "cash" || n.startsWith("cash ") || n.startsWith("bank cash") || n.includes("short term"), label: "Bank Cash & Short Term Funds" },
 };
 
 export function parseWealthRegisterEquityBucket(
   buffer: Buffer,
-  bucket: "PROMOTER" | "IIFL",
+  bucket: WealthEquityBucketKey,
 ): WealthEquityBucketResult | null {
   let wb: XLSX.WorkBook;
   try {
@@ -702,8 +705,11 @@ export function parseWealthRegisterEquityBucket(
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;
+    // Cash/bank rows often carry no quantity; an entity block in the name
+    // ("(Owner:Account:CCY)") still marks them as detail rows, not headers.
+    const hasEntityBlock = /\([^)]*:[^)]*:[^)]*\)/.test(nameStr);
 
-    if (!hasQty) {
+    if (!hasQty && !(capturing && hasEntityBlock)) {
       // Header/summary row. Enter capture on the matched subsection; any other
       // header ends the block.
       if (matcher.test(nameLower)) { capturing = true; summaryRow = row; }

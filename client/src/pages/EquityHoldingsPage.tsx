@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Briefcase, Building2, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
+import { Briefcase, Building2, Wallet, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
 import type { EquityLineHolding } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -34,7 +34,7 @@ function gainPct(purchase?: number | null, current?: number | null): number | nu
 }
 
 interface BucketConfig {
-  bucket: "PROMOTER" | "IIFL";
+  bucket: "PROMOTER" | "IIFL" | "CASH";
   title: string;
   subtitle: string;
   apiBase: string;
@@ -515,6 +515,22 @@ export function IIFL() {
         queryKey: "/api/iifl-investments",
         icon: Building2,
         itemLabel: "holding",
+      }}
+    />
+  );
+}
+
+export function BankCash() {
+  return (
+    <EquityHoldingsPage
+      config={{
+        bucket: "CASH",
+        title: "Bank Cash & Short Term Funds",
+        subtitle: "Bank balances, liquid funds and short term parking",
+        apiBase: "/api/bank-cash",
+        queryKey: "/api/bank-cash",
+        icon: Wallet,
+        itemLabel: "account",
       }}
     />
   );
