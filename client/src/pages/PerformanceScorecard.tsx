@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Gauge, Loader2, AlertTriangle, TrendingUp, TrendingDown, Link2, X } from "lucide-react";
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid } from "recharts";
@@ -20,6 +21,9 @@ interface Constituent {
   returns: PeriodReturns;
   xirr: number | null;
   young: boolean;
+  gainPct?: number | null;
+  invested?: number | null;
+  historyPoints?: number;
   matched?: boolean;
   matchedName?: string;
   portfolioId?: string;
@@ -38,6 +42,8 @@ interface BucketRow {
   xirr: number | null;
   coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
+  gainPct?: number | null;
+  reference?: boolean;
 }
 interface BenchmarkRow { key: string; label: string; returns: PeriodReturns }
 interface Scorecard { asOf: string; buckets: BucketRow[]; total: BucketRow; benchmarks: BenchmarkRow[] }
@@ -326,10 +332,17 @@ export default function PerformanceScorecard() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{fmtPct(data.total.xirr)}</td>
                   </tr>
 
-                  {/* Bucket rows */}
-                  {data.buckets.map((b) => (
+                  {/* Bucket rows — real (non-reference) buckets first, then reference rows */}
+                  {[...data.buckets.filter((b) => !b.reference), ...data.buckets.filter((b) => b.reference)].map((b, idx, arr) => (
                     <Fragment key={b.key}>
-                      <tr className="hover:bg-accent/40 transition-colors" data-testid={`row-bucket-${b.key}`}>
+                      {b.reference && (idx === 0 || !arr[idx - 1].reference) && (
+                        <tr className="bg-muted/30 border-t-2 border-border">
+                          <td colSpan={10} className="px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground font-medium">
+                            Reference — not part of your total book
+                          </td>
+                        </tr>
+                      )}
+                      <tr className={cn("hover:bg-accent/40 transition-colors", b.reference && "text-muted-foreground")} data-testid={`row-bucket-${b.key}`}>
                         <td className="px-3 py-2.5">
                           <button
                             onClick={() => toggle(b.key)}
@@ -342,15 +355,39 @@ export default function PerformanceScorecard() {
                               : <span className="size-3.5 inline-block" />}
                             {b.label}
                           </button>
+                          {b.key === "pms" && b.gainPct != null && (
+                            <span
+                              className={cn(
+                                "ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                                b.gainPct >= 0
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-red-500/15 text-red-700 dark:text-red-300",
+                              )}
+                              title="Value-weighted cumulative gain since invested (current value vs cost). Not annualised."
+                              data-testid="badge-pms-gain"
+                            >
+                              {b.gainPct >= 0 ? "▲" : "▼"} {b.gainPct >= 0 ? "+" : ""}{b.gainPct.toFixed(2)}% since invested
+                            </span>
+                          )}
                           {b.coverage.total > 0 && b.coverage.withData < b.coverage.total && (
                             <span className="ml-2 text-[10px] font-medium text-amber-700 dark:text-amber-400" title="Some constituents lacked return data and were renormalised out">
                               {b.coverage.withData}/{b.coverage.total} priced
                             </span>
                           )}
-                          {b.key === "pms" && b.coverage.matched != null && b.coverage.matched < b.coverage.total && (
+                          {b.key === "pms_universe" && b.coverage.matched != null && b.coverage.matched < b.coverage.total && (
                             <span className="ml-2 text-[10px] font-medium text-orange-700 dark:text-orange-400" title="Some PMS portfolios could not be matched to a catalog scheme, so they show no published returns. Expand to see which.">
                               {b.coverage.total - b.coverage.matched} unmatched
                             </span>
+                          )}
+                          {b.key === "pms" && (
+                            <Link
+                              href="/pms"
+                              className="ml-2 rounded border border-primary/40 px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
+                              title="Open a PMS/AIF fund and use Import Snapshot to upload its statement. Uploading dated statements over time fills in the per-period returns."
+                              data-testid="link-upload-pms-statement"
+                            >
+                              + Upload statement
+                            </Link>
                           )}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(b.valueInr)}</td>
@@ -365,7 +402,30 @@ export default function PerformanceScorecard() {
                             {c.young && (
                               <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-medium text-amber-700 dark:text-amber-300">&lt;3yr</span>
                             )}
-                            {b.key === "pms" && c.matched === false && (
+                            {b.key === "pms" && c.gainPct != null && (
+                              <span
+                                className={cn(
+                                  "ml-1.5 rounded px-1 py-0.5 text-[9px] font-semibold tabular-nums",
+                                  c.gainPct >= 0
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                    : "bg-red-500/15 text-red-700 dark:text-red-300",
+                                )}
+                                title={c.invested != null ? `Invested ${formatCurrency(c.invested)} → now ${formatCurrency(c.valueInr)}. Cumulative gain since invested (not annualised).` : "Cumulative gain since invested (not annualised)."}
+                                data-testid={`badge-constituent-gain-${i}`}
+                              >
+                                {c.gainPct >= 0 ? "+" : ""}{c.gainPct.toFixed(2)}%
+                              </span>
+                            )}
+                            {b.key === "pms" && (c.historyPoints ?? 0) < 2 && (
+                              <span
+                                className="ml-1.5 text-[9px] text-muted-foreground/70"
+                                title="Only one dated statement so far, so per-period (1M/3M/1Y…) returns can't be computed yet. Upload statements over time to build history."
+                                data-testid={`text-pms-history-${i}`}
+                              >
+                                periods build with history
+                              </span>
+                            )}
+                            {b.key === "pms_universe" && c.matched === false && (
                               <span
                                 className="ml-1.5 rounded bg-orange-500/20 px-1 py-0.5 text-[9px] font-medium text-orange-700 dark:text-orange-300"
                                 title="No catalog scheme matched this PMS name, so published returns are unavailable."
@@ -374,12 +434,12 @@ export default function PerformanceScorecard() {
                                 not matched
                               </span>
                             )}
-                            {b.key === "pms" && c.matched && c.matchedName && normName(c.matchedName) !== normName(c.name) && (
+                            {b.key === "pms_universe" && c.matched && c.matchedName && normName(c.matchedName) !== normName(c.name) && (
                               <span className="ml-1.5 text-[9px] text-muted-foreground/70" title="Matched catalog scheme">
                                 → {c.matchedName}
                               </span>
                             )}
-                            {b.key === "pms" && c.manualMatch && (
+                            {b.key === "pms_universe" && c.manualMatch && (
                               <span
                                 className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-medium text-sky-700 dark:text-sky-300"
                                 title="This PMS is manually pinned to a catalog scheme."
@@ -388,7 +448,7 @@ export default function PerformanceScorecard() {
                                 manual
                               </span>
                             )}
-                            {b.key === "pms" && c.matched && (c.source || c.asOfDate) && (
+                            {b.key === "pms_universe" && c.matched && (c.source || c.asOfDate) && (
                               <span
                                 className="ml-1.5 text-[9px] text-muted-foreground/70"
                                 title="These PMS returns are published, catalog figures (not computed from your own entry price), sourced as shown."
@@ -399,7 +459,7 @@ export default function PerformanceScorecard() {
                                 {c.asOfDate ? `as of ${fmtAsOf(c.asOfDate)}` : ""}
                               </span>
                             )}
-                            {b.key === "pms" && c.portfolioId && editingPortfolio !== c.portfolioId && (
+                            {b.key === "pms_universe" && c.portfolioId && editingPortfolio !== c.portfolioId && (
                               <button
                                 onClick={() => openEditor(c)}
                                 className="ml-2 inline-flex items-center gap-1 text-[9px] text-sky-400 hover:text-sky-300"
@@ -410,7 +470,7 @@ export default function PerformanceScorecard() {
                                 {c.matched ? "remap" : "map scheme"}
                               </button>
                             )}
-                            {b.key === "pms" && c.portfolioId && editingPortfolio === c.portfolioId && (
+                            {b.key === "pms_universe" && c.portfolioId && editingPortfolio === c.portfolioId && (
                               <span className="ml-2 inline-flex items-center gap-1.5 flex-wrap">
                                 <select
                                   value={pendingScheme}
@@ -504,7 +564,8 @@ export default function PerformanceScorecard() {
               <ul className="space-y-1 list-disc pl-4">
                 <li><span className="font-medium text-foreground">Equity Mutual Funds</span> — AMFI/mfapi.in NAV history (growth option ≈ TRI), computed live.</li>
                 <li><span className="font-medium text-foreground">Direct Equity &amp; LRS/Foreign</span> — Yahoo Finance dividend-adjusted daily prices, computed live.</li>
-                <li><span className="font-medium text-foreground">PMS</span> — a curated catalog of published scheme returns (source: PMS AIF World QRC), matched to your portfolios by name; not computed from your own entry price. See the source &amp; as-of date on each PMS row.</li>
+                <li><span className="font-medium text-foreground">PMS</span> — YOUR actual funds: cumulative gain since invested (current value vs cost) and the stated IRR imported with each statement, value-weighted. Per-period (1M/3M/1Y…) returns build up from your dated statement snapshots over time — open a fund from the <Link href="/pms" className="font-medium text-primary underline underline-offset-2" data-testid="link-pms-page">PMS page</Link> and use <span className="font-medium text-foreground">Import Snapshot</span> to upload each statement. Because dated cashflows aren't captured yet, value-series period returns can be distorted by contributions/withdrawals between statements.</li>
+                <li><span className="font-medium text-foreground">PMS Universe (reference)</span> — a curated catalog of published scheme returns (source: PMS AIF World QRC), matched to your PMS by name for comparison only. Not your money and excluded from the Total Equity Book.</li>
                 <li><span className="font-medium text-foreground">IIFL</span> — imported summary holding; only XIRR is comparable.</li>
                 <li><span className="font-medium text-foreground">Market Indexes (TRI)</span> — total-return index-fund NAVs (AMFI/mfapi.in) as proxies for the Nifty TRI series.</li>
               </ul>

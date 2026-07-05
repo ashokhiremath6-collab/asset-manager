@@ -14,3 +14,4 @@
 - [Wealth Register equity buckets](wealth-register-equity-buckets.md) — Promoter/IIFL WR exports are collapsed (summary-row only); module-level route factory can't see registerRoutes-nested getUserId.
 - [Wealth Register importer scope](wealth-register-import.md) — section-aware; only LRS/"mutual fund"/"stock" groups import (others summary-only, skipped); group id = section::subcategory.
 - [Crore/lakh formatting](crore-lakh-formatting.md) — Cr/L formatting is scattered across ~50 sites, not centralized; changing its decimal rule needs an app-wide sweep, not just utils.ts.
+- [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.

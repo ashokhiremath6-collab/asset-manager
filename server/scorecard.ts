@@ -192,6 +192,9 @@ export interface Constituent {
   returns: PeriodReturns;
   xirr: number | null;
   young: boolean; // constituent age < 3 years
+  gainPct?: number | null; // PMS (real): cumulative gain since invested (current vs cost)
+  invested?: number | null; // PMS (real): total cost / invested amount
+  historyPoints?: number; // PMS (real): # of dated snapshots available for period returns
   matched?: boolean; // PMS only: whether the portfolio matched a catalog scheme
   matchedName?: string; // PMS only: the catalog scheme it matched to (for transparency)
   portfolioId?: string; // PMS only: portfolio id, so the UI can set a manual override
@@ -210,6 +213,8 @@ export interface BucketRow {
   xirr: number | null;
   coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
+  gainPct?: number | null; // PMS (real): value-weighted cumulative gain since invested
+  reference?: boolean; // true = reference-only row, excluded from the Total Equity Book
 }
 
 function isYoung(r: PeriodReturns): boolean {
@@ -412,7 +417,116 @@ async function buildStockBucket(
   };
 }
 
+// Real PMS performance, computed from the user's OWN portfolio data: cumulative
+// gain since invested (current vs cost) + the stated IRR imported with each
+// statement, value-weighted. Per-period (1M/3M/1Y…) returns are computed from
+// the portfolio's dated snapshot value-series and only fill in once at least two
+// dated snapshots exist that span the period — so they stay blank until enough
+// statement history has been uploaded over time.
 async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
+  // Group ALL PMS portfolios by the dedup key (name + entity). Re-importing a
+  // statement creates a fresh portfolio row, so a fund's dated snapshots can be
+  // spread across several portfolios — we union them here so the value-series
+  // (and its per-period returns) accumulate over time as statements are uploaded.
+  let ports: any[] = [];
+  try { ports = (await storage.getPortfolios(undefined, tenantId)).filter((p: any) => p.type === "PMS"); }
+  catch { ports = []; }
+
+  const groups = new Map<string, { name: string; entityId: string | null; snaps: any[] }>();
+  for (const p of ports) {
+    const key = `${(p.name || "").trim().toUpperCase()}::${p.entityId || ""}`;
+    let snaps: any[] = [];
+    try { snaps = await storage.getSnapshotsByPortfolio(p.id); } catch { snaps = []; }
+    const g = groups.get(key);
+    if (g) g.snaps.push(...(snaps || []));
+    else groups.set(key, { name: p.name, entityId: p.entityId || null, snaps: [...(snaps || [])] });
+  }
+
+  const constituents: Constituent[] = [];
+  let totalValue = 0;
+  for (const g of Array.from(groups.values())) {
+    if (g.snaps.length === 0) continue;
+    // Newest snapshot = current state; its holdings carry invested / current / IRR.
+    // Sort newest-first by asOfDate, then break same-date ties by createdAt so
+    // "newest wins" is deterministic (both for `latest` and per-date dedupe below).
+    const createdMs = (s: any) => {
+      const t = s?.createdAt ? new Date(s.createdAt).getTime() : 0;
+      return Number.isFinite(t) ? t : 0;
+    };
+    const sorted = g.snaps.slice().sort((a, b) => {
+      const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+      return d !== 0 ? d : createdMs(b) - createdMs(a);
+    });
+    const latest = sorted[0];
+    const value = latest.totalValue || 0;
+    totalValue += value;
+
+    let invested = 0, current = 0, irrW = 0, irrA = 0;
+    try {
+      const holdings = await storage.getHoldingsBySnapshot(latest.id);
+      for (const h of holdings) {
+        const pv = typeof h.purchaseValue === "number" ? h.purchaseValue : 0;
+        const cv = typeof h.currentValue === "number" ? h.currentValue : 0;
+        invested += pv; current += cv;
+        if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
+      }
+    } catch { /* ignore */ }
+    // Fall back to the snapshot total when holdings carry no current value.
+    if (current <= 0) current = value;
+    const gainPct = invested > 0 ? ((current - invested) / invested) * 100 : null;
+    const statedIrr = irrW > 0 ? irrA / irrW : null;
+
+    // Dated value-series across ALL of the group's snapshots — one point per date
+    // (newest wins on collisions). Period returns need >=2 distinct dates. NOTE:
+    // without dated cashflows a raw value-series can be distorted by
+    // contributions/withdrawals between statements — surfaced as a UI caveat.
+    const byDate = new Map<number, number>();
+    for (const s of sorted) {
+      const t = parseSnapshotDateMs(s.asOfDate);
+      const v = s.totalValue || 0;
+      if (t > 0 && v > 0 && !byDate.has(t)) byDate.set(t, v);
+    }
+    const series: Point[] = Array.from(byDate.entries())
+      .map(([t, v]) => ({ t, v }))
+      .sort((a, b) => b.t - a.t);
+    const returns = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
+
+    constituents.push({
+      name: g.name,
+      valueInr: value,
+      returns,
+      xirr: statedIrr,
+      young: isYoung(returns),
+      gainPct,
+      invested: invested > 0 ? invested : null,
+      historyPoints: series.length,
+      portfolioId: latest.portfolioId || undefined,
+    });
+  }
+
+  const { returns, xirr } = blend(
+    constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })),
+  );
+  // Value-weighted cumulative gain across PMS that have a cost basis.
+  let gw = 0, ga = 0;
+  for (const c of constituents) {
+    if (c.gainPct != null && c.valueInr > 0) { ga += c.gainPct * c.valueInr; gw += c.valueInr; }
+  }
+  const bucketGain = gw > 0 ? ga / gw : null;
+  const withData = constituents.filter((c) => c.gainPct != null || c.xirr != null);
+  return {
+    key: "pms", label: "PMS", valueInr: totalValue, weightPct: 0, returns, xirr,
+    gainPct: bucketGain,
+    coverage: { total: constituents.length, withData: withData.length },
+    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+  };
+}
+
+// Reference-only line: the published PMS-industry catalog returns (PMS AIF World
+// QRC) matched to the user's PMS portfolios by name. Kept SEPARATE from the real
+// PMS row above and EXCLUDED from the Total Equity Book — it is a benchmark for
+// comparison, not the user's own money.
+async function buildPmsUniverseBucket(tenantId: string): Promise<BucketRow> {
   const entries = await portfolioHoldings(tenantId, ["PMS"]);
   let seed: any[] = [];
   try { seed = await storage.getPmsIndustrySchemes(); } catch { seed = []; }
@@ -477,7 +591,8 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
   const withData = constituents.filter((c) => c.returns.r1y != null || c.returns.rSI != null);
   const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
   return {
-    key: "pms", label: "PMS", valueInr: totalValue, weightPct: 0, returns, xirr,
+    key: "pms_universe", label: "PMS Universe (reference)", valueInr: totalValue, weightPct: 0, returns, xirr,
+    reference: true,
     coverage: { total: constituents.length, withData: withData.length, matched: matchedCount },
     constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
   };
@@ -562,26 +677,30 @@ export async function buildScorecard(tenantId: string): Promise<Scorecard> {
   const cached = scorecardCache.get(tenantId);
   if (cached && Date.now() - cached.ts < SCORECARD_TTL) return cached.data;
 
-  const [mf, directEquity, lrs, pms, iifl, benchmarks] = await Promise.all([
+  const [mf, directEquity, lrs, pms, pmsUniverse, iifl, benchmarks] = await Promise.all([
     buildMfBucket(tenantId),
     buildStockBucket(tenantId, ["DIRECT_EQUITY"], "direct_equity", "Direct Equity", false),
     buildStockBucket(tenantId, ["FOREIGN_STOCKS"], "lrs", "LRS / Foreign Equity", true),
     buildPmsBucket(tenantId),
+    buildPmsUniverseBucket(tenantId),
     buildIiflBucket(tenantId),
     buildBenchmarks(),
   ]);
 
-  const buckets = [mf, directEquity, pms, lrs, iifl].filter((b) => b.valueInr > 0);
-  const totalValue = buckets.reduce((s, b) => s + b.valueInr, 0);
-  for (const b of buckets) b.weightPct = totalValue > 0 ? (b.valueInr / totalValue) * 100 : 0;
+  // Reference rows (e.g. PMS Universe catalog) are kept alongside the real
+  // buckets for display but EXCLUDED from the Total Equity Book and weights.
+  const buckets = [mf, directEquity, pms, lrs, iifl, pmsUniverse].filter((b) => b.valueInr > 0);
+  const coreBuckets = buckets.filter((b) => !b.reference);
+  const totalValue = coreBuckets.reduce((s, b) => s + b.valueInr, 0);
+  for (const b of coreBuckets) b.weightPct = totalValue > 0 ? (b.valueInr / totalValue) * 100 : 0;
 
   const { returns: totalReturns, xirr: totalXirr } = blend(
-    buckets.map((b) => ({ w: b.valueInr, r: b.returns, xirr: b.xirr })),
+    coreBuckets.map((b) => ({ w: b.valueInr, r: b.returns, xirr: b.xirr })),
   );
   const total: BucketRow = {
     key: "total", label: "Total Equity Book", valueInr: totalValue, weightPct: 100,
     returns: totalReturns, xirr: totalXirr,
-    coverage: { total: buckets.length, withData: buckets.length },
+    coverage: { total: coreBuckets.length, withData: coreBuckets.length },
     constituents: [],
   };
 
