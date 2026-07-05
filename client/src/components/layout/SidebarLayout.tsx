@@ -44,6 +44,7 @@ import {
   EyeOff,
   Share2,
   Home,
+  Gauge,
 } from "lucide-react";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -105,6 +106,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Opportunity Screener", icon: TrendingUp, href: "/opportunity-screener" },
   { label: "PDF Reports", icon: FileText, href: "/reports" },
   { label: "PE League Table", icon: Trophy, href: "/pe-league-table" },
+  { label: "Performance Scorecard", icon: Gauge, href: "/performance-scorecard" },
   { label: "PMS League Table", icon: Trophy, href: "/pms-league-table" },
   { label: "Portfolio Bridge", icon: GitCompare, href: "/bridge" },
   { label: "Portfolio X-Ray", icon: Crosshair, href: "/portfolio-xray" },

@@ -1,0 +1,493 @@
+// Performance Scorecard engine
+// ─────────────────────────────
+// Builds one consolidated, tenant-scoped comparison of our equity book
+// (Mutual Funds, PMS, Direct Equity, LRS/foreign, IIFL) against the major
+// market indexes (Nifty 50 / 100 / 500 TRI, Midcap 150 TRI, Smallcap 250 TRI)
+// across 1M / 3M / 1Y / 3Y / 5Y + Since Inception.
+//
+// Comparison basis is TWRR (point-to-point for <=1y, CAGR for >1y) computed
+// from total-return series — mutual-fund/index NAVs (growth option ≈ TRI) and
+// dividend-adjusted stock prices — so it is apples-to-apples with the TRI
+// indexes. XIRR is surfaced only as an extra context column, never as the
+// comparison basis. Young funds (age < period) yield "—" for that period, and
+// blended bucket returns renormalise weights over the constituents that
+// actually have data for each period (never penalising a young fund with a
+// zero contribution).
+
+import { storage } from "./storage";
+import { fetchNavHistory, searchAndMatchScheme } from "./mf-data";
+import { resolveYahooTicker, getExchangeRate } from "./financial-data";
+
+const MS_DAY = 24 * 60 * 60 * 1000;
+const YEAR_MS = 365.25 * MS_DAY;
+
+export interface PeriodReturns {
+  r1m: number | null;
+  r3m: number | null;
+  r1y: number | null;
+  r3y: number | null;
+  r5y: number | null;
+  rSI: number | null;
+  ageYears: number | null;
+  inceptionMs: number | null;
+}
+
+const EMPTY_RETURNS = (): PeriodReturns => ({
+  r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null, ageYears: null, inceptionMs: null,
+});
+
+interface Point { t: number; v: number } // epoch ms + value, stored newest-first
+
+const PERIOD_KEYS = ["r1m", "r3m", "r1y", "r3y", "r5y"] as const;
+type PeriodKey = typeof PERIOD_KEYS[number];
+const PERIOD_YEARS: Record<PeriodKey, number> = { r1m: 1 / 12, r3m: 0.25, r1y: 1, r3y: 3, r5y: 5 };
+// Max drift (days) between the target lookback date and the nearest data point
+// before the period is suppressed (avoids inflated figures from data gaps).
+const TOL_DAYS: Record<PeriodKey, number> = { r1m: 12, r3m: 20, r1y: 45, r3y: 75, r5y: 90 };
+
+function parseNavDate(dateStr: string): Date {
+  const parts = dateStr.split("-");
+  if (parts.length === 3) {
+    const day = parseInt(parts[0]);
+    const monthStr = parts[1];
+    const year = parseInt(parts[2]);
+    const months: Record<string, number> = {
+      "01": 0, "02": 1, "03": 2, "04": 3, "05": 4, "06": 5,
+      "07": 6, "08": 7, "09": 8, "10": 9, "11": 10, "12": 11,
+      Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+      Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+    };
+    const month = months[monthStr] ?? parseInt(monthStr) - 1;
+    return new Date(year, month, day);
+  }
+  return new Date(dateStr);
+}
+
+function onOrBefore(points: Point[], targetMs: number): Point | null {
+  for (const p of points) if (p.t <= targetMs) return p;
+  return null;
+}
+
+// Computes period returns from a newest-first total-return series.
+function periodReturns(points: Point[]): PeriodReturns {
+  const out = EMPTY_RETURNS();
+  if (!points || points.length < 2) return out;
+  const latest = points[0];
+  const oldest = points[points.length - 1];
+  if (latest.v <= 0) return out;
+  const ageYears = (latest.t - oldest.t) / YEAR_MS;
+  out.ageYears = ageYears;
+  out.inceptionMs = oldest.t;
+
+  const targetFor = (key: PeriodKey): number => {
+    const d = new Date(latest.t);
+    if (key === "r1m") d.setMonth(d.getMonth() - 1);
+    else if (key === "r3m") d.setMonth(d.getMonth() - 3);
+    else if (key === "r1y") d.setFullYear(d.getFullYear() - 1);
+    else if (key === "r3y") d.setFullYear(d.getFullYear() - 3);
+    else if (key === "r5y") d.setFullYear(d.getFullYear() - 5);
+    return d.getTime();
+  };
+
+  for (const key of PERIOD_KEYS) {
+    const py = PERIOD_YEARS[key];
+    // Young-fund gate: require the series to actually span the period.
+    const slack = py <= 0.25 ? 0.02 : 0.08;
+    if (ageYears < py - slack) continue;
+    const tgt = targetFor(key);
+    const hit = onOrBefore(points, tgt);
+    if (!hit || hit.v <= 0) continue;
+    const gapDays = (tgt - hit.t) / MS_DAY;
+    if (gapDays > TOL_DAYS[key]) continue;
+    const years = (latest.t - hit.t) / YEAR_MS;
+    out[key] = years <= 1.0001
+      ? ((latest.v - hit.v) / hit.v) * 100
+      : (Math.pow(latest.v / hit.v, 1 / years) - 1) * 100;
+  }
+
+  if (oldest.v > 0 && ageYears > 0.02) {
+    out.rSI = ageYears <= 1.0001
+      ? ((latest.v - oldest.v) / oldest.v) * 100
+      : (Math.pow(latest.v / oldest.v, 1 / ageYears) - 1) * 100;
+  }
+  return out;
+}
+
+async function navSeries(schemeCode: string): Promise<Point[]> {
+  const data = await fetchNavHistory(schemeCode);
+  if (!data?.data?.length) return [];
+  return data.data
+    .map((e: any) => ({ t: parseNavDate(e.date).getTime(), v: parseFloat(e.nav) }))
+    .filter((p: Point) => !isNaN(p.t) && p.v > 0);
+}
+
+const chartCache = new Map<string, { pts: Point[]; ts: number }>();
+const CHART_TTL = 6 * 60 * 60 * 1000;
+async function priceSeries(symbol: string): Promise<Point[]> {
+  const key = symbol.toUpperCase();
+  const cached = chartCache.get(key);
+  if (cached && Date.now() - cached.ts < CHART_TTL) return cached.pts;
+  try {
+    const yf = (await import("yahoo-finance2")).default;
+    const period1 = new Date(Date.now() - 5.4 * YEAR_MS);
+    const res: any = await Promise.race([
+      yf.chart(symbol, { period1, interval: "1d" } as any, { validateResult: false } as any),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("chart timeout")), 15000)),
+    ]);
+    const quotes: any[] = res?.quotes || [];
+    const pts: Point[] = quotes
+      .filter((q) => q?.date && (q.adjclose ?? q.close))
+      .map((q) => ({ t: new Date(q.date).getTime(), v: (q.adjclose ?? q.close) as number }))
+      .filter((p) => p.v > 0)
+      .sort((a, b) => b.t - a.t);
+    chartCache.set(key, { pts, ts: Date.now() });
+    return pts;
+  } catch (err: any) {
+    console.error(`[scorecard] chart fetch failed for ${symbol}: ${err?.message || err}`);
+    return [];
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length || 1) }, async () => {
+    while (true) {
+      const idx = i++;
+      if (idx >= items.length) break;
+      out[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+export interface Constituent {
+  name: string;
+  valueInr: number;
+  returns: PeriodReturns;
+  xirr: number | null;
+  young: boolean; // constituent age < 3 years
+}
+
+export interface BucketRow {
+  key: string;
+  label: string;
+  valueInr: number;
+  weightPct: number;
+  returns: PeriodReturns;
+  xirr: number | null;
+  coverage: { total: number; withData: number };
+  constituents: Constituent[];
+}
+
+function isYoung(r: PeriodReturns): boolean {
+  return r.ageYears != null && r.ageYears < 3;
+}
+
+// Value-weighted blend across constituents, renormalising per period over the
+// constituents that have a value for that period.
+function blend(items: { w: number; r: PeriodReturns; xirr: number | null }[]): { returns: PeriodReturns; xirr: number | null } {
+  const out = EMPTY_RETURNS();
+  for (const key of [...PERIOD_KEYS, "rSI"] as (keyof PeriodReturns)[]) {
+    let wsum = 0, acc = 0;
+    for (const it of items) {
+      const val = it.r[key] as number | null;
+      if (val != null && it.w > 0) { acc += val * it.w; wsum += it.w; }
+    }
+    if (wsum > 0) (out[key] as number) = acc / wsum;
+  }
+  let xw = 0, xa = 0;
+  for (const it of items) {
+    if (it.xirr != null && it.w > 0) { xa += it.xirr * it.w; xw += it.w; }
+  }
+  return { returns: out, xirr: xw > 0 ? xa / xw : null };
+}
+
+function parseSnapshotDateMs(s: string | null | undefined): number {
+  if (!s) return 0;
+  const t = Date.parse(String(s).replace(/-/g, " "));
+  return Number.isNaN(t) ? 0 : t;
+}
+
+// Latest-snapshot holdings for the given portfolio types, deduped across
+// shared-group users (same as the dashboard) keeping the newest snapshot.
+async function portfolioHoldings(tenantId: string, types: string[]) {
+  const ports = (await storage.getPortfolios(undefined, tenantId)).filter((p: any) => types.includes(p.type));
+  // Resolve each portfolio's latest snapshot first, then dedupe by
+  // type+name+entity keeping the one with the NEWEST snapshot (matching the
+  // dashboard) — never the oldest createdAt record.
+  const withSnap: { portfolio: any; latest: any; snapshotMs: number }[] = [];
+  for (const p of ports) {
+    const snaps = await storage.getSnapshotsByPortfolio(p.id);
+    const latest = snaps[0];
+    if (!latest) continue;
+    withSnap.push({ portfolio: p, latest, snapshotMs: parseSnapshotDateMs(latest.asOfDate) });
+  }
+  const byKey = new Map<string, { portfolio: any; latest: any; snapshotMs: number }>();
+  for (const e of withSnap) {
+    const p = e.portfolio;
+    const entityPart = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
+    const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
+    const prev = byKey.get(key);
+    if (!prev || e.snapshotMs > prev.snapshotMs) byKey.set(key, e);
+  }
+  const result: { portfolio: any; holdings: any[]; totalValue: number; snapshotMs: number }[] = [];
+  for (const e of Array.from(byKey.values())) {
+    const holdings = await storage.getHoldingsBySnapshot(e.latest.id);
+    result.push({ portfolio: e.portfolio, holdings, totalValue: e.latest.totalValue || 0, snapshotMs: e.snapshotMs });
+  }
+  return result;
+}
+
+// ─── MF scheme-code resolution (cached) ─────────────────────────────────────
+const schemeResolveCache = new Map<string, string | null>();
+async function resolveScheme(name: string): Promise<string | null> {
+  const key = name.trim().toLowerCase();
+  if (schemeResolveCache.has(key)) return schemeResolveCache.get(key)!;
+  let code: string | null = null;
+  try {
+    const match = await searchAndMatchScheme(name);
+    if (match?.schemeCode) code = String(match.schemeCode);
+  } catch { /* ignore */ }
+  schemeResolveCache.set(key, code);
+  return code;
+}
+
+async function buildMfBucket(tenantId: string): Promise<BucketRow> {
+  const entries = await portfolioHoldings(tenantId, ["MUTUAL_FUND"]);
+  const holdings: any[] = [];
+  for (const e of entries) for (const h of e.holdings) holdings.push(h);
+  const priced = holdings.filter((h) => (h.currentValue || 0) > 0 && h.companyName);
+
+  const computed = await mapLimit(priced, 5, async (h): Promise<Constituent | null> => {
+    const code = await resolveScheme(h.companyName);
+    if (!code) return null;
+    const series = await navSeries(code);
+    if (series.length < 2) return null;
+    const returns = periodReturns(series);
+    return {
+      name: h.companyName,
+      valueInr: h.currentValue || 0,
+      returns,
+      xirr: typeof h.irr === "number" ? h.irr : null,
+      young: isYoung(returns),
+    };
+  });
+
+  const constituents = computed.filter((c): c is Constituent => c != null);
+  const totalValue = holdings.reduce((s, h) => s + (h.currentValue || 0), 0);
+  const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
+  return {
+    key: "mutual_funds", label: "Equity Mutual Funds", valueInr: totalValue, weightPct: 0,
+    returns, xirr, coverage: { total: priced.length, withData: constituents.length },
+    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+  };
+}
+
+async function buildStockBucket(
+  tenantId: string, types: string[], key: string, label: string, foreign: boolean,
+): Promise<BucketRow> {
+  const entries = await portfolioHoldings(tenantId, types);
+  const holdings: any[] = [];
+  for (const e of entries) for (const h of e.holdings) holdings.push(h);
+  const priceable = holdings.filter(
+    (h) => (h.currentValue || 0) > 0 && (h.quantity || 0) > 0 && (h.ticker || h.companyName),
+  );
+
+  // FX rates to normalise foreign values to INR for weighting.
+  const fx: Record<string, number> = { INR: 1 };
+  if (foreign) {
+    const currencies = Array.from(new Set(priceable.map((h) => (h.currency || "USD").toUpperCase())));
+    for (const cur of currencies) {
+      if (cur !== "INR" && !fx[cur]) {
+        try { fx[cur] = await getExchangeRate(cur, "INR"); } catch { fx[cur] = 1; }
+      }
+    }
+  }
+  const valueInrOf = (h: any) => (h.currentValue || 0) * (foreign ? (fx[(h.currency || "USD").toUpperCase()] || 1) : 1);
+
+  const computed = await mapLimit(priceable, 6, async (h): Promise<Constituent | null> => {
+    const market = foreign ? (h.market || "US") : "India";
+    const symbol = await resolveYahooTicker(h.ticker || h.companyName, h.companyName, market);
+    if (!symbol) return null;
+    const series = await priceSeries(symbol);
+    if (series.length < 2) return null;
+    const returns = periodReturns(series);
+    return {
+      name: h.companyName, valueInr: valueInrOf(h), returns,
+      xirr: typeof h.irr === "number" ? h.irr : null, young: isYoung(returns),
+    };
+  });
+
+  const constituents = computed.filter((c): c is Constituent => c != null);
+  const totalValue = holdings.reduce((s, h) => s + valueInrOf(h), 0);
+  const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
+  return {
+    key, label, valueInr: totalValue, weightPct: 0, returns, xirr,
+    coverage: { total: priceable.length, withData: constituents.length },
+    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+  };
+}
+
+function normName(s: string): string {
+  return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(pms|portfolio|management|services|strategy|fund|scheme|the|and|of)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
+  const entries = await portfolioHoldings(tenantId, ["PMS"]);
+  let seed: any[] = [];
+  try { seed = await storage.getPmsIndustrySchemes(); } catch { seed = []; }
+  const seedNorm = seed.map((s) => ({ raw: s, norm: normName(s.strategyName || "") }));
+
+  const constituents: Constituent[] = [];
+  let totalValue = 0;
+  for (const e of entries) {
+    const value = e.totalValue;
+    totalValue += value;
+    const pn = normName(e.portfolio.name || "");
+    let match: any = null;
+    for (const s of seedNorm) {
+      if (!s.norm) continue;
+      if (pn.includes(s.norm) || s.norm.includes(pn)) { match = s.raw; break; }
+    }
+    if (!match) {
+      const first = pn.split(" ")[0];
+      if (first && first.length >= 4) match = seedNorm.find((s) => s.norm.startsWith(first))?.raw || null;
+    }
+    let returns = EMPTY_RETURNS();
+    let young = false;
+    if (match) {
+      returns = {
+        r1m: match.return1m ?? null, r3m: match.return3m ?? null, r1y: match.return1y ?? null,
+        r3y: match.return3y ?? null, r5y: match.return5y ?? null, rSI: match.returnSI ?? null,
+        ageYears: null, inceptionMs: null,
+      };
+      if (match.inceptionDate) {
+        const inc = new Date(match.inceptionDate).getTime();
+        if (!isNaN(inc)) {
+          returns.ageYears = (Date.now() - inc) / YEAR_MS;
+          young = returns.ageYears < 3;
+          // Explicit young-fund gate — never trust seed period fields that are
+          // populated for a scheme younger than the period being shown.
+          const age = returns.ageYears;
+          for (const key of PERIOD_KEYS) {
+            const py = PERIOD_YEARS[key];
+            const slack = py <= 0.25 ? 0.02 : 0.08;
+            if (age < py - slack) returns[key] = null;
+          }
+        }
+      }
+    }
+    constituents.push({ name: e.portfolio.name, valueInr: value, returns, xirr: null, young });
+  }
+
+  const withData = constituents.filter((c) => c.returns.r1y != null || c.returns.rSI != null);
+  const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
+  return {
+    key: "pms", label: "PMS", valueInr: totalValue, weightPct: 0, returns, xirr,
+    coverage: { total: constituents.length, withData: withData.length },
+    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+  };
+}
+
+async function buildIiflBucket(tenantId: string): Promise<BucketRow> {
+  let rows: any[] = [];
+  try { rows = await storage.getEquityLineHoldings("IIFL", undefined, tenantId); } catch { rows = []; }
+  const constituents: Constituent[] = rows.map((r) => ({
+    name: r.name, valueInr: r.currentValue || 0, returns: EMPTY_RETURNS(),
+    xirr: typeof r.irrPct === "number" ? r.irrPct : null, young: false,
+  }));
+  const totalValue = constituents.reduce((s, c) => s + c.valueInr, 0);
+  // No per-line price history for the IIFL summary rows — periods stay "—";
+  // XIRR (value-weighted imported IRR) is the only comparable figure.
+  const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
+  return {
+    key: "iifl", label: "IIFL", valueInr: totalValue, weightPct: 0, returns, xirr,
+    coverage: { total: constituents.length, withData: 0 },
+    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+  };
+}
+
+// ─── Benchmarks ─────────────────────────────────────────────────────────────
+export interface BenchmarkRow { key: string; label: string; returns: PeriodReturns }
+
+const BENCH_DEFS: { key: string; label: string; scheme: string; query: string }[] = [
+  { key: "nifty50", label: "Nifty 50 TRI", scheme: "", query: "UTI Nifty 50 Index Fund Direct Growth" },
+  { key: "nifty100", label: "Nifty 100 TRI", scheme: "", query: "Bandhan Nifty 100 Index Fund Direct Growth" },
+  { key: "nifty500", label: "Nifty 500 TRI", scheme: "147625", query: "" },
+  { key: "midcap150", label: "Nifty Midcap 150 TRI", scheme: "", query: "Motilal Oswal Nifty Midcap 150 Index Fund Direct Growth" },
+  { key: "smallcap250", label: "Nifty Smallcap 250 TRI", scheme: "", query: "Nippon India Nifty Smallcap 250 Index Fund Direct Growth" },
+];
+
+const benchCodeCache = new Map<string, string | null>();
+async function benchCode(def: { key: string; scheme: string; query: string }): Promise<string | null> {
+  if (def.scheme) return def.scheme;
+  if (benchCodeCache.has(def.key)) return benchCodeCache.get(def.key)!;
+  let code: string | null = null;
+  try {
+    const match = await searchAndMatchScheme(def.query);
+    if (match?.schemeCode) code = String(match.schemeCode);
+  } catch { /* ignore */ }
+  benchCodeCache.set(def.key, code);
+  return code;
+}
+
+let benchCache: { data: BenchmarkRow[]; ts: number } | null = null;
+const BENCH_TTL = 5 * 60 * 1000;
+async function buildBenchmarks(): Promise<BenchmarkRow[]> {
+  if (benchCache && Date.now() - benchCache.ts < BENCH_TTL) return benchCache.data;
+  const data = await Promise.all(BENCH_DEFS.map(async (def) => {
+    const code = await benchCode(def);
+    let returns = EMPTY_RETURNS();
+    if (code) {
+      const series = await navSeries(code);
+      if (series.length >= 2) returns = periodReturns(series);
+    }
+    return { key: def.key, label: def.label, returns };
+  }));
+  benchCache = { data, ts: Date.now() };
+  return data;
+}
+
+export interface Scorecard {
+  asOf: string;
+  buckets: BucketRow[];
+  total: BucketRow;
+  benchmarks: BenchmarkRow[];
+}
+
+const scorecardCache = new Map<string, { data: Scorecard; ts: number }>();
+const SCORECARD_TTL = 5 * 60 * 1000;
+
+export async function buildScorecard(tenantId: string): Promise<Scorecard> {
+  const cached = scorecardCache.get(tenantId);
+  if (cached && Date.now() - cached.ts < SCORECARD_TTL) return cached.data;
+
+  const [mf, directEquity, lrs, pms, iifl, benchmarks] = await Promise.all([
+    buildMfBucket(tenantId),
+    buildStockBucket(tenantId, ["DIRECT_EQUITY"], "direct_equity", "Direct Equity", false),
+    buildStockBucket(tenantId, ["FOREIGN_STOCKS"], "lrs", "LRS / Foreign Equity", true),
+    buildPmsBucket(tenantId),
+    buildIiflBucket(tenantId),
+    buildBenchmarks(),
+  ]);
+
+  const buckets = [mf, directEquity, pms, lrs, iifl].filter((b) => b.valueInr > 0);
+  const totalValue = buckets.reduce((s, b) => s + b.valueInr, 0);
+  for (const b of buckets) b.weightPct = totalValue > 0 ? (b.valueInr / totalValue) * 100 : 0;
+
+  const { returns: totalReturns, xirr: totalXirr } = blend(
+    buckets.map((b) => ({ w: b.valueInr, r: b.returns, xirr: b.xirr })),
+  );
+  const total: BucketRow = {
+    key: "total", label: "Total Equity Book", valueInr: totalValue, weightPct: 100,
+    returns: totalReturns, xirr: totalXirr,
+    coverage: { total: buckets.length, withData: buckets.length },
+    constituents: [],
+  };
+
+  const data: Scorecard = { asOf: new Date().toISOString(), buckets, total, benchmarks };
+  scorecardCache.set(tenantId, { data, ts: Date.now() });
+  return data;
+}

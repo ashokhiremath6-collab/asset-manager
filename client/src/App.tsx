@@ -24,6 +24,7 @@ import Journal from "@/pages/Journal";
 import Settings from "@/pages/Settings";
 import MfDecisionEngine from "@/pages/MfDecisionEngine";
 import PmsLeagueTable from "@/pages/PmsLeagueTable";
+import PerformanceScorecard from "@/pages/PerformanceScorecard";
 import PeLeagueTable from "@/pages/PeLeagueTable";
 import PortfolioXRay from "@/pages/PortfolioXRay";
 import SectorHeatmap from "@/pages/SectorHeatmap";
@@ -97,6 +98,7 @@ function Router() {
         <Route path="/debt-research" component={DebtResearch} />
         <Route path="/sif" component={SIFDirectory} />
         <Route path="/sif/:id" component={SIFDetail} />
+        <Route path="/performance-scorecard" component={PerformanceScorecard} />
         <Route path="/pms-league-table" component={PmsLeagueTable} />
         <Route path="/pe-league-table" component={PeLeagueTable} />
         <Route path="/forecast" component={ForecastTool} />

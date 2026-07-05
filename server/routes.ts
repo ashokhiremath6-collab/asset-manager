@@ -34,6 +34,7 @@ import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
+import { buildScorecard } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
 import path from "path";
@@ -4125,6 +4126,18 @@ export async function registerRoutes(
       privateInvestmentsCount: piInvestments.length,
       fxRates,
     });
+  });
+
+  // ─── Performance Scorecard ───────────────────────────
+  app.get("/api/performance-scorecard", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const data = await buildScorecard(tenantId);
+      res.json(data);
+    } catch (err: any) {
+      console.error("[performance-scorecard] failed:", err?.message || err);
+      res.status(500).json({ message: err?.message || "Failed to build scorecard" });
+    }
   });
 
   // ─── Mutual Fund Data ────────────────────────────────
