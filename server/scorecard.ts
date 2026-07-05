@@ -18,6 +18,16 @@ import { storage } from "./storage";
 import { fetchNavHistory, searchAndMatchScheme } from "./mf-data";
 import { resolveYahooTicker, getExchangeRate } from "./financial-data";
 import { bestSeedMatch, buildSeedNorms } from "./pmsMatch";
+import YahooFinanceDefault from "yahoo-finance2";
+
+// yahoo-finance2 v3 requires an instance (the default export is a class, not a
+// singleton). Lazily construct one and reuse it for all chart fetches.
+const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
+let _yahoo: any = null;
+function getYahoo() {
+  if (!_yahoo) _yahoo = new YahooFinance();
+  return _yahoo;
+}
 
 const MS_DAY = 24 * 60 * 60 * 1000;
 const YEAR_MS = 365.25 * MS_DAY;
@@ -129,7 +139,7 @@ async function priceSeries(symbol: string): Promise<Point[]> {
   const cached = chartCache.get(key);
   if (cached && Date.now() - cached.ts < CHART_TTL) return cached.pts;
   try {
-    const yf = (await import("yahoo-finance2")).default;
+    const yf = getYahoo();
     const period1 = new Date(Date.now() - 5.4 * YEAR_MS);
     const res: any = await Promise.race([
       yf.chart(symbol, { period1, interval: "1d" } as any, { validateResult: false } as any),

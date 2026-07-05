@@ -67,21 +67,21 @@ function fmtPct(v: number | null | undefined): string {
 // benchmark reference rows).
 function heatClass(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "text-muted-foreground";
-  if (v >= 25) return "bg-emerald-500/25 text-emerald-300";
-  if (v >= 12) return "bg-emerald-500/15 text-emerald-300";
-  if (v >= 0) return "bg-emerald-500/5 text-emerald-400";
-  if (v >= -12) return "bg-red-500/10 text-red-400";
-  return "bg-red-500/20 text-red-300";
+  if (v >= 25) return "bg-emerald-500/25 text-emerald-700 dark:text-emerald-300";
+  if (v >= 12) return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+  if (v >= 0) return "bg-emerald-500/5 text-emerald-700 dark:text-emerald-400";
+  if (v >= -12) return "bg-red-500/10 text-red-700 dark:text-red-400";
+  return "bg-red-500/20 text-red-700 dark:text-red-300";
 }
 
 // Benchmark-relative tint: green when the bucket beats the selected benchmark,
 // red when it lags, scaled by the size of the out/under-performance.
 function relHeatClass(rel: number | null): string {
   if (rel === null || Number.isNaN(rel)) return "text-muted-foreground";
-  if (rel >= 5) return "bg-emerald-500/25 text-emerald-300";
-  if (rel >= 0) return "bg-emerald-500/10 text-emerald-400";
-  if (rel >= -5) return "bg-red-500/10 text-red-400";
-  return "bg-red-500/20 text-red-300";
+  if (rel >= 5) return "bg-emerald-500/25 text-emerald-700 dark:text-emerald-300";
+  if (rel >= 0) return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
+  if (rel >= -5) return "bg-red-500/10 text-red-700 dark:text-red-400";
+  return "bg-red-500/20 text-red-700 dark:text-red-300";
 }
 
 // Renders a catalog as-of date (ISO "YYYY-MM-DD") as a short readable date.
@@ -96,7 +96,7 @@ function fmtAsOf(d: string): string {
 
 function alphaClass(v: number | null): string {
   if (v === null || Number.isNaN(v)) return "text-muted-foreground";
-  return v >= 0 ? "text-emerald-400" : "text-red-400";
+  return v >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400";
 }
 
 export default function PerformanceScorecard() {
