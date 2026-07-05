@@ -148,6 +148,19 @@ async function priceSeries(symbol: string): Promise<Point[]> {
   }
 }
 
+// Converts a local-currency price series to INR using a historical FX series,
+// so foreign/LRS returns include the currency effect and are apples-to-apples
+// with the INR-denominated TRI benchmarks. Both series are newest-first.
+function toInrSeries(price: Point[], fx: Point[]): Point[] {
+  if (!fx.length) return price;
+  const out: Point[] = [];
+  for (const p of price) {
+    const f = onOrBefore(fx, p.t);
+    if (f && f.v > 0) out.push({ t: p.t, v: p.v * f.v });
+  }
+  return out;
+}
+
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let i = 0;
@@ -311,8 +324,16 @@ async function buildStockBucket(
     const market = foreign ? (h.market || "US") : "India";
     const symbol = await resolveYahooTicker(h.ticker || h.companyName, h.companyName, market);
     if (!symbol) return null;
-    const series = await priceSeries(symbol);
+    let series = await priceSeries(symbol);
     if (series.length < 2) return null;
+    if (foreign) {
+      const cur = (h.currency || "USD").toUpperCase();
+      if (cur !== "INR") {
+        const fx = await priceSeries(`${cur}INR=X`);
+        series = toInrSeries(series, fx);
+        if (series.length < 2) return null;
+      }
+    }
     const returns = periodReturns(series);
     return {
       name: h.companyName, valueInr: valueInrOf(h), returns,

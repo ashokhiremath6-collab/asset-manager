@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Gauge, Loader2, AlertTriangle, TrendingUp, TrendingDown } from "lucide-react";
+import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid } from "recharts";
 import { cn, formatCurrency } from "@/lib/utils";
 
 interface PeriodReturns {
@@ -46,13 +47,24 @@ function fmtPct(v: number | null | undefined): string {
   return `${v >= 0 ? "" : ""}${v.toFixed(2)}%`;
 }
 
-// Heat-map background tint keyed to the return magnitude.
+// Heat-map background tint keyed to the return magnitude (used for the
+// benchmark reference rows).
 function heatClass(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "text-muted-foreground";
   if (v >= 25) return "bg-emerald-500/25 text-emerald-300";
   if (v >= 12) return "bg-emerald-500/15 text-emerald-300";
   if (v >= 0) return "bg-emerald-500/5 text-emerald-400";
   if (v >= -12) return "bg-red-500/10 text-red-400";
+  return "bg-red-500/20 text-red-300";
+}
+
+// Benchmark-relative tint: green when the bucket beats the selected benchmark,
+// red when it lags, scaled by the size of the out/under-performance.
+function relHeatClass(rel: number | null): string {
+  if (rel === null || Number.isNaN(rel)) return "text-muted-foreground";
+  if (rel >= 5) return "bg-emerald-500/25 text-emerald-300";
+  if (rel >= 0) return "bg-emerald-500/10 text-emerald-400";
+  if (rel >= -5) return "bg-red-500/10 text-red-400";
   return "bg-red-500/20 text-red-300";
 }
 
@@ -65,6 +77,7 @@ export default function PerformanceScorecard() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [benchKey, setBenchKey] = useState<string>("nifty500");
   const [showAlpha, setShowAlpha] = useState(false);
+  const [chartPeriod, setChartPeriod] = useState<keyof PeriodReturns>("r1y");
 
   const { data, isLoading, isError, error } = useQuery<Scorecard>({
     queryKey: ["/api/performance-scorecard"],
@@ -87,14 +100,27 @@ export default function PerformanceScorecard() {
         </td>
       );
     }
+    // Normal mode: display the raw return but tint the cell by how it compares
+    // to the selected benchmark (out/under-performance).
+    const benchVal = activeBench ? (activeBench.returns[period] as number | null) : null;
+    const rel = v != null && benchVal != null ? v - benchVal : null;
     return (
       <td key={period} className="px-3 py-2 text-right">
-        <span className={cn("inline-block rounded px-2 py-0.5 text-xs font-medium tabular-nums", heatClass(v))}>
+        <span
+          className={cn("inline-block rounded px-2 py-0.5 text-xs font-medium tabular-nums", rel != null ? relHeatClass(rel) : heatClass(v))}
+          title={rel != null ? `${rel >= 0 ? "+" : ""}${rel.toFixed(2)} vs ${activeBench?.label}` : undefined}
+        >
           {fmtPct(v)}
         </span>
       </td>
     );
   };
+
+  const chartData = (data?.buckets ?? [])
+    .map((b) => ({ name: b.label, value: b.returns[chartPeriod] as number | null }))
+    .filter((d): d is { name: string; value: number } => d.value != null);
+  const benchLine = activeBench ? (activeBench.returns[chartPeriod] as number | null) : null;
+  const chartPeriodLabel = PERIODS.find((p) => p.key === chartPeriod)?.label ?? "";
 
   return (
     <div className="p-6 max-w-[1400px] mx-auto" data-testid="page-performance-scorecard">
@@ -161,6 +187,56 @@ export default function PerformanceScorecard() {
               Alpha = bucket return − {activeBench?.label ?? "benchmark"} (in percentage points).
             </p>
           )}
+
+          {chartData.length > 0 && (
+            <div className="rounded-lg border border-border p-4 mb-4" data-testid="chart-summary">
+              <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+                <h2 className="text-sm font-semibold">
+                  {chartPeriodLabel} return vs {activeBench?.label ?? "benchmark"}
+                </h2>
+                <div className="flex gap-1">
+                  {PERIODS.map((p) => (
+                    <button
+                      key={p.key}
+                      onClick={() => setChartPeriod(p.key)}
+                      data-testid={`button-chart-period-${p.label}`}
+                      className={cn(
+                        "px-2 py-0.5 rounded text-[11px] font-medium transition-colors",
+                        chartPeriod === p.key ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-accent",
+                      )}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" interval={0} />
+                  <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `${v}%`} />
+                  <Tooltip
+                    formatter={(v: any) => [`${Number(v).toFixed(2)}%`, "Return"]}
+                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }}
+                  />
+                  {benchLine != null && (
+                    <ReferenceLine
+                      y={benchLine}
+                      stroke="hsl(var(--primary))"
+                      strokeDasharray="4 4"
+                      label={{ value: activeBench?.label, fontSize: 10, fill: "hsl(var(--primary))", position: "insideTopRight" }}
+                    />
+                  )}
+                  <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                    {chartData.map((d, i) => (
+                      <Cell key={i} fill={benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa"} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
           <div className="rounded-lg border border-border overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -233,7 +309,7 @@ export default function PerformanceScorecard() {
                 {/* Benchmarks */}
                 <tbody className="divide-y divide-border border-t-2 border-border">
                   <tr className="bg-muted/30">
-                    <td colSpan={9 + 0} className="px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground font-medium">
+                    <td colSpan={10} className="px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground font-medium">
                       Market Indexes (TRI)
                     </td>
                   </tr>
@@ -259,9 +335,9 @@ export default function PerformanceScorecard() {
 
           <p className="text-xs text-muted-foreground mt-3">
             As of {new Date(data.asOf).toLocaleString("en-IN")}. Returns &gt;1Y are annualised (CAGR);
-            ≤1Y are absolute. Index proxies use total-return index-fund NAVs. LRS/foreign returns are in
-            local currency; values are FX-converted to INR for weighting. IIFL is a summary holding, so only
-            XIRR is comparable. Data cached for 5 minutes.
+            ≤1Y are absolute. Index proxies use total-return index-fund NAVs. LRS/foreign returns are
+            INR-normalised using historical FX so they are comparable to the INR benchmarks. IIFL is a summary
+            holding, so only XIRR is comparable. Data cached for 5 minutes.
           </p>
         </>
       )}
