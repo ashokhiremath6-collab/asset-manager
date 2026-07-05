@@ -25,6 +25,8 @@ interface Constituent {
   portfolioId?: string;
   matchedSchemeId?: string;
   manualMatch?: boolean;
+  source?: string;
+  asOfDate?: string;
 }
 interface CatalogScheme { id: string; strategyName: string; managerName: string }
 interface BucketRow {
@@ -80,6 +82,16 @@ function relHeatClass(rel: number | null): string {
   if (rel >= 0) return "bg-emerald-500/10 text-emerald-400";
   if (rel >= -5) return "bg-red-500/10 text-red-400";
   return "bg-red-500/20 text-red-300";
+}
+
+// Renders a catalog as-of date (ISO "YYYY-MM-DD") as a short readable date.
+// Parsed date-only (no timezone conversion) to avoid an off-by-one day.
+function fmtAsOf(d: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d.trim());
+  if (!m) return d;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(dt.getTime())) return d;
+  return dt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function alphaClass(v: number | null): string {
@@ -374,6 +386,17 @@ export default function PerformanceScorecard() {
                                 data-testid={`badge-manual-${b.key}-${i}`}
                               >
                                 manual
+                              </span>
+                            )}
+                            {b.key === "pms" && c.matched && (c.source || c.asOfDate) && (
+                              <span
+                                className="ml-1.5 text-[9px] text-muted-foreground/70"
+                                title="These PMS returns are published, catalog figures (not computed from your own entry price), sourced as shown."
+                                data-testid={`text-pms-source-${i}`}
+                              >
+                                {c.source}
+                                {c.source && c.asOfDate ? " · " : ""}
+                                {c.asOfDate ? `as of ${fmtAsOf(c.asOfDate)}` : ""}
                               </span>
                             )}
                             {b.key === "pms" && c.portfolioId && editingPortfolio !== c.portfolioId && (

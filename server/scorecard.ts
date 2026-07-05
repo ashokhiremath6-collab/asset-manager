@@ -187,6 +187,8 @@ export interface Constituent {
   portfolioId?: string; // PMS only: portfolio id, so the UI can set a manual override
   matchedSchemeId?: string; // PMS only: catalog scheme id currently resolved (auto or manual)
   manualMatch?: boolean; // PMS only: true when resolved via a manual override, not fuzzy match
+  source?: string; // PMS only: provenance of the catalog returns (e.g. "PMS AIF World QRC")
+  asOfDate?: string; // PMS only: as-of date of the catalog returns (e.g. "2025-12-31")
 }
 
 export interface BucketRow {
@@ -456,6 +458,8 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
       portfolioId: e.portfolio.id,
       matchedSchemeId: match ? match.id : undefined,
       manualMatch,
+      source: match?.source || undefined,
+      asOfDate: match?.asOfDate || undefined,
     });
   }
 
