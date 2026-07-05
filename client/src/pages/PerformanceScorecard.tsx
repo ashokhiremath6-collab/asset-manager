@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Gauge, Loader2, AlertTriangle, TrendingUp, TrendingDown } from "lucide-react";
+import { Fragment, useMemo, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, Gauge, Loader2, AlertTriangle, TrendingUp, TrendingDown, Link2, X } from "lucide-react";
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid } from "recharts";
 import { cn, formatCurrency } from "@/lib/utils";
+import { apiRequest } from "@/lib/queryClient";
 
 interface PeriodReturns {
   r1m: number | null;
@@ -21,7 +22,11 @@ interface Constituent {
   young: boolean;
   matched?: boolean;
   matchedName?: string;
+  portfolioId?: string;
+  matchedSchemeId?: string;
+  manualMatch?: boolean;
 }
+interface CatalogScheme { id: string; strategyName: string; managerName: string }
 interface BucketRow {
   key: string;
   label: string;
@@ -87,11 +92,50 @@ export default function PerformanceScorecard() {
   const [benchKey, setBenchKey] = useState<string>("nifty500");
   const [showAlpha, setShowAlpha] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<keyof PeriodReturns>("r1y");
+  const [editingPortfolio, setEditingPortfolio] = useState<string | null>(null);
+  const [pendingScheme, setPendingScheme] = useState<string>("");
+  const qc = useQueryClient();
 
   const { data, isLoading, isError, error } = useQuery<Scorecard>({
     queryKey: ["/api/performance-scorecard"],
     staleTime: 5 * 60 * 1000,
   });
+
+  // Catalog of schemes for the manual-mapping picker. Loaded lazily only when a
+  // user opens a picker so it never slows the initial scorecard render.
+  const { data: schemes } = useQuery<CatalogScheme[]>({
+    queryKey: ["/api/pms-industry-schemes"],
+    staleTime: 30 * 60 * 1000,
+    enabled: editingPortfolio !== null,
+  });
+  const sortedSchemes = useMemo(
+    () => (schemes ?? []).slice().sort((a, b) => a.strategyName.localeCompare(b.strategyName)),
+    [schemes],
+  );
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["/api/performance-scorecard"] });
+  };
+
+  const saveOverride = useMutation({
+    mutationFn: async (vars: { portfolioId: string; schemeId: string }) => {
+      await apiRequest("PUT", "/api/pms-scheme-overrides", vars);
+    },
+    onSuccess: () => { setEditingPortfolio(null); setPendingScheme(""); invalidate(); },
+  });
+
+  const clearOverride = useMutation({
+    mutationFn: async (portfolioId: string) => {
+      await apiRequest("DELETE", `/api/pms-scheme-overrides/${portfolioId}`);
+    },
+    onSuccess: () => { setEditingPortfolio(null); setPendingScheme(""); invalidate(); },
+  });
+
+  const openEditor = (c: Constituent) => {
+    if (!c.portfolioId) return;
+    setEditingPortfolio(c.portfolioId);
+    setPendingScheme(c.manualMatch && c.matchedSchemeId ? c.matchedSchemeId : "");
+  };
 
   const toggle = (k: string) => setExpanded((e) => ({ ...e, [k]: !e[k] }));
 
@@ -321,6 +365,70 @@ export default function PerformanceScorecard() {
                             {b.key === "pms" && c.matched && c.matchedName && normName(c.matchedName) !== normName(c.name) && (
                               <span className="ml-1.5 text-[9px] text-muted-foreground/70" title="Matched catalog scheme">
                                 → {c.matchedName}
+                              </span>
+                            )}
+                            {b.key === "pms" && c.manualMatch && (
+                              <span
+                                className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-medium text-sky-300"
+                                title="This PMS is manually pinned to a catalog scheme."
+                                data-testid={`badge-manual-${b.key}-${i}`}
+                              >
+                                manual
+                              </span>
+                            )}
+                            {b.key === "pms" && c.portfolioId && editingPortfolio !== c.portfolioId && (
+                              <button
+                                onClick={() => openEditor(c)}
+                                className="ml-2 inline-flex items-center gap-1 text-[9px] text-sky-400 hover:text-sky-300"
+                                data-testid={`button-map-scheme-${i}`}
+                                title="Manually map this PMS to a catalog scheme"
+                              >
+                                <Link2 className="size-3" />
+                                {c.matched ? "remap" : "map scheme"}
+                              </button>
+                            )}
+                            {b.key === "pms" && c.portfolioId && editingPortfolio === c.portfolioId && (
+                              <span className="ml-2 inline-flex items-center gap-1.5 flex-wrap">
+                                <select
+                                  value={pendingScheme}
+                                  onChange={(e) => setPendingScheme(e.target.value)}
+                                  className="bg-card border border-border rounded px-1.5 py-1 text-[11px] max-w-[240px]"
+                                  data-testid={`select-scheme-${i}`}
+                                >
+                                  <option value="">Select a catalog scheme…</option>
+                                  {sortedSchemes.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.strategyName} — {s.managerName}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  onClick={() => c.portfolioId && pendingScheme && saveOverride.mutate({ portfolioId: c.portfolioId, schemeId: pendingScheme })}
+                                  disabled={!pendingScheme || saveOverride.isPending}
+                                  className="rounded bg-primary px-2 py-1 text-[10px] font-medium text-primary-foreground disabled:opacity-40"
+                                  data-testid={`button-save-scheme-${i}`}
+                                >
+                                  {saveOverride.isPending ? "Saving…" : "Save"}
+                                </button>
+                                {c.manualMatch && (
+                                  <button
+                                    onClick={() => c.portfolioId && clearOverride.mutate(c.portfolioId)}
+                                    disabled={clearOverride.isPending}
+                                    className="rounded border border-border px-2 py-1 text-[10px] font-medium text-muted-foreground hover:text-foreground disabled:opacity-40"
+                                    data-testid={`button-clear-scheme-${i}`}
+                                    title="Remove the manual mapping and revert to auto-matching"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => { setEditingPortfolio(null); setPendingScheme(""); }}
+                                  className="inline-flex items-center text-muted-foreground hover:text-foreground"
+                                  data-testid={`button-cancel-scheme-${i}`}
+                                  title="Cancel"
+                                >
+                                  <X className="size-3.5" />
+                                </button>
                               </span>
                             )}
                           </td>

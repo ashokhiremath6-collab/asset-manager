@@ -184,6 +184,9 @@ export interface Constituent {
   young: boolean; // constituent age < 3 years
   matched?: boolean; // PMS only: whether the portfolio matched a catalog scheme
   matchedName?: string; // PMS only: the catalog scheme it matched to (for transparency)
+  portfolioId?: string; // PMS only: portfolio id, so the UI can set a manual override
+  matchedSchemeId?: string; // PMS only: catalog scheme id currently resolved (auto or manual)
+  manualMatch?: boolean; // PMS only: true when resolved via a manual override, not fuzzy match
 }
 
 export interface BucketRow {
@@ -359,14 +362,27 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
   let seed: any[] = [];
   try { seed = await storage.getPmsIndustrySchemes(); } catch { seed = []; }
   const seedNorm = buildSeedNorms(seed);
+  const seedById = new Map<string, any>(seed.map((s) => [s.id, s]));
+
+  // Manual portfolio→scheme overrides take precedence over fuzzy matching.
+  let overrides: any[] = [];
+  try { overrides = await storage.getPmsSchemeOverrides(tenantId); } catch { overrides = []; }
+  const overrideByPortfolio = new Map<string, string>(
+    overrides.map((o) => [o.portfolioId, o.schemeId]),
+  );
 
   const constituents: Constituent[] = [];
   let totalValue = 0;
   for (const e of entries) {
     const value = e.totalValue;
     totalValue += value;
-    const hit = bestSeedMatch(e.portfolio.name || "", seedNorm);
-    const match = hit?.raw ?? null;
+    // Prefer a manual override (if it still points to a live catalog scheme),
+    // otherwise fall back to the fuzzy auto-match.
+    const overrideSchemeId = overrideByPortfolio.get(e.portfolio.id);
+    const overrideScheme = overrideSchemeId ? seedById.get(overrideSchemeId) : undefined;
+    const manualMatch = !!overrideScheme;
+    const hit = manualMatch ? null : bestSeedMatch(e.portfolio.name || "", seedNorm);
+    const match = overrideScheme ?? hit?.raw ?? null;
     let returns = EMPTY_RETURNS();
     let young = false;
     if (match) {
@@ -394,6 +410,9 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
     constituents.push({
       name: e.portfolio.name, valueInr: value, returns, xirr: null, young,
       matched: !!match, matchedName: match ? (match.strategyName || undefined) : undefined,
+      portfolioId: e.portfolio.id,
+      matchedSchemeId: match ? match.id : undefined,
+      manualMatch,
     });
   }
 
@@ -475,6 +494,12 @@ export interface Scorecard {
 
 const scorecardCache = new Map<string, { data: Scorecard; ts: number }>();
 const SCORECARD_TTL = 5 * 60 * 1000;
+
+// Drop the cached scorecard for a tenant so the next request rebuilds it —
+// used when a manual PMS→scheme override changes and the returns must refresh.
+export function invalidateScorecardCache(tenantId: string): void {
+  scorecardCache.delete(tenantId);
+}
 
 export async function buildScorecard(tenantId: string): Promise<Scorecard> {
   const cached = scorecardCache.get(tenantId);

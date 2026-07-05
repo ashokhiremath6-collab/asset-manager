@@ -30,6 +30,7 @@ import {
   mfPerformanceCheckpoints, type MfPerformanceCheckpoint, type InsertMfPerformanceCheckpoint,
   pmsCashFlows, type PmsCashFlow, type InsertPmsCashFlow,
   pmsIndustrySchemes, type PmsIndustryScheme, type InsertPmsIndustryScheme,
+  pmsSchemeOverrides, type PmsSchemeOverride, type InsertPmsSchemeOverride,
   peIndustryFunds, type PeIndustryFund, type InsertPeIndustryFund,
   goals, type Goal, type InsertGoal,
   stressScenarios, type StressScenario, type InsertStressScenario,
@@ -207,6 +208,9 @@ export interface IStorage {
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
   deletePmsIndustryScheme(id: string): Promise<void>;
   bulkUpsertPmsIndustrySchemes(schemes: InsertPmsIndustryScheme[]): Promise<PmsIndustryScheme[]>;
+  getPmsSchemeOverrides(tenantId: string): Promise<PmsSchemeOverride[]>;
+  upsertPmsSchemeOverride(data: InsertPmsSchemeOverride): Promise<PmsSchemeOverride>;
+  deletePmsSchemeOverride(tenantId: string, portfolioId: string): Promise<void>;
   getPeIndustryFunds(): Promise<PeIndustryFund[]>;
   bulkUpsertPeIndustryFunds(funds: InsertPeIndustryFund[]): Promise<PeIndustryFund[]>;
   getGoals(userId?: UserIdFilter, tenantId?: string): Promise<Goal[]>;
@@ -1114,6 +1118,26 @@ export class DatabaseStorage implements IStorage {
       }
     }
     return results;
+  }
+  // ─── PMS Scheme Overrides (tenant-owned) ─────────────
+  async getPmsSchemeOverrides(tenantId: string): Promise<PmsSchemeOverride[]> {
+    return db.select().from(pmsSchemeOverrides).where(eq(pmsSchemeOverrides.tenantId, tenantId));
+  }
+  async upsertPmsSchemeOverride(data: InsertPmsSchemeOverride): Promise<PmsSchemeOverride> {
+    const [row] = await db.insert(pmsSchemeOverrides)
+      .values(data)
+      .onConflictDoUpdate({
+        target: [pmsSchemeOverrides.tenantId, pmsSchemeOverrides.portfolioId],
+        set: { schemeId: data.schemeId, updatedAt: new Date() },
+      })
+      .returning();
+    return row;
+  }
+  async deletePmsSchemeOverride(tenantId: string, portfolioId: string): Promise<void> {
+    await db.delete(pmsSchemeOverrides).where(and(
+      eq(pmsSchemeOverrides.tenantId, tenantId),
+      eq(pmsSchemeOverrides.portfolioId, portfolioId),
+    ));
   }
   // ─── PE Industry Funds ──────────────────────────────
   async getPeIndustryFunds(): Promise<PeIndustryFund[]> {

@@ -699,6 +699,28 @@ export const insertPmsIndustrySchemeSchema = createInsertSchema(pmsIndustrySchem
 export type PmsIndustryScheme = typeof pmsIndustrySchemes.$inferSelect;
 export type InsertPmsIndustryScheme = z.infer<typeof insertPmsIndustrySchemeSchema>;
 
+// ─── PMS Scheme Overrides ─────────────────────────────────
+// Tenant-owned manual mapping from a PMS portfolio to a catalog scheme in
+// pms_industry_schemes. Used by the Performance Scorecard so users can pin a
+// boutique/renamed PMS portfolio to the correct catalog scheme when fuzzy
+// auto-matching misses. tenant_id is set server-side only (never trusted from
+// the frontend). One override per (tenant, portfolio).
+export const pmsSchemeOverrides = pgTable("pms_scheme_overrides", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
+  schemeId: varchar("scheme_id").notNull().references(() => pmsIndustrySchemes.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_pms_scheme_overrides_tenant_id").on(t.tenantId),
+  uniqueIndex("uq_pms_scheme_overrides_tenant_portfolio").on(t.tenantId, t.portfolioId),
+]);
+
+export const insertPmsSchemeOverrideSchema = createInsertSchema(pmsSchemeOverrides).omit({ id: true, createdAt: true, updatedAt: true });
+export type PmsSchemeOverride = typeof pmsSchemeOverrides.$inferSelect;
+export type InsertPmsSchemeOverride = z.infer<typeof insertPmsSchemeOverrideSchema>;
+
 // ─── PE/AIF Industry Funds ────────────────────────────────
 // Global reference table — no tenant_id
 export const peIndustryFunds = pgTable("pe_industry_funds", {

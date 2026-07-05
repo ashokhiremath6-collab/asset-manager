@@ -34,7 +34,7 @@ import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
-import { buildScorecard } from "./scorecard";
+import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
 import path from "path";
@@ -4137,6 +4137,63 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[performance-scorecard] failed:", err?.message || err);
       res.status(500).json({ message: err?.message || "Failed to build scorecard" });
+    }
+  });
+
+  // Manual PMS portfolio → catalog scheme overrides (tenant-owned). Lets users
+  // pin a boutique/renamed PMS to the correct scheme when fuzzy matching misses.
+  app.get("/api/pms-scheme-overrides", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const rows = await storage.getPmsSchemeOverrides(tenantId);
+      res.json(rows);
+    } catch (err: any) {
+      res.status(500).json({ message: err?.message || "Failed to load overrides" });
+    }
+  });
+
+  // Upsert an override. tenant_id is set server-side; portfolio ownership and
+  // the target scheme's existence are verified before writing.
+  app.put("/api/pms-scheme-overrides", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const portfolioId = String(req.body?.portfolioId || "");
+      const schemeId = String(req.body?.schemeId || "");
+      if (!portfolioId || !schemeId) {
+        return res.status(400).json({ message: "portfolioId and schemeId are required" });
+      }
+      // Verify the portfolio belongs to the active tenant and is a PMS.
+      const portfolio = await storage.getPortfolio(portfolioId);
+      if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (portfolio.type !== "PMS") {
+        return res.status(400).json({ message: "Overrides only apply to PMS portfolios" });
+      }
+      // Verify the target scheme exists in the global catalog.
+      const schemes = await storage.getPmsIndustrySchemes();
+      if (!schemes.some((s) => s.id === schemeId)) {
+        return res.status(404).json({ message: "Catalog scheme not found" });
+      }
+      const row = await storage.upsertPmsSchemeOverride({ tenantId, portfolioId, schemeId });
+      invalidateScorecardCache(tenantId);
+      res.json(row);
+    } catch (err: any) {
+      res.status(400).json({ message: err?.message || "Failed to save override" });
+    }
+  });
+
+  // Clear an override, reverting the PMS back to fuzzy auto-matching.
+  app.delete("/api/pms-scheme-overrides/:portfolioId", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    try {
+      const portfolioId = param(req, "portfolioId");
+      await storage.deletePmsSchemeOverride(tenantId, portfolioId);
+      invalidateScorecardCache(tenantId);
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(400).json({ message: err?.message || "Failed to clear override" });
     }
   });
 
