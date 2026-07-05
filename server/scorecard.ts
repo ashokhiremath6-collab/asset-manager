@@ -304,14 +304,43 @@ async function buildMfBucket(tenantId: string): Promise<BucketRow> {
   };
 }
 
+// Builds Yahoo symbol candidates from a holding's stored ticker WITHOUT a
+// network search. Indian stocks get the .NS/.BO suffixes (per app convention);
+// foreign stocks use the bare symbol (or .L for UK). This avoids hammering
+// Yahoo's search endpoint (which rate-limits and would otherwise fail the whole
+// bucket); the search-based resolver is kept only as a fallback.
+function tickerCandidates(h: any, foreign: boolean): string[] {
+  const raw = (h.ticker || "").trim();
+  if (!raw) return [];
+  // Strip any trailing exchange token (e.g. .NS, .BO, .NSE, .BSE, .L) so we
+  // normalise variants like RELIANCE.NSE down to a clean base symbol.
+  const base = raw.replace(/\.(NSE|BSE|NS|BO|L|IL)$/i, "").toUpperCase();
+  if (!base || base.includes(".")) {
+    // Unrecognised dotted form — try it verbatim only; let search handle the rest.
+    return raw ? [raw.toUpperCase()] : [];
+  }
+  const dedupe = (arr: string[]) => Array.from(new Set(arr.filter(Boolean)));
+  if (foreign) {
+    const m = (h.market || "US").toLowerCase();
+    if (m === "uk") return dedupe([`${base}.L`, base]);
+    return dedupe([base]);
+  }
+  // India: prefer NSE, then BSE. Numeric codes are BSE scrip codes.
+  if (/^\d+$/.test(base)) return dedupe([`${base}.BO`]);
+  return dedupe([`${base}.NS`, `${base}.BO`]);
+}
+
 async function buildStockBucket(
   tenantId: string, types: string[], key: string, label: string, foreign: boolean,
 ): Promise<BucketRow> {
   const entries = await portfolioHoldings(tenantId, types);
   const holdings: any[] = [];
   for (const e of entries) for (const h of e.holdings) holdings.push(h);
+  // Returns are price-based, so quantity is not required (only value + an
+  // identifier). This matches the MF bucket and stops value-only imports from
+  // being silently dropped.
   const priceable = holdings.filter(
-    (h) => (h.currentValue || 0) > 0 && (h.quantity || 0) > 0 && (h.ticker || h.companyName),
+    (h) => (h.currentValue || 0) > 0 && (h.ticker || h.companyName),
   );
 
   // FX rates to normalise foreign values to INR for weighting.
@@ -326,17 +355,30 @@ async function buildStockBucket(
   }
   const valueInrOf = (h: any) => (h.currentValue || 0) * (foreign ? (fx[(h.currency || "USD").toUpperCase()] || 1) : 1);
 
-  const computed = await mapLimit(priceable, 6, async (h): Promise<Constituent | null> => {
-    const market = foreign ? (h.market || "US") : "India";
-    const symbol = await resolveYahooTicker(h.ticker || h.companyName, h.companyName, market);
-    if (!symbol) return null;
-    let series = await priceSeries(symbol);
+  const computed = await mapLimit(priceable, 4, async (h): Promise<Constituent | null> => {
+    let series: Point[] = [];
+    // 1) Fast path: try the stored ticker's direct symbol(s), no network search.
+    for (const sym of tickerCandidates(h, foreign)) {
+      const s = await priceSeries(sym);
+      if (s.length >= 2) { series = s; break; }
+    }
+    // 2) Fallback: search-based resolution (handles missing/renamed tickers).
+    if (series.length < 2) {
+      const market = foreign ? (h.market || "US") : "India";
+      const symbol = await resolveYahooTicker(h.ticker || h.companyName, h.companyName, market);
+      if (symbol) {
+        const s = await priceSeries(symbol);
+        if (s.length >= 2) series = s;
+      }
+    }
     if (series.length < 2) return null;
+    // Normalise foreign price series to INR so returns are comparable to the
+    // INR benchmarks.
     if (foreign) {
       const cur = (h.currency || "USD").toUpperCase();
       if (cur !== "INR") {
-        const fx = await priceSeries(`${cur}INR=X`);
-        series = toInrSeries(series, fx);
+        const fxSeries = await priceSeries(`${cur}INR=X`);
+        series = toInrSeries(series, fxSeries);
         if (series.length < 2) return null;
       }
     }
@@ -348,6 +390,7 @@ async function buildStockBucket(
   });
 
   const constituents = computed.filter((c): c is Constituent => c != null);
+  console.log(`[scorecard] ${key}: ${constituents.length}/${priceable.length} priced`);
   const totalValue = holdings.reduce((s, h) => s + valueInrOf(h), 0);
   const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
   return {
