@@ -19,6 +19,8 @@ interface Constituent {
   returns: PeriodReturns;
   xirr: number | null;
   young: boolean;
+  matched?: boolean;
+  matchedName?: string;
 }
 interface BucketRow {
   key: string;
@@ -27,7 +29,7 @@ interface BucketRow {
   weightPct: number;
   returns: PeriodReturns;
   xirr: number | null;
-  coverage: { total: number; withData: number };
+  coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
 }
 interface BenchmarkRow { key: string; label: string; returns: PeriodReturns }
@@ -41,6 +43,13 @@ const PERIODS: { key: keyof PeriodReturns; label: string }[] = [
   { key: "r5y", label: "5Y" },
   { key: "rSI", label: "SI" },
 ];
+
+// Loose name normalisation, used only to decide whether the matched catalog
+// scheme name is meaningfully different from the portfolio name before showing
+// the "→ scheme" hint.
+function normName(s: string): string {
+  return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
 
 function fmtPct(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";
@@ -282,6 +291,11 @@ export default function PerformanceScorecard() {
                               {b.coverage.withData}/{b.coverage.total} priced
                             </span>
                           )}
+                          {b.key === "pms" && b.coverage.matched != null && b.coverage.matched < b.coverage.total && (
+                            <span className="ml-2 text-[10px] text-orange-400" title="Some PMS portfolios could not be matched to a catalog scheme, so they show no published returns. Expand to see which.">
+                              {b.coverage.total - b.coverage.matched} unmatched
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(b.valueInr)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{b.weightPct.toFixed(2)}%</td>
@@ -294,6 +308,20 @@ export default function PerformanceScorecard() {
                             <span className="text-muted-foreground">{c.name}</span>
                             {c.young && (
                               <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-medium text-amber-300">&lt;3yr</span>
+                            )}
+                            {b.key === "pms" && c.matched === false && (
+                              <span
+                                className="ml-1.5 rounded bg-orange-500/20 px-1 py-0.5 text-[9px] font-medium text-orange-300"
+                                title="No catalog scheme matched this PMS name, so published returns are unavailable."
+                                data-testid={`badge-unmatched-${b.key}-${i}`}
+                              >
+                                not matched
+                              </span>
+                            )}
+                            {b.key === "pms" && c.matched && c.matchedName && normName(c.matchedName) !== normName(c.name) && (
+                              <span className="ml-1.5 text-[9px] text-muted-foreground/70" title="Matched catalog scheme">
+                                → {c.matchedName}
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{formatCurrency(c.valueInr)}</td>

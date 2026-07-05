@@ -181,6 +181,8 @@ export interface Constituent {
   returns: PeriodReturns;
   xirr: number | null;
   young: boolean; // constituent age < 3 years
+  matched?: boolean; // PMS only: whether the portfolio matched a catalog scheme
+  matchedName?: string; // PMS only: the catalog scheme it matched to (for transparency)
 }
 
 export interface BucketRow {
@@ -190,7 +192,7 @@ export interface BucketRow {
   weightPct: number;
   returns: PeriodReturns;
   xirr: number | null;
-  coverage: { total: number; withData: number };
+  coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
 }
 
@@ -352,30 +354,76 @@ async function buildStockBucket(
 }
 
 function normName(s: string): string {
-  return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(pms|portfolio|management|services|strategy|fund|scheme|the|and|of)\b/g, " ").replace(/\s+/g, " ").trim();
+  return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\b(pms|portfolio|management|managers|manager|investment|investments|capital|advisors|asset|assets|llp|ltd|limited|pvt|private|services|strategy|fund|scheme|the|and|of)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function tokens(s: string): string[] {
+  return Array.from(new Set(normName(s).split(" ").filter((t) => t.length >= 2)));
+}
+
+// Token-overlap similarity relative to the smaller token set, so a short
+// portfolio name that is a subset of a longer catalog name still scores high.
+function tokenScore(a: string[], b: string[]): number {
+  if (!a.length || !b.length) return 0;
+  const setB = new Set(b);
+  let overlap = 0;
+  for (const t of a) if (setB.has(t)) overlap++;
+  return overlap / Math.min(a.length, b.length);
+}
+
+interface SeedNorm {
+  raw: any;
+  norm: string;
+  stratTokens: string[];
+  mgrTokens: string[];
+  allTokens: string[];
+}
+
+// Best catalog scheme for a PMS portfolio name. Tries (in order of strength):
+// exact substring on the strategy name, then token overlap against the
+// strategy name, the manager name, and the combined name — keeping the highest
+// score above a confidence threshold. Returns null when nothing is confident.
+function bestSeedMatch(portName: string, seeds: SeedNorm[]): { raw: any; score: number } | null {
+  const pn = normName(portName);
+  if (!pn) return null;
+  const portTokens = tokens(portName);
+  let best: { raw: any; score: number } | null = null;
+  for (const s of seeds) {
+    if (!s.norm) continue;
+    let score: number;
+    if (pn.includes(s.norm) || s.norm.includes(pn)) {
+      score = 1;
+    } else {
+      const stratScore = tokenScore(portTokens, s.stratTokens);
+      const mgrScore = tokenScore(portTokens, s.mgrTokens) * 0.85;
+      const comboScore = tokenScore(portTokens, s.allTokens);
+      score = Math.max(stratScore, mgrScore, comboScore);
+    }
+    if (!best || score > best.score) best = { raw: s.raw, score };
+  }
+  // Require at least half the tokens of the shorter name to overlap.
+  return best && best.score >= 0.5 ? best : null;
 }
 
 async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
   const entries = await portfolioHoldings(tenantId, ["PMS"]);
   let seed: any[] = [];
   try { seed = await storage.getPmsIndustrySchemes(); } catch { seed = []; }
-  const seedNorm = seed.map((s) => ({ raw: s, norm: normName(s.strategyName || "") }));
+  const seedNorm: SeedNorm[] = seed.map((s) => ({
+    raw: s,
+    norm: normName(s.strategyName || ""),
+    stratTokens: tokens(s.strategyName || ""),
+    mgrTokens: tokens(s.managerName || ""),
+    allTokens: tokens(`${s.strategyName || ""} ${s.managerName || ""}`),
+  }));
 
   const constituents: Constituent[] = [];
   let totalValue = 0;
   for (const e of entries) {
     const value = e.totalValue;
     totalValue += value;
-    const pn = normName(e.portfolio.name || "");
-    let match: any = null;
-    for (const s of seedNorm) {
-      if (!s.norm) continue;
-      if (pn.includes(s.norm) || s.norm.includes(pn)) { match = s.raw; break; }
-    }
-    if (!match) {
-      const first = pn.split(" ")[0];
-      if (first && first.length >= 4) match = seedNorm.find((s) => s.norm.startsWith(first))?.raw || null;
-    }
+    const hit = bestSeedMatch(e.portfolio.name || "", seedNorm);
+    const match = hit?.raw ?? null;
     let returns = EMPTY_RETURNS();
     let young = false;
     if (match) {
@@ -400,14 +448,18 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
         }
       }
     }
-    constituents.push({ name: e.portfolio.name, valueInr: value, returns, xirr: null, young });
+    constituents.push({
+      name: e.portfolio.name, valueInr: value, returns, xirr: null, young,
+      matched: !!match, matchedName: match ? (match.strategyName || undefined) : undefined,
+    });
   }
 
+  const matchedCount = constituents.filter((c) => c.matched).length;
   const withData = constituents.filter((c) => c.returns.r1y != null || c.returns.rSI != null);
   const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
   return {
     key: "pms", label: "PMS", valueInr: totalValue, weightPct: 0, returns, xirr,
-    coverage: { total: constituents.length, withData: withData.length },
+    coverage: { total: constituents.length, withData: withData.length, matched: matchedCount },
     constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
   };
 }
