@@ -20,14 +20,39 @@ export default function Settings() {
   const [selectedEntityId, setSelectedEntityId] = useState("");
   const [resetDialog, setResetDialog] = useState<{ id: string; username: string } | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [myEmail, setMyEmail] = useState("");
+  const [emailInitialized, setEmailInitialized] = useState(false);
 
-  const { data: currentUser } = useQuery<{ id: string; username: string }>({
+  const { data: currentUser } = useQuery<{ id: string; username: string; email?: string | null; isSystemAdmin?: boolean }>({
     queryKey: ["current-user"],
     queryFn: () => fetch("/api/user").then(r => r.json()),
   });
-  const isAdmin = currentUser?.id === ADMIN_USER_ID;
+  const isAdmin = currentUser?.isSystemAdmin === true;
 
-  const { data: allUsers, refetch: refetchUsers } = useQuery<{ id: string; username: string }[]>({
+  if (currentUser && !emailInitialized) {
+    setMyEmail(currentUser.email ?? "");
+    setEmailInitialized(true);
+  }
+
+  const saveEmailMut = useMutation({
+    mutationFn: (email: string) =>
+      fetch("/api/user/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      }).then(async r => {
+        const d = await r.json().catch(() => ({ message: "Failed" }));
+        if (!r.ok) throw new Error(d.message || "Failed to save email");
+        return d;
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["current-user"] });
+      toast({ title: "Email saved", description: "You can now use it to reset your password." });
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const { data: allUsers, refetch: refetchUsers } = useQuery<{ id: string; username: string; email?: string | null }[]>({
     queryKey: ["admin-users"],
     queryFn: () => fetch("/api/admin/users").then(r => r.json()),
     enabled: isAdmin,
@@ -56,6 +81,24 @@ export default function Settings() {
       refetchUsers();
     },
     onError: () => toast({ title: "Error", description: "Failed to delete user", variant: "destructive" }),
+  });
+
+  const adminSetEmailMut = useMutation({
+    mutationFn: ({ id, email }: { id: string; email: string }) =>
+      fetch(`/api/admin/users/${id}/email`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      }).then(async r => {
+        const d = await r.json().catch(() => ({ message: "Failed" }));
+        if (!r.ok) throw new Error(d.message || "Failed to set email");
+        return d;
+      }),
+    onSuccess: () => {
+      toast({ title: "Email updated" });
+      refetchUsers();
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
   const { data: entities } = useQuery({
@@ -91,6 +134,41 @@ export default function Settings() {
         <h2 className="text-3xl font-bold tracking-tight" data-testid="text-settings-title">Settings</h2>
         <p className="text-muted-foreground">Manage entities, aliases, and provider configuration.</p>
       </div>
+
+      {/* My Account — recovery email */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Key className="size-5 text-muted-foreground" />
+            <CardTitle className="text-base">My Account</CardTitle>
+          </div>
+          <CardDescription>
+            Add a recovery email so you can reset your own password if you ever get locked out.
+            Signed in as <span className="font-medium">{currentUser?.username}</span>.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+            <div className="flex-1 space-y-1.5">
+              <label className="text-sm font-medium">Recovery email</label>
+              <Input
+                type="email"
+                placeholder="you@example.com"
+                value={myEmail}
+                onChange={(e) => setMyEmail(e.target.value)}
+                data-testid="input-my-email"
+              />
+            </div>
+            <Button
+              onClick={() => saveEmailMut.mutate(myEmail.trim())}
+              disabled={saveEmailMut.isPending || myEmail.trim() === (currentUser?.email ?? "")}
+              data-testid="button-save-my-email"
+            >
+              Save email
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Canonical Entities */}
       <Card>
@@ -255,7 +333,7 @@ export default function Settings() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Username</TableHead>
-                  <TableHead className="text-xs text-muted-foreground">ID</TableHead>
+                  <TableHead>Email</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -263,8 +341,22 @@ export default function Settings() {
                 {(allUsers ?? []).map((u) => (
                   <TableRow key={u.id}>
                     <TableCell className="font-medium">{u.username}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground font-mono">{u.id.slice(0, 8)}…</TableCell>
+                    <TableCell className="text-sm text-muted-foreground" data-testid={`text-email-${u.id}`}>
+                      {u.email || <span className="italic opacity-60">none</span>}
+                    </TableCell>
                     <TableCell className="text-right space-x-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid={`button-set-email-${u.id}`}
+                        onClick={() => {
+                          const next = window.prompt(`Set recovery email for "${u.username}" (leave blank to clear):`, u.email ?? "");
+                          if (next === null) return;
+                          adminSetEmailMut.mutate({ id: u.id, email: next.trim() });
+                        }}
+                      >
+                        Set Email
+                      </Button>
                       <Button
                         size="sm"
                         variant="outline"

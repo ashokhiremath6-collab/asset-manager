@@ -58,6 +58,7 @@ import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
 import { PromoterInvestments, IIFL, BankCash, ShortTermFunds } from "@/pages/EquityHoldingsPage";
 import AuthPage from "@/pages/AuthPage";
+import ResetPasswordPage from "@/pages/ResetPasswordPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
@@ -148,6 +149,10 @@ function AppContent() {
         <Loader2 className="size-8 animate-spin text-muted-foreground" />
       </div>
     );
+  }
+
+  if (window.location.pathname === "/reset-password") {
+    return <ResetPasswordPage />;
   }
 
   if (!user) {

@@ -17,6 +17,8 @@ import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
 import { hashPassword } from "./auth";
+import crypto from "crypto";
+import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
@@ -810,13 +812,22 @@ export async function registerRoutes(
 
   app.post("/api/register", async (req: Request, res: Response) => {
     try {
-      const { username, password } = req.body;
+      const { username, password, email } = req.body;
       if (!username || !password) { res.status(400).json({ message: "Username and password required" }); return; }
       if (password.length < 6) { res.status(400).json({ message: "Password must be at least 6 characters" }); return; }
       const existing = await storage.getUserByUsername(username);
       if (existing) { res.status(400).json({ message: "Username already taken" }); return; }
+      let cleanEmail: string | undefined;
+      if (email !== undefined && email !== null && String(email).trim() !== "") {
+        cleanEmail = String(email).trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          res.status(400).json({ message: "Please enter a valid email address" }); return;
+        }
+        const emailTaken = await storage.getUserByEmail(cleanEmail);
+        if (emailTaken) { res.status(400).json({ message: "That email is already registered" }); return; }
+      }
       const hashed = await hashPassword(password);
-      const user = await storage.createUser({ username, password: hashed });
+      const user = await storage.createUser({ username, password: hashed, email: cleanEmail });
       req.login(user, (err) => {
         if (err) { res.status(500).json({ message: "Login failed after registration" }); return; }
         res.json({ id: user.id, username: user.username });
@@ -835,6 +846,75 @@ export async function registerRoutes(
         res.json({ id: user.id, username: user.username });
       });
     })(req, res, next);
+  });
+
+  // ─── Self-service password reset ────────────────────────────────────────
+  // Flow: user submits their email → if an account has that email we create a
+  // single-use, 1-hour token and email a reset link. We always respond 200 so
+  // the endpoint can't be used to discover which emails have accounts.
+  const PW_RESET_TTL_MS = 60 * 60 * 1000;
+  function hashResetToken(raw: string): string {
+    return crypto.createHash("sha256").update(raw).digest("hex");
+  }
+  function appBaseUrl(req: Request): string {
+    const domain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
+    if (domain) return `https://${domain}`;
+    const proto = (req.headers["x-forwarded-proto"] as string)?.split(",")[0] || req.protocol;
+    return `${proto}://${req.get("host")}`;
+  }
+
+  app.post("/api/forgot-password", async (req: Request, res: Response) => {
+    try {
+      const email = String(req.body?.email ?? "").trim().toLowerCase();
+      const ok = { message: "If an account with that email exists, a reset link has been sent." };
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { res.json(ok); return; }
+      const user = await storage.getUserByEmail(email);
+      if (user) {
+        const rawToken = crypto.randomBytes(32).toString("hex");
+        const expiresAt = new Date(Date.now() + PW_RESET_TTL_MS);
+        await storage.createPasswordResetToken(user.id, hashResetToken(rawToken), expiresAt);
+        const resetUrl = `${appBaseUrl(req)}/reset-password?token=${rawToken}`;
+        const sent = await sendPasswordResetEmail(email, resetUrl);
+        if (!sent) {
+          console.warn("[forgot-password] token created but email delivery unavailable for", email);
+        }
+      }
+      res.json(ok);
+    } catch (err: any) {
+      console.error("[forgot-password] error:", err);
+      res.json({ message: "If an account with that email exists, a reset link has been sent." });
+    }
+  });
+
+  app.post("/api/reset-password", async (req: Request, res: Response) => {
+    try {
+      const { token, newPassword } = req.body ?? {};
+      if (!token || typeof token !== "string") { res.status(400).json({ message: "Invalid or missing reset token" }); return; }
+      if (!newPassword || String(newPassword).length < 6) { res.status(400).json({ message: "Password must be at least 6 characters" }); return; }
+      const record = await storage.getValidPasswordResetToken(hashResetToken(token));
+      if (!record) { res.status(400).json({ message: "This reset link is invalid or has expired. Please request a new one." }); return; }
+      const hashed = await hashPassword(newPassword);
+      await storage.updateUserPassword(record.userId, hashed);
+      await storage.markPasswordResetTokenUsed(record.id);
+      res.json({ message: "Your password has been reset. You can now sign in." });
+    } catch (err: any) {
+      console.error("[reset-password] error:", err);
+      res.status(500).json({ message: "Failed to reset password" });
+    }
+  });
+
+  // Logged-in user sets/updates the email on their own account (needed so the
+  // self-service reset flow can reach them).
+  app.post("/api/user/email", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    const me = (req.user as any).id as string;
+    const raw = String(req.body?.email ?? "").trim().toLowerCase();
+    if (raw === "") { await storage.updateUserEmail(me, null); res.json({ email: null }); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) { res.status(400).json({ message: "Please enter a valid email address" }); return; }
+    const other = await storage.getUserByEmail(raw);
+    if (other && other.id !== me) { res.status(400).json({ message: "That email is already registered to another account" }); return; }
+    await storage.updateUserEmail(me, raw);
+    res.json({ email: raw });
   });
 
   app.post("/api/logout", (req: Request, res: Response) => {
@@ -948,7 +1028,19 @@ export async function registerRoutes(
   // from tenant roles (a tenant owner is NOT automatically a system admin).
   app.get("/api/admin/users", requireSystemAdmin, async (req: Request, res: Response) => {
     const allUsers = await storage.listAllUsers();
-    res.json(allUsers.map(u => ({ id: u.id, username: u.username })));
+    res.json(allUsers.map(u => ({ id: u.id, username: u.username, email: u.email ?? null })));
+  });
+
+  app.post("/api/admin/users/:id/email", requireSystemAdmin, async (req: Request, res: Response) => {
+    const user = await storage.getUser(req.params.id);
+    if (!user) { res.status(404).json({ message: "User not found" }); return; }
+    const raw = String(req.body?.email ?? "").trim().toLowerCase();
+    if (raw === "") { await storage.updateUserEmail(user.id, null); res.json({ email: null }); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) { res.status(400).json({ message: "Please enter a valid email address" }); return; }
+    const other = await storage.getUserByEmail(raw);
+    if (other && other.id !== user.id) { res.status(400).json({ message: "That email is already registered to another account" }); return; }
+    await storage.updateUserEmail(user.id, raw);
+    res.json({ email: raw });
   });
 
   app.post("/api/admin/users/:id/reset-password", requireSystemAdmin, async (req: Request, res: Response) => {

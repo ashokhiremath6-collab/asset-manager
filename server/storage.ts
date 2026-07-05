@@ -2,6 +2,7 @@ import { db } from "./db";
 import { eq, desc, and, or, ilike, sql, isNull, inArray } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
+  passwordResetTokens, type PasswordResetToken,
   groups, groupMembers, type Group, type GroupMember, type InsertGroup, type InsertGroupMember,
   entities, entityAliases, type Entity, type EntityAlias, type InsertEntity, type InsertEntityAlias,
   portfolios, type Portfolio, type InsertPortfolio,
@@ -65,9 +66,14 @@ type UserIdFilter = string | string[];
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   listAllUsers(): Promise<User[]>;
   updateUserPassword(id: string, hashedPassword: string): Promise<void>;
+  updateUserEmail(id: string, email: string | null): Promise<void>;
+  createPasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<PasswordResetToken>;
+  getValidPasswordResetToken(tokenHash: string): Promise<PasswordResetToken | undefined>;
+  markPasswordResetTokenUsed(id: string): Promise<void>;
   deleteUser(id: string): Promise<void>;
 
   createGroup(name: string, createdBy: string): Promise<Group>;
@@ -350,6 +356,10 @@ export class DatabaseStorage implements IStorage {
     const [user] = await db.select().from(users).where(eq(users.username, username));
     return user;
   }
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(ilike(users.email, email));
+    return user;
+  }
   async createUser(user: InsertUser): Promise<User> {
     const [created] = await db.insert(users).values(user).returning();
     return created;
@@ -359,6 +369,26 @@ export class DatabaseStorage implements IStorage {
   }
   async updateUserPassword(id: string, hashedPassword: string): Promise<void> {
     await db.update(users).set({ password: hashedPassword }).where(eq(users.id, id));
+  }
+  async updateUserEmail(id: string, email: string | null): Promise<void> {
+    await db.update(users).set({ email }).where(eq(users.id, id));
+  }
+  async createPasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<PasswordResetToken> {
+    const [created] = await db.insert(passwordResetTokens)
+      .values({ userId, tokenHash, expiresAt }).returning();
+    return created;
+  }
+  async getValidPasswordResetToken(tokenHash: string): Promise<PasswordResetToken | undefined> {
+    const [token] = await db.select().from(passwordResetTokens)
+      .where(and(
+        eq(passwordResetTokens.tokenHash, tokenHash),
+        isNull(passwordResetTokens.usedAt),
+        sql`${passwordResetTokens.expiresAt} > now()`,
+      ));
+    return token;
+  }
+  async markPasswordResetTokenUsed(id: string): Promise<void> {
+    await db.update(passwordResetTokens).set({ usedAt: new Date() }).where(eq(passwordResetTokens.id, id));
   }
   async deleteUser(id: string): Promise<void> {
     await db.delete(users).where(eq(users.id, id));
