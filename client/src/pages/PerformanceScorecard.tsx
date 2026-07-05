@@ -343,12 +343,12 @@ export default function PerformanceScorecard() {
                             {b.label}
                           </button>
                           {b.coverage.total > 0 && b.coverage.withData < b.coverage.total && (
-                            <span className="ml-2 text-[10px] text-amber-400" title="Some constituents lacked return data and were renormalised out">
+                            <span className="ml-2 text-[10px] font-medium text-amber-700 dark:text-amber-400" title="Some constituents lacked return data and were renormalised out">
                               {b.coverage.withData}/{b.coverage.total} priced
                             </span>
                           )}
                           {b.key === "pms" && b.coverage.matched != null && b.coverage.matched < b.coverage.total && (
-                            <span className="ml-2 text-[10px] text-orange-400" title="Some PMS portfolios could not be matched to a catalog scheme, so they show no published returns. Expand to see which.">
+                            <span className="ml-2 text-[10px] font-medium text-orange-700 dark:text-orange-400" title="Some PMS portfolios could not be matched to a catalog scheme, so they show no published returns. Expand to see which.">
                               {b.coverage.total - b.coverage.matched} unmatched
                             </span>
                           )}
@@ -363,11 +363,11 @@ export default function PerformanceScorecard() {
                           <td className="px-3 py-1.5 pl-9">
                             <span className="text-muted-foreground">{c.name}</span>
                             {c.young && (
-                              <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-medium text-amber-300">&lt;3yr</span>
+                              <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-medium text-amber-700 dark:text-amber-300">&lt;3yr</span>
                             )}
                             {b.key === "pms" && c.matched === false && (
                               <span
-                                className="ml-1.5 rounded bg-orange-500/20 px-1 py-0.5 text-[9px] font-medium text-orange-300"
+                                className="ml-1.5 rounded bg-orange-500/20 px-1 py-0.5 text-[9px] font-medium text-orange-700 dark:text-orange-300"
                                 title="No catalog scheme matched this PMS name, so published returns are unavailable."
                                 data-testid={`badge-unmatched-${b.key}-${i}`}
                               >
@@ -381,7 +381,7 @@ export default function PerformanceScorecard() {
                             )}
                             {b.key === "pms" && c.manualMatch && (
                               <span
-                                className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-medium text-sky-300"
+                                className="ml-1.5 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-medium text-sky-700 dark:text-sky-300"
                                 title="This PMS is manually pinned to a catalog scheme."
                                 data-testid={`badge-manual-${b.key}-${i}`}
                               >
@@ -492,12 +492,24 @@ export default function PerformanceScorecard() {
             </div>
           </div>
 
-          <p className="text-xs text-muted-foreground mt-3">
-            As of {new Date(data.asOf).toLocaleString("en-IN")}. Returns &gt;1Y are annualised (CAGR);
-            ≤1Y are absolute. Index proxies use total-return index-fund NAVs. LRS/foreign returns are
-            INR-normalised using historical FX so they are comparable to the INR benchmarks. IIFL is a summary
-            holding, so only XIRR is comparable. Data cached for 5 minutes.
-          </p>
+          <div className="mt-3 space-y-2 text-xs text-muted-foreground">
+            <p>
+              As of {new Date(data.asOf).toLocaleString("en-IN")}. Returns &gt;1Y are annualised (CAGR);
+              ≤1Y are absolute. LRS/foreign returns are INR-normalised using historical FX so they are
+              comparable to the INR benchmarks. IIFL is a summary holding, so only XIRR is comparable.
+              Data cached for 5 minutes.
+            </p>
+            <div className="rounded-md border border-border bg-muted/30 p-3">
+              <div className="font-semibold text-foreground mb-1.5">Data sources</div>
+              <ul className="space-y-1 list-disc pl-4">
+                <li><span className="font-medium text-foreground">Equity Mutual Funds</span> — AMFI/mfapi.in NAV history (growth option ≈ TRI), computed live.</li>
+                <li><span className="font-medium text-foreground">Direct Equity &amp; LRS/Foreign</span> — Yahoo Finance dividend-adjusted daily prices, computed live.</li>
+                <li><span className="font-medium text-foreground">PMS</span> — a curated catalog of published scheme returns (source: PMS AIF World QRC), matched to your portfolios by name; not computed from your own entry price. See the source &amp; as-of date on each PMS row.</li>
+                <li><span className="font-medium text-foreground">IIFL</span> — imported summary holding; only XIRR is comparable.</li>
+                <li><span className="font-medium text-foreground">Market Indexes (TRI)</span> — total-return index-fund NAVs (AMFI/mfapi.in) as proxies for the Nifty TRI series.</li>
+              </ul>
+            </div>
+          </div>
         </>
       )}
     </div>
