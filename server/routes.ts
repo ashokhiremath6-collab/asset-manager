@@ -1891,6 +1891,96 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Add PMS Statement (AI-extracted, per fund) ─────────────────────────────
+  // Step 1: upload a PMS statement (PDF/image) → AI extracts headline figures for review
+  app.post("/api/pms/:portfolioId/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const { parsePmsStatement } = await import("./screenshot-parser");
+      const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse statement" });
+    }
+  });
+
+  // Step 2: confirm reviewed figures → create a dated snapshot + one summary holding
+  app.post("/api/pms/:portfolioId/statement", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (portfolio.type !== "PMS") { res.status(400).json({ message: "Statements can only be added to PMS portfolios" }); return; }
+
+      const toNumOrNull = (v: any): number | null => {
+        if (v == null || v === "") return null;
+        const n = typeof v === "number" ? v : parseFloat(String(v).replace(/[^0-9.\-]/g, ""));
+        return isFinite(n) ? n : null;
+      };
+      const invested = toNumOrNull(req.body?.invested);
+      const currentValue = toNumOrNull(req.body?.currentValue);
+      const irrPct = toNumOrNull(req.body?.irrPct);
+      const rawDate = typeof req.body?.asOfDate === "string" ? req.body.asOfDate.trim() : "";
+      const asOfDate = rawDate || new Date().toISOString().split("T")[0];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate) || isNaN(Date.parse(asOfDate))) {
+        res.status(400).json({ message: "Statement date must be a valid YYYY-MM-DD date" }); return;
+      }
+
+      if (currentValue == null) {
+        res.status(400).json({ message: "Current value is required" }); return;
+      }
+
+      const gainValue = invested != null ? currentValue - invested : null;
+      const gainPct = invested != null && invested > 0 ? ((currentValue - invested) / invested) * 100 : null;
+
+      const snapshot = await storage.createSnapshot({
+        asOfDate,
+        sourceName: "PMS Statement",
+        totalValue: currentValue,
+        portfolioId: portfolio.id,
+      });
+
+      await storage.createHoldings([{
+        snapshotId: snapshot.id,
+        entityId: portfolio.entityId || null,
+        companyName: portfolio.name,
+        ticker: null,
+        exchange: null,
+        market: portfolio.market || "India",
+        currency: portfolio.currency || "INR",
+        accountId: null,
+        quantity: 1,
+        lotSize: null,
+        avgCost: invested,
+        allocationPct: null,
+        purchaseValue: invested,
+        marketPrice: currentValue,
+        currentValue,
+        gainValue,
+        gainPct,
+        irr: irrPct,
+        purchaseDate: null,
+        needsReview: false,
+        rawHoldingText: portfolio.name,
+        rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
+      }]);
+
+      invalidateScorecardCache(tenantId);
+
+      res.json({ ok: true, snapshotId: snapshot.id, asOfDate, currentValue, invested, irrPct });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to save statement" });
+    }
+  });
+
   // ─── Bulk MF Excel Import ──────────────────────────
   app.post("/api/mutual-funds/bulk-import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
     try {

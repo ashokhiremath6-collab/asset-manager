@@ -84,6 +84,23 @@ export const api = {
   confirmSnapshot: (data: any) =>
     fetchAPI("/snapshots/confirm", { method: "POST", body: JSON.stringify(data) }),
 
+  parsePmsStatement: async (portfolioId: string, file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement/parse`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(err.message);
+    }
+    return res.json();
+  },
+
+  addPmsStatement: (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null }) =>
+    fetchAPI(`/pms/${portfolioId}/statement`, { method: "POST", body: JSON.stringify(data) }),
+
   updateHolding: (id: string, data: any) =>
     fetchAPI(`/holdings/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
 

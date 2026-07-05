@@ -235,6 +235,118 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
   };
 }
 
+export interface PmsStatementParseResult {
+  fundName: string | null;
+  asOfDate: string | null;
+  invested: number | null;
+  currentValue: number | null;
+  irrPct: number | null;
+  errors: string[];
+}
+
+const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. This is a PMS (Portfolio Management Service) account statement / performance report for a single PMS mandate. Extract ONLY these headline account-level figures into JSON (do NOT list individual stock holdings):
+
+- fundName: The PMS scheme / strategy name if shown (e.g. "Girik Multicap Growth PMS"). Clean it up. null if not clear.
+- asOfDate: The valuation / statement / "as on" date. Format "YYYY-MM-DD". Convert from any shown format.
+- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in" (contributions minus withdrawals). Plain number, strip currency symbols and commas.
+- currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number.
+- irrPct: The stated annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". A percentage number (e.g. 18.42 for 18.42%). Prefer the since-inception / annualised figure over period (1Y/3Y) figures. null if none shown.
+
+Rules:
+- Amounts are absolute rupees unless the statement clearly states figures are in Lakhs/Crores — if so, convert to absolute rupees.
+- Return STRICT JSON of exactly this shape: {"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null}. No commentary.`;
+
+function coerceNum(v: any): number | null {
+  if (v == null) return null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  const n = parseFloat(String(v).replace(/[^0-9.\-]/g, ""));
+  return isFinite(n) ? n : null;
+}
+
+export async function parsePmsStatement(
+  buffer: Buffer,
+  mimeType: string,
+  originalName?: string,
+): Promise<PmsStatementParseResult> {
+  const empty = (errors: string[]): PmsStatementParseResult => ({
+    fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null, errors,
+  });
+
+  const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName || "");
+  const isImage = mimeType.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(originalName || "");
+
+  let parsed: any = null;
+  try {
+    if (isImage) {
+      const base64Image = buffer.toString("base64");
+      const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: PMS_STATEMENT_PROMPT },
+              { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
+            ],
+          },
+        ],
+        max_tokens: 1024,
+        temperature: 0,
+      });
+      const responseText = response.choices[0]?.message?.content || "";
+      const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return empty(["Could not read the statement figures from the image. Try a clearer screenshot."]);
+      parsed = JSON.parse(jsonMatch[0]);
+    } else if (isPdf) {
+      const { PDFParse } = await import("pdf-parse");
+      let text = "";
+      try {
+        const p = new PDFParse({ data: buffer });
+        const r = await p.getText();
+        text = (r?.text || "").slice(0, 20000);
+      } catch {
+        text = "";
+      }
+      if (!text.trim()) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: "You extract PMS account-level figures from statements. Return strict JSON only." },
+          { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
+        ],
+        response_format: { type: "json_object" },
+        temperature: 0,
+      });
+      parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
+    } else {
+      return empty(["Unsupported file type. Upload a PDF or an image (PNG/JPG)."]);
+    }
+  } catch (err: any) {
+    console.error("[pms-statement-parser] error:", err.message);
+    return empty([`AI processing failed: ${err.message}`]);
+  }
+
+  const invested = coerceNum(parsed?.invested);
+  const currentValue = coerceNum(parsed?.currentValue);
+  let irrPct = coerceNum(parsed?.irrPct);
+  if (irrPct != null && Math.abs(irrPct) > 0 && Math.abs(irrPct) < 1) irrPct = irrPct * 100;
+
+  const errors: string[] = [];
+  if (currentValue == null && invested == null) {
+    errors.push("Could not find invested/current value in the statement — please enter the figures manually.");
+  }
+
+  return {
+    fundName: parsed?.fundName ? String(parsed.fundName).trim() : null,
+    asOfDate: parsed?.asOfDate ? String(parsed.asOfDate).trim() : null,
+    invested,
+    currentValue,
+    irrPct,
+    errors,
+  };
+}
+
 export async function parseMultipleScreenshots(
   images: Array<{ buffer: Buffer; mimeType: string }>,
 ): Promise<ScreenshotParseResult> {
