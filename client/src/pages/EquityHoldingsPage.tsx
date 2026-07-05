@@ -48,6 +48,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showStatement, setShowStatement] = useState(false);
   const Icon = config.icon;
 
   const { data: holdings = [], isLoading } = useQuery<EquityLineHolding[]>({
@@ -105,6 +106,22 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               />
             </DialogContent>
           </Dialog>
+          {config.bucket === "IIFL" && (
+            <>
+              <Button variant="outline" onClick={() => setShowStatement(true)} data-testid="button-add-statement">
+                <FileText className="h-4 w-4 mr-2" />
+                Add Statement
+              </Button>
+              <AddIiflStatementDialog
+                open={showStatement}
+                onOpenChange={setShowStatement}
+                onDone={() => {
+                  setShowStatement(false);
+                  queryClient.invalidateQueries({ queryKey: [config.queryKey] });
+                }}
+              />
+            </>
+          )}
           <DeleteAllButton endpoint={config.apiBase} queryKey={config.queryKey} count={holdings.length} itemLabel={config.itemLabel} />
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
@@ -485,6 +502,271 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         {holding ? "Update Holding" : "Add Holding"}
       </Button>
     </form>
+  );
+}
+
+type IiflHoldingRow = {
+  name: string;
+  entityName?: string | null;
+  quantity?: number | null;
+  avgCost?: number | null;
+  marketPrice?: number | null;
+  purchaseValue?: number | null;
+  currentValue?: number | null;
+  irrPct?: number | null;
+  asOfDate?: string | null;
+};
+
+function AddIiflStatementDialog({
+  open,
+  onOpenChange,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onDone: () => void;
+}) {
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [step, setStep] = useState<"upload" | "review">("upload");
+  const [parsing, setParsing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [fileName, setFileName] = useState("");
+  const [asOfDate, setAsOfDate] = useState<string>("");
+  const [rows, setRows] = useState<IiflHoldingRow[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+
+  const reset = () => {
+    setStep("upload");
+    setParsing(false);
+    setSaving(false);
+    setFileName("");
+    setAsOfDate("");
+    setRows([]);
+    setErrors([]);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+
+  const handleClose = (v: boolean) => {
+    if (!v) reset();
+    onOpenChange(v);
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileName(file.name);
+    setParsing(true);
+    setErrors([]);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/iifl-investments/statement/parse", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Could not parse statement");
+      const parsed: IiflHoldingRow[] = data.holdings || [];
+      if (parsed.length === 0 && (!data.errors || data.errors.length === 0)) {
+        setErrors(["No holdings found in the statement — please check the file or add positions manually."]);
+      } else {
+        if (data.errors?.length) setErrors(data.errors);
+        setRows(parsed);
+        if (data.asOfDate) setAsOfDate(data.asOfDate);
+        if (parsed.length > 0) setStep("review");
+      }
+    } catch (err: any) {
+      setErrors([err.message || "Failed to parse statement"]);
+      toast({ title: "Parse failed", description: err.message, variant: "destructive" });
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const updateRow = (i: number, field: keyof IiflHoldingRow, value: string) => {
+    setRows((prev) => {
+      const next = [...prev];
+      const num = ["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct"] as const;
+      if ((num as readonly string[]).includes(field)) {
+        const n = parseFloat(value);
+        (next[i] as any)[field] = isFinite(n) ? n : null;
+      } else {
+        (next[i] as any)[field] = value || null;
+      }
+      return next;
+    });
+  };
+
+  const removeRow = (i: number) => setRows((prev) => prev.filter((_, idx) => idx !== i));
+
+  const handleSave = async () => {
+    if (rows.length === 0) return;
+    setSaving(true);
+    try {
+      const payload = rows.map((r) => ({ ...r, asOfDate: r.asOfDate || asOfDate || null }));
+      const res = await fetch("/api/iifl-investments/statement", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ holdings: payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Save failed");
+      toast({ title: `Saved ${data.imported} holding${data.imported === 1 ? "" : "s"} from statement` });
+      reset();
+      onDone();
+    } catch (err: any) {
+      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Add IIFL Statement</DialogTitle>
+          <DialogDescription>
+            Upload an IIFL / 360 ONE account statement (PDF or screenshot). AI extracts all holdings for your review before saving.
+          </DialogDescription>
+        </DialogHeader>
+
+        {step === "upload" && (
+          <div className="space-y-4">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp"
+              onChange={handleFile}
+              className="hidden"
+              data-testid="input-statement-file"
+            />
+            <div
+              className="border-2 border-dashed border-border rounded-lg p-10 text-center cursor-pointer hover:border-primary/60 transition-colors"
+              onClick={() => fileRef.current?.click()}
+              data-testid="dropzone-statement"
+            >
+              {parsing ? (
+                <div className="flex flex-col items-center gap-3">
+                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                  <p className="text-sm text-muted-foreground">AI is reading your statement…</p>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-3">
+                  <Upload className="h-8 w-8 text-muted-foreground/50" />
+                  <div>
+                    <p className="font-medium">{fileName || "Drop your IIFL statement here"}</p>
+                    <p className="text-sm text-muted-foreground mt-1">PDF or screenshot (PNG / JPG / WebP)</p>
+                  </div>
+                </div>
+              )}
+            </div>
+            {errors.length > 0 && (
+              <div className="space-y-1">
+                {errors.map((e, i) => (
+                  <p key={i} className="text-sm text-destructive" data-testid={`error-parse-${i}`}>{e}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {step === "review" && (
+          <div className="space-y-4">
+            {errors.length > 0 && (
+              <div className="space-y-1">
+                {errors.map((e, i) => (
+                  <p key={i} className="text-xs text-amber-600" data-testid={`warn-parse-${i}`}>{e}</p>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium">Statement Date</label>
+                <input
+                  type="date"
+                  value={asOfDate}
+                  onChange={(e) => setAsOfDate(e.target.value)}
+                  className="border rounded px-2 py-1 text-sm bg-background"
+                  data-testid="input-statement-date"
+                />
+              </div>
+              <p className="text-sm text-muted-foreground">{rows.length} holding{rows.length !== 1 ? "s" : ""} extracted — review and edit before saving.</p>
+            </div>
+            <div className="border rounded-md overflow-auto max-h-[50vh]">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/60 sticky top-0">
+                  <tr className="text-left">
+                    <th className="px-2 py-2 font-semibold min-w-[160px]">Security</th>
+                    <th className="px-2 py-2 font-semibold text-right">Qty</th>
+                    <th className="px-2 py-2 font-semibold text-right">Avg Cost</th>
+                    <th className="px-2 py-2 font-semibold text-right">Mkt Price</th>
+                    <th className="px-2 py-2 font-semibold text-right">Invested</th>
+                    <th className="px-2 py-2 font-semibold text-right">Current</th>
+                    <th className="px-2 py-2 font-semibold text-right">IRR %</th>
+                    <th className="px-2 py-2 font-semibold text-right">As Of</th>
+                    <th className="px-1 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={i} className="border-t hover:bg-muted/20" data-testid={`row-holding-${i}`}>
+                      <td className="px-2 py-1.5">
+                        <input
+                          value={r.name}
+                          onChange={(e) => updateRow(i, "name", e.target.value)}
+                          className="w-full border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-primary rounded px-1 font-medium"
+                          data-testid={`input-name-${i}`}
+                        />
+                        {r.entityName && <div className="text-muted-foreground text-[10px] px-1">{r.entityName}</div>}
+                      </td>
+                      {(["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct"] as const).map((field) => (
+                        <td key={field} className="px-2 py-1.5 text-right">
+                          <input
+                            type="number"
+                            step="any"
+                            value={r[field] ?? ""}
+                            onChange={(e) => updateRow(i, field, e.target.value)}
+                            className="w-20 text-right border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-primary rounded px-1 font-mono"
+                            data-testid={`input-${field}-${i}`}
+                          />
+                        </td>
+                      ))}
+                      <td className="px-2 py-1.5 text-right">
+                        <input
+                          type="date"
+                          value={r.asOfDate || asOfDate || ""}
+                          onChange={(e) => updateRow(i, "asOfDate", e.target.value)}
+                          className="border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-primary rounded text-xs"
+                          data-testid={`input-date-${i}`}
+                        />
+                      </td>
+                      <td className="px-1 py-1.5 text-right">
+                        <button
+                          onClick={() => removeRow(i)}
+                          className="text-destructive hover:text-destructive/80 p-1"
+                          title="Remove"
+                          data-testid={`button-remove-${i}`}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex gap-2 justify-between">
+              <Button variant="outline" onClick={() => { setStep("upload"); setErrors([]); }} data-testid="button-back-upload">
+                ← Re-upload
+              </Button>
+              <Button onClick={handleSave} disabled={saving || rows.length === 0} data-testid="button-confirm-statement">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                Save {rows.length} Holding{rows.length !== 1 ? "s" : ""}
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

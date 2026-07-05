@@ -8677,6 +8677,56 @@ Respond with ONLY valid JSON:
   registerEquityBucketRoutes(app, "/api/bank-cash", "CASH");
   registerEquityBucketRoutes(app, "/api/short-term-funds", "STF");
 
+  // ─── IIFL Statement Parse + Confirm ─────────────────────
+  app.post("/api/iifl-investments/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const { parseIiflStatement } = await import("./screenshot-parser");
+      const result = await parseIiflStatement(file.buffer, file.mimetype || "", file.originalname || "");
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse statement" });
+    }
+  });
+
+  app.post("/api/iifl-investments/statement", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = (req.user as any)?.id || "";
+      const rows: any[] = Array.isArray(req.body?.holdings) ? req.body.holdings : [];
+      if (rows.length === 0) { res.status(400).json({ message: "No holdings to save" }); return; }
+      const created: any[] = [];
+      for (const r of rows) {
+        const name = typeof r?.name === "string" ? r.name.trim() : "";
+        if (!name) continue;
+        const toNum = (v: any) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : null; };
+        created.push(await storage.createEquityLineHolding({
+          name,
+          bucket: "IIFL",
+          entityName: r.entityName || null,
+          quantity: toNum(r.quantity),
+          avgCost: toNum(r.avgCost),
+          marketPrice: toNum(r.marketPrice),
+          purchaseValue: toNum(r.purchaseValue),
+          currentValue: toNum(r.currentValue),
+          irrPct: toNum(r.irrPct),
+          purchaseDate: (typeof r.asOfDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.asOfDate)) ? r.asOfDate : null,
+          source: "IIFL Statement",
+          notes: null,
+          userId,
+          tenantId,
+        }));
+      }
+      res.json({ imported: created.length, holdings: created });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to save statement" });
+    }
+  });
+
   // ─── Fixed Income Holdings ─────────────────────────────
   app.get("/api/fixed-income", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

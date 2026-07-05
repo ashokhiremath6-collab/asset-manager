@@ -347,6 +347,142 @@ export async function parsePmsStatement(
   };
 }
 
+// ─── IIFL Account Statement Parser ──────────────────────────────────────────
+
+export interface IiflHoldingRow {
+  name: string;
+  entityName?: string | null;
+  quantity?: number | null;
+  avgCost?: number | null;
+  marketPrice?: number | null;
+  purchaseValue?: number | null;
+  currentValue?: number | null;
+  irrPct?: number | null;
+  asOfDate?: string | null;
+}
+
+export interface IiflStatementParseResult {
+  holdings: IiflHoldingRow[];
+  asOfDate: string | null;
+  errors: string[];
+}
+
+const IIFL_STATEMENT_PROMPT = `You are a financial data extraction expert. This is an IIFL / 360 ONE account statement or portfolio holdings report.
+
+Extract ALL individual equity/stock/security positions as a JSON array of objects. Each holding object must have:
+- name: The company / security name (string, required)
+- entityName: Beneficial owner / account holder name if shown, else null
+- quantity: Number of shares/units (number or null)
+- avgCost: Average cost per share / buy price per unit (number or null)
+- marketPrice: Current market price per share (number or null)
+- purchaseValue: Total invested amount / cost value for this holding (number or null)
+- currentValue: Current market value for this holding (number or null)
+- irrPct: IRR / XIRR / annualised return % for this holding if shown (number or null; e.g. 18.42 for 18.42%)
+- asOfDate: Valuation date for this row if shown ("YYYY-MM-DD"), else null
+
+Also extract a top-level asOfDate (the statement / "as on" date as "YYYY-MM-DD", or null).
+
+Rules:
+- Amounts are absolute rupees unless the statement clearly states figures are in Lakhs/Crores — if so, convert to absolute rupees.
+- Strip ₹ symbols, commas, and other formatting from numbers.
+- Include EVERY holding row; do not summarise or truncate.
+- Return STRICT JSON of exactly this shape:
+{"asOfDate":string|null,"holdings":[{"name":string,"entityName":string|null,"quantity":number|null,"avgCost":number|null,"marketPrice":number|null,"purchaseValue":number|null,"currentValue":number|null,"irrPct":number|null,"asOfDate":string|null}]}
+No commentary outside the JSON.`;
+
+export async function parseIiflStatement(
+  buffer: Buffer,
+  mimeType: string,
+  originalName?: string,
+): Promise<IiflStatementParseResult> {
+  const empty = (errors: string[]): IiflStatementParseResult => ({ holdings: [], asOfDate: null, errors });
+
+  const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName || "");
+  const isImage = mimeType.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(originalName || "");
+
+  let parsed: any = null;
+  try {
+    if (isImage) {
+      const base64Image = buffer.toString("base64");
+      const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: IIFL_STATEMENT_PROMPT },
+              { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
+            ],
+          },
+        ],
+        max_tokens: 4096,
+        temperature: 0,
+      });
+      const responseText = response.choices[0]?.message?.content || "";
+      const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return empty(["Could not read holdings from the image. Try a clearer screenshot."]);
+      parsed = JSON.parse(jsonMatch[0]);
+    } else if (isPdf) {
+      const { PDFParse } = await import("pdf-parse");
+      let text = "";
+      try {
+        const p = new PDFParse({ data: buffer });
+        const r = await p.getText();
+        text = (r?.text || "").slice(0, 24000);
+      } catch {
+        text = "";
+      }
+      if (!text.trim()) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: "You extract IIFL / 360 ONE equity holdings from account statements. Return strict JSON only." },
+          { role: "user", content: `${IIFL_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
+        ],
+        response_format: { type: "json_object" },
+        max_tokens: 4096,
+        temperature: 0,
+      });
+      parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
+    } else {
+      return empty(["Unsupported file type. Upload a PDF or an image (PNG/JPG)."]);
+    }
+  } catch (err: any) {
+    console.error("[iifl-statement-parser] error:", err.message);
+    return empty([`AI processing failed: ${err.message}`]);
+  }
+
+  const rawHoldings: any[] = Array.isArray(parsed?.holdings) ? parsed.holdings : [];
+  if (rawHoldings.length === 0) return empty(["No holdings found in the statement. Please check the file or add positions manually."]);
+
+  const holdings: IiflHoldingRow[] = rawHoldings
+    .map((h: any): IiflHoldingRow | null => {
+      const name = typeof h?.name === "string" ? h.name.trim() : "";
+      if (!name) return null;
+      let irrPct = coerceNum(h?.irrPct);
+      if (irrPct != null && Math.abs(irrPct) > 0 && Math.abs(irrPct) < 1) irrPct = irrPct * 100;
+      return {
+        name,
+        entityName: h?.entityName ? String(h.entityName).trim() || null : null,
+        quantity: coerceNum(h?.quantity),
+        avgCost: coerceNum(h?.avgCost),
+        marketPrice: coerceNum(h?.marketPrice),
+        purchaseValue: coerceNum(h?.purchaseValue),
+        currentValue: coerceNum(h?.currentValue),
+        irrPct,
+        asOfDate: h?.asOfDate ? String(h.asOfDate).trim() || null : null,
+      };
+    })
+    .filter((h): h is IiflHoldingRow => h !== null);
+
+  return {
+    holdings,
+    asOfDate: parsed?.asOfDate ? String(parsed.asOfDate).trim() || null : null,
+    errors: [],
+  };
+}
+
 export async function parseMultipleScreenshots(
   images: Array<{ buffer: Buffer; mimeType: string }>,
 ): Promise<ScreenshotParseResult> {
