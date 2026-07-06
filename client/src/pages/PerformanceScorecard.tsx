@@ -436,6 +436,11 @@ export default function PerformanceScorecard() {
                               {b.coverage.withData}/{b.coverage.total} schemes · equal-wt
                             </span>
                           )}
+                          {b.key === "pms_universe" && (
+                            <p className="mt-1 text-[10px] text-muted-foreground/60 italic leading-snug">
+                              Fee assumption: 1.5% p.a. mgmt fee + 50% profit share on returns above 10% hurdle · applied to each period's CAGR as a per-annum approximation · gross = published catalog figure
+                            </p>
+                          )}
                           {b.key === "pms" && (
                             <Link
                               href="/pms"
