@@ -211,21 +211,26 @@ export default function PerformanceScorecard() {
   // (gross + net) so the fee drag is visible in the summary chart too.
   type ChartEntry = { name: string; value: number; isGross: boolean; isUniverse: boolean };
   const chartData = useMemo<ChartEntry[]>(() => {
+    const benchVal = activeBench ? (activeBench.returns[chartPeriod] as number | null) : null;
+    // Helper: raw return → displayed value (alpha mode subtracts benchmark)
+    const toDisplay = (v: number | null) =>
+      v == null ? null : showAlpha ? (benchVal != null ? v - benchVal : null) : v;
+
     const universeRow = (data?.buckets ?? []).find((b) => b.key === "pms_universe");
     const base: ChartEntry[] = (data?.buckets ?? [])
       .filter((b) => b.key !== "pms_universe")
       .flatMap((b) => {
-        const v = b.returns[chartPeriod] as number | null;
+        const v = toDisplay(b.returns[chartPeriod] as number | null);
         return v != null ? [{ name: b.label, value: v, isGross: false, isUniverse: false }] : [];
       });
     if (universeRow) {
-      const gv = universeRow.returnsGross?.[chartPeriod] as number | null;
-      const nv = universeRow.returns[chartPeriod] as number | null;
+      const gv = toDisplay(universeRow.returnsGross?.[chartPeriod] as number | null);
+      const nv = toDisplay(universeRow.returns[chartPeriod] as number | null);
       if (gv != null) base.push({ name: "PMS Univ. (gross)", value: gv, isGross: true, isUniverse: true });
       if (nv != null) base.push({ name: "PMS Univ. (net)", value: nv, isGross: false, isUniverse: true });
     }
     return base;
-  }, [data?.buckets, chartPeriod]);
+  }, [data?.buckets, chartPeriod, showAlpha, activeBench]);
 
   const benchLine = activeBench ? (activeBench.returns[chartPeriod] as number | null) : null;
   const chartPeriodLabel = PERIODS.find((p) => p.key === chartPeriod)?.label ?? "";
@@ -300,7 +305,8 @@ export default function PerformanceScorecard() {
             <div className="rounded-lg border border-border p-4 mb-4" data-testid="chart-summary">
               <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
                 <h2 className="text-sm font-semibold">
-                  {chartPeriodLabel} return vs {activeBench?.label ?? "benchmark"}
+                  {chartPeriodLabel} {showAlpha ? "alpha vs" : "return vs"} {activeBench?.label ?? "benchmark"}
+                  {showAlpha && <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(pp above/below benchmark)</span>}
                 </h2>
                 <div className="flex gap-1">
                   {PERIODS.map((p) => (
@@ -324,16 +330,17 @@ export default function PerformanceScorecard() {
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" interval={0} />
                   <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `${v}%`} />
                   <Tooltip
-                    formatter={(v: any) => [`${Number(v).toFixed(2)}%`, "Return"]}
+                    formatter={(v: any) => [`${Number(v).toFixed(2)}%`, showAlpha ? "Alpha (pp)" : "Return"]}
                     contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }}
                   />
-                  {benchLine != null && (
-                    <ReferenceLine
-                      y={benchLine}
-                      stroke="hsl(var(--primary))"
-                      strokeDasharray="4 4"
-                      label={{ value: activeBench?.label, fontSize: 10, fill: "hsl(var(--primary))", position: "insideTopRight" }}
-                    />
+                  {/* In alpha mode bars are already relative to benchmark so draw zero line.
+                      In return mode draw the benchmark level so you can see who beat it. */}
+                  {showAlpha ? (
+                    <ReferenceLine y={0} stroke="hsl(var(--primary))" strokeDasharray="4 4"
+                      label={{ value: "0 (benchmark)", fontSize: 10, fill: "hsl(var(--primary))", position: "insideTopRight" }} />
+                  ) : benchLine != null && (
+                    <ReferenceLine y={benchLine} stroke="hsl(var(--primary))" strokeDasharray="4 4"
+                      label={{ value: activeBench?.label, fontSize: 10, fill: "hsl(var(--primary))", position: "insideTopRight" }} />
                   )}
                   <Bar dataKey="value" radius={[4, 4, 0, 0]}>
                     {chartData.map((d, i) => (
@@ -342,7 +349,11 @@ export default function PerformanceScorecard() {
                         fill={
                           d.isUniverse
                             ? (d.isGross ? "#94a3b8" : "#a78bfa")
-                            : (benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa")
+                            // alpha mode: green if positive alpha, red if negative
+                            // return mode: green if beat benchmark, red if lagged
+                            : showAlpha
+                              ? (d.value >= 0 ? "#34d399" : "#f87171")
+                              : (benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa")
                         }
                         opacity={d.isUniverse && d.isGross ? 0.55 : 1}
                       />
