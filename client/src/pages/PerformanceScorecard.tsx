@@ -394,7 +394,7 @@ export default function PerformanceScorecard() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr className="bg-muted text-xs uppercase tracking-wide text-muted-foreground sticky top-0 z-10">
                     <th className="px-3 py-2.5 text-left font-medium">Equity Bucket</th>
                     <th className="px-3 py-2.5 text-right font-medium">Value</th>
                     <th className="px-3 py-2.5 text-right font-medium">Weight</th>
