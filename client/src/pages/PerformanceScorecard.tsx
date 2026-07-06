@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Gauge, Loader2, AlertTriangle, TrendingUp, TrendingDown, Link2, X } from "lucide-react";
-import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid } from "recharts";
+import { BarChart, Bar, Cell, LabelList, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, CartesianGrid } from "recharts";
 import { cn, formatCurrency } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -318,8 +318,8 @@ export default function PerformanceScorecard() {
                   ))}
                 </div>
               </div>
-              <ResponsiveContainer width="100%" height={200}>
-                <BarChart data={chartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={chartData} margin={{ top: 28, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" interval={0} />
                   <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `${v}%`} />
@@ -347,6 +347,31 @@ export default function PerformanceScorecard() {
                         opacity={d.isUniverse && d.isGross ? 0.55 : 1}
                       />
                     ))}
+                    {/* Label pinned near the top of each bar — stays visible even
+                        when a bar (e.g. LRS) extends above the chart boundary */}
+                    <LabelList
+                      dataKey="value"
+                      content={(props: any) => {
+                        const { x, y, width, value } = props;
+                        if (value == null || width == null) return null;
+                        // Pin label to at least 6px from the top of the plot area
+                        // so bars that extend off-screen still show their value.
+                        const labelY = Math.max(6, (y as number) - 4);
+                        const clipped = (y as number) < 6;
+                        return (
+                          <text
+                            x={(x as number) + (width as number) / 2}
+                            y={labelY}
+                            textAnchor="middle"
+                            fontSize={9}
+                            fontWeight={clipped ? 700 : 500}
+                            fill={clipped ? "#f59e0b" : "hsl(var(--foreground))"}
+                          >
+                            {clipped ? "▲ " : ""}{Number(value).toFixed(1)}%
+                          </text>
+                        );
+                      }}
+                    />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
