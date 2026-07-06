@@ -39,6 +39,7 @@ interface BucketRow {
   valueInr: number;
   weightPct: number;
   returns: PeriodReturns;
+  returnsGross?: PeriodReturns; // PMS Universe only: gross-of-fees (returns = net)
   xirr: number | null;
   coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
@@ -187,9 +188,45 @@ export default function PerformanceScorecard() {
     );
   };
 
-  const chartData = (data?.buckets ?? [])
-    .map((b) => ({ name: b.label, value: b.returns[chartPeriod] as number | null }))
-    .filter((d): d is { name: string; value: number } => d.value != null);
+  // Special cell for the PMS Universe row: shows gross (struck through) above net,
+  // plus the fee drag in red so the cost of fees is immediately legible.
+  const renderUniverseCell = (period: keyof PeriodReturns, net: number | null, gross: number | null) => {
+    const drag = gross != null && net != null ? net - gross : null; // always ≤ 0
+    return (
+      <td key={period} className="px-2 py-1.5 text-right">
+        <div className="flex flex-col items-end gap-px leading-tight">
+          {gross != null
+            ? <span className="text-[10px] tabular-nums text-muted-foreground/60 line-through" title="Gross of fees (published catalog return)">{gross.toFixed(2)}%</span>
+            : <span className="text-[10px] text-muted-foreground/40">—</span>}
+          {net != null
+            ? <span className="inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums bg-violet-500/15 text-violet-700 dark:text-violet-300" title="Net of fees (1.5% mgmt + 50% profit share above 10% hurdle)">{net.toFixed(2)}%</span>
+            : <span className="text-[11px] text-muted-foreground">—</span>}
+          {drag != null && <span className="text-[9px] tabular-nums text-red-500/80 font-mono">{drag.toFixed(2)}pp</span>}
+        </div>
+      </td>
+    );
+  };
+
+  // Chart data: non-universe buckets as single bars; universe shown as two bars
+  // (gross + net) so the fee drag is visible in the summary chart too.
+  type ChartEntry = { name: string; value: number; isGross: boolean; isUniverse: boolean };
+  const chartData = useMemo<ChartEntry[]>(() => {
+    const universeRow = (data?.buckets ?? []).find((b) => b.key === "pms_universe");
+    const base: ChartEntry[] = (data?.buckets ?? [])
+      .filter((b) => b.key !== "pms_universe")
+      .flatMap((b) => {
+        const v = b.returns[chartPeriod] as number | null;
+        return v != null ? [{ name: b.label, value: v, isGross: false, isUniverse: false }] : [];
+      });
+    if (universeRow) {
+      const gv = universeRow.returnsGross?.[chartPeriod] as number | null;
+      const nv = universeRow.returns[chartPeriod] as number | null;
+      if (gv != null) base.push({ name: "PMS Univ. (gross)", value: gv, isGross: true, isUniverse: true });
+      if (nv != null) base.push({ name: "PMS Univ. (net)", value: nv, isGross: false, isUniverse: true });
+    }
+    return base;
+  }, [data?.buckets, chartPeriod]);
+
   const benchLine = activeBench ? (activeBench.returns[chartPeriod] as number | null) : null;
   const chartPeriodLabel = PERIODS.find((p) => p.key === chartPeriod)?.label ?? "";
 
@@ -300,11 +337,31 @@ export default function PerformanceScorecard() {
                   )}
                   <Bar dataKey="value" radius={[4, 4, 0, 0]}>
                     {chartData.map((d, i) => (
-                      <Cell key={i} fill={benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa"} />
+                      <Cell
+                        key={i}
+                        fill={
+                          d.isUniverse
+                            ? (d.isGross ? "#94a3b8" : "#a78bfa")
+                            : (benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa")
+                        }
+                        opacity={d.isUniverse && d.isGross ? 0.55 : 1}
+                      />
                     ))}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
+              {chartData.some((d) => d.isUniverse) && (
+                <div className="flex items-center gap-4 mt-1.5 justify-end pr-1">
+                  <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <span className="inline-block size-2.5 rounded-sm bg-slate-400/55" />
+                    PMS Universe gross
+                  </span>
+                  <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                    <span className="inline-block size-2.5 rounded-sm bg-violet-400" />
+                    PMS Universe net of fees
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -369,14 +426,14 @@ export default function PerformanceScorecard() {
                               {b.gainPct >= 0 ? "▲" : "▼"} {b.gainPct >= 0 ? "+" : ""}{b.gainPct.toFixed(2)}% since invested
                             </span>
                           )}
-                          {b.coverage.total > 0 && b.coverage.withData < b.coverage.total && (
+                          {b.key !== "pms_universe" && b.coverage.total > 0 && b.coverage.withData < b.coverage.total && (
                             <span className="ml-2 text-[10px] font-medium text-amber-700 dark:text-amber-400" title="Some constituents lacked return data and were renormalised out">
                               {b.coverage.withData}/{b.coverage.total} priced
                             </span>
                           )}
-                          {b.key === "pms_universe" && b.coverage.matched != null && b.coverage.matched < b.coverage.total && (
-                            <span className="ml-2 text-[10px] font-medium text-orange-700 dark:text-orange-400" title="Some PMS portfolios could not be matched to a catalog scheme, so they show no published returns. Expand to see which.">
-                              {b.coverage.total - b.coverage.matched} unmatched
+                          {b.key === "pms_universe" && (
+                            <span className="ml-2 text-[10px] font-medium text-muted-foreground/70" title="Equal-weighted average across all catalog schemes. Returns shown net of standard fees (1.5% mgmt + 50% profit share above 10% hurdle).">
+                              {b.coverage.withData}/{b.coverage.total} schemes · equal-wt
                             </span>
                           )}
                           {b.key === "pms" && (
@@ -392,7 +449,9 @@ export default function PerformanceScorecard() {
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(b.valueInr)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{b.weightPct.toFixed(2)}%</td>
-                        {PERIODS.map((p) => renderReturnCell(b.returns[p.key] as number | null, p.key))}
+                        {b.key === "pms_universe" && b.returnsGross
+                          ? PERIODS.map((p) => renderUniverseCell(p.key, b.returns[p.key] as number | null, b.returnsGross![p.key] as number | null))
+                          : PERIODS.map((p) => renderReturnCell(b.returns[p.key] as number | null, p.key))}
                         <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{fmtPct(b.xirr)}</td>
                       </tr>
                       {expanded[b.key] && b.constituents.map((c, i) => (
@@ -565,7 +624,7 @@ export default function PerformanceScorecard() {
                 <li><span className="font-medium text-foreground">Equity Mutual Funds</span> — AMFI/mfapi.in NAV history (growth option ≈ TRI), computed live.</li>
                 <li><span className="font-medium text-foreground">Direct Equity &amp; LRS/Foreign</span> — Yahoo Finance dividend-adjusted daily prices, computed live.</li>
                 <li><span className="font-medium text-foreground">PMS</span> — YOUR actual funds: cumulative gain since invested (current value vs cost) and the stated IRR imported with each statement, value-weighted. Per-period (1M/3M/1Y…) returns build up from your dated statement snapshots over time — open a fund from the <Link href="/pms" className="font-medium text-primary underline underline-offset-2" data-testid="link-pms-page">PMS page</Link> and use <span className="font-medium text-foreground">Import Snapshot</span> to upload each statement. Because dated cashflows aren't captured yet, value-series period returns can be distorted by contributions/withdrawals between statements.</li>
-                <li><span className="font-medium text-foreground">PMS Universe (reference)</span> — a curated catalog of published scheme returns (source: PMS AIF World QRC), matched to your PMS by name for comparison only. Not your money and excluded from the Total Equity Book.</li>
+                <li><span className="font-medium text-foreground">PMS Universe (reference)</span> — equal-weighted average of all ~102 schemes in the PMS AIF World QRC catalog. Not matched to your holdings — this is what an investor who spread ₹1 Cr equally across every scheme in the catalog would have earned. Gross returns are the published catalog figures; net returns deduct a standard fee structure (1.5% p.a. management fee + 50% performance fee on returns above the 10% hurdle). Multi-year figures apply the fee to the CAGR as a per-annum approximation. Not your money and excluded from the Total Equity Book.</li>
                 <li><span className="font-medium text-foreground">IIFL</span> — imported summary holding; only XIRR is comparable.</li>
                 <li><span className="font-medium text-foreground">Market Indexes (TRI)</span> — total-return index-fund NAVs (AMFI/mfapi.in) as proxies for the Nifty TRI series.</li>
               </ul>

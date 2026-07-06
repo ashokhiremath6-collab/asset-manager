@@ -210,6 +210,7 @@ export interface BucketRow {
   valueInr: number;
   weightPct: number;
   returns: PeriodReturns;
+  returnsGross?: PeriodReturns; // PMS Universe: gross-of-fees returns (returns = net)
   xirr: number | null;
   coverage: { total: number; withData: number; matched?: number };
   constituents: Constituent[];
@@ -522,79 +523,91 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
   };
 }
 
-// Reference-only line: the published PMS-industry catalog returns (PMS AIF World
-// QRC) matched to the user's PMS portfolios by name. Kept SEPARATE from the real
-// PMS row above and EXCLUDED from the Total Equity Book — it is a benchmark for
-// comparison, not the user's own money.
-async function buildPmsUniverseBucket(tenantId: string): Promise<BucketRow> {
-  const entries = await portfolioHoldings(tenantId, ["PMS"]);
+// Reference-only row: equal-weighted average of ALL catalog schemes (PMS AIF
+// World QRC), EXCLUDED from the Total Equity Book. Shows both gross (as
+// published) and net-of-fees returns so the fee drag is visible.
+// Deducts a standard PMS fee structure from a gross annual return (or CAGR):
+//   1.5% p.a. fixed management fee + 50% performance fee on returns above 10% hurdle.
+// Applied to each period return independently as a per-annum approximation.
+function netOfFees(r: number | null): number | null {
+  if (r === null) return null;
+  const rFixed = r - 1.5; // after fixed management fee
+  const perfFee = Math.max(0, rFixed - 10) * 0.5; // 50% above 10% hurdle
+  return rFixed - perfFee;
+}
+
+// PMS Universe: equal-weighted average of ALL 102 catalog schemes (not just the
+// user's matched portfolios). Assumes 1 Cr invested in each scheme. Returns both
+// gross (catalog-stated) and net-of-fees (1.5% fixed + 50% profit share above
+// 10% hurdle) blended returns so the fee drag is visible on the scorecard.
+async function buildPmsUniverseBucket(_tenantId: string): Promise<BucketRow> {
   let seed: any[] = [];
   try { seed = await storage.getPmsIndustrySchemes(); } catch { seed = []; }
-  const seedNorm = buildSeedNorms(seed);
-  const seedById = new Map<string, any>(seed.map((s) => [s.id, s]));
 
-  // Manual portfolio→scheme overrides take precedence over fuzzy matching.
-  let overrides: any[] = [];
-  try { overrides = await storage.getPmsSchemeOverrides(tenantId); } catch { overrides = []; }
-  const overrideByPortfolio = new Map<string, string>(
-    overrides.map((o) => [o.portfolioId, o.schemeId]),
-  );
-
+  const now = Date.now();
+  const grossItems: { w: number; r: PeriodReturns; xirr: null }[] = [];
+  const netItems: { w: number; r: PeriodReturns; xirr: null }[] = [];
   const constituents: Constituent[] = [];
-  let totalValue = 0;
-  for (const e of entries) {
-    const value = e.totalValue;
-    totalValue += value;
-    // Prefer a manual override (if it still points to a live catalog scheme),
-    // otherwise fall back to the fuzzy auto-match.
-    const overrideSchemeId = overrideByPortfolio.get(e.portfolio.id);
-    const overrideScheme = overrideSchemeId ? seedById.get(overrideSchemeId) : undefined;
-    const manualMatch = !!overrideScheme;
-    const hit = manualMatch ? null : bestSeedMatch(e.portfolio.name || "", seedNorm);
-    const match = overrideScheme ?? hit?.raw ?? null;
-    let returns = EMPTY_RETURNS();
-    let young = false;
-    if (match) {
-      returns = {
-        r1m: match.return1m ?? null, r3m: match.return3m ?? null, r1y: match.return1y ?? null,
-        r3y: match.return3y ?? null, r5y: match.return5y ?? null, rSI: match.returnSI ?? null,
-        ageYears: null, inceptionMs: null,
-      };
-      if (match.inceptionDate) {
-        const inc = new Date(match.inceptionDate).getTime();
-        if (!isNaN(inc)) {
-          returns.ageYears = (Date.now() - inc) / YEAR_MS;
-          young = returns.ageYears < 3;
-          // Explicit young-fund gate — never trust seed period fields that are
-          // populated for a scheme younger than the period being shown.
-          const age = returns.ageYears;
-          for (const key of PERIOD_KEYS) {
-            const py = PERIOD_YEARS[key];
-            const slack = py <= 0.25 ? 0.02 : 0.08;
-            if (age < py - slack) returns[key] = null;
-          }
-        }
+
+  for (const s of seed) {
+    const ageYears = s.inceptionDate
+      ? (now - new Date(s.inceptionDate).getTime()) / YEAR_MS
+      : null;
+
+    // Gross returns — read directly from catalog, then apply young-fund gate.
+    const grossR: PeriodReturns = {
+      r1m: s.return1m ?? null, r3m: s.return3m ?? null,
+      r1y: s.return1y ?? null, r3y: s.return3y ?? null,
+      r5y: s.return5y ?? null, rSI: s.returnSI ?? null,
+      ageYears, inceptionMs: s.inceptionDate ? new Date(s.inceptionDate).getTime() : null,
+    };
+    if (ageYears !== null) {
+      for (const key of PERIOD_KEYS) {
+        const py = PERIOD_YEARS[key];
+        const slack = py <= 0.25 ? 0.02 : 0.08;
+        if (ageYears < py - slack) grossR[key] = null;
       }
     }
+
+    // Net-of-fees: apply fee deduction to each period return independently.
+    const netR: PeriodReturns = {
+      r1m: netOfFees(grossR.r1m), r3m: netOfFees(grossR.r3m),
+      r1y: netOfFees(grossR.r1y), r3y: netOfFees(grossR.r3y),
+      r5y: netOfFees(grossR.r5y), rSI: netOfFees(grossR.rSI),
+      ageYears, inceptionMs: grossR.inceptionMs,
+    };
+
+    grossItems.push({ w: 1, r: grossR, xirr: null });
+    netItems.push({ w: 1, r: netR, xirr: null });
+
     constituents.push({
-      name: e.portfolio.name, valueInr: value, returns, xirr: null, young,
-      matched: !!match, matchedName: match ? (match.strategyName || undefined) : undefined,
-      portfolioId: e.portfolio.id,
-      matchedSchemeId: match ? match.id : undefined,
-      manualMatch,
-      source: match?.source || undefined,
-      asOfDate: match?.asOfDate || undefined,
+      name: s.strategyName,
+      valueInr: 1,
+      returns: netR,
+      xirr: null,
+      young: ageYears !== null && ageYears < 3,
+      matched: true,
+      matchedName: s.managerName || undefined,
+      source: s.source || undefined,
+      asOfDate: s.asOfDate || undefined,
     });
   }
 
-  const matchedCount = constituents.filter((c) => c.matched).length;
-  const withData = constituents.filter((c) => c.returns.r1y != null || c.returns.rSI != null);
-  const { returns, xirr } = blend(constituents.map((c) => ({ w: c.valueInr, r: c.returns, xirr: c.xirr })));
+  const { returns: grossBlended } = blend(grossItems);
+  const { returns: netBlended } = blend(netItems);
+  const withData = seed.filter((s) => s.return1y != null || s.returnSI != null).length;
+
   return {
-    key: "pms_universe", label: "PMS Universe (reference)", valueInr: totalValue, weightPct: 0, returns, xirr,
+    key: "pms_universe",
+    label: "PMS Universe (reference)",
+    valueInr: seed.length * 10_000_000, // hypothetical 1 Cr per scheme
+    weightPct: 0,
+    returns: netBlended,    // net-of-fees is the headline figure
+    returnsGross: grossBlended,
+    xirr: null,
     reference: true,
-    coverage: { total: constituents.length, withData: withData.length, matched: matchedCount },
-    constituents: constituents.sort((a, b) => b.valueInr - a.valueInr),
+    coverage: { total: seed.length, withData },
+    constituents: constituents.sort((a, b) => (b.returns.rSI ?? 0) - (a.returns.rSI ?? 0)),
   };
 }
 
