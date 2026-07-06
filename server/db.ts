@@ -10,4 +10,11 @@ export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+// Prevent unhandled 'error' events (e.g. connection terminated by DB server
+// during deployment restarts) from crashing the Node process. pg-pool emits
+// an error event on idle clients; without a listener the process exits.
+pool.on("error", (err) => {
+  console.error("[db] idle client error — connection will be recycled:", err.message);
+});
+
 export const db = drizzle(pool, { schema });
