@@ -209,7 +209,9 @@ export default function PerformanceScorecard() {
 
   // Chart data: non-universe buckets as single bars; universe shown as two bars
   // (gross + net) so the fee drag is visible in the summary chart too.
-  type ChartEntry = { name: string; value: number; isGross: boolean; isUniverse: boolean };
+  // When a bucket has no TWRR for the period but carries a stated XIRR, we show
+  // a fallback "XIRR bar" in amber so it still appears in the chart with a remark.
+  type ChartEntry = { name: string; value: number; isGross: boolean; isUniverse: boolean; isXirr: boolean };
   const chartData = useMemo<ChartEntry[]>(() => {
     const benchVal = activeBench ? (activeBench.returns[chartPeriod] as number | null) : null;
     // Helper: raw return → displayed value (alpha mode subtracts benchmark)
@@ -221,13 +223,18 @@ export default function PerformanceScorecard() {
       .filter((b) => b.key !== "pms_universe")
       .flatMap((b) => {
         const v = toDisplay(b.returns[chartPeriod] as number | null);
-        return v != null ? [{ name: b.label, value: v, isGross: false, isUniverse: false }] : [];
+        if (v != null) return [{ name: b.label, value: v, isGross: false, isUniverse: false, isXirr: false }];
+        // Fallback: use stated XIRR when TWRR is unavailable (not meaningful in alpha mode)
+        if (!showAlpha && b.xirr != null) {
+          return [{ name: b.label, value: b.xirr, isGross: false, isUniverse: false, isXirr: true }];
+        }
+        return [];
       });
     if (universeRow) {
       const gv = toDisplay(universeRow.returnsGross?.[chartPeriod] as number | null);
       const nv = toDisplay(universeRow.returns[chartPeriod] as number | null);
-      if (gv != null) base.push({ name: "PMS Univ. (gross)", value: gv, isGross: true, isUniverse: true });
-      if (nv != null) base.push({ name: "PMS Univ. (net)", value: nv, isGross: false, isUniverse: true });
+      if (gv != null) base.push({ name: "PMS Univ. (gross)", value: gv, isGross: true, isUniverse: true, isXirr: false });
+      if (nv != null) base.push({ name: "PMS Univ. (net)", value: nv, isGross: false, isUniverse: true, isXirr: false });
     }
     return base;
   }, [data?.buckets, chartPeriod, showAlpha, activeBench]);
@@ -330,7 +337,10 @@ export default function PerformanceScorecard() {
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" interval={0} />
                   <YAxis tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `${v}%`} />
                   <Tooltip
-                    formatter={(v: any) => [`${Number(v).toFixed(2)}%`, showAlpha ? "Alpha (pp)" : "Return"]}
+                    formatter={(v: any, _name: any, props: any) => [
+                      `${Number(v).toFixed(2)}%`,
+                      props?.payload?.isXirr ? "Stated XIRR (no TWRR history yet)" : showAlpha ? "Alpha (pp)" : "Return",
+                    ]}
                     contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }}
                   />
                   {/* In alpha mode bars are already relative to benchmark so draw zero line.
@@ -347,15 +357,17 @@ export default function PerformanceScorecard() {
                       <Cell
                         key={i}
                         fill={
-                          d.isUniverse
-                            ? (d.isGross ? "#94a3b8" : "#a78bfa")
-                            // alpha mode: green if positive alpha, red if negative
-                            // return mode: green if beat benchmark, red if lagged
-                            : showAlpha
-                              ? (d.value >= 0 ? "#34d399" : "#f87171")
-                              : (benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa")
+                          d.isXirr
+                            ? "#f59e0b"  // amber — stated XIRR fallback
+                            : d.isUniverse
+                              ? (d.isGross ? "#94a3b8" : "#a78bfa")
+                              // alpha mode: green if positive alpha, red if negative
+                              // return mode: green if beat benchmark, red if lagged
+                              : showAlpha
+                                ? (d.value >= 0 ? "#34d399" : "#f87171")
+                                : (benchLine != null ? (d.value >= benchLine ? "#34d399" : "#f87171") : "#60a5fa")
                         }
-                        opacity={d.isUniverse && d.isGross ? 0.55 : 1}
+                        opacity={d.isUniverse && d.isGross ? 0.55 : d.isXirr ? 0.85 : 1}
                       />
                     ))}
                     {/* Label pinned near the top of each bar — stays visible even
@@ -363,8 +375,9 @@ export default function PerformanceScorecard() {
                     <LabelList
                       dataKey="value"
                       content={(props: any) => {
-                        const { x, y, width, value } = props;
+                        const { x, y, width, value, index } = props;
                         if (value == null || width == null) return null;
+                        const entry = chartData[index];
                         // Pin label to at least 6px from the top of the plot area
                         // so bars that extend off-screen still show their value.
                         const labelY = Math.max(6, (y as number) - 4);
@@ -376,9 +389,9 @@ export default function PerformanceScorecard() {
                             textAnchor="middle"
                             fontSize={9}
                             fontWeight={clipped ? 700 : 500}
-                            fill={clipped ? "#f59e0b" : "hsl(var(--foreground))"}
+                            fill={clipped ? "#f59e0b" : entry?.isXirr ? "#f59e0b" : "hsl(var(--foreground))"}
                           >
-                            {clipped ? "▲ " : ""}{Number(value).toFixed(1)}%
+                            {clipped ? "▲ " : ""}{Number(value).toFixed(1)}%{entry?.isXirr ? " †" : ""}
                           </text>
                         );
                       }}
@@ -386,16 +399,26 @@ export default function PerformanceScorecard() {
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
-              {chartData.some((d) => d.isUniverse) && (
-                <div className="flex items-center gap-4 mt-1.5 justify-end pr-1">
-                  <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                    <span className="inline-block size-2.5 rounded-sm bg-slate-400/55" />
-                    PMS Universe gross
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                    <span className="inline-block size-2.5 rounded-sm bg-violet-400" />
-                    PMS Universe net of fees
-                  </span>
+              {(chartData.some((d) => d.isUniverse) || chartData.some((d) => d.isXirr)) && (
+                <div className="flex items-center gap-4 mt-1.5 justify-end pr-1 flex-wrap">
+                  {chartData.some((d) => d.isXirr) && (
+                    <span className="flex items-center gap-1.5 text-[10px] text-amber-400">
+                      <span className="inline-block size-2.5 rounded-sm bg-amber-400/85" />
+                      † Stated XIRR — no TWRR history yet
+                    </span>
+                  )}
+                  {chartData.some((d) => d.isUniverse) && (
+                    <>
+                      <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <span className="inline-block size-2.5 rounded-sm bg-slate-400/55" />
+                        PMS Universe gross
+                      </span>
+                      <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <span className="inline-block size-2.5 rounded-sm bg-violet-400" />
+                        PMS Universe net of fees
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
