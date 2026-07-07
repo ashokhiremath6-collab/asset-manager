@@ -600,10 +600,15 @@ export default function PmsLeagueTable() {
             PMS League Table
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Top Portfolio Management Services ranked by QRC metrics
+            Top Portfolio Management Services ranked by composite QRC metrics
             {schemes.length > 0 && schemes[0].asOfDate && (
               <span className="ml-2">· Data as of {schemes[0].asOfDate}</span>
             )}
+          </p>
+          <p className="text-xs text-muted-foreground/70 mt-0.5">
+            Source: <span className="font-medium text-muted-foreground">PMS AIF World QRC</span> — published performance data for Indian PMS/AIF strategies.
+            Returns, Alpha, Sharpe, Info Ratio and AUM figures are sourced directly from the QRC report and are gross of fees unless noted.
+            This is a reference catalog — not your portfolio.
           </p>
         </div>
       </div>
@@ -850,11 +855,20 @@ export default function PmsLeagueTable() {
 
       <div className="text-xs text-muted-foreground flex items-start gap-1.5 px-1">
         <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-        <div>
-          Signal = peer percentile within category (Top Tier ≥75th, Competitive ≥50th, Watch ≥25th, Underperform &lt;25th).
-          Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%) — weights renormalize when a period metric is unavailable due to fund age (no penalty for young funds).
-          Funds tagged <span className="inline-flex items-center text-[10px] px-1 border border-amber-500 text-amber-600 rounded mx-0.5 align-middle">&lt;3yr</span> show "—" for periods longer than their track record; use the Since Inception (SI) column to compare them.
-          Downside Protection Score (0–10) based on SD, Beta, +ve Months, Consistency. Click any row to see Score Breakdown.
+        <div className="space-y-1">
+          <p>
+            Signal = peer percentile within category (Top Tier ≥75th, Competitive ≥50th, Watch ≥25th, Underperform &lt;25th).
+            Composite Score blends Alpha SI (20%), Alpha 1Y (15%), Return 3Y (15%), Sharpe 1Y (12%), Info Ratio SI (12%), Consistency (10%), Return 1Y (10%), Low Volatility (6%) — weights renormalize when a period metric is unavailable due to fund age (no penalty for young funds).
+            Funds tagged <span className="inline-flex items-center text-[10px] px-1 border border-amber-500 text-amber-600 rounded mx-0.5 align-middle">&lt;3yr</span> show "—" for periods longer than their track record; use the Since Inception (SI) column to compare them.
+            Downside Protection Score (0–10) based on SD, Beta, +ve Months, Consistency. Click any row to see Score Breakdown.
+          </p>
+          <p className="border-t border-border/40 pt-1 text-muted-foreground/60">
+            <span className="font-medium text-muted-foreground/80">Data source:</span> PMS AIF World QRC — published report of Indian PMS &amp; AIF strategies.
+            All return, risk, and AUM figures are sourced from this catalog and are gross of fees unless otherwise stated.
+            Data is <em>not</em> computed by Equity Decision Desk from underlying NAVs; it is reproduced from the QRC report
+            {schemes.length > 0 && schemes[0].asOfDate ? ` as of ${schemes[0].asOfDate}` : ""}.
+            For fee-adjusted (net) returns, see the PMS Universe row on the Performance Scorecard.
+          </p>
         </div>
       </div>
     </div>
