@@ -547,7 +547,7 @@ export default function PMS() {
                         <div className="flex items-center justify-end gap-1">
                           <button
                             onClick={e => { e.stopPropagation(); setConfirmDeleteId(pms.id); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
+                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                             data-testid={`button-delete-pms-${pms.id}`}
                             title="Delete portfolio"
                           >
@@ -555,7 +555,7 @@ export default function PMS() {
                           </button>
                           <button
                             onClick={e => { e.stopPropagation(); setEditEntityPms(pms); setEditEntityId(pms.entityId || ""); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors opacity-0 group-hover:opacity-100"
+                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
                             data-testid={`button-edit-entity-pms-${pms.id}`}
                             title="Change entity"
                           >
@@ -563,11 +563,11 @@ export default function PMS() {
                           </button>
                           <button
                             onClick={e => { e.stopPropagation(); setStatementPms(pms); }}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors whitespace-nowrap opacity-0 group-hover:opacity-100"
+                            className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
                             data-testid={`button-import-statement-pms-${pms.id}`}
                             title="Import statement"
                           >
-                            <Upload className="size-3" /> Statement
+                            <Upload className="size-3.5" />
                           </button>
                           <Link href={`/pms/${pms.id}`}>
                             <button
