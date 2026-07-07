@@ -45,6 +45,7 @@ interface BucketRow {
   constituents: Constituent[];
   gainPct?: number | null;
   reference?: boolean;
+  asOfDate?: string; // PMS Universe: "as of" date of the QRC report
 }
 interface BenchmarkRow { key: string; label: string; returns: PeriodReturns }
 interface Scorecard { asOf: string; buckets: BucketRow[]; total: BucketRow; benchmarks: BenchmarkRow[] }
@@ -496,11 +497,27 @@ export default function PerformanceScorecard() {
                               {b.coverage.withData}/{b.coverage.total} schemes · equal-wt
                             </span>
                           )}
-                          {b.key === "pms_universe" && (
-                            <p className="mt-1 text-[10px] text-muted-foreground/60 leading-snug">
-                              <span className="font-medium text-muted-foreground/80">Source: PMS AIF World QRC</span> — published gross returns for Indian PMS &amp; AIF strategies, reproduced from the QRC report. Net returns shown here deduct a standard fee structure (1.5% p.a. management fee + 50% performance fee on returns above the 10% hurdle) applied to each period's CAGR as a per-annum approximation. This is a reference benchmark — not your portfolio.
-                            </p>
-                          )}
+                          {b.key === "pms_universe" && (() => {
+                            const qrcDate = b.asOfDate ? new Date(b.asOfDate) : null;
+                            const monthsOld = qrcDate
+                              ? (Date.now() - qrcDate.getTime()) / (1000 * 60 * 60 * 24 * 30.5)
+                              : null;
+                            const dateLabel = qrcDate
+                              ? qrcDate.toLocaleDateString("en-IN", { month: "short", year: "numeric" })
+                              : null;
+                            const stale = monthsOld != null && monthsOld > 3;
+                            return (
+                              <p className="mt-1 text-[10px] text-muted-foreground/60 leading-snug">
+                                <span className="font-medium text-muted-foreground/80">Source: PMS AIF World QRC</span>
+                                {dateLabel && (
+                                  <span className={stale ? "ml-1 font-semibold text-amber-400" : "ml-1"}>
+                                    (data as of {dateLabel}{stale ? " — returns cover a different 12-month window than live benchmarks above" : ""})
+                                  </span>
+                                )}
+                                {" "}— published gross returns for Indian PMS &amp; AIF strategies. Net returns deduct 1.5% p.a. + 50% profit share above 10% hurdle. This is a reference benchmark — not your portfolio.
+                              </p>
+                            );
+                          })()}
                           {b.key === "pms" && (
                             <Link
                               href="/pms"

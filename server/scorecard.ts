@@ -216,6 +216,7 @@ export interface BucketRow {
   constituents: Constituent[];
   gainPct?: number | null; // PMS (real): value-weighted cumulative gain since invested
   reference?: boolean; // true = reference-only row, excluded from the Total Equity Book
+  asOfDate?: string;   // PMS Universe: "as of" date of the QRC report data
 }
 
 function isYoung(r: PeriodReturns): boolean {
@@ -596,6 +597,12 @@ async function buildPmsUniverseBucket(_tenantId: string): Promise<BucketRow> {
   const { returns: grossBlended } = blend(grossItems);
   const { returns: netBlended } = blend(netItems);
   const withData = seed.filter((s) => s.return1y != null || s.returnSI != null).length;
+  // Derive "as of" date from seed — take the most common / max date across schemes.
+  const dateCounts = new Map<string, number>();
+  for (const s of seed) { if (s.asOfDate) dateCounts.set(s.asOfDate, (dateCounts.get(s.asOfDate) ?? 0) + 1); }
+  const universeAsOfDate = dateCounts.size > 0
+    ? [...dateCounts.entries()].sort((a, b) => b[1] - a[1])[0][0]
+    : undefined;
 
   return {
     key: "pms_universe",
@@ -608,6 +615,7 @@ async function buildPmsUniverseBucket(_tenantId: string): Promise<BucketRow> {
     reference: true,
     coverage: { total: seed.length, withData },
     constituents: constituents.sort((a, b) => (b.returns.rSI ?? 0) - (a.returns.rSI ?? 0)),
+    asOfDate: universeAsOfDate,
   };
 }
 
