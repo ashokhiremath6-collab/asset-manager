@@ -1981,6 +1981,44 @@ export async function registerRoutes(
     }
   });
 
+  // ─── List PMS Statements (snapshots with headline figures) ──────────────────
+  // Returns all statement snapshots for one PMS portfolio with invested/irr merged in.
+  app.get("/api/pms/:portfolioId/statements", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+      // Only PMS Statement snapshots, newest first
+      const stmtSnaps = snaps
+        .filter((s: any) => s.sourceName === "PMS Statement")
+        .sort((a: any, b: any) => {
+          const d = new Date(b.asOfDate || 0).getTime() - new Date(a.asOfDate || 0).getTime();
+          return d !== 0 ? d : new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+
+      // Merge holding-level figures (invested, irr) into each snapshot row
+      const result = await Promise.all(stmtSnaps.map(async (s: any) => {
+        const holdings = await storage.getHoldingsBySnapshot(s.id);
+        const h = holdings[0];
+        const invested = h?.purchaseValue ?? h?.avgCost ?? null;
+        const currentValue = s.totalValue ?? h?.currentValue ?? null;
+        const irrPct = h?.irr ?? (h?.rawRowJson as any)?.irr ?? null;
+        const gainValue = invested != null && currentValue != null ? currentValue - invested : null;
+        const gainPct = invested != null && invested > 0 && gainValue != null
+          ? (gainValue / invested) * 100 : null;
+        return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
+                 currentValue, invested, irrPct, gainValue, gainPct };
+      }));
+
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to fetch statements" });
+    }
+  });
+
   // ─── Bulk MF Excel Import ──────────────────────────
   app.post("/api/mutual-funds/bulk-import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
     try {

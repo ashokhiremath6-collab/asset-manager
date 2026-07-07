@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -78,6 +78,8 @@ export default function PMSDetail() {
       {showPerformance && (
         <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
       )}
+
+      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
 
       <Portfolio
         portfolioId={portfolioId}
@@ -552,5 +554,140 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ─── Statement History ────────────────────────────────────────────────────────
+function StatementHistory({ portfolioId, currency }: { portfolioId: string; currency: string }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "₹";
+
+  const fmt = (v: number | null | undefined) => {
+    if (v == null) return "—";
+    const abs = Math.abs(v);
+    if (abs >= 1e7) return `${sym}${(v / 1e7).toFixed(2)} Cr`;
+    if (abs >= 1e5) return `${sym}${(v / 1e5).toFixed(2)} L`;
+    return `${sym}${v.toLocaleString("en-IN")}`;
+  };
+
+  const { data: statements = [], isLoading } = useQuery<any[]>({
+    queryKey: ["pms-statements", portfolioId],
+    queryFn: () => api.getPmsStatements(portfolioId),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (snapshotId: string) =>
+      fetch(`/api/snapshots/${snapshotId}`, { method: "DELETE" }).then(r => {
+        if (!r.ok) throw new Error("Delete failed");
+        return r.json();
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-statements", portfolioId] });
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return typeof k === "string" && (k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
+      }});
+      toast({ title: "Statement deleted" });
+      setConfirmDeleteId(null);
+    },
+    onError: () => toast({ title: "Could not delete statement", variant: "destructive" }),
+  });
+
+  if (!isLoading && statements.length === 0) return null;
+
+  return (
+    <Card data-testid="card-statement-history">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm flex items-center gap-2">
+          <FileText className="size-4 text-primary" />
+          Statement History
+          {statements.length > 0 && (
+            <span className="ml-1 text-xs font-normal text-muted-foreground">
+              {statements.length} snapshot{statements.length !== 1 ? "s" : ""}
+            </span>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        {isLoading ? (
+          <div className="px-4 py-3 space-y-2">
+            {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-4 w-full" />)}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="table-statement-history">
+              <thead>
+                <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="px-4 py-2.5 text-left font-medium">Statement Date</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Invested</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Current Value</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Gain / Loss</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Stated IRR</th>
+                  <th className="px-4 py-2.5 w-10" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/40">
+                {statements.map((s: any) => {
+                  const gain = s.gainValue;
+                  const gainPct = s.gainPct;
+                  return (
+                    <tr key={s.snapshotId} className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
+                      <td className="px-4 py-2.5 font-medium tabular-nums">
+                        {s.asOfDate
+                          ? new Date(s.asOfDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground" data-private>
+                        {fmt(s.invested)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold" data-private>
+                        {fmt(s.currentValue)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums" data-private>
+                        {gain != null ? (
+                          <span className={gain >= 0 ? "text-emerald-500" : "text-red-400"}>
+                            {gain >= 0 ? "+" : ""}{fmt(gain)}
+                            {gainPct != null && (
+                              <span className="ml-1 text-xs opacity-75">({gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%)</span>
+                            )}
+                          </span>
+                        ) : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">
+                        {s.irrPct != null
+                          ? <span className={s.irrPct >= 0 ? "text-emerald-500" : "text-red-400"}>{s.irrPct.toFixed(2)}%</span>
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          onClick={() => setConfirmDeleteId(s.snapshotId)}
+                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                          title="Delete this statement"
+                          data-testid={`button-delete-statement-${s.snapshotId}`}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={open => { if (!open) setConfirmDeleteId(null); }}
+        title="Delete this statement?"
+        description="This removes the snapshot and its figures from this fund's history. The Performance Scorecard will recalculate on next load."
+        confirmLabel="Delete"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
+    </Card>
   );
 }

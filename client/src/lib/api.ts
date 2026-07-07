@@ -101,6 +101,9 @@ export const api = {
   addPmsStatement: (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null }) =>
     fetchAPI(`/pms/${portfolioId}/statement`, { method: "POST", body: JSON.stringify(data) }),
 
+  getPmsStatements: (portfolioId: string) =>
+    fetchAPI(`/pms/${portfolioId}/statements`),
+
   updateHolding: (id: string, data: any) =>
     fetchAPI(`/holdings/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
 
