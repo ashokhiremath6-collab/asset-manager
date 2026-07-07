@@ -1998,9 +1998,10 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      // Only PMS Statement snapshots, newest first
+      const PMS_SOURCES = ["PMS Statement", "Wealth Register Report"];
+      // All PMS-relevant snapshots (statements + wealth register imports), newest first
       const stmtSnaps = snaps
-        .filter((s: any) => s.sourceName === "PMS Statement")
+        .filter((s: any) => PMS_SOURCES.includes(s.sourceName))
         .sort((a: any, b: any) => {
           const d = new Date(b.asOfDate || 0).getTime() - new Date(a.asOfDate || 0).getTime();
           return d !== 0 ? d : new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
@@ -2019,8 +2020,9 @@ export async function registerRoutes(
         const gainValue = invested != null && currentValue != null ? currentValue - invested : null;
         const gainPct = invested != null && invested > 0 && gainValue != null
           ? (gainValue / invested) * 100 : null;
+        const source = s.sourceName === "Wealth Register Report" ? "wealth-register" : "statement";
         return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
-                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment };
+                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment, source };
       }));
 
       res.json(result);

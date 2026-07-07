@@ -607,7 +607,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
           <FileText className="size-4 text-primary" />
-          Statement History
+          Import History
           {statements.length > 0 && (
             <span className="ml-1 text-xs font-normal text-muted-foreground">
               {statements.length} snapshot{statements.length !== 1 ? "s" : ""}
@@ -625,7 +625,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
             <table className="w-full text-sm" data-testid="table-statement-history">
               <thead>
                 <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
-                  <th className="px-4 py-2.5 text-left font-medium">Statement Date</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Date</th>
+                  <th className="px-4 py-2.5 text-left font-medium">Source</th>
                   <th className="px-4 py-2.5 text-right font-medium">Invested</th>
                   <th className="px-4 py-2.5 text-right font-medium">Current Value</th>
                   <th className="px-4 py-2.5 text-right font-medium">Gain / Loss</th>
@@ -637,12 +638,18 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                 {statements.map((s: any) => {
                   const gain = s.gainValue;
                   const gainPct = s.gainPct;
+                  const isWR = s.source === "wealth-register";
                   return (
                     <tr key={s.snapshotId} className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
                       <td className="px-4 py-2.5 font-medium tabular-nums">
                         {s.asOfDate
                           ? new Date(s.asOfDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
                           : "—"}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        {isWR
+                          ? <span className="inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-amber-500/20">Wealth Register</span>
+                          : <span className="inline-flex items-center rounded-full bg-blue-500/10 text-blue-400 text-[10px] font-medium px-2 py-0.5 ring-1 ring-inset ring-blue-500/20">Statement</span>}
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground" data-private>
                         {fmt(s.invested)}
@@ -681,7 +688,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                           <button
                             onClick={() => setConfirmDeleteId(s.snapshotId)}
                             className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                            title="Delete this statement"
+                            title={isWR ? "Delete this import" : "Delete this statement"}
                             data-testid={`button-delete-statement-${s.snapshotId}`}
                           >
                             <Trash2 className="size-3.5" />
