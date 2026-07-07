@@ -98,12 +98,18 @@ export const api = {
     return res.json();
   },
 
-  addPmsStatement: async (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; file?: File | null }) => {
+  addPmsStatement: async (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null; file?: File | null }) => {
     const fd = new FormData();
     fd.append("asOfDate", data.asOfDate);
     if (data.invested != null) fd.append("invested", String(data.invested));
     fd.append("currentValue", String(data.currentValue));
     if (data.irrPct != null) fd.append("irrPct", String(data.irrPct));
+    if (data.r1m != null) fd.append("r1m", String(data.r1m));
+    if (data.r3m != null) fd.append("r3m", String(data.r3m));
+    if (data.r1y != null) fd.append("r1y", String(data.r1y));
+    if (data.r3y != null) fd.append("r3y", String(data.r3y));
+    if (data.r5y != null) fd.append("r5y", String(data.r5y));
+    if (data.rSI != null) fd.append("rSI", String(data.rSI));
     if (data.file) fd.append("file", data.file);
     const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement`, { method: "POST", body: fd });
     if (!res.ok) {

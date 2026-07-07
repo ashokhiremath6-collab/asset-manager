@@ -241,6 +241,12 @@ export interface PmsStatementParseResult {
   invested: number | null;
   currentValue: number | null;
   irrPct: number | null;
+  r1m: number | null;
+  r3m: number | null;
+  r1y: number | null;
+  r3y: number | null;
+  r5y: number | null;
+  rSI: number | null;
   errors: string[];
 }
 
@@ -250,11 +256,18 @@ const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. This i
 - asOfDate: The valuation / statement / "as on" date. Format "YYYY-MM-DD". Convert from any shown format.
 - invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in" (contributions minus withdrawals). Plain number, strip currency symbols and commas.
 - currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number.
-- irrPct: The stated annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". A percentage number (e.g. 18.42 for 18.42%). Prefer the since-inception / annualised figure over period (1Y/3Y) figures. null if none shown.
+- irrPct: The stated annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". A percentage number (e.g. 18.42 for 18.42%). Prefer the since-inception / annualised figure if multiple are shown. null if none.
+- r1m: 1-month return % as shown on the statement (label: "1M" / "1 Month" / "Last 1 Month"). null if not shown.
+- r3m: 3-month return % (label: "3M" / "3 Months" / "Last 3 Months"). null if not shown.
+- r1y: 1-year return % (label: "1Y" / "1 Year" / "Last 1 Year" / "12M"). null if not shown.
+- r3y: 3-year CAGR % (label: "3Y" / "3 Years"). null if not shown.
+- r5y: 5-year CAGR % (label: "5Y" / "5 Years"). null if not shown.
+- rSI: Since inception CAGR / annualised return % (label: "SI" / "Inception" / "Since Inception" / "Inception to Date"). Same as irrPct if only one inception figure is shown.
 
 Rules:
+- All return values are percentage numbers (e.g. 18.42 for 18.42%, not 0.1842).
 - Amounts are absolute rupees unless the statement clearly states figures are in Lakhs/Crores — if so, convert to absolute rupees.
-- Return STRICT JSON of exactly this shape: {"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null}. No commentary.`;
+- Return STRICT JSON of exactly this shape: {"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null}. No commentary.`;
 
 function coerceNum(v: any): number | null {
   if (v == null) return null;
@@ -269,7 +282,8 @@ export async function parsePmsStatement(
   originalName?: string,
 ): Promise<PmsStatementParseResult> {
   const empty = (errors: string[]): PmsStatementParseResult => ({
-    fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null, errors,
+    fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null,
+    r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null, errors,
   });
 
   const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName || "");
@@ -332,10 +346,19 @@ export async function parsePmsStatement(
   let irrPct = coerceNum(parsed?.irrPct);
   if (irrPct != null && Math.abs(irrPct) > 0 && Math.abs(irrPct) < 1) irrPct = irrPct * 100;
 
+  const normPct = (v: any): number | null => {
+    const n = coerceNum(v);
+    if (n == null) return null;
+    // If model returned a decimal fraction (e.g. 0.18 instead of 18), multiply up.
+    return Math.abs(n) > 0 && Math.abs(n) < 1 ? n * 100 : n;
+  };
+
   const errors: string[] = [];
   if (currentValue == null && invested == null) {
     errors.push("Could not find invested/current value in the statement — please enter the figures manually.");
   }
+
+  const rSI = normPct(parsed?.rSI) ?? irrPct; // rSI and irrPct are the same field if only one inception figure
 
   return {
     fundName: parsed?.fundName ? String(parsed.fundName).trim() : null,
@@ -343,6 +366,12 @@ export async function parsePmsStatement(
     invested,
     currentValue,
     irrPct,
+    r1m: normPct(parsed?.r1m),
+    r3m: normPct(parsed?.r3m),
+    r1y: normPct(parsed?.r1y),
+    r3y: normPct(parsed?.r3y),
+    r5y: normPct(parsed?.r5y),
+    rSI,
     errors,
   };
 }

@@ -410,7 +410,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
 
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
@@ -418,7 +418,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setFileName(null);
     setUploadedFile(null);
     setParsing(false);
-    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
   };
 
   const handleFile = async (file: File | undefined | null) => {
@@ -433,6 +433,12 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         invested: r.invested != null ? String(r.invested) : "",
         currentValue: r.currentValue != null ? String(r.currentValue) : "",
         irrPct: r.irrPct != null ? String(r.irrPct) : "",
+        r1m: r.r1m != null ? String(r.r1m) : "",
+        r3m: r.r3m != null ? String(r.r3m) : "",
+        r1y: r.r1y != null ? String(r.r1y) : "",
+        r3y: r.r3y != null ? String(r.r3y) : "",
+        r5y: r.r5y != null ? String(r.r5y) : "",
+        rSI: r.rSI != null ? String(r.rSI) : "",
       });
       if (r.errors && r.errors.length > 0) {
         toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
@@ -452,6 +458,12 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      r1m: form.r1m === "" ? null : Number(form.r1m),
+      r3m: form.r3m === "" ? null : Number(form.r3m),
+      r1y: form.r1y === "" ? null : Number(form.r1y),
+      r3y: form.r3y === "" ? null : Number(form.r3y),
+      r5y: form.r5y === "" ? null : Number(form.r5y),
+      rSI: form.rSI === "" ? null : Number(form.rSI),
       file: uploadedFile,
     }),
     onSuccess: () => {
@@ -537,7 +549,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="pms-irr">Stated IRR / return (%)</Label>
+              <Label className="text-xs" htmlFor="pms-irr">Since Inception IRR / XIRR (%)</Label>
               <Input
                 id="pms-irr"
                 inputMode="decimal"
@@ -547,6 +559,23 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
                 data-testid="input-pms-irr"
               />
             </div>
+          </div>
+
+          <p className="text-[11px] font-medium text-muted-foreground">Period returns — from the statement (optional, %)</p>
+          <div className="grid grid-cols-3 gap-2">
+            {([["r1m","1M"],["r3m","3M"],["r1y","1Y"],["r3y","3Y"],["r5y","5Y"],["rSI","SI"]] as const).map(([key, label]) => (
+              <div key={key} className="space-y-1">
+                <Label className="text-xs" htmlFor={`pms-${key}`}>{label}</Label>
+                <Input
+                  id={`pms-${key}`}
+                  inputMode="decimal"
+                  placeholder="—"
+                  value={(form as any)[key]}
+                  onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                  data-testid={`input-pms-${key}`}
+                />
+              </div>
+            ))}
           </div>
 
           <div className="flex justify-end gap-2 pt-1">

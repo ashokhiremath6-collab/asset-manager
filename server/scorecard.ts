@@ -478,20 +478,40 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
     const gainPct = invested > 0 ? ((current - invested) / invested) * 100 : null;
     const statedIrr = irrW > 0 ? irrA / irrW : null;
 
-    // Dated value-series across ALL of the group's snapshots — one point per date
-    // (newest wins on collisions). Period returns need >=2 distinct dates. NOTE:
-    // without dated cashflows a raw value-series can be distorted by
-    // contributions/withdrawals between statements — surfaced as a UI caveat.
-    const byDate = new Map<number, number>();
-    for (const s of sorted) {
-      const t = parseSnapshotDateMs(s.asOfDate);
-      const v = s.totalValue || 0;
-      if (t > 0 && v > 0 && !byDate.has(t)) byDate.set(t, v);
+    // Prefer stated period returns from the latest snapshot when available (e.g.
+    // imported directly from a PMS statement that reports 1M/1Y/SI returns).
+    // Fall back to computing TWRR from the dated value-series if needed.
+    const hasStatedReturns = (s: any) =>
+      s.r1m != null || s.r3m != null || s.r1y != null || s.r3y != null || s.r5y != null || s.rSI != null;
+
+    let returns: PeriodReturns;
+    if (hasStatedReturns(latest)) {
+      returns = {
+        r1m: latest.r1m ?? null,
+        r3m: latest.r3m ?? null,
+        r1y: latest.r1y ?? null,
+        r3y: latest.r3y ?? null,
+        r5y: latest.r5y ?? null,
+        rSI: latest.rSI ?? null,
+        ageYears: null,
+        inceptionMs: null,
+      };
+    } else {
+      // Dated value-series across ALL of the group's snapshots — one point per date
+      // (newest wins on collisions). Period returns need >=2 distinct dates. NOTE:
+      // without dated cashflows a raw value-series can be distorted by
+      // contributions/withdrawals between statements — surfaced as a UI caveat.
+      const byDate = new Map<number, number>();
+      for (const s of sorted) {
+        const t = parseSnapshotDateMs(s.asOfDate);
+        const v = s.totalValue || 0;
+        if (t > 0 && v > 0 && !byDate.has(t)) byDate.set(t, v);
+      }
+      const series: Point[] = Array.from(byDate.entries())
+        .map(([t, v]) => ({ t, v }))
+        .sort((a, b) => b.t - a.t);
+      returns = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
     }
-    const series: Point[] = Array.from(byDate.entries())
-      .map(([t, v]) => ({ t, v }))
-      .sort((a, b) => b.t - a.t);
-    const returns = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
 
     constituents.push({
       name: g.name,

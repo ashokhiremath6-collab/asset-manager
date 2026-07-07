@@ -1941,11 +1941,25 @@ export async function registerRoutes(
       const gainValue = invested != null ? currentValue - invested : null;
       const gainPct = invested != null && invested > 0 ? ((currentValue - invested) / invested) * 100 : null;
 
+      // Stated period returns from the statement (optional)
+      const r1m = toNumOrNull(req.body?.r1m);
+      const r3m = toNumOrNull(req.body?.r3m);
+      const r1y = toNumOrNull(req.body?.r1y);
+      const r3y = toNumOrNull(req.body?.r3y);
+      const r5y = toNumOrNull(req.body?.r5y);
+      const rSI = toNumOrNull(req.body?.rSI);
+
       const snapshot = await storage.createSnapshot({
         asOfDate,
         sourceName: "PMS Statement",
         totalValue: currentValue,
         portfolioId: portfolio.id,
+        r1m: r1m ?? undefined,
+        r3m: r3m ?? undefined,
+        r1y: r1y ?? undefined,
+        r3y: r3y ?? undefined,
+        r5y: r5y ?? undefined,
+        rSI: rSI ?? undefined,
       });
 
       await storage.createHoldings([{

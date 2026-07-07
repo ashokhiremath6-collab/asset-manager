@@ -134,6 +134,14 @@ export const snapshots = pgTable("snapshots", {
   sourceName: text("source_name"),
   totalValue: real("total_value"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Stated period returns (%) from the PMS statement — if present, used in the
+  // scorecard instead of computing TWRR from the time-series.
+  r1m: real("r1m"),
+  r3m: real("r3m"),
+  r1y: real("r1y"),
+  r3y: real("r3y"),
+  r5y: real("r5y"),
+  rSI: real("r_si"),
 });
 
 export const insertSnapshotSchema = createInsertSchema(snapshots).omit({ id: true, createdAt: true });
