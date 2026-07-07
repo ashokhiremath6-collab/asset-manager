@@ -737,12 +737,14 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const queryClient = useQueryClient();
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
 
   const sym = !pms ? "₹" : pms.currency === "USD" ? "$" : pms.currency === "EUR" ? "€" : pms.currency === "GBP" ? "£" : "₹";
 
   const reset = () => {
     setFileName(null);
+    setUploadedFile(null);
     setParsing(false);
     setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
   };
@@ -752,6 +754,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const handleFile = async (file: File | undefined | null) => {
     if (!file || !pms) return;
     setFileName(file.name);
+    setUploadedFile(file);
     setParsing(true);
     try {
       const r = await api.parsePmsStatement(pms.id, file);
@@ -779,6 +782,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      file: uploadedFile,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/pms"] });

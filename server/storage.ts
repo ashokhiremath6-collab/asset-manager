@@ -60,6 +60,7 @@ import {
   sifHoldingsDisclosure, type SifHoldingsDisclosure, type InsertSifHoldingsDisclosure,
   sifDisclosureEvent, type SifDisclosureEvent, type InsertSifDisclosureEvent,
   sifManagerHistory, type SifManagerHistory, type InsertSifManagerHistory,
+  statementAttachments,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -108,6 +109,9 @@ export interface IStorage {
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
   deleteSnapshot(id: string): Promise<void>;
+  saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void>;
+  getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null>;
+  hasStatementAttachment(snapshotId: string): Promise<boolean>;
   getHolding(id: string): Promise<EquityHolding | undefined>;
   getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
   getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
@@ -554,7 +558,25 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteSnapshot(id: string): Promise<void> {
     await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, id));
+    await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, id));
     await db.delete(snapshots).where(eq(snapshots.id, id));
+  }
+  async saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void> {
+    await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
+    await db.insert(statementAttachments).values({ snapshotId, fileName, mimeType, fileData });
+  }
+  async getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null> {
+    const [row] = await db.select({
+      fileName: statementAttachments.fileName,
+      mimeType: statementAttachments.mimeType,
+      fileData: statementAttachments.fileData,
+    }).from(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
+    return row ?? null;
+  }
+  async hasStatementAttachment(snapshotId: string): Promise<boolean> {
+    const [row] = await db.select({ id: statementAttachments.id })
+      .from(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
+    return !!row;
   }
 
   async getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]> {

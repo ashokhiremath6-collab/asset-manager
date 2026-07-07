@@ -98,8 +98,20 @@ export const api = {
     return res.json();
   },
 
-  addPmsStatement: (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null }) =>
-    fetchAPI(`/pms/${portfolioId}/statement`, { method: "POST", body: JSON.stringify(data) }),
+  addPmsStatement: async (portfolioId: string, data: { asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; file?: File | null }) => {
+    const fd = new FormData();
+    fd.append("asOfDate", data.asOfDate);
+    if (data.invested != null) fd.append("invested", String(data.invested));
+    fd.append("currentValue", String(data.currentValue));
+    if (data.irrPct != null) fd.append("irrPct", String(data.irrPct));
+    if (data.file) fd.append("file", data.file);
+    const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement`, { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || err.error || "Failed to save statement");
+    }
+    return res.json();
+  },
 
   getPmsStatements: (portfolioId: string) =>
     fetchAPI(`/pms/${portfolioId}/statements`),

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -409,12 +409,14 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [open, setOpen] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
 
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
   const reset = () => {
     setFileName(null);
+    setUploadedFile(null);
     setParsing(false);
     setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
   };
@@ -422,6 +424,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
     setFileName(file.name);
+    setUploadedFile(file);
     setParsing(true);
     try {
       const r = await api.parsePmsStatement(portfolioId, file);
@@ -449,6 +452,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      file: uploadedFile,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios", portfolioId] });
@@ -662,14 +666,27 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                           : "—"}
                       </td>
                       <td className="px-4 py-2.5 text-right">
-                        <button
-                          onClick={() => setConfirmDeleteId(s.snapshotId)}
-                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                          title="Delete this statement"
-                          data-testid={`button-delete-statement-${s.snapshotId}`}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
+                        <div className="flex items-center justify-end gap-1">
+                          {s.hasAttachment && (
+                            <a
+                              href={`/api/snapshots/${s.snapshotId}/attachment`}
+                              download
+                              className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              title="Download original statement"
+                              data-testid={`button-download-statement-${s.snapshotId}`}
+                            >
+                              <Download className="size-3.5" />
+                            </a>
+                          )}
+                          <button
+                            onClick={() => setConfirmDeleteId(s.snapshotId)}
+                            className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                            title="Delete this statement"
+                            data-testid={`button-delete-statement-${s.snapshotId}`}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

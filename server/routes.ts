@@ -1911,7 +1911,7 @@ export async function registerRoutes(
   });
 
   // Step 2: confirm reviewed figures → create a dated snapshot + one summary holding
-  app.post("/api/pms/:portfolioId/statement", async (req: Request, res: Response) => {
+  app.post("/api/pms/:portfolioId/statement", upload.single("file"), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -1973,6 +1973,13 @@ export async function registerRoutes(
         rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
       }]);
 
+      // Save the original file as an attachment if provided
+      if (req.file) {
+        const mimeType = req.file.mimetype || "application/octet-stream";
+        const fileName = req.file.originalname || `statement-${asOfDate}`;
+        await storage.saveStatementAttachment(snapshot.id, fileName, mimeType, req.file.buffer);
+      }
+
       invalidateScorecardCache(tenantId);
 
       res.json({ ok: true, snapshotId: snapshot.id, asOfDate, currentValue, invested, irrPct });
@@ -2001,7 +2008,10 @@ export async function registerRoutes(
 
       // Merge holding-level figures (invested, irr) into each snapshot row
       const result = await Promise.all(stmtSnaps.map(async (s: any) => {
-        const holdings = await storage.getHoldingsBySnapshot(s.id);
+        const [holdings, hasAttachment] = await Promise.all([
+          storage.getHoldingsBySnapshot(s.id),
+          storage.hasStatementAttachment(s.id),
+        ]);
         const h = holdings[0];
         const invested = h?.purchaseValue ?? h?.avgCost ?? null;
         const currentValue = s.totalValue ?? h?.currentValue ?? null;
@@ -2010,12 +2020,30 @@ export async function registerRoutes(
         const gainPct = invested != null && invested > 0 && gainValue != null
           ? (gainValue / invested) * 100 : null;
         return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
-                 currentValue, invested, irrPct, gainValue, gainPct };
+                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment };
       }));
 
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to fetch statements" });
+    }
+  });
+
+  // ─── Download PMS Statement Attachment ─────────────────────────────────────
+  app.get("/api/snapshots/:id/attachment", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const snapshot = await storage.getSnapshot(param(req, "id"));
+      if (!snapshot) { res.status(404).json({ message: "Snapshot not found" }); return; }
+      const portfolio = snapshot.portfolioId ? await storage.getPortfolio(snapshot.portfolioId) : null;
+      if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      const att = await storage.getStatementAttachment(snapshot.id);
+      if (!att) { res.status(404).json({ message: "No attachment for this statement" }); return; }
+      res.setHeader("Content-Type", att.mimeType);
+      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(att.fileName)}"`);
+      res.send(att.fileData);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to fetch attachment" });
     }
   });
 

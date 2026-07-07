@@ -10,7 +10,12 @@ import {
   jsonb,
   uniqueIndex,
   index,
+  customType,
 } from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() { return "bytea"; },
+});
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -1462,3 +1467,13 @@ export const superinvestorHoldings = pgTable("superinvestor_holdings", {
 export const insertSuperinvestorHoldingSchema = createInsertSchema(superinvestorHoldings).omit({ id: true, uploadedAt: true });
 export type SuperinvestorHolding = typeof superinvestorHoldings.$inferSelect;
 export type InsertSuperinvestorHolding = z.infer<typeof insertSuperinvestorHoldingSchema>;
+
+// ─── PMS Statement Attachments ──────────────────────────
+export const statementAttachments = pgTable("statement_attachments", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  snapshotId: varchar("snapshot_id").notNull().references(() => snapshots.id, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull().default("application/octet-stream"),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
