@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
-  FileSpreadsheet, Loader2,
+  FileSpreadsheet, Loader2, Upload,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -64,6 +64,9 @@ export default function PMS() {
   // Edit entity dialog
   const [editEntityPms, setEditEntityPms] = useState<PmsItem | null>(null);
   const [editEntityId, setEditEntityId] = useState<string>("");
+
+  // Import statement dialog
+  const [statementPms, setStatementPms] = useState<PmsItem | null>(null);
 
   // Add PMS dialog
   const [showCreate, setShowCreate] = useState(false);
@@ -546,6 +549,7 @@ export default function PMS() {
                             onClick={e => { e.stopPropagation(); setConfirmDeleteId(pms.id); }}
                             className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
                             data-testid={`button-delete-pms-${pms.id}`}
+                            title="Delete portfolio"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -556,6 +560,14 @@ export default function PMS() {
                             title="Change entity"
                           >
                             <Pencil className="size-3.5" />
+                          </button>
+                          <button
+                            onClick={e => { e.stopPropagation(); setStatementPms(pms); }}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors whitespace-nowrap opacity-0 group-hover:opacity-100"
+                            data-testid={`button-import-statement-pms-${pms.id}`}
+                            title="Import statement"
+                          >
+                            <Upload className="size-3" /> Statement
                           </button>
                           <Link href={`/pms/${pms.id}`}>
                             <button
@@ -671,6 +683,12 @@ export default function PMS() {
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
 
+      {/* Import Statement Dialog */}
+      <ImportStatementDialog
+        pms={statementPms}
+        onClose={() => setStatementPms(null)}
+      />
+
       {/* Edit Entity Dialog */}
       <Dialog open={!!editEntityPms} onOpenChange={open => { if (!open) setEditEntityPms(null); }}>
         <DialogContent className="max-w-sm">
@@ -708,5 +726,163 @@ export default function PMS() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ─── Import Statement Dialog ──────────────────────────────────────────────────
+// Reuses the same parse + save routes as PMSDetail's AddPmsStatementDialog.
+// Surfaced here so users can upload statements directly from the list view.
+function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [parsing, setParsing] = useState(false);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+
+  const sym = !pms ? "₹" : pms.currency === "USD" ? "$" : pms.currency === "EUR" ? "€" : pms.currency === "GBP" ? "£" : "₹";
+
+  const reset = () => {
+    setFileName(null);
+    setParsing(false);
+    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  };
+
+  const handleClose = () => { onClose(); reset(); };
+
+  const handleFile = async (file: File | undefined | null) => {
+    if (!file || !pms) return;
+    setFileName(file.name);
+    setParsing(true);
+    try {
+      const r = await api.parsePmsStatement(pms.id, file);
+      setForm({
+        asOfDate: r.asOfDate || "",
+        invested: r.invested != null ? String(r.invested) : "",
+        currentValue: r.currentValue != null ? String(r.currentValue) : "",
+        irrPct: r.irrPct != null ? String(r.irrPct) : "",
+      });
+      if (r.errors?.length) {
+        toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
+      } else {
+        toast({ title: "Extracted", description: "Review the figures below, then save." });
+      }
+    } catch (err: any) {
+      toast({ title: "Could not read statement", description: err.message, variant: "destructive" });
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.addPmsStatement(pms!.id, {
+      asOfDate: form.asOfDate,
+      invested: form.invested === "" ? null : Number(form.invested),
+      currentValue: Number(form.currentValue),
+      irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/pms"] });
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
+      }});
+      toast({ title: "Statement saved", description: `${pms?.name} updated.` });
+      handleClose();
+    },
+    onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
+  });
+
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing;
+
+  return (
+    <Dialog open={!!pms} onOpenChange={open => { if (!open) handleClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Import Statement — {pms?.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Upload the statement PDF or screenshot. We'll extract the headline figures — review and edit before saving. This feeds the Performance Scorecard.
+          </p>
+
+          <label
+            className="flex flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-4 py-6 text-center cursor-pointer hover:bg-muted/50 transition-colors"
+            data-testid="dropzone-pms-statement-list"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { e.preventDefault(); handleFile(e.dataTransfer.files?.[0]); }}
+          >
+            <input
+              type="file"
+              accept=".pdf,image/*"
+              className="hidden"
+              data-testid="input-pms-statement-file-list"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+            />
+            {parsing
+              ? <><Loader2 className="size-5 animate-spin text-muted-foreground mb-1" /><span className="text-sm text-muted-foreground">Reading statement…</span></>
+              : <><Upload className="size-5 text-muted-foreground mb-1" /><span className="text-sm font-medium">{fileName ? fileName : "Drop statement or click to upload"}</span><span className="text-[11px] text-muted-foreground">PDF, PNG or JPG</span></>
+            }
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs" htmlFor="stmt-asofdate">Statement date</Label>
+              <Input
+                id="stmt-asofdate"
+                type="date"
+                value={form.asOfDate}
+                onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
+                data-testid="input-stmt-asofdate"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="stmt-invested">Invested ({sym})</Label>
+              <Input
+                id="stmt-invested"
+                inputMode="decimal"
+                placeholder="0"
+                value={form.invested}
+                onChange={(e) => setForm({ ...form, invested: e.target.value })}
+                data-testid="input-stmt-invested"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="stmt-current">Current value ({sym})</Label>
+              <Input
+                id="stmt-current"
+                inputMode="decimal"
+                placeholder="0"
+                value={form.currentValue}
+                onChange={(e) => setForm({ ...form, currentValue: e.target.value })}
+                data-testid="input-stmt-current"
+              />
+            </div>
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs" htmlFor="stmt-irr">Stated IRR / CAGR (%)</Label>
+              <Input
+                id="stmt-irr"
+                inputMode="decimal"
+                placeholder="e.g. 18.42"
+                value={form.irrPct}
+                onChange={(e) => setForm({ ...form, irrPct: e.target.value })}
+                data-testid="input-stmt-irr"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={handleClose} data-testid="button-cancel-stmt">Cancel</Button>
+            <Button
+              size="sm"
+              disabled={!canSave || saveMutation.isPending}
+              onClick={() => saveMutation.mutate()}
+              data-testid="button-save-stmt"
+            >
+              {saveMutation.isPending ? <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Saving…</> : "Save statement"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
