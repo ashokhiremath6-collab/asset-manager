@@ -2036,7 +2036,9 @@ export async function registerRoutes(
           ? (gainValue / invested) * 100 : null;
         const source = s.sourceName === "Wealth Register Report" ? "wealth-register" : "statement";
         return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
-                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment, source };
+                 currentValue, invested, irrPct, gainValue, gainPct, hasAttachment, source,
+                 r1m: s.r1m ?? null, r3m: s.r3m ?? null, r1y: s.r1y ?? null,
+                 r3y: s.r3y ?? null, r5y: s.r5y ?? null, rSI: s.rSI ?? null };
       }));
 
       res.json(result);

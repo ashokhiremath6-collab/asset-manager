@@ -659,7 +659,10 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   <th className="px-4 py-2.5 text-right font-medium">Invested</th>
                   <th className="px-4 py-2.5 text-right font-medium">Current Value</th>
                   <th className="px-4 py-2.5 text-right font-medium">Gain / Loss</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Stated IRR</th>
+                  <th className="px-4 py-2.5 text-right font-medium">1M</th>
+                  <th className="px-4 py-2.5 text-right font-medium">3M</th>
+                  <th className="px-4 py-2.5 text-right font-medium">1Y</th>
+                  <th className="px-4 py-2.5 text-right font-medium">SI / IRR</th>
                   <th className="px-4 py-2.5 w-10" />
                 </tr>
               </thead>
@@ -696,10 +699,23 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                           </span>
                         ) : "—"}
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums">
-                        {s.irrPct != null
-                          ? <span className={s.irrPct >= 0 ? "text-emerald-500" : "text-red-400"}>{s.irrPct.toFixed(2)}%</span>
-                          : "—"}
+                      {/* Period return cells — only populated for statements with stated returns */}
+                      {(["r1m", "r3m", "r1y"] as const).map((k) => (
+                        <td key={k} className="px-4 py-2.5 text-right tabular-nums text-xs">
+                          {s[k] != null
+                            ? <span className={s[k] >= 0 ? "text-emerald-500" : "text-red-400"}>{s[k].toFixed(2)}%</span>
+                            : <span className="text-muted-foreground/40">—</span>}
+                        </td>
+                      ))}
+                      <td className="px-4 py-2.5 text-right tabular-nums text-xs">
+                        {/* Show rSI if available, fall back to irrPct */}
+                        {(s.rSI ?? s.irrPct) != null
+                          ? <span className={(s.rSI ?? s.irrPct) >= 0 ? "text-emerald-500" : "text-red-400"}>{(s.rSI ?? s.irrPct).toFixed(2)}%</span>
+                          : <span className="text-muted-foreground/40">—</span>}
+                        {/* Re-import nudge: Statement row with no period returns */}
+                        {!isWR && s.r1m == null && s.r3m == null && s.r1y == null && (
+                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Re-import this statement to extract 1M/3M/1Y period returns">re-import</span>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="flex items-center justify-end gap-1">
