@@ -368,22 +368,33 @@ export async function parsePmsStatement(
 
   const documentType: string | null = parsed?.documentType ? String(parsed.documentType).trim() : null;
 
-  // Document-type gate — if the AI identified this as something other than a PMS statement, reject early
-  const docTypeLabels: Record<string, string> = {
-    mf_statement: "a mutual fund account statement (CAMS/KFintech)",
-    demat_statement: "a demat / CAS holdings report",
+  // Hard-block only on documents that cannot contain PMS portfolio data at all
+  const hardBlockTypes = new Set(["bank_statement", "other"]);
+  const hardBlockLabels: Record<string, string> = {
     bank_statement: "a bank or credit card statement",
-    other: "an unrecognised document",
+    other: "an unrecognised document (invoice, tax doc, salary slip, etc.)",
   };
-  if (documentType && documentType !== "pms_statement") {
-    const label = docTypeLabels[documentType] ?? "an unrecognised document";
+  if (documentType && hardBlockTypes.has(documentType)) {
+    const label = hardBlockLabels[documentType] ?? "an unrecognised document";
     return empty(
-      [`This looks like ${label}, not a PMS statement. Please upload the PMS account or performance statement for this mandate.`],
+      [`This looks like ${label}. Please upload the PMS account or performance statement for this mandate.`],
       documentType,
     );
   }
 
   const errors: string[] = [];
+
+  // Soft warning for financial docs that are adjacent to PMS but not a perfect match
+  // (e.g. demat_statement = equity register with holdings + performance table;
+  //  mf_statement = can be mistaken if the PMS fund runs a listed scheme)
+  const softWarnLabels: Record<string, string> = {
+    mf_statement: "a mutual fund statement",
+    demat_statement: "a demat / portfolio holdings report",
+  };
+  if (documentType && softWarnLabels[documentType]) {
+    errors.push(`This looks like ${softWarnLabels[documentType]} — review the extracted figures carefully before saving.`);
+  }
+
   if (currentValue == null && invested == null) {
     errors.push("Could not find invested/current value in the statement — please enter the figures manually.");
   }

@@ -432,14 +432,16 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     try {
       const r = await api.parsePmsStatement(portfolioId, file);
 
-      // Wrong document type — AI classified it as something other than a PMS statement
-      const isWrongDoc = r.documentType && r.documentType !== "pms_statement";
-      if (isWrongDoc) {
+      // Hard-block only truly non-financial documents (bank statements, invoices, etc.)
+      const hardBlockTypes = new Set(["bank_statement", "other"]);
+      const isHardBlock = r.documentType && hardBlockTypes.has(r.documentType);
+      if (isHardBlock) {
         setParseWarning({ type: "wrong_doc", message: r.errors?.[0] || "This does not appear to be a PMS statement." });
-        // Don't populate form — leave it blank so user must upload the correct file
+        // Leave form blank — there's no useful data to extract from these docs
         return;
       }
 
+      // Always populate form with whatever was extracted
       setForm({
         asOfDate: r.asOfDate || "",
         invested: r.invested != null ? String(r.invested) : "",
