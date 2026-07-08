@@ -485,6 +485,7 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
       s.r1m != null || s.r3m != null || s.r1y != null || s.r3y != null || s.r5y != null || s.rSI != null;
 
     let returns: PeriodReturns;
+    let historyPoints = 0;
     if (hasStatedReturns(latest)) {
       returns = {
         r1m: latest.r1m ?? null,
@@ -510,6 +511,7 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
       const series: Point[] = Array.from(byDate.entries())
         .map(([t, v]) => ({ t, v }))
         .sort((a, b) => b.t - a.t);
+      historyPoints = series.length;
       returns = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
     }
 
@@ -521,7 +523,7 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
       young: isYoung(returns),
       gainPct,
       invested: invested > 0 ? invested : null,
-      historyPoints: series.length,
+      historyPoints,
       portfolioId: latest.portfolioId || undefined,
     });
   }
