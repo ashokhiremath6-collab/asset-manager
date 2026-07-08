@@ -801,19 +801,26 @@ export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<
       if (!res.ok) return null;
       const data: MfApiResponse = await res.json();
       if (data.status === "SUCCESS" && data.data?.length > 0) {
-        // Supplement with AMFI current NAV if it's more recent than mfapi.in's latest.
-        // mfapi.in sometimes lags 1-2 days; AMFI publishes on the same business day.
+        // PRIMARY: AMFI current NAV for the latest data point.
+        // AMFI India publishes NAVAll.txt on the same business day; mfapi.in sometimes
+        // lags 1-2 days.  Always use AMFI's value when it is same-day or newer so that
+        // current-NAV calculations are authoritative (AMFI is the regulator-mandated source).
         try {
           const amfiEntry = await getAmfiLatestNav(schemeCode);
           if (amfiEntry && data.data.length > 0) {
             const mfapiLatest = parseNavDate(data.data[0].date);
-            const amfiDate = parseNavDate(amfiEntry.date);
-            if (amfiDate > mfapiLatest) {
+            const amfiDate   = parseNavDate(amfiEntry.date);
+            if (amfiDate.getTime() > mfapiLatest.getTime()) {
+              // AMFI has a newer date — prepend as the latest entry
               data.data.unshift({ date: amfiEntry.date, nav: String(amfiEntry.nav) });
+            } else if (amfiDate.getTime() === mfapiLatest.getTime()) {
+              // Same date — replace with AMFI's authoritative value
+              data.data[0] = { date: amfiEntry.date, nav: String(amfiEntry.nav) };
             }
+            // AMFI older than mfapi (shouldn't normally happen): keep mfapi entry
           }
         } catch {
-          // AMFI supplement is best-effort — don't fail the main fetch
+          // AMFI is best-effort — don't fail the main history fetch
         }
         navCache.set(schemeCode, { data, ts: Date.now() });
         return data;
@@ -1073,6 +1080,11 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
     }
   }
 
+  // Enrich metadata with AMFI master catalog (authoritative AMC name, category, type, launch date).
+  // Fall back to mfapi.in meta fields when AMFI master doesn't have this scheme code.
+  let amfiMeta: AmfiScheme | null = null;
+  try { amfiMeta = await getAmfiSchemeInfo(schemeCode); } catch { /* best-effort */ }
+
   return {
     return6m,
     return1y,
@@ -1086,11 +1098,11 @@ export async function calculateMfPerformance(schemeCode: string, retries = 2): P
     stdDeviation,
     maxDrawdown,
     navHistory,
-    fundHouse: data.meta?.fund_house || null,
-    category: data.meta?.scheme_category || null,
-    schemeName: data.meta?.scheme_name || null,
-    schemeType: data.meta?.scheme_type || null,
-    inceptionDate,
+    fundHouse: amfiMeta?.amc || data.meta?.fund_house || null,
+    category: amfiMeta?.schemeCategory || data.meta?.scheme_category || null,
+    schemeName: amfiMeta?.navName || amfiMeta?.schemeName || data.meta?.scheme_name || null,
+    schemeType: amfiMeta?.schemeType || data.meta?.scheme_type || null,
+    inceptionDate: amfiMeta?.launchDate || inceptionDate,
     fundAge,
     purchaseNav: null,
     purchaseDate: null,
