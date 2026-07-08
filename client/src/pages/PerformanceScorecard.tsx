@@ -225,10 +225,10 @@ export default function PerformanceScorecard() {
       .flatMap((b) => {
         const v = toDisplay(b.returns[chartPeriod] as number | null);
         if (v != null) return [{ name: b.label, value: v, isGross: false, isUniverse: false, isXirr: false }];
-        // Fallback: use stated XIRR when no TWRR is available for the selected period.
-        // XIRR is an annualised since-inception rate, not a period-specific return —
-        // the amber colour + "†" mark on the bar label makes this clear to the viewer.
-        if (!showAlpha && b.xirr != null) {
+        // Fallback: use stated XIRR only on the SI tab.
+        // XIRR is a since-inception annualised rate — showing it on the 1M/1Y tabs
+        // is misleading because it looks like a period-specific return when it isn't.
+        if (!showAlpha && chartPeriod === "rSI" && b.xirr != null) {
           return [{ name: b.label, value: b.xirr, isGross: false, isUniverse: false, isXirr: true }];
         }
         return [];
