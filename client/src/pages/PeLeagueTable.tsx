@@ -564,6 +564,9 @@ export default function PeLeagueTable() {
               <span className="ml-2">· Data as of {industryFunds[0].asOfDate}</span>
             )}
           </p>
+          <p className="text-xs text-muted-foreground/60 mt-1 leading-relaxed max-w-2xl">
+            <span className="font-medium text-muted-foreground/80">Source:</span> Fund performance data (TVPI, DPI, RVPI, Net IRR, fund size, vintage) is sourced from publicly disclosed reports, SEBI AIF disclosures, and industry compilations including Venture Intelligence and IVCA benchmarks. Figures are gross of management fees where noted, or net where stated by the fund. Data is indicative and may not reflect the latest NAV — verify with the fund manager before making investment decisions.
+          </p>
         </div>
       </div>
 
