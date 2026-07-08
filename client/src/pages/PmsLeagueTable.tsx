@@ -606,8 +606,8 @@ export default function PmsLeagueTable() {
             )}
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Source: <span className="font-medium text-muted-foreground">PMS AIF World QRC</span> — published performance data for Indian PMS/AIF strategies.
-            Returns, Alpha, Sharpe, Info Ratio and AUM figures are sourced directly from the QRC report and are gross of fees unless noted.
+            Source: <span className="font-medium text-muted-foreground">Public PMS Disclosures</span> — returns and risk metrics derived from SEBI-mandated quarterly performance disclosures by portfolio managers.
+            Returns, Alpha, Sharpe, and Info Ratio figures are gross of fees unless noted.
             This is a reference catalog — not your portfolio.
           </p>
         </div>

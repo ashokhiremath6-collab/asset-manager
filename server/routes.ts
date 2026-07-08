@@ -33,7 +33,7 @@ import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics,
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, type BenchmarkReturns } from "./mf-data";
+import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
@@ -1030,6 +1030,47 @@ export async function registerRoutes(
   app.get("/api/admin/users", requireSystemAdmin, async (req: Request, res: Response) => {
     const allUsers = await storage.listAllUsers();
     res.json(allUsers.map(u => ({ id: u.id, username: u.username, email: u.email ?? null })));
+  });
+
+  // Refresh PMS industry data from public disclosures (re-seeds the industry catalog)
+  app.post("/api/admin/refresh-pms-data", requireSystemAdmin, async (req: Request, res: Response) => {
+    try {
+      await seedPmsIndustrySchemes();
+      const schemes = await storage.getPmsIndustrySchemes();
+      res.json({ message: `PMS industry data refreshed: ${schemes.length} schemes`, count: schemes.length, refreshedAt: new Date().toISOString() });
+    } catch (err: any) {
+      console.error("[admin] PMS data refresh error:", err);
+      res.status(500).json({ message: "PMS data refresh failed", error: err.message });
+    }
+  });
+
+  // AMFI direct data endpoints — current NAV and scheme catalog
+  app.get("/api/amfi/nav/:schemeCode", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    const entry = await getAmfiLatestNav(req.params.schemeCode);
+    if (!entry) { res.status(404).json({ message: "Scheme not found in AMFI NAV file" }); return; }
+    res.json(entry);
+  });
+
+  app.get("/api/amfi/scheme/:schemeCode", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    const master = await fetchAmfiSchemeMaster();
+    const scheme = master.get(req.params.schemeCode);
+    if (!scheme) { res.status(404).json({ message: "Scheme not found in AMFI catalog" }); return; }
+    res.json(scheme);
+  });
+
+  app.get("/api/amfi/stats", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    const navMap = await fetchAmfiCurrentNavs();
+    const master = await fetchAmfiSchemeMaster();
+    res.json({
+      currentNavCount: navMap.size,
+      schemeMasterCount: master.size,
+      source: "AMFI (Association of Mutual Funds in India)",
+      navUrl: "https://portal.amfiindia.com/spages/NAVAll.txt",
+      masterUrl: "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0",
+    });
   });
 
   app.post("/api/admin/users/:id/email", requireSystemAdmin, async (req: Request, res: Response) => {

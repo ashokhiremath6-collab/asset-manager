@@ -2,6 +2,14 @@ const MF_API_BASE = "https://api.mfapi.in/mf";
 const GROWW_SEARCH_API = "https://groww.in/v1/api/search/v1/entity";
 const GROWW_SCHEME_API = "https://groww.in/v1/api/data/mf/web/v4/scheme/search";
 
+// === AMFI DIRECT ENDPOINTS ===
+// NAVAll.txt: semicolon-delimited, current-day NAV for all open-ended schemes
+// Scheme master: CSV with full catalog (AMC, category, ISIN, launch date)
+const AMFI_NAV_ALL_URL = "https://portal.amfiindia.com/spages/NAVAll.txt";
+const AMFI_SCHEME_MASTER_URL = "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0";
+const AMFI_NAV_CACHE_TTL = 5 * 60 * 1000;          // 5 min — NAVs update daily after market close
+const AMFI_MASTER_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hr — catalog changes rarely
+
 const growwCache = new Map<string, { data: GrowwFundDetails; ts: number }>();
 const GROWW_CACHE_TTL = 60 * 60 * 1000;
 
@@ -660,6 +668,25 @@ async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
       return data;
     } catch (err: any) {
       console.warn("[mfapi] Could not fetch full scheme list:", err.message);
+      // Fallback: build scheme list from AMFI master catalog (authoritative, always available)
+      if (!allSchemesCache) {
+        try {
+          const amfiMaster = await fetchAmfiSchemeMaster();
+          if (amfiMaster.size > 0) {
+            const fallback: AllSchemeEntry[] = Array.from(amfiMaster.values()).map(s => ({
+              schemeCode: parseInt(s.code, 10),
+              schemeName: s.navName || s.schemeName,
+              fundHouse: s.amc,
+            }));
+            allSchemesCache = fallback;
+            allSchemesCacheTs = Date.now();
+            console.log(`[amfi] Using AMFI master as fallback scheme list: ${fallback.length} schemes`);
+            return fallback;
+          }
+        } catch (amfiErr: any) {
+          console.warn("[amfi] Fallback scheme list from AMFI also failed:", amfiErr.message);
+        }
+      }
       return allSchemesCache || [];
     } finally {
       allSchemesFetchPromise = null;
@@ -770,6 +797,20 @@ export async function fetchNavHistory(schemeCode: string, retries = 2): Promise<
       if (!res.ok) return null;
       const data: MfApiResponse = await res.json();
       if (data.status === "SUCCESS" && data.data?.length > 0) {
+        // Supplement with AMFI current NAV if it's more recent than mfapi.in's latest.
+        // mfapi.in sometimes lags 1-2 days; AMFI publishes on the same business day.
+        try {
+          const amfiEntry = await getAmfiLatestNav(schemeCode);
+          if (amfiEntry && data.data.length > 0) {
+            const mfapiLatest = parseNavDate(data.data[0].date);
+            const amfiDate = parseNavDate(amfiEntry.date);
+            if (amfiDate > mfapiLatest) {
+              data.data.unshift({ date: amfiEntry.date, nav: String(amfiEntry.nav) });
+            }
+          }
+        } catch {
+          // AMFI supplement is best-effort — don't fail the main fetch
+        }
         navCache.set(schemeCode, { data, ts: Date.now() });
         return data;
       }
@@ -1638,3 +1679,186 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
 
   return scored[0];
 }
+
+// ============================================================
+// AMFI DIRECT DATA INTEGRATION
+// ============================================================
+
+export interface AmfiNavEntry {
+  nav: number;
+  date: string;
+  schemeName: string;
+  isinGrowth: string | null;
+  isinDiv: string | null;
+}
+
+export interface AmfiScheme {
+  amc: string;
+  code: string;
+  schemeName: string;
+  schemeType: string;
+  schemeCategory: string;
+  navName: string;
+  launchDate: string;
+  isinGrowth: string | null;
+}
+
+let amfiNavCache: { data: Map<string, AmfiNavEntry>; ts: number } | null = null;
+let amfiNavFetchPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
+let amfiMasterCache: { data: Map<string, AmfiScheme>; ts: number } | null = null;
+let amfiMasterFetchPromise: Promise<Map<string, AmfiScheme>> | null = null;
+
+/**
+ * Fetch current NAVs for all schemes from AMFI's NAVAll.txt.
+ * Returns a Map<schemeCode, AmfiNavEntry>.  Cached for 5 minutes.
+ * Format: Code;ISIN Div;ISIN Growth;Scheme Name;NAV;Date
+ */
+export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>> {
+  if (amfiNavCache && Date.now() - amfiNavCache.ts < AMFI_NAV_CACHE_TTL) {
+    return amfiNavCache.data;
+  }
+  if (amfiNavFetchPromise) return amfiNavFetchPromise;
+
+  amfiNavFetchPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      const res = await fetch(AMFI_NAV_ALL_URL, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`AMFI NAVAll HTTP ${res.status}`);
+      const text = await res.text();
+
+      const navMap = new Map<string, AmfiNavEntry>();
+      for (const rawLine of text.split('\n')) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        const parts = line.split(';');
+        if (parts.length < 6) continue;
+        const code = parts[0].trim();
+        if (!/^\d+$/.test(code)) continue;
+        const nav = parseFloat(parts[4].trim());
+        if (!isFinite(nav) || nav <= 0) continue;
+        const isinGrowth = parts[1].trim() || null;
+        const isinDiv = parts[2].trim() || null;
+        navMap.set(code, {
+          nav,
+          date: parts[5].trim(),
+          schemeName: parts[3].trim(),
+          isinGrowth: isinGrowth === '-' ? null : isinGrowth,
+          isinDiv: isinDiv === '-' ? null : isinDiv,
+        });
+      }
+      amfiNavCache = { data: navMap, ts: Date.now() };
+      console.log(`[amfi] Loaded ${navMap.size} current NAVs from AMFI`);
+      return navMap;
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        console.warn("[amfi] NAVAll.txt fetch timed out");
+      } else {
+        console.warn("[amfi] Failed to fetch NAVAll.txt:", err.message);
+      }
+      return amfiNavCache?.data ?? new Map();
+    } finally {
+      amfiNavFetchPromise = null;
+    }
+  })();
+
+  return amfiNavFetchPromise;
+}
+
+/**
+ * Fetch AMFI scheme master catalog.
+ * Returns a Map<schemeCode, AmfiScheme>.  Cached for 24 hours.
+ * CSV: AMC,Code,Scheme Name,Scheme Type,Scheme Category,NAV Name,Min Amount,Launch Date,Closure Date,ISIN...
+ */
+export async function fetchAmfiSchemeMaster(): Promise<Map<string, AmfiScheme>> {
+  if (amfiMasterCache && Date.now() - amfiMasterCache.ts < AMFI_MASTER_CACHE_TTL) {
+    return amfiMasterCache.data;
+  }
+  if (amfiMasterFetchPromise) return amfiMasterFetchPromise;
+
+  amfiMasterFetchPromise = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30000);
+      const res = await fetch(AMFI_SCHEME_MASTER_URL, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`AMFI scheme master HTTP ${res.status}`);
+      const text = await res.text();
+
+      const masterMap = new Map<string, AmfiScheme>();
+      const lines = text.split('\n');
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        // Use simple CSV split (no quoted fields in this CSV)
+        const parts = line.split(',');
+        if (parts.length < 8) continue;
+        const code = parts[1].trim();
+        if (!code || !/^\d+$/.test(code)) continue;
+        // Last column may be ISIN without proper separator (AMFI header is malformed)
+        const isinRaw = parts.length > 9 ? parts[9].trim() : '';
+        // Extract only the first ISIN-like token (INF... 12 chars)
+        const isinMatch = isinRaw.match(/INF[A-Z0-9]{9}/);
+        masterMap.set(code, {
+          amc: parts[0].trim(),
+          code,
+          schemeName: parts[2].trim(),
+          schemeType: parts[3].trim(),
+          schemeCategory: parts[4].trim(),
+          navName: parts[5].trim(),
+          launchDate: parts[7].trim(),
+          isinGrowth: isinMatch ? isinMatch[0] : null,
+        });
+      }
+      amfiMasterCache = { data: masterMap, ts: Date.now() };
+      console.log(`[amfi] Loaded ${masterMap.size} schemes from AMFI master catalog`);
+      return masterMap;
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        console.warn("[amfi] Scheme master fetch timed out");
+      } else {
+        console.warn("[amfi] Failed to fetch scheme master:", err.message);
+      }
+      return amfiMasterCache?.data ?? new Map();
+    } finally {
+      amfiMasterFetchPromise = null;
+    }
+  })();
+
+  return amfiMasterFetchPromise;
+}
+
+/**
+ * Get the current NAV for a single scheme from AMFI.
+ * Faster than mfapi.in for just the latest NAV; returns null if unavailable.
+ */
+export async function getAmfiLatestNav(schemeCode: string): Promise<AmfiNavEntry | null> {
+  const navMap = await fetchAmfiCurrentNavs();
+  return navMap.get(schemeCode) ?? null;
+}
+
+/**
+ * Lookup a scheme by ISIN across the AMFI current NAV file.
+ * Returns the matching AmfiNavEntry or null.
+ */
+export async function getAmfiNavByIsin(isin: string): Promise<(AmfiNavEntry & { schemeCode: string }) | null> {
+  const navMap = await fetchAmfiCurrentNavs();
+  for (const [code, entry] of navMap) {
+    if (entry.isinGrowth === isin || entry.isinDiv === isin) {
+      return { ...entry, schemeCode: code };
+    }
+  }
+  return null;
+}
+
+/**
+ * Get metadata for a scheme from AMFI catalog (AMC, category, launch date).
+ */
+export async function getAmfiSchemeInfo(schemeCode: string): Promise<AmfiScheme | null> {
+  const master = await fetchAmfiSchemeMaster();
+  return master.get(schemeCode) ?? null;
+}
+
+// Warm up AMFI scheme master on module load (non-blocking, best-effort)
+fetchAmfiSchemeMaster().catch(() => {});
