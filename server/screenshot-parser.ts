@@ -254,11 +254,12 @@ export interface PmsStatementParseResult {
 const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. First, identify what kind of document this is, then extract the relevant figures.
 
 STEP 1 — Classify the document. Set "documentType" to exactly one of:
-- "pms_statement"      — PMS (Portfolio Management Service) account / performance statement for a discretionary managed equity mandate
-- "mf_statement"       — Mutual fund account statement (CAMS, KFintech, AMC statement)
-- "demat_statement"    — NSDL/CDSL consolidated account statement (CAS), demat holdings report, or broker statement
-- "bank_statement"     — Bank account or credit card statement
-- "other"              — Any other document (insurance, salary slip, tax doc, invoice, etc.)
+- "pms_statement"   — A statement or report FROM a PMS fund manager (e.g. Girik, Marcellus, Alchemy, ASK, MOAMC) for a SINGLE discretionary managed mandate. Includes: account statements, performance reports, equity registers, portfolio valuations, or client reports issued by the PMS provider. Key signals: PMS fund/strategy name shown prominently, portfolio value, performance table vs benchmark, stock-level holdings FOR THAT PMS ONLY.
+- "cas_statement"   — NSDL or CDSL Consolidated Account Statement listing ALL demat holdings across multiple funds/brokers for an investor. Key signals: "Consolidated Account Statement", NSDL/CDSL header, multiple issuers across asset classes.
+- "broker_statement" — Broker or trading platform statement (Zerodha, IIFL, HDFC Securities, etc.) showing executed trades or holdings across the investor's full demat account.
+- "mf_statement"    — Mutual fund account statement from CAMS, KFintech, or an AMC, showing MF folios and NAV-based valuations.
+- "bank_statement"  — Bank account or credit card statement.
+- "other"           — Any other document: email, invoice, insurance policy, salary slip, tax certificate, UNICEF donation receipt, or any non-financial document.
 
 STEP 2 — Only if documentType is "pms_statement", extract these headline figures (set all to null for any other document type):
 - fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
@@ -368,31 +369,26 @@ export async function parsePmsStatement(
 
   const documentType: string | null = parsed?.documentType ? String(parsed.documentType).trim() : null;
 
-  // Hard-block only on documents that cannot contain PMS portfolio data at all
-  const hardBlockTypes = new Set(["bank_statement", "other"]);
+  // Hard-block documents that are clearly not a PMS mandate statement
   const hardBlockLabels: Record<string, string> = {
-    bank_statement: "a bank or credit card statement",
-    other: "an unrecognised document (invoice, tax doc, salary slip, etc.)",
+    cas_statement:    "an NSDL/CDSL Consolidated Account Statement",
+    broker_statement: "a broker/trading platform statement",
+    bank_statement:   "a bank or credit card statement",
+    other:            "an unrecognised document (email, invoice, salary slip, donation receipt, etc.)",
   };
-  if (documentType && hardBlockTypes.has(documentType)) {
-    const label = hardBlockLabels[documentType] ?? "an unrecognised document";
+  if (documentType && hardBlockLabels[documentType]) {
+    const label = hardBlockLabels[documentType];
     return empty(
-      [`This looks like ${label}. Please upload the PMS account or performance statement for this mandate.`],
+      [`This looks like ${label}, not a PMS statement. Please upload the statement or equity register issued by your PMS fund manager.`],
       documentType,
     );
   }
 
   const errors: string[] = [];
 
-  // Soft warning for financial docs that are adjacent to PMS but not a perfect match
-  // (e.g. demat_statement = equity register with holdings + performance table;
-  //  mf_statement = can be mistaken if the PMS fund runs a listed scheme)
-  const softWarnLabels: Record<string, string> = {
-    mf_statement: "a mutual fund statement",
-    demat_statement: "a demat / portfolio holdings report",
-  };
-  if (documentType && softWarnLabels[documentType]) {
-    errors.push(`This looks like ${softWarnLabels[documentType]} — review the extracted figures carefully before saving.`);
+  // Soft warning only for MF statements (adjacent but rarely correct for a PMS upload)
+  if (documentType === "mf_statement") {
+    errors.push("This looks like a mutual fund account statement — review the extracted figures carefully before saving.");
   }
 
   if (currentValue == null && invested == null) {
