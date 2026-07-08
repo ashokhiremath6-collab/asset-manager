@@ -156,8 +156,8 @@ export default function EarningsCalendar() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight" data-testid="text-earnings-title">Earnings Calendar</h2>
         <p className="text-muted-foreground" data-testid="text-earnings-subtitle">Track results dates for your holdings</p>
-        <p className="text-xs text-muted-foreground/60 mt-1">
-          <span className="font-medium text-muted-foreground/80">Source:</span> Earnings dates and EPS estimates from <span className="font-medium">Yahoo Finance</span>. Dates are indicative and may change — verify with the exchange or company investor relations.
+        <p className="text-xs text-muted-foreground mt-1">
+          <span className="font-medium text-foreground/70">Source:</span> Earnings dates and EPS estimates from <span className="font-medium">Yahoo Finance</span>. Dates are indicative and may change — verify with the exchange or company investor relations.
         </p>
       </div>
 

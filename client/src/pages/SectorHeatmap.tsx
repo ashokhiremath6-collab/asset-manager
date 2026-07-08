@@ -125,8 +125,8 @@ export default function SectorHeatmap() {
         <div>
           <h2 className="text-3xl font-bold tracking-tight" data-testid="text-sector-heatmap-title">Sector Heatmap</h2>
           <p className="text-muted-foreground">Market sector performance overview</p>
-          <p className="text-xs text-muted-foreground/60 mt-1">
-            <span className="font-medium text-muted-foreground/80">Source:</span> Sector % changes from representative NSE sector ETF prices via <span className="font-medium">Yahoo Finance</span>. Prices are cached for 5 minutes; intraday data may lag by 15–20 minutes.
+          <p className="text-xs text-muted-foreground mt-1">
+            <span className="font-medium text-foreground/70">Source:</span> Sector % changes from representative NSE sector ETF prices via <span className="font-medium">Yahoo Finance</span>. Prices are cached for 5 minutes; intraday data may lag by 15–20 minutes.
           </p>
         </div>
         <div className="flex items-center gap-3">

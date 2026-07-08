@@ -731,8 +731,8 @@ export default function EtfResearch() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight">ETF Research</h2>
         <p className="text-muted-foreground">Analyse any global ETF or compare funds by geographic region.</p>
-        <p className="text-xs text-muted-foreground/60 mt-1">
-          <span className="font-medium text-muted-foreground/80">Source:</span> Live prices, historical returns, sector allocation, and top holdings from <span className="font-medium">Yahoo Finance</span>. Data is cached for 5 minutes; intraday prices may lag the exchange by 15–20 minutes.
+        <p className="text-xs text-muted-foreground mt-1">
+          <span className="font-medium text-foreground/70">Source:</span> Live prices, historical returns, sector allocation, and top holdings from <span className="font-medium">Yahoo Finance</span>. Data is cached for 5 minutes; intraday prices may lag the exchange by 15–20 minutes.
         </p>
       </div>
 
@@ -839,7 +839,7 @@ export default function EtfResearch() {
                 <Globe className="size-12 mx-auto text-muted-foreground/20" />
                 <div>
                   <p className="text-muted-foreground">Search for any ETF above, or pick a popular one below.</p>
-                  <p className="text-xs text-muted-foreground/60 mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     Tip: use the <strong>Regional Explorer</strong> tab to compare ETFs by geography.
                   </p>
                 </div>

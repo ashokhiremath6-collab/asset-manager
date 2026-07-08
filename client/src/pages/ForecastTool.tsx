@@ -696,8 +696,8 @@ export default function ForecastTool() {
         <p className="text-sm text-muted-foreground mt-1">
           Fundamental earnings-based price targets — normalizes temporary disruptions and projects growth trajectory
         </p>
-        <p className="text-xs text-muted-foreground/60 mt-1">
-          <span className="font-medium text-muted-foreground/80">Source:</span> Historical financials (EPS, revenue, margins, balance sheet) from <span className="font-medium">Screener.in</span> (BSE/NSE filings); live prices and analyst consensus targets from <span className="font-medium">Yahoo Finance</span>. Price targets are model outputs — not investment advice.
+        <p className="text-xs text-muted-foreground mt-1">
+          <span className="font-medium text-foreground/70">Source:</span> Historical financials (EPS, revenue, margins, balance sheet) from <span className="font-medium">Screener.in</span> (BSE/NSE filings); live prices and analyst consensus targets from <span className="font-medium">Yahoo Finance</span>. Price targets are model outputs — not investment advice.
         </p>
       </div>
 
@@ -1213,7 +1213,7 @@ export default function ForecastTool() {
                   {/* Target price tiles */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-low">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Low Target <span className="text-muted-foreground/60">· 12-mo</span></p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Low Target <span className="text-muted-foreground">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetLow != null ? `${cSym}${fmt(a.targetLow, 0)}` : "—"}</p>
                       {upsideLow != null && (
                         <p className={`text-[11px] ${upsideLow >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideLow, 0)} vs current</p>
@@ -1227,11 +1227,11 @@ export default function ForecastTool() {
                       )}
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-median">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Median Target <span className="text-muted-foreground/60">· 12-mo</span></p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">Median Target <span className="text-muted-foreground">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetMedian != null ? `${cSym}${fmt(a.targetMedian, 0)}` : "—"}</p>
                     </div>
                     <div className="rounded-lg border bg-muted/20 p-3" data-testid="tile-analyst-high">
-                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">High Target <span className="text-muted-foreground/60">· 12-mo</span></p>
+                      <p className="text-[11px] text-muted-foreground uppercase tracking-wide">High Target <span className="text-muted-foreground">· 12-mo</span></p>
                       <p className="text-lg font-mono font-semibold mt-0.5">{a.targetHigh != null ? `${cSym}${fmt(a.targetHigh, 0)}` : "—"}</p>
                       {upsideHigh != null && (
                         <p className={`text-[11px] ${upsideHigh >= 0 ? "text-emerald-500" : "text-red-400"}`}>{fmtPct(upsideHigh, 0)} vs current</p>
@@ -1447,7 +1447,7 @@ export default function ForecastTool() {
                       </td>
                       <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
                         Type your EPS estimate.<br />
-                        <span className="text-muted-foreground/60">Leave blank to use model.</span>
+                        <span className="text-muted-foreground">Leave blank to use model.</span>
                       </td>
                       {forecast.projections.map((p: any) => {
                         const isOverridden = !!customEPS[p.year]?.trim() && !isNaN(parseFloat(customEPS[p.year])) && parseFloat(customEPS[p.year]) > 0;
@@ -1502,7 +1502,7 @@ export default function ForecastTool() {
                       </td>
                       <td className="px-3 py-2.5 text-[11px] text-muted-foreground">
                         Override exit PE per scenario.<br />
-                        <span className="text-muted-foreground/60">Leave blank to use model.</span>
+                        <span className="text-muted-foreground">Leave blank to use model.</span>
                       </td>
                       <td colSpan={forecast.projections.length} className="px-3 py-2.5">
                         <div className="flex items-center justify-end gap-3">
@@ -1602,7 +1602,7 @@ export default function ForecastTool() {
                             <span className="ml-1 text-amber-500">(peer-adj. from {((forecast.assumptions as any).rawCurrentPE as number).toFixed(0)})</span>
                           )}
                         </div>
-                        <div className="text-[10px] text-muted-foreground/60">60% trend + 40% long-run mean</div>
+                        <div className="text-[10px] text-muted-foreground">60% trend + 40% long-run mean</div>
                       </td>
                       {forecast.projections.map((p: any) => {
                         const effEPS = getEffectiveEPS(p.year, p.projectedEPS);
@@ -1640,7 +1640,7 @@ export default function ForecastTool() {
                             ? <span className="ml-1 text-yellow-600 dark:text-yellow-400">(custom, model {forecast.assumptions.bullPE.toFixed(0)})</span>
                             : <> (re-rated +15%)</>}
                         </div>
-                        <div className="text-[10px] text-muted-foreground/60">Full trend, capped 22%</div>
+                        <div className="text-[10px] text-muted-foreground">Full trend, capped 22%</div>
                       </td>
                       {forecast.projections.map((p: any) => {
                         const effEPS = getEffectiveEPS(p.year, p.projectedEPSBull);
@@ -2714,7 +2714,7 @@ export default function ForecastTool() {
                     plus (b) a terminal value at the end of year {forecast.reverseDCF!.horizon} (= EPS in that year × exit PE).
                     We solve numerically (bisection) for the single growth rate <code>g</code> that makes those two sides match.
                   </p>
-                  <p className="font-mono text-[10px] text-muted-foreground/80">
+                  <p className="font-mono text-[10px] text-foreground/70">
                     Price = Σ(t=1..{forecast.reverseDCF!.horizon}) [EPS₀·(1+g)<sup>t</sup> / (1+r)<sup>t</sup>] &nbsp;+&nbsp; EPS₀·(1+g)<sup>{forecast.reverseDCF!.horizon}</sup>·PE / (1+r)<sup>{forecast.reverseDCF!.horizon}</sup>
                   </p>
                   <p>
@@ -2809,7 +2809,7 @@ export default function ForecastTool() {
                 </div>
                 <div className="flex justify-between md:flex-col col-span-2">
                   <span className="text-muted-foreground">Methodology</span>
-                  <span className="text-muted-foreground/80">Log-linear regression → mean reversion to {isIndianData ? '12%' : 'market-specific'} long-run rate · Each scenario uses independent EPS growth + PE assumption · Data: {isIndianData ? 'Screener.in' : 'Yahoo Finance'}</span>
+                  <span className="text-foreground/70">Log-linear regression → mean reversion to {isIndianData ? '12%' : 'market-specific'} long-run rate · Each scenario uses independent EPS growth + PE assumption · Data: {isIndianData ? 'Screener.in' : 'Yahoo Finance'}</span>
                 </div>
               </div>
             </CardContent>

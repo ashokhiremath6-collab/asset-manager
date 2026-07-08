@@ -99,8 +99,8 @@ export default function SIFDirectory() {
           <p className="text-sm text-muted-foreground mt-1">
             SEBI Specialised Investment Funds — public reference data.
           </p>
-          <p className="text-xs text-muted-foreground/60 mt-1">
-            <span className="font-medium text-muted-foreground/80">Source:</span> Fund details sourced from <span className="font-medium">SEBI regulatory disclosures</span> and AMFI. NAV data from <span className="font-medium">AMFI / mfapi.in</span>. Data is for reference only — verify with the fund manager or SEBI before investing.
+          <p className="text-xs text-muted-foreground mt-1">
+            <span className="font-medium text-foreground/70">Source:</span> Fund details sourced from <span className="font-medium">SEBI regulatory disclosures</span> and AMFI. NAV data from <span className="font-medium">AMFI / mfapi.in</span>. Data is for reference only — verify with the fund manager or SEBI before investing.
           </p>
         </div>
         {isAdmin && (

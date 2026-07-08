@@ -605,7 +605,7 @@ export default function PmsLeagueTable() {
               <span className="ml-2">· Data as of {schemes[0].asOfDate}</span>
             )}
           </p>
-          <p className="text-xs text-muted-foreground/70 mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             Source: <span className="font-medium text-muted-foreground">PMS AIF World QRC</span> — published performance data for Indian PMS/AIF strategies.
             Returns, Alpha, Sharpe, Info Ratio and AUM figures are sourced directly from the QRC report and are gross of fees unless noted.
             This is a reference catalog — not your portfolio.
@@ -862,8 +862,8 @@ export default function PmsLeagueTable() {
             Funds tagged <span className="inline-flex items-center text-[10px] px-1 border border-amber-500 text-amber-600 rounded mx-0.5 align-middle">&lt;3yr</span> show "—" for periods longer than their track record; use the Since Inception (SI) column to compare them.
             Downside Protection Score (0–10) based on SD, Beta, +ve Months, Consistency. Click any row to see Score Breakdown.
           </p>
-          <p className="border-t border-border/40 pt-1 text-muted-foreground/60">
-            <span className="font-medium text-muted-foreground/80">Data source:</span> PMS AIF World QRC — published report of Indian PMS &amp; AIF strategies.
+          <p className="border-t border-border/40 pt-1 text-muted-foreground">
+            <span className="font-medium text-foreground/70">Data source:</span> PMS AIF World QRC — published report of Indian PMS &amp; AIF strategies.
             All return, risk, and AUM figures are sourced from this catalog and are gross of fees unless otherwise stated.
             Data is <em>not</em> computed by Equity Decision Desk from underlying NAVs; it is reproduced from the QRC report
             {schemes.length > 0 && schemes[0].asOfDate ? ` as of ${schemes[0].asOfDate}` : ""}.
@@ -1077,7 +1077,7 @@ function ExpandedDetail({ scheme: s, allSchemes }: { scheme: PmsScheme; allSchem
       <div>
         <h4 className="text-xs font-semibold text-muted-foreground mb-2.5 uppercase tracking-wide flex items-center gap-1.5">
           <Star className="h-3.5 w-3.5" /> Score Breakdown
-          <span className="text-[10px] font-normal normal-case ml-1 text-muted-foreground/60">— how each factor contributes to the composite score</span>
+          <span className="text-[10px] font-normal normal-case ml-1 text-muted-foreground">— how each factor contributes to the composite score</span>
         </h4>
         <div className="space-y-1.5">
           {breakdown.map((comp) => {

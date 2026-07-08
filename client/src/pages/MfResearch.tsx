@@ -357,8 +357,8 @@ export default function MfResearch() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight">MF Research</h2>
         <p className="text-muted-foreground">Deep-dive any mutual fund, or screen a theme to compare all funds side by side.</p>
-        <p className="text-xs text-muted-foreground/60 mt-1">
-          <span className="font-medium text-muted-foreground/80">Source:</span> NAV history, trailing returns, and risk metrics from <span className="font-medium">AMFI / mfapi.in</span>; fund details and AUM from <span className="font-medium">Groww API</span>. Composite quality score (0–5) is computed by this application using returns, risk, and cost factors.
+        <p className="text-xs text-muted-foreground mt-1">
+          <span className="font-medium text-foreground/70">Source:</span> NAV history, trailing returns, and risk metrics from <span className="font-medium">AMFI / mfapi.in</span>; fund details and AUM from <span className="font-medium">Groww API</span>. Composite quality score (0–5) is computed by this application using returns, risk, and cost factors.
         </p>
       </div>
 
@@ -444,7 +444,7 @@ export default function MfResearch() {
               <CardContent className="py-20 text-center space-y-3">
                 <BarChart3 className="size-12 mx-auto text-muted-foreground/20" />
                 <p className="text-muted-foreground">Search for any mutual fund to view a full research profile.</p>
-                <p className="text-xs text-muted-foreground/60">Covers returns, risk, portfolio holdings, and quality score.</p>
+                <p className="text-xs text-muted-foreground">Covers returns, risk, portfolio holdings, and quality score.</p>
                 <p className="text-xs text-muted-foreground/50 pt-2">
                   Want to compare funds in a theme?{" "}
                   <button className="underline underline-offset-2 hover:text-foreground" onClick={() => setActiveTab("screener")}>
