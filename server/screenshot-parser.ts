@@ -261,20 +261,24 @@ STEP 1 — Classify the document. Set "documentType" to exactly one of:
 - "other"              — Any other document (insurance, salary slip, tax doc, invoice, etc.)
 
 STEP 2 — Only if documentType is "pms_statement", extract these headline figures (set all to null for any other document type):
-- fundName: The PMS scheme / strategy name if shown (e.g. "Girik Multicap Growth PMS"). null if not clear.
+- fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
 - asOfDate: The valuation / "as on" date. Format "YYYY-MM-DD". null if not found.
-- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value". Plain number, strip currency symbols and commas.
-- currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation". Plain number.
+- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in". Plain number, strip currency symbols and commas.
+- currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number.
 - irrPct: Annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". Percentage number (e.g. 18.42 for 18.42%). null if none.
-- r1m: 1-month return % (label: "1M" / "1 Month"). null if not shown.
-- r3m: 3-month return % (label: "3M" / "3 Months"). null if not shown.
-- r1y: 1-year return % (label: "1Y" / "1 Year" / "12M"). null if not shown.
-- r3y: 3-year CAGR % (label: "3Y"). null if not shown.
-- r5y: 5-year CAGR % (label: "5Y"). null if not shown.
-- rSI: Since inception CAGR % (label: "SI" / "Inception" / "Since Inception"). Same as irrPct if only one inception figure.
+
+PERFORMANCE TABLE — Most PMS statements include a returns table comparing Portfolio vs Benchmark across periods. Extract the PORTFOLIO / STRATEGY column (NOT the Benchmark/Index column) for each period:
+- r1m: 1-month portfolio return % — look for any of: "1M" / "1 Month" / "1 Months" / "Last 1 Month" / "Last Month" / "MTD" / "One Month". null if not shown.
+- r3m: 3-month portfolio return % — look for: "3M" / "3 Month" / "3 Months" / "Last 3 Months" / "Quarter" / "QTD". null if not shown.
+- r1y: 1-year portfolio return % — look for: "1Y" / "1 Year" / "12M" / "12 Months" / "Last 1 Year" / "Last Year" / "Annual" / "YTD" (only if the statement period is 1 year). null if not shown.
+- r3y: 3-year CAGR % — look for: "3Y" / "3 Year" / "3 Years" / "Last 3 Years". null if not shown.
+- r5y: 5-year CAGR % — look for: "5Y" / "5 Year" / "5 Years" / "Last 5 Years". null if not shown.
+- rSI: Since inception portfolio CAGR / annualised return % — look for: "SI" / "Since Inception" / "Inception" / "Inception to Date" / "ITD" / "From Inception". Same as irrPct if only one inception figure is shown.
+
+IMPORTANT: When a PDF table is flattened into text, rows may appear concatenated. Look for the pattern: [period label] [portfolio %] [benchmark %] [alpha %] — always take the first % value (portfolio), not the second (benchmark).
 
 Rules:
-- All return values are percentage numbers (e.g. 18.42, not 0.1842).
+- All return values are percentage numbers (e.g. 18.42 for 18.42%, NOT 0.1842).
 - Amounts are absolute rupees; if stated in Lakhs/Crores, convert to absolute rupees.
 - Return STRICT JSON: {"documentType":string,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null}. No commentary.`;
 
