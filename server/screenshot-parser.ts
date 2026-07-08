@@ -1,4 +1,46 @@
 import { openai } from "./replit_integrations/image/client";
+import { spawnSync } from "child_process";
+import { writeFileSync, readFileSync, unlinkSync, readdirSync } from "fs";
+import { join } from "path";
+import { tmpdir } from "os";
+
+/**
+ * Renders the first `maxPages` pages of a PDF buffer to PNG images using the
+ * system `pdftoppm` binary (pre-installed in the Replit environment).
+ * Returns an array of PNG Buffers (one per page rendered).
+ */
+async function pdfPagesToPng(pdfBuffer: Buffer, maxPages = 2): Promise<Buffer[]> {
+  const id = `pms-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const tmpPdf = join(tmpdir(), `${id}.pdf`);
+  const tmpOut = join(tmpdir(), id);
+  const images: Buffer[] = [];
+  try {
+    writeFileSync(tmpPdf, pdfBuffer);
+    const result = spawnSync(
+      "pdftoppm",
+      ["-r", "150", "-f", "1", "-l", String(maxPages), "-png", tmpPdf, tmpOut],
+      { timeout: 30_000 },
+    );
+    if (result.status !== 0) {
+      console.warn("[pms-parser] pdftoppm failed:", result.stderr?.toString());
+      return [];
+    }
+    // pdftoppm names output files like <prefix>-1.png, <prefix>-01.png, etc.
+    const dir = tmpdir();
+    const base = `${id}-`;
+    const files = readdirSync(dir)
+      .filter(f => f.startsWith(base) && f.endsWith(".png"))
+      .sort();
+    for (const f of files.slice(0, maxPages)) {
+      const p = join(dir, f);
+      images.push(readFileSync(p));
+      try { unlinkSync(p); } catch { /* ignore */ }
+    }
+  } finally {
+    try { unlinkSync(tmpPdf); } catch { /* ignore */ }
+  }
+  return images;
+}
 
 interface ParsedHolding {
   companyName: string;
@@ -337,6 +379,7 @@ export async function parsePmsStatement(
       if (!jsonMatch) return empty(["Could not read the statement figures from the image. Try a clearer screenshot."]);
       parsed = JSON.parse(jsonMatch[0]);
     } else if (isPdf) {
+      // ── Step 1: extract text layer ──────────────────────────────────────
       const { PDFParse } = await import("pdf-parse");
       let text = "";
       try {
@@ -346,17 +389,87 @@ export async function parsePmsStatement(
       } catch {
         text = "";
       }
-      if (!text.trim()) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: "You extract PMS account-level figures from statements. Return strict JSON only." },
-          { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
-        ],
-        response_format: { type: "json_object" },
-        temperature: 0,
-      });
-      parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
+
+      // ── Step 2: text-based pass (if text layer exists) ──────────────────
+      let textParsed: any = null;
+      if (text.trim()) {
+        const resp = await openai.chat.completions.create({
+          model: "gpt-4o",
+          messages: [
+            { role: "system", content: "You extract PMS account-level figures from statements. Return strict JSON only." },
+            { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
+          ],
+          response_format: { type: "json_object" },
+          temperature: 0,
+        });
+        textParsed = JSON.parse(resp.choices[0]?.message?.content || "{}");
+      }
+
+      // ── Step 3: vision fallback ──────────────────────────────────────────
+      // Many PMS statements render their performance-returns table as an image
+      // inside the PDF (not selectable text).  When text extraction confirms it
+      // IS a PMS document but all period returns are null, render the first two
+      // pages via pdftoppm and re-run GPT-4o vision to capture the table.
+      const allReturnsMissing = (p: any) =>
+        p?.isPmsDocument === true &&
+        p?.r1m == null && p?.r3m == null && p?.r1y == null &&
+        p?.r3y == null && p?.r5y == null && p?.rSI == null;
+
+      const needsVision = !text.trim() || allReturnsMissing(textParsed);
+
+      if (needsVision) {
+        try {
+          const pngPages = await pdfPagesToPng(buffer, 2);
+          if (pngPages.length > 0) {
+            const visionContent: any[] = [{ type: "text", text: PMS_STATEMENT_PROMPT }];
+            for (const png of pngPages) {
+              visionContent.push({
+                type: "image_url",
+                image_url: { url: `data:image/png;base64,${png.toString("base64")}`, detail: "high" },
+              });
+            }
+            const vResp = await openai.chat.completions.create({
+              model: "gpt-4o",
+              messages: [{ role: "user", content: visionContent }],
+              max_tokens: 1024,
+              temperature: 0,
+            });
+            const vText = vResp.choices[0]?.message?.content || "";
+            const vMatch = vText.match(/\{[\s\S]*\}/);
+            const visionParsed = vMatch ? JSON.parse(vMatch[0]) : null;
+            if (visionParsed) {
+              if (!textParsed || !textParsed.isPmsDocument) {
+                // No usable text pass at all — use vision result entirely
+                parsed = visionParsed;
+              } else {
+                // Merge: text pass is authoritative for amounts; vision fills
+                // the period returns that text missed.
+                parsed = {
+                  ...textParsed,
+                  r1m:  textParsed.r1m  ?? visionParsed.r1m,
+                  r3m:  textParsed.r3m  ?? visionParsed.r3m,
+                  r1y:  textParsed.r1y  ?? visionParsed.r1y,
+                  r3y:  textParsed.r3y  ?? visionParsed.r3y,
+                  r5y:  textParsed.r5y  ?? visionParsed.r5y,
+                  rSI:  textParsed.rSI  ?? visionParsed.rSI,
+                  irrPct: textParsed.irrPct ?? visionParsed.irrPct,
+                };
+              }
+            } else {
+              parsed = textParsed;
+            }
+          } else {
+            parsed = textParsed;
+          }
+        } catch (vErr: any) {
+          console.warn("[pms-parser] vision fallback failed:", vErr.message);
+          parsed = textParsed;
+        }
+      } else {
+        parsed = textParsed;
+      }
+
+      if (!parsed) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
     } else {
       return empty(["Unsupported file type. Upload a PDF or an image (PNG/JPG)."]);
     }

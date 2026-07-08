@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, AlertTriangle, XCircle, Pencil, Check, X } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -792,15 +792,27 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                       <td className="px-4 py-2.5 text-right">
                         <div className="flex items-center justify-end gap-1">
                           {s.hasAttachment && (
-                            <a
-                              href={`/api/snapshots/${s.snapshotId}/attachment`}
-                              download
-                              className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
-                              title="Download original statement"
-                              data-testid={`button-download-statement-${s.snapshotId}`}
-                            >
-                              <Download className="size-3.5" />
-                            </a>
+                            <>
+                              <a
+                                href={`/api/snapshots/${s.snapshotId}/attachment?inline=1`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                                title="View original statement"
+                                data-testid={`button-view-statement-${s.snapshotId}`}
+                              >
+                                <Eye className="size-3.5" />
+                              </a>
+                              <a
+                                href={`/api/snapshots/${s.snapshotId}/attachment`}
+                                download
+                                className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                                title="Download original statement"
+                                data-testid={`button-download-statement-${s.snapshotId}`}
+                              >
+                                <Download className="size-3.5" />
+                              </a>
+                            </>
                           )}
                           {!isWR && (
                             <button

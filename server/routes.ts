@@ -2156,7 +2156,9 @@ export async function registerRoutes(
       const att = await storage.getStatementAttachment(snapshot.id);
       if (!att) { res.status(404).json({ message: "No attachment for this statement" }); return; }
       res.setHeader("Content-Type", att.mimeType);
-      res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(att.fileName)}"`);
+      const inline = req.query.inline === "1";
+      const disposition = inline ? "inline" : "attachment";
+      res.setHeader("Content-Disposition", `${disposition}; filename="${encodeURIComponent(att.fileName)}"`);
       res.send(att.fileData);
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to fetch attachment" });
