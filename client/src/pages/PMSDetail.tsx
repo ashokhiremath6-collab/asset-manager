@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, AlertTriangle, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -410,6 +410,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [parseWarning, setParseWarning] = useState<{ type: "wrong_doc" | "partial"; message: string } | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
 
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
@@ -418,6 +419,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setFileName(null);
     setUploadedFile(null);
     setParsing(false);
+    setParseWarning(null);
     setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
   };
 
@@ -426,8 +428,18 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setFileName(file.name);
     setUploadedFile(file);
     setParsing(true);
+    setParseWarning(null);
     try {
       const r = await api.parsePmsStatement(portfolioId, file);
+
+      // Wrong document type — AI classified it as something other than a PMS statement
+      const isWrongDoc = r.documentType && r.documentType !== "pms_statement";
+      if (isWrongDoc) {
+        setParseWarning({ type: "wrong_doc", message: r.errors?.[0] || "This does not appear to be a PMS statement." });
+        // Don't populate form — leave it blank so user must upload the correct file
+        return;
+      }
+
       setForm({
         asOfDate: r.asOfDate || "",
         invested: r.invested != null ? String(r.invested) : "",
@@ -440,13 +452,14 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         r5y: r.r5y != null ? String(r.r5y) : "",
         rSI: r.rSI != null ? String(r.rSI) : "",
       });
+
       if (r.errors && r.errors.length > 0) {
-        toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
+        setParseWarning({ type: "partial", message: r.errors.join(" ") });
       } else {
         toast({ title: "Extracted", description: "Review the figures below, then save." });
       }
     } catch (err: any) {
-      toast({ title: "Could not read statement", description: err.message, variant: "destructive" });
+      setParseWarning({ type: "wrong_doc", message: err.message || "Could not read the statement." });
     } finally {
       setParsing(false);
     }
@@ -480,7 +493,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing;
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing && parseWarning?.type !== "wrong_doc";
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -514,6 +527,23 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
             <span className="text-sm font-medium">{parsing ? "Reading…" : "Drop statement or click to upload"}</span>
             <span className="text-[11px] text-muted-foreground">{fileName || "PDF, PNG or JPG"}</span>
           </label>
+
+          {parseWarning && (
+            <div
+              className={`flex gap-2.5 rounded-md border px-3 py-2.5 text-sm ${
+                parseWarning.type === "wrong_doc"
+                  ? "border-red-400/40 bg-red-500/10 text-red-700 dark:text-red-400"
+                  : "border-amber-400/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+              }`}
+              data-testid="alert-parse-warning"
+            >
+              {parseWarning.type === "wrong_doc"
+                ? <XCircle className="size-4 mt-0.5 shrink-0" />
+                : <AlertTriangle className="size-4 mt-0.5 shrink-0" />
+              }
+              <span>{parseWarning.message}</span>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1 col-span-2">
