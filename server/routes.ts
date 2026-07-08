@@ -28,6 +28,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
+import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
@@ -1032,15 +1033,37 @@ export async function registerRoutes(
     res.json(allUsers.map(u => ({ id: u.id, username: u.username, email: u.email ?? null })));
   });
 
-  // Refresh PMS industry data from public disclosures (re-seeds the industry catalog)
+  // Refresh PMS industry data: re-seeds scheme catalog AND fetches live APMI industry stats
   app.post("/api/admin/refresh-pms-data", requireSystemAdmin, async (req: Request, res: Response) => {
     try {
+      // Seed/update scheme performance catalog from public PMS disclosures
       await seedPmsIndustrySchemes();
       const schemes = await storage.getPmsIndustrySchemes();
-      res.json({ message: `PMS industry data refreshed: ${schemes.length} schemes`, count: schemes.length, refreshedAt: new Date().toISOString() });
+
+      // Fetch live APMI industry aggregate statistics (AUM totals, client counts, flows)
+      // APMI only publishes industry-level stats — individual scheme data is not in their compendium
+      const apmiStats = await refreshApmiStats();
+
+      res.json({
+        message: `PMS data refreshed: ${schemes.length} schemes. APMI industry stats: ${apmiStats.source}`,
+        schemeCount: schemes.length,
+        apmiStats,
+        refreshedAt: new Date().toISOString(),
+      });
     } catch (err: any) {
       console.error("[admin] PMS data refresh error:", err);
       res.status(500).json({ message: "PMS data refresh failed", error: err.message });
+    }
+  });
+
+  // APMI industry statistics (aggregate AUM, client counts — monthly data from apmiindia.org)
+  app.get("/api/apmi/industry-stats", async (req: Request, res: Response) => {
+    if (!req.isAuthenticated()) { res.status(401).json({ message: "Not authenticated" }); return; }
+    try {
+      const stats = await fetchApmiIndustryStats();
+      res.json(stats);
+    } catch (err: any) {
+      res.status(500).json({ message: "Failed to fetch APMI stats", error: err.message });
     }
   });
 

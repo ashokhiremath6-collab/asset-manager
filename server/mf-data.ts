@@ -655,6 +655,28 @@ async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
   if (allSchemesCache && Date.now() - allSchemesCacheTs < ALL_SCHEMES_TTL) return allSchemesCache;
   if (allSchemesFetchPromise) return allSchemesFetchPromise;
   allSchemesFetchPromise = (async () => {
+    // PRIMARY: AMFI scheme master — authoritative catalog from AMFI India
+    // Contains 16k+ schemes with AMC name, category, launch date, ISIN.
+    // Preferred over mfapi.in because it is the authoritative source and always available.
+    try {
+      const amfiMaster = await fetchAmfiSchemeMaster();
+      if (amfiMaster.size > 0) {
+        const schemes: AllSchemeEntry[] = Array.from(amfiMaster.values()).map(s => ({
+          schemeCode: parseInt(s.code, 10),
+          schemeName: s.navName || s.schemeName,
+          fundHouse: s.amc,
+        }));
+        allSchemesCache = schemes;
+        allSchemesCacheTs = Date.now();
+        console.log(`[amfi] Loaded ${schemes.length} schemes from AMFI master catalog (primary)`);
+        return schemes;
+      }
+    } catch (amfiErr: any) {
+      console.warn("[amfi] AMFI scheme master unavailable, falling back to mfapi.in:", amfiErr.message);
+    }
+
+    // FALLBACK: mfapi.in full scheme list
+    // Used only when AMFI master is unreachable.
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 30000);
@@ -664,29 +686,10 @@ async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
       const data: AllSchemeEntry[] = await res.json();
       allSchemesCache = data;
       allSchemesCacheTs = Date.now();
-      console.log(`[mfapi] Loaded ${data.length} schemes for local search`);
+      console.log(`[mfapi] Fallback: loaded ${data.length} schemes from mfapi.in`);
       return data;
     } catch (err: any) {
       console.warn("[mfapi] Could not fetch full scheme list:", err.message);
-      // Fallback: build scheme list from AMFI master catalog (authoritative, always available)
-      if (!allSchemesCache) {
-        try {
-          const amfiMaster = await fetchAmfiSchemeMaster();
-          if (amfiMaster.size > 0) {
-            const fallback: AllSchemeEntry[] = Array.from(amfiMaster.values()).map(s => ({
-              schemeCode: parseInt(s.code, 10),
-              schemeName: s.navName || s.schemeName,
-              fundHouse: s.amc,
-            }));
-            allSchemesCache = fallback;
-            allSchemesCacheTs = Date.now();
-            console.log(`[amfi] Using AMFI master as fallback scheme list: ${fallback.length} schemes`);
-            return fallback;
-          }
-        } catch (amfiErr: any) {
-          console.warn("[amfi] Fallback scheme list from AMFI also failed:", amfiErr.message);
-        }
-      }
       return allSchemesCache || [];
     } finally {
       allSchemesFetchPromise = null;
@@ -695,8 +698,9 @@ async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
   return allSchemesFetchPromise;
 }
 
-// Warm up scheme list on module load (non-blocking)
-fetchAllSchemes().catch(() => {});
+// Warm up scheme list — deferred via setImmediate so all module-level let variables
+// (including AMFI cache vars declared later in this file) are initialized first.
+setImmediate(() => fetchAllSchemes().catch(() => {}));
 
 function localSearchSchemes(query: string, schemes: AllSchemeEntry[]): MfSearchResult[] {
   const STOP = new Set(["fund", "funds", "mf", "scheme", "plan", "option", "regular", "direct", "the", "and", "of", "in", "for", "payout", "reinvestment", "idcw", "dividend", "cumulative", "growth", "quarterly", "monthly", "annual", "half", "yearly"]);

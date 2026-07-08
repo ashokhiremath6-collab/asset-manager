@@ -606,7 +606,8 @@ export default function PmsLeagueTable() {
             )}
           </p>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Source: <span className="font-medium text-muted-foreground">Public PMS Disclosures</span> — returns and risk metrics derived from SEBI-mandated quarterly performance disclosures by portfolio managers.
+            Scheme returns &amp; risk metrics: <span className="font-medium text-muted-foreground">SEBI-mandated quarterly PMS disclosures</span>.
+            Industry AUM &amp; flow data: <span className="font-medium text-muted-foreground">APMI (apmiindia.org)</span>.
             Returns, Alpha, Sharpe, and Info Ratio figures are gross of fees unless noted.
             This is a reference catalog — not your portfolio.
           </p>
