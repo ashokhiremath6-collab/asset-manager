@@ -284,10 +284,26 @@ function coerceNum(v: any): number | null {
   return isFinite(n) ? n : null;
 }
 
+/** Returns true if the two fund names share at least one meaningful token. */
+function fundNamesMatch(expected: string, extracted: string): boolean {
+  const stop = new Set([
+    "pms", "fund", "portfolio", "scheme", "equity", "multicap", "growth",
+    "capital", "management", "services", "india", "the", "and", "of",
+    "select", "large", "mid", "small", "cap", "value", "focused", "flexi",
+    "consistent", "compounders", "opportunities", "special", "situations",
+  ]);
+  const tok = (s: string) =>
+    s.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
+      .filter(t => t.length > 2 && !stop.has(t));
+  const expSet = new Set(tok(expected));
+  return tok(extracted).some(t => expSet.has(t));
+}
+
 export async function parsePmsStatement(
   buffer: Buffer,
   mimeType: string,
   originalName?: string,
+  expectedFundName?: string,
 ): Promise<PmsStatementParseResult> {
   const empty = (errors: string[], documentType: string | null = null): PmsStatementParseResult => ({
     fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null,
@@ -373,6 +389,13 @@ export async function parsePmsStatement(
 
   const errors: string[] = [];
 
+  const extractedFundName = parsed?.fundName ? String(parsed.fundName).trim() : null;
+
+  // Warn if the extracted fund name clearly belongs to a different fund house
+  if (expectedFundName && extractedFundName && !fundNamesMatch(expectedFundName, extractedFundName)) {
+    errors.push(`This looks like a ${extractedFundName} statement, not ${expectedFundName}. Please check you uploaded the correct document.`);
+  }
+
   if (currentValue == null && invested == null) {
     errors.push("Could not find invested/current value in the statement — please enter the figures manually.");
   }
@@ -380,7 +403,7 @@ export async function parsePmsStatement(
   const rSI = normPct(parsed?.rSI) ?? irrPct;
 
   return {
-    fundName: parsed?.fundName ? String(parsed.fundName).trim() : null,
+    fundName: extractedFundName,
     asOfDate: parsed?.asOfDate ? String(parsed.asOfDate).trim() : null,
     invested,
     currentValue,

@@ -84,9 +84,10 @@ export const api = {
   confirmSnapshot: (data: any) =>
     fetchAPI("/snapshots/confirm", { method: "POST", body: JSON.stringify(data) }),
 
-  parsePmsStatement: async (portfolioId: string, file: File) => {
+  parsePmsStatement: async (portfolioId: string, file: File, expectedFundName?: string) => {
     const formData = new FormData();
     formData.append("file", file);
+    if (expectedFundName) formData.append("expectedFundName", expectedFundName);
     const res = await fetch(`${API_BASE}/pms/${portfolioId}/statement/parse`, {
       method: "POST",
       body: formData,

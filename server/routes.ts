@@ -1903,7 +1903,8 @@ export async function registerRoutes(
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
       const { parsePmsStatement } = await import("./screenshot-parser");
-      const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
+      const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
+      const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to parse statement" });

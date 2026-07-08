@@ -430,7 +430,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setParsing(true);
     setParseWarning(null);
     try {
-      const r = await api.parsePmsStatement(portfolioId, file);
+      const r = await api.parsePmsStatement(portfolioId, file, fundName);
 
       // Hard-block: server signals non-PMS document
       const isHardBlock = r.documentType === "non_pms";
