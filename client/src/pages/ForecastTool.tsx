@@ -696,6 +696,9 @@ export default function ForecastTool() {
         <p className="text-sm text-muted-foreground mt-1">
           Fundamental earnings-based price targets — normalizes temporary disruptions and projects growth trajectory
         </p>
+        <p className="text-xs text-muted-foreground/60 mt-1">
+          <span className="font-medium text-muted-foreground/80">Source:</span> Historical financials (EPS, revenue, margins, balance sheet) from <span className="font-medium">Screener.in</span> (BSE/NSE filings); live prices and analyst consensus targets from <span className="font-medium">Yahoo Finance</span>. Price targets are model outputs — not investment advice.
+        </p>
       </div>
 
       {/* Search */}

@@ -279,6 +279,9 @@ export default function ForensicAnalysis() {
         <p className="text-sm text-muted-foreground mt-1">
           Are the profits real? Analyse P&amp;L, Balance Sheet, and Cash Flows for earnings quality and manipulation signals.
         </p>
+        <p className="text-xs text-muted-foreground/60 mt-1">
+          <span className="font-medium text-muted-foreground/80">Source:</span> Financial statements (P&amp;L, Balance Sheet, Cash Flow) from <span className="font-medium">Screener.in</span> — sourced from BSE/NSE filings. Beneish M-Score, accrual ratios, and FCF are computed by this application from the reported figures.
+        </p>
       </div>
 
       {/* Search */}

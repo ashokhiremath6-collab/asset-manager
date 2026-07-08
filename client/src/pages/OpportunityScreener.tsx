@@ -521,6 +521,9 @@ export default function OpportunityScreener() {
             <TrendingUp className="size-6 text-primary" /> Opportunity Screener
           </h1>
           <p className="text-sm text-muted-foreground">Growth × Value composite across Nifty 500 and S&amp;P 500.</p>
+          <p className="text-xs text-muted-foreground/60 mt-1">
+            <span className="font-medium text-muted-foreground/80">Source:</span> Valuation and growth metrics (P/E, EPS growth, ROCE, debt ratios) from <span className="font-medium">Screener.in</span> and <span className="font-medium">Yahoo Finance</span>. Composite scores are computed by this application — not investment advice.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           {isAdmin && (

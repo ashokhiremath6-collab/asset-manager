@@ -731,6 +731,9 @@ export default function EtfResearch() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight">ETF Research</h2>
         <p className="text-muted-foreground">Analyse any global ETF or compare funds by geographic region.</p>
+        <p className="text-xs text-muted-foreground/60 mt-1">
+          <span className="font-medium text-muted-foreground/80">Source:</span> Live prices, historical returns, sector allocation, and top holdings from <span className="font-medium">Yahoo Finance</span>. Data is cached for 5 minutes; intraday prices may lag the exchange by 15–20 minutes.
+        </p>
       </div>
 
       {/* Tabs */}

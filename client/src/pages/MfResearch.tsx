@@ -357,6 +357,9 @@ export default function MfResearch() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight">MF Research</h2>
         <p className="text-muted-foreground">Deep-dive any mutual fund, or screen a theme to compare all funds side by side.</p>
+        <p className="text-xs text-muted-foreground/60 mt-1">
+          <span className="font-medium text-muted-foreground/80">Source:</span> NAV history, trailing returns, and risk metrics from <span className="font-medium">AMFI / mfapi.in</span>; fund details and AUM from <span className="font-medium">Groww API</span>. Composite quality score (0–5) is computed by this application using returns, risk, and cost factors.
+        </p>
       </div>
 
       {/* ── Tabs ── */}

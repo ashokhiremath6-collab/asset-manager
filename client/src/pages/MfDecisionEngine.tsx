@@ -1017,6 +1017,9 @@ export default function MfDecisionEngine() {
           <p className="text-sm text-muted-foreground mt-1">
             Benchmark-relative alpha scoring with risk-adjusted composite model. Compare your portfolio vs top market funds.
           </p>
+          <p className="text-xs text-muted-foreground/60 mt-1">
+            <span className="font-medium text-muted-foreground/80">Source:</span> NAV history and fund returns from <span className="font-medium">AMFI / mfapi.in</span>; fund details and category rankings from <span className="font-medium">Groww API</span>; benchmark index returns from <span className="font-medium">Yahoo Finance</span> (Nifty 500 TRI). Data is refreshed periodically and may lag by 1–2 business days.
+          </p>
         </div>
       </div>
 
