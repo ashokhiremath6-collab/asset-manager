@@ -108,6 +108,7 @@ export interface IStorage {
   getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
+  updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void>;
   deleteSnapshot(id: string): Promise<void>;
   saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void>;
   getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null>;
@@ -555,6 +556,16 @@ export class DatabaseStorage implements IStorage {
   async createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot> {
     const [created] = await db.insert(snapshots).values(snapshot).returning();
     return created;
+  }
+  async updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void> {
+    await db.update(snapshots).set({
+      r1m: returns.r1m,
+      r3m: returns.r3m,
+      r1y: returns.r1y,
+      r3y: returns.r3y,
+      r5y: returns.r5y,
+      rSI: returns.rSI,
+    }).where(eq(snapshots.id, id));
   }
   async deleteSnapshot(id: string): Promise<void> {
     await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, id));

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, AlertTriangle, XCircle } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, AlertTriangle, XCircle, Pencil, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -626,6 +626,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingReturnsId, setEditingReturnsId] = useState<string | null>(null);
+  const [editReturnsForm, setEditReturnsForm] = useState({ r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
 
   const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "₹";
 
@@ -659,6 +661,44 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
     },
     onError: () => toast({ title: "Could not delete statement", variant: "destructive" }),
   });
+
+  const updateReturnsMutation = useMutation({
+    mutationFn: (vars: { snapshotId: string; form: typeof editReturnsForm }) =>
+      fetch(`/api/snapshots/${vars.snapshotId}/returns`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          r1m:  vars.form.r1m  === "" ? null : Number(vars.form.r1m),
+          r3m:  vars.form.r3m  === "" ? null : Number(vars.form.r3m),
+          r1y:  vars.form.r1y  === "" ? null : Number(vars.form.r1y),
+          r3y:  vars.form.r3y  === "" ? null : Number(vars.form.r3y),
+          r5y:  vars.form.r5y  === "" ? null : Number(vars.form.r5y),
+          rSI:  vars.form.rSI  === "" ? null : Number(vars.form.rSI),
+        }),
+      }).then(r => { if (!r.ok) throw new Error("Update failed"); return r.json(); }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-statements", portfolioId] });
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return typeof k === "string" && (k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
+      }});
+      toast({ title: "Returns updated" });
+      setEditingReturnsId(null);
+    },
+    onError: () => toast({ title: "Could not save returns", variant: "destructive" }),
+  });
+
+  const startEditReturns = (s: any) => {
+    setEditReturnsForm({
+      r1m:  s.r1m  != null ? String(s.r1m)  : "",
+      r3m:  s.r3m  != null ? String(s.r3m)  : "",
+      r1y:  s.r1y  != null ? String(s.r1y)  : "",
+      r3y:  s.r3y  != null ? String(s.r3y)  : "",
+      r5y:  s.r5y  != null ? String(s.r5y)  : "",
+      rSI:  s.rSI  != null ? String(s.rSI)  : (s.irrPct != null ? String(s.irrPct) : ""),
+    });
+    setEditingReturnsId(s.snapshotId);
+  };
 
   if (!isLoading && statements.length === 0) return null;
 
@@ -703,7 +743,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   const gainPct = s.gainPct;
                   const isWR = s.source === "wealth-register";
                   return (
-                    <tr key={s.snapshotId} className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
+                    <Fragment key={s.snapshotId}>
+                    <tr className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
                       <td className="px-4 py-2.5 font-medium tabular-nums">
                         {s.asOfDate
                           ? new Date(s.asOfDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
@@ -743,9 +784,9 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                         {(s.rSI ?? s.irrPct) != null
                           ? <span className={(s.rSI ?? s.irrPct) >= 0 ? "text-emerald-500" : "text-red-400"}>{(s.rSI ?? s.irrPct).toFixed(2)}%</span>
                           : <span className="text-muted-foreground/40">—</span>}
-                        {/* Re-import nudge: only when rSI is also null, meaning imported before the period-return columns were added */}
+                        {/* Nudge when all period returns are missing — prompt the user to use the edit (pencil) button */}
                         {!isWR && s.rSI == null && s.r1m == null && s.r3m == null && s.r1y == null && (
-                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Re-import this statement to extract period returns">re-import</span>
+                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Click the pencil icon to enter period returns from this statement">enter returns ✏</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-right">
@@ -761,6 +802,16 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                               <Download className="size-3.5" />
                             </a>
                           )}
+                          {!isWR && (
+                            <button
+                              onClick={() => editingReturnsId === s.snapshotId ? setEditingReturnsId(null) : startEditReturns(s)}
+                              className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                              title="Edit period returns from statement"
+                              data-testid={`button-edit-returns-${s.snapshotId}`}
+                            >
+                              <Pencil className="size-3.5" />
+                            </button>
+                          )}
                           <button
                             onClick={() => setConfirmDeleteId(s.snapshotId)}
                             className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
@@ -772,6 +823,51 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                         </div>
                       </td>
                     </tr>
+                    {/* Inline edit row for period returns */}
+                    {editingReturnsId === s.snapshotId && (
+                      <tr className="bg-primary/5 border-b border-primary/20" data-testid={`row-edit-returns-${s.snapshotId}`}>
+                        <td colSpan={10} className="px-4 py-3">
+                          <div className="flex flex-col gap-2">
+                            <p className="text-xs font-medium text-muted-foreground">
+                              Enter period returns from this statement (% figures as they appear — e.g. 18.42 for 18.42%). Leave blank to clear.
+                            </p>
+                            <div className="flex flex-wrap gap-2 items-end">
+                              {([ ["r1m","1M"], ["r3m","3M"], ["r1y","1Y"], ["r3y","3Y"], ["r5y","5Y"], ["rSI","SI"] ] as const).map(([key, label]) => (
+                                <div key={key} className="flex flex-col gap-0.5">
+                                  <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{label}</label>
+                                  <Input
+                                    inputMode="decimal"
+                                    placeholder="—"
+                                    value={(editReturnsForm as any)[key]}
+                                    onChange={(e) => setEditReturnsForm(f => ({ ...f, [key]: e.target.value }))}
+                                    className="h-7 w-20 text-xs px-2"
+                                    data-testid={`input-edit-return-${key}-${s.snapshotId}`}
+                                  />
+                                </div>
+                              ))}
+                              <div className="flex gap-1 ml-1">
+                                <button
+                                  onClick={() => updateReturnsMutation.mutate({ snapshotId: s.snapshotId, form: editReturnsForm })}
+                                  disabled={updateReturnsMutation.isPending}
+                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
+                                  data-testid={`button-save-returns-${s.snapshotId}`}
+                                >
+                                  <Check className="size-3" /> Save
+                                </button>
+                                <button
+                                  onClick={() => setEditingReturnsId(null)}
+                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded border border-border text-xs font-medium text-muted-foreground hover:bg-muted"
+                                  data-testid={`button-cancel-returns-${s.snapshotId}`}
+                                >
+                                  <X className="size-3" /> Cancel
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

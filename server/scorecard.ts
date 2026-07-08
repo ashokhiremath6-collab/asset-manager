@@ -478,41 +478,42 @@ async function buildPmsBucket(tenantId: string): Promise<BucketRow> {
     const gainPct = invested > 0 ? ((current - invested) / invested) * 100 : null;
     const statedIrr = irrW > 0 ? irrA / irrW : null;
 
-    // Prefer stated period returns from the latest snapshot when available (e.g.
-    // imported directly from a PMS statement that reports 1M/1Y/SI returns).
-    // Fall back to computing TWRR from the dated value-series if needed.
-    const hasStatedReturns = (s: any) =>
-      s.r1m != null || s.r3m != null || s.r1y != null || s.r3y != null || s.r5y != null || s.rSI != null;
+    // Always compute TWRR from the dated value-series across all snapshots so we
+    // have a baseline for any period that has no stated return. NOTE: without
+    // dated cashflows a raw value-series can be distorted by contributions/
+    // withdrawals between statements — surfaced as a UI caveat.
+    const byDate = new Map<number, number>();
+    for (const s of sorted) {
+      const t = parseSnapshotDateMs(s.asOfDate);
+      const v = s.totalValue || 0;
+      if (t > 0 && v > 0 && !byDate.has(t)) byDate.set(t, v);
+    }
+    const series: Point[] = Array.from(byDate.entries())
+      .map(([t, v]) => ({ t, v }))
+      .sort((a, b) => b.t - a.t);
+    const historyPoints = series.length;
+    const twrr = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
 
+    // Hybrid: prefer stated period returns from the latest snapshot (e.g. the PMS
+    // manager's own reported 1M/1Y/SI figures) and fall back to TWRR where the
+    // stated value is missing.  This means a snapshot that only carries rSI still
+    // gets r1m/r1y/etc. from the value-series whenever enough history exists.
     let returns: PeriodReturns;
-    let historyPoints = 0;
-    if (hasStatedReturns(latest)) {
+    const hasAnyStated = latest.r1m != null || latest.r3m != null || latest.r1y != null ||
+      latest.r3y != null || latest.r5y != null || latest.rSI != null;
+    if (hasAnyStated) {
       returns = {
-        r1m: latest.r1m ?? null,
-        r3m: latest.r3m ?? null,
-        r1y: latest.r1y ?? null,
-        r3y: latest.r3y ?? null,
-        r5y: latest.r5y ?? null,
-        rSI: latest.rSI ?? null,
-        ageYears: null,
-        inceptionMs: null,
+        r1m:  latest.r1m  ?? twrr.r1m,
+        r3m:  latest.r3m  ?? twrr.r3m,
+        r1y:  latest.r1y  ?? twrr.r1y,
+        r3y:  latest.r3y  ?? twrr.r3y,
+        r5y:  latest.r5y  ?? twrr.r5y,
+        rSI:  latest.rSI  ?? twrr.rSI,
+        ageYears:    twrr.ageYears,
+        inceptionMs: twrr.inceptionMs,
       };
     } else {
-      // Dated value-series across ALL of the group's snapshots — one point per date
-      // (newest wins on collisions). Period returns need >=2 distinct dates. NOTE:
-      // without dated cashflows a raw value-series can be distorted by
-      // contributions/withdrawals between statements — surfaced as a UI caveat.
-      const byDate = new Map<number, number>();
-      for (const s of sorted) {
-        const t = parseSnapshotDateMs(s.asOfDate);
-        const v = s.totalValue || 0;
-        if (t > 0 && v > 0 && !byDate.has(t)) byDate.set(t, v);
-      }
-      const series: Point[] = Array.from(byDate.entries())
-        .map(([t, v]) => ({ t, v }))
-        .sort((a, b) => b.t - a.t);
-      historyPoints = series.length;
-      returns = series.length >= 2 ? periodReturns(series) : EMPTY_RETURNS();
+      returns = twrr;
     }
 
     constituents.push({

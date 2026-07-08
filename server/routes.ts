@@ -2112,6 +2112,39 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Update period returns on an existing PMS snapshot ─────────────────────
+  // Lets users enter the stated period returns (1M/3M/1Y/3Y/5Y/SI) that appear
+  // on their PMS statement PDF without having to delete and re-import the snapshot.
+  app.patch("/api/snapshots/:id/returns", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const snap = await storage.getSnapshot(param(req, "id"));
+      if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+      // Verify tenant ownership via the portfolio that owns this snapshot.
+      const portfolio = snap.portfolioId ? await storage.getPortfolio(snap.portfolioId) : null;
+      if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+      const toNumOrNull = (v: any): number | null => {
+        if (v == null || v === "") return null;
+        const n = typeof v === "number" ? v : parseFloat(String(v).replace(/[^0-9.\-]/g, ""));
+        return isFinite(n) ? n : null;
+      };
+      await storage.updateSnapshotReturns(snap.id, {
+        r1m: toNumOrNull(req.body?.r1m),
+        r3m: toNumOrNull(req.body?.r3m),
+        r1y: toNumOrNull(req.body?.r1y),
+        r3y: toNumOrNull(req.body?.r3y),
+        r5y: toNumOrNull(req.body?.r5y),
+        rSI: toNumOrNull(req.body?.rSI),
+      });
+      invalidateScorecardCache(tenantId);
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to update returns" });
+    }
+  });
+
   // ─── Download PMS Statement Attachment ─────────────────────────────────────
   app.get("/api/snapshots/:id/attachment", async (req: Request, res: Response) => {
     try {
