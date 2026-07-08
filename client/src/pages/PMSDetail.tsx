@@ -742,9 +742,9 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                         {(s.rSI ?? s.irrPct) != null
                           ? <span className={(s.rSI ?? s.irrPct) >= 0 ? "text-emerald-500" : "text-red-400"}>{(s.rSI ?? s.irrPct).toFixed(2)}%</span>
                           : <span className="text-muted-foreground/40">—</span>}
-                        {/* Re-import nudge: Statement row with no period returns */}
-                        {!isWR && s.r1m == null && s.r3m == null && s.r1y == null && (
-                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Re-import this statement to extract 1M/3M/1Y period returns">re-import</span>
+                        {/* Re-import nudge: only when rSI is also null, meaning imported before the period-return columns were added */}
+                        {!isWR && s.rSI == null && s.r1m == null && s.r3m == null && s.r1y == null && (
+                          <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Re-import this statement to extract period returns">re-import</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-right">
