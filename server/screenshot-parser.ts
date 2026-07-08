@@ -251,37 +251,31 @@ export interface PmsStatementParseResult {
   errors: string[];
 }
 
-const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. First, identify what kind of document this is, then extract the relevant figures.
+const PMS_STATEMENT_PROMPT = `You are a financial data extraction expert. Extract headline figures from this PMS (Portfolio Management Service) statement or equity register.
 
-STEP 1 — Classify the document. Set "documentType" to exactly one of:
-- "pms_statement"   — A statement or report FROM a PMS fund manager (e.g. Girik, Marcellus, Alchemy, ASK, MOAMC) for a SINGLE discretionary managed mandate. Includes: account statements, performance reports, equity registers, portfolio valuations, or client reports issued by the PMS provider. Key signals: PMS fund/strategy name shown prominently, portfolio value, performance table vs benchmark, stock-level holdings FOR THAT PMS ONLY.
-- "cas_statement"   — NSDL or CDSL Consolidated Account Statement listing ALL demat holdings across multiple funds/brokers for an investor. Key signals: "Consolidated Account Statement", NSDL/CDSL header, multiple issuers across asset classes.
-- "broker_statement" — Broker or trading platform statement (Zerodha, IIFL, HDFC Securities, etc.) showing executed trades or holdings across the investor's full demat account.
-- "mf_statement"    — Mutual fund account statement from CAMS, KFintech, or an AMC, showing MF folios and NAV-based valuations.
-- "bank_statement"  — Bank account or credit card statement.
-- "other"           — Any other document: email, invoice, insurance policy, salary slip, tax certificate, UNICEF donation receipt, or any non-financial document.
+Extract the following fields. If this does NOT appear to be a PMS / portfolio statement (e.g. it is a bank statement, email, invoice, salary slip, CAS statement, or any non-portfolio document), set "isPmsDocument" to false and all other fields to null.
 
-STEP 2 — Only if documentType is "pms_statement", extract these headline figures (set all to null for any other document type):
+- isPmsDocument: true if this is a PMS account statement, performance report, equity register, or portfolio valuation from a PMS fund manager. false for everything else.
 - fundName: The PMS scheme / strategy name (e.g. "Girik Multicap Growth PMS"). null if not clear.
 - asOfDate: The valuation / "as on" date. Format "YYYY-MM-DD". null if not found.
-- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in". Plain number, strip currency symbols and commas.
-- currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number.
+- invested: Total amount invested = net capital contributed / cost / "amount invested" / "net contribution" / "cost value" / "capital in". Plain number, strip currency symbols and commas. null if not found.
+- currentValue: Current portfolio market value = "portfolio value" / "market value" / "current value" / "valuation" / "closing value". Plain number. null if not found.
 - irrPct: Annualised return since inception — labelled IRR / XIRR / "annualised return" / "CAGR" / "since inception return". Percentage number (e.g. 18.42 for 18.42%). null if none.
 
-PERFORMANCE TABLE — Most PMS statements include a returns table comparing Portfolio vs Benchmark across periods. Extract the PORTFOLIO / STRATEGY column (NOT the Benchmark/Index column) for each period:
-- r1m: 1-month portfolio return % — look for any of: "1M" / "1 Month" / "1 Months" / "Last 1 Month" / "Last Month" / "MTD" / "One Month". null if not shown.
-- r3m: 3-month portfolio return % — look for: "3M" / "3 Month" / "3 Months" / "Last 3 Months" / "Quarter" / "QTD". null if not shown.
-- r1y: 1-year portfolio return % — look for: "1Y" / "1 Year" / "12M" / "12 Months" / "Last 1 Year" / "Last Year" / "Annual" / "YTD" (only if the statement period is 1 year). null if not shown.
-- r3y: 3-year CAGR % — look for: "3Y" / "3 Year" / "3 Years" / "Last 3 Years". null if not shown.
-- r5y: 5-year CAGR % — look for: "5Y" / "5 Year" / "5 Years" / "Last 5 Years". null if not shown.
-- rSI: Since inception portfolio CAGR / annualised return % — look for: "SI" / "Since Inception" / "Inception" / "Inception to Date" / "ITD" / "From Inception". Same as irrPct if only one inception figure is shown.
+PERFORMANCE TABLE — Most PMS statements include a returns table comparing Portfolio vs Benchmark. Extract the PORTFOLIO / STRATEGY column (NOT the Benchmark/Index column) for each period:
+- r1m: 1-month portfolio return % — labels: "1M" / "1 Month" / "1 Months" / "Last 1 Month" / "Last Month" / "MTD". null if not shown.
+- r3m: 3-month portfolio return % — labels: "3M" / "3 Month" / "3 Months" / "Last 3 Months" / "QTD". null if not shown.
+- r1y: 1-year portfolio return % — labels: "1Y" / "1 Year" / "12M" / "12 Months" / "Last 1 Year" / "Last Year". null if not shown.
+- r3y: 3-year CAGR % — labels: "3Y" / "3 Year" / "3 Years" / "Last 3 Years". null if not shown.
+- r5y: 5-year CAGR % — labels: "5Y" / "5 Year" / "5 Years" / "Last 5 Years". null if not shown.
+- rSI: Since inception CAGR % — labels: "SI" / "Since Inception" / "Inception" / "Inception to Date" / "ITD" / "From Inception". Same as irrPct if only one inception figure.
 
-IMPORTANT: When a PDF table is flattened into text, rows may appear concatenated. Look for the pattern: [period label] [portfolio %] [benchmark %] [alpha %] — always take the first % value (portfolio), not the second (benchmark).
+IMPORTANT: When a PDF table is flattened into text, rows appear concatenated. Pattern: [period label] [portfolio %] [benchmark %] [alpha %] — always take the FIRST % value (portfolio), not the second (benchmark).
 
 Rules:
-- All return values are percentage numbers (e.g. 18.42 for 18.42%, NOT 0.1842).
+- All return values are percentage numbers (e.g. 18.42, NOT 0.1842).
 - Amounts are absolute rupees; if stated in Lakhs/Crores, convert to absolute rupees.
-- Return STRICT JSON: {"documentType":string,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null}. No commentary.`;
+- Return STRICT JSON: {"isPmsDocument":boolean,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null}. No commentary.`;
 
 function coerceNum(v: any): number | null {
   if (v == null) return null;
@@ -367,35 +361,23 @@ export async function parsePmsStatement(
     return Math.abs(n) > 0 && Math.abs(n) < 1 ? n * 100 : n;
   };
 
-  const documentType: string | null = parsed?.documentType ? String(parsed.documentType).trim() : null;
+  const isPmsDocument: boolean = parsed?.isPmsDocument === true;
 
-  // Hard-block documents that are clearly not a PMS mandate statement
-  const hardBlockLabels: Record<string, string> = {
-    cas_statement:    "an NSDL/CDSL Consolidated Account Statement",
-    broker_statement: "a broker/trading platform statement",
-    bank_statement:   "a bank or credit card statement",
-    other:            "an unrecognised document (email, invoice, salary slip, donation receipt, etc.)",
-  };
-  if (documentType && hardBlockLabels[documentType]) {
-    const label = hardBlockLabels[documentType];
+  // Hard-block: AI explicitly says this is not a PMS document
+  if (!isPmsDocument) {
     return empty(
-      [`This looks like ${label}, not a PMS statement. Please upload the statement or equity register issued by your PMS fund manager.`],
-      documentType,
+      ["This does not appear to be a PMS statement. Please upload the statement or equity register issued by your PMS fund manager (e.g. Girik, Marcellus, ASK, MOAMC)."],
+      "non_pms",
     );
   }
 
   const errors: string[] = [];
 
-  // Soft warning only for MF statements (adjacent but rarely correct for a PMS upload)
-  if (documentType === "mf_statement") {
-    errors.push("This looks like a mutual fund account statement — review the extracted figures carefully before saving.");
-  }
-
   if (currentValue == null && invested == null) {
     errors.push("Could not find invested/current value in the statement — please enter the figures manually.");
   }
 
-  const rSI = normPct(parsed?.rSI) ?? irrPct; // rSI and irrPct are the same field if only one inception figure
+  const rSI = normPct(parsed?.rSI) ?? irrPct;
 
   return {
     fundName: parsed?.fundName ? String(parsed.fundName).trim() : null,
@@ -409,7 +391,7 @@ export async function parsePmsStatement(
     r3y: normPct(parsed?.r3y),
     r5y: normPct(parsed?.r5y),
     rSI,
-    documentType,
+    documentType: "pms_statement",
     errors,
   };
 }

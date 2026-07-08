@@ -432,9 +432,8 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     try {
       const r = await api.parsePmsStatement(portfolioId, file);
 
-      // Hard-block documents that cannot be a PMS mandate statement
-      const hardBlockTypes = new Set(["cas_statement", "broker_statement", "bank_statement", "other"]);
-      const isHardBlock = r.documentType && hardBlockTypes.has(r.documentType);
+      // Hard-block: server signals non-PMS document
+      const isHardBlock = r.documentType === "non_pms";
       if (isHardBlock) {
         setParseWarning({ type: "wrong_doc", message: r.errors?.[0] || "This does not appear to be a PMS statement." });
         // Leave form blank — there's no useful data to extract from these docs
