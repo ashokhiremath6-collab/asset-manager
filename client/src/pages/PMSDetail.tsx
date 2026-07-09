@@ -757,7 +757,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   <th className="px-4 py-2.5 text-right font-medium">3M</th>
                   <th className="px-4 py-2.5 text-right font-medium">1Y</th>
                   <th className="px-4 py-2.5 text-right font-medium">SI / IRR</th>
-                  <th className="px-4 py-2.5 w-10" />
+                  <th className="px-4 py-2.5 w-10 sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/40">
@@ -812,7 +812,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                           <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-500/10 text-amber-400 text-[9px] font-medium px-1.5 py-0.5 ring-1 ring-inset ring-amber-500/20" title="Click the pencil icon to enter period returns from this statement">enter returns ✏</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-2.5 text-right sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]">
                         <div className="flex items-center justify-end gap-1">
                           {s.hasAttachment && (
                             <>
