@@ -2145,6 +2145,48 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Re-parse a stored PMS statement attachment to extract period returns ───
+  // Useful when a statement was imported before the vision fallback existed and
+  // the period-return columns (r1m/r3m/r1y/…) are still null.  Re-runs the AI
+  // parser on the stored file and writes back any returns it finds, without
+  // touching fields that already have values.
+  app.post("/api/snapshots/:id/reparse", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const snap = await storage.getSnapshot(param(req, "id"));
+      if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+      const portfolio = snap.portfolioId ? await storage.getPortfolio(snap.portfolioId) : null;
+      if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+      const att = await storage.getStatementAttachment(snap.id);
+      if (!att) { res.status(404).json({ message: "No attachment stored for this snapshot" }); return; }
+
+      const { parsePmsStatement } = await import("./screenshot-parser");
+      const parsed = await parsePmsStatement(att.fileData, att.mimeType, att.fileName, portfolio.name ?? undefined);
+
+      // Only write back fields that are currently null — never overwrite user edits.
+      const updates: Record<string, number | null> = {};
+      if (snap.r1m == null && parsed.r1m != null) updates.r1m = parsed.r1m;
+      if (snap.r3m == null && parsed.r3m != null) updates.r3m = parsed.r3m;
+      if (snap.r1y == null && parsed.r1y != null) updates.r1y = parsed.r1y;
+      if (snap.r3y == null && parsed.r3y != null) updates.r3y = parsed.r3y;
+      if (snap.r5y == null && parsed.r5y != null) updates.r5y = parsed.r5y;
+      if (snap.rSI == null && parsed.rSI != null) updates.rSI = parsed.rSI;
+
+      const filled = Object.keys(updates).length;
+      if (filled > 0) {
+        await storage.updateSnapshotReturns(snap.id, updates as any);
+        invalidateScorecardCache(tenantId);
+      }
+
+      res.json({ ok: true, filled, extracted: { r1m: parsed.r1m, r3m: parsed.r3m, r1y: parsed.r1y, r3y: parsed.r3y, r5y: parsed.r5y, rSI: parsed.rSI } });
+    } catch (err: any) {
+      console.error("[reparse]", err);
+      res.status(500).json({ message: err.message || "Re-parse failed" });
+    }
+  });
+
   // ─── Download PMS Statement Attachment ─────────────────────────────────────
   app.get("/api/snapshots/:id/attachment", async (req: Request, res: Response) => {
     try {

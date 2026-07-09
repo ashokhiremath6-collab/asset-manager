@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -688,6 +688,29 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
     onError: () => toast({ title: "Could not save returns", variant: "destructive" }),
   });
 
+  const [reparsing, setReparsing] = useState<string | null>(null);
+  const reparseMutation = useMutation({
+    mutationFn: (snapshotId: string) => {
+      setReparsing(snapshotId);
+      return fetch(`/api/snapshots/${snapshotId}/reparse`, { method: "POST" })
+        .then(r => r.json())
+        .finally(() => setReparsing(null));
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["pms-statements", portfolioId] });
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return typeof k === "string" && (k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
+      }});
+      if (data.filled > 0) {
+        toast({ title: `Extracted ${data.filled} return${data.filled > 1 ? "s" : ""} from statement` });
+      } else {
+        toast({ title: "No new returns found in statement", description: "Try entering them manually using the pencil icon.", variant: "destructive" });
+      }
+    },
+    onError: () => toast({ title: "Re-parse failed", variant: "destructive" }),
+  });
+
   const startEditReturns = (s: any) => {
     setEditReturnsForm({
       r1m:  s.r1m  != null ? String(s.r1m)  : "",
@@ -813,6 +836,18 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                                 <Download className="size-3.5" />
                               </a>
                             </>
+                          )}
+                          {/* Re-parse button: only for statement rows with a stored attachment that are still missing period returns */}
+                          {!isWR && s.hasAttachment && (s.r1m == null || s.r3m == null || s.r1y == null) && (
+                            <button
+                              onClick={() => reparseMutation.mutate(s.snapshotId)}
+                              disabled={reparsing === s.snapshotId}
+                              className="p-1 rounded text-muted-foreground hover:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
+                              title="Re-parse statement to extract missing period returns"
+                              data-testid={`button-reparse-${s.snapshotId}`}
+                            >
+                              <RefreshCw className={`size-3.5 ${reparsing === s.snapshotId ? "animate-spin" : ""}`} />
+                            </button>
                           )}
                           {!isWR && (
                             <button
