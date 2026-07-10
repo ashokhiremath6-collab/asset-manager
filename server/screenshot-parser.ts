@@ -21,8 +21,11 @@ async function pdfPagesToPng(pdfBuffer: Buffer, maxPages = 2): Promise<Buffer[]>
       ["-r", "150", "-f", "1", "-l", String(maxPages), "-png", tmpPdf, tmpOut],
       { timeout: 30_000 },
     );
-    if (result.status !== 0) {
-      console.warn("[pms-parser] pdftoppm failed:", result.stderr?.toString());
+    if (result.error || result.status !== 0) {
+      console.warn(
+        "[pms-parser] pdftoppm failed:",
+        result.error ? `${result.error.name}: ${result.error.message}` : result.stderr?.toString(),
+      );
       return [];
     }
     // pdftoppm names output files like <prefix>-1.png, <prefix>-01.png, etc.
