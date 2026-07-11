@@ -12318,35 +12318,49 @@ Respond with ONLY valid JSON:
         const gd = groupData.get(targetGroupId);
         if (!gd) continue;
 
-        const invested = latest.investedValue ?? 0;
+        // Snapshots have NO investedValue field — cost basis is unavailable here.
+        // We track only current value; gain/return will show "—" in the UI.
         gd.current += value;
-        gd.invested += invested;
         const label = TYPE_LABEL[p.type] ?? p.type;
         const existing = gd.assets.find((a) => a.type === p.type);
         if (existing) existing.value += value;
         else gd.assets.push({ type: p.type, label, value });
 
-        const gain = invested > 0 ? value - invested : 0;
         gd.portfolios.push({
           id: p.id, name: p.name, type: p.type, typeLabel: label,
-          currentValue: value, investedValue: invested, gain,
-          gainPct: invested > 0 ? (gain / invested) * 100 : 0,
-          snapshotDate: latest.date?.toString() ?? null,
+          currentValue: value, investedValue: 0, gain: 0, gainPct: 0,
+          snapshotDate: latest.asOfDate ?? null,
           entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
         });
       }
 
-      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group)
+      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group).
+      // Add both to aggregate totals AND as synthetic portfolio rows so the table is complete.
       const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
       if (ashokGroup) {
         const gd = groupData.get(ashokGroup.id);
         if (gd) {
           const dfTotal = dfs.reduce((s, d) => s + (d.currentValue ?? 0), 0);
-          if (dfTotal > 0) { gd.current += dfTotal; const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT"); if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal }); }
-          const insTotal = ins.reduce((s, i) => s + (i.currentValue ?? (i as any).fundValue ?? 0), 0);
-          if (insTotal > 0) { gd.current += insTotal; const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT"); if (ex) ex.value += insTotal; else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal }); }
-          const fiTotal = fiItems.reduce((s, f) => s + (f.currentValue ?? 0), 0);
-          if (fiTotal > 0) { gd.current += fiTotal; const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT"); if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal }); }
+          if (dfTotal > 0) {
+            gd.current += dfTotal;
+            const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
+            if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
+            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+          const insTotal = ins.reduce((s, i) => s + ((i as any).currentValue ?? (i as any).fundValue ?? 0), 0);
+          if (insTotal > 0) {
+            gd.current += insTotal;
+            const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT");
+            if (ex) ex.value += insTotal; else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal });
+            gd.portfolios.push({ id: "synthetic-insurance", name: "Insurance Policies", type: "INSURANCE_DIRECT", typeLabel: "Insurance", currentValue: insTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+          const fiTotal = fiItems.reduce((s, f) => s + ((f as any).currentValue ?? 0), 0);
+          if (fiTotal > 0) {
+            gd.current += fiTotal;
+            const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
+            if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
+            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
         }
       }
 
@@ -12386,6 +12400,13 @@ Respond with ONLY valid JSON:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      // Protect core seed groups and any consolidated group from deletion
+      const group = await storage.getFamilyGroups(tenantId).then((gs) => gs.find((g) => g.id === req.params.id));
+      if (!group) { res.status(404).json({ error: "not found" }); return; }
+      const PROTECTED_NAMES = ["ashok hiremath family", "supriya hiremath", "varun hiremath", "hiremath family consolidated"];
+      if (group.isConsolidated || PROTECTED_NAMES.includes(group.name.toLowerCase())) {
+        res.status(403).json({ error: "Core family groups cannot be deleted." }); return;
+      }
       await storage.deleteFamilyGroup(req.params.id, tenantId);
       res.json({ ok: true });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
