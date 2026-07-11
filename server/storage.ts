@@ -355,8 +355,8 @@ export interface IStorage {
   upsertFamilyGroup(data: InsertFamilyGroup): Promise<FamilyGroup>;
   updateFamilyGroup(id: string, tenantId: string, patch: Partial<Pick<FamilyGroup, "name" | "color" | "displayOrder">>): Promise<FamilyGroup | null>;
   deleteFamilyGroup(id: string, tenantId: string): Promise<void>;
-  addFamilyGroupMember(groupId: string, entityName: string): Promise<FamilyGroupMember>;
-  removeFamilyGroupMember(groupId: string, entityName: string): Promise<void>;
+  addFamilyGroupMember(groupId: string, tenantId: string, entityName: string): Promise<FamilyGroupMember>;
+  removeFamilyGroupMember(groupId: string, tenantId: string, entityName: string): Promise<void>;
   setPortfolioFamilyGroup(portfolioId: string, tenantId: string, familyGroupId: string | null): Promise<void>;
 }
 
@@ -1913,13 +1913,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getFamilyGroupMembers(tenantId: string): Promise<FamilyGroupMember[]> {
-    const groups = await this.getFamilyGroups(tenantId);
-    if (groups.length === 0) return [];
-    const ids = groups.map((g) => g.id);
     return db
       .select()
       .from(familyGroupMembers)
-      .where(inArray(familyGroupMembers.groupId, ids));
+      .where(eq(familyGroupMembers.tenantId, tenantId));
   }
 
   async upsertFamilyGroup(data: InsertFamilyGroup): Promise<FamilyGroup> {
@@ -1942,19 +1939,23 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(familyGroups.id, id), eq(familyGroups.tenantId, tenantId)));
   }
 
-  async addFamilyGroupMember(groupId: string, entityName: string): Promise<FamilyGroupMember> {
+  async addFamilyGroupMember(groupId: string, tenantId: string, entityName: string): Promise<FamilyGroupMember> {
     const [row] = await db
       .insert(familyGroupMembers)
-      .values({ groupId, entityName })
+      .values({ groupId, tenantId, entityName })
       .onConflictDoNothing()
       .returning();
     return row;
   }
 
-  async removeFamilyGroupMember(groupId: string, entityName: string): Promise<void> {
+  async removeFamilyGroupMember(groupId: string, tenantId: string, entityName: string): Promise<void> {
     await db
       .delete(familyGroupMembers)
-      .where(and(eq(familyGroupMembers.groupId, groupId), eq(familyGroupMembers.entityName, entityName)));
+      .where(and(
+        eq(familyGroupMembers.groupId, groupId),
+        eq(familyGroupMembers.tenantId, tenantId),
+        eq(familyGroupMembers.entityName, entityName)
+      ));
   }
 
   async setPortfolioFamilyGroup(portfolioId: string, tenantId: string, familyGroupId: string | null): Promise<void> {

@@ -117,7 +117,7 @@ export const portfolios = pgTable("portfolios", {
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
-  familyGroupId: varchar("family_group_id"),
+  familyGroupId: varchar("family_group_id").references(() => familyGroups.id, { onDelete: "set null" }),
 }, (t) => [
   index("idx_portfolios_tenant_id").on(t.tenantId),
   index("idx_portfolios_tenant_user").on(t.tenantId, t.userId),
@@ -1501,9 +1501,11 @@ export type InsertFamilyGroup = z.infer<typeof insertFamilyGroupSchema>;
 export const familyGroupMembers = pgTable("family_group_members", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   groupId: varchar("group_id").notNull().references(() => familyGroups.id, { onDelete: "cascade" }),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
   entityName: text("entity_name").notNull(),
 }, (t) => [
   index("idx_fgm_group").on(t.groupId),
+  index("idx_fgm_tenant").on(t.tenantId),
   uniqueIndex("uq_fgm_group_entity").on(t.groupId, t.entityName),
 ]);
 

@@ -12257,6 +12257,120 @@ Respond with ONLY valid JSON:
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
+  // ─── Family Groups Summary (must precede /:id to avoid param capture) ────────
+  app.get("/api/family-groups/summary", requireAuth, async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+
+      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems] = await Promise.all([
+        storage.getFamilyGroups(tenantId),
+        storage.getFamilyGroupMembers(tenantId),
+        storage.getPortfolios(undefined, tenantId),
+        storage.getEntities(undefined, tenantId),
+        storage.getDebtFunds(undefined, tenantId),
+        storage.getInsurancePolicies(undefined, tenantId),
+        storage.getFixedIncomeHoldings(undefined, tenantId),
+      ]);
+
+      // entityId → entity name lookup
+      const entityNameMap = new Map<string, string>();
+      for (const e of allEntities) entityNameMap.set(e.id, e.name);
+
+      // entityName (lower) → groupId
+      const memberMap = new Map<string, string>();
+      for (const m of members) memberMap.set(m.entityName.toLowerCase().trim(), m.groupId);
+
+      type AssetEntry = { type: string; label: string; value: number };
+      type PortfolioRow = {
+        id: string; name: string; type: string; typeLabel: string;
+        currentValue: number; investedValue: number; gain: number; gainPct: number;
+        snapshotDate: string | null; entityName: string | null;
+      };
+      const groupData = new Map<string, { invested: number; current: number; assets: AssetEntry[]; portfolios: PortfolioRow[] }>();
+      const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
+      for (const g of nonConsolidatedGroups) {
+        groupData.set(g.id, { invested: 0, current: 0, assets: [], portfolios: [] });
+      }
+
+      const TYPE_LABEL: Record<string, string> = {
+        DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
+        FOREIGN_STOCKS: "LRS / Foreign", PRIVATE_INVESTMENT: "Private Investments",
+        PRIVATE_EQUITY: "Private Equity", BANK_CASH: "Bank & Cash",
+        DEBT_FUND: "Debt Funds", FIXED_INCOME: "Fixed Income", INSURANCE: "Insurance",
+        REAL_ESTATE: "Real Estate", SHORT_TERM_FUNDS: "Short Term Funds",
+        PROMOTER: "Promoter", IIFL: "IIFL", MANUAL_PORTFOLIO: "My Portfolio",
+      };
+
+      for (const p of allPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(p.id);
+        if (!snaps.length) continue;
+        const latest = snaps[0];
+        const value = latest.totalValue ?? 0;
+        if (!value) continue;
+
+        let targetGroupId: string | null = p.familyGroupId ?? null;
+        if (!targetGroupId && p.entityId) {
+          const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
+          if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
+        }
+        if (!targetGroupId) continue;
+
+        const gd = groupData.get(targetGroupId);
+        if (!gd) continue;
+
+        const invested = latest.investedValue ?? 0;
+        gd.current += value;
+        gd.invested += invested;
+        const label = TYPE_LABEL[p.type] ?? p.type;
+        const existing = gd.assets.find((a) => a.type === p.type);
+        if (existing) existing.value += value;
+        else gd.assets.push({ type: p.type, label, value });
+
+        const gain = invested > 0 ? value - invested : 0;
+        gd.portfolios.push({
+          id: p.id, name: p.name, type: p.type, typeLabel: label,
+          currentValue: value, investedValue: invested, gain,
+          gainPct: invested > 0 ? (gain / invested) * 100 : 0,
+          snapshotDate: latest.date?.toString() ?? null,
+          entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
+        });
+      }
+
+      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group)
+      const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
+      if (ashokGroup) {
+        const gd = groupData.get(ashokGroup.id);
+        if (gd) {
+          const dfTotal = dfs.reduce((s, d) => s + (d.currentValue ?? 0), 0);
+          if (dfTotal > 0) { gd.current += dfTotal; const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT"); if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal }); }
+          const insTotal = ins.reduce((s, i) => s + (i.currentValue ?? (i as any).fundValue ?? 0), 0);
+          if (insTotal > 0) { gd.current += insTotal; const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT"); if (ex) ex.value += insTotal; else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal }); }
+          const fiTotal = fiItems.reduce((s, f) => s + (f.currentValue ?? 0), 0);
+          if (fiTotal > 0) { gd.current += fiTotal; const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT"); if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal }); }
+        }
+      }
+
+      const result = nonConsolidatedGroups.map((g) => {
+        const gd = groupData.get(g.id) ?? { invested: 0, current: 0, assets: [] as AssetEntry[], portfolios: [] as PortfolioRow[] };
+        const gain = gd.current - gd.invested;
+        const gainPct = gd.invested > 0 ? (gain / gd.invested) * 100 : 0;
+        return { ...g, totalInvested: gd.invested, totalCurrent: gd.current, gain, gainPct, assets: gd.assets.sort((a, b) => b.value - a.value), portfolios: gd.portfolios.sort((a, b) => b.currentValue - a.currentValue) };
+      });
+
+      const consolidatedAssetMap = new Map<string, AssetEntry>();
+      for (const r of result) for (const a of r.assets) { const ex = consolidatedAssetMap.get(a.type); if (ex) ex.value += a.value; else consolidatedAssetMap.set(a.type, { ...a }); }
+      const consolidatedAssets = Array.from(consolidatedAssetMap.values()).sort((a, b) => b.value - a.value);
+
+      const consolidated = groups.find((g) => g.isConsolidated);
+      const consolidatedTotal = result.reduce((s, r) => s + r.totalCurrent, 0);
+      const consolidatedInvested = result.reduce((s, r) => s + r.totalInvested, 0);
+      res.json({
+        groups: result,
+        consolidated: consolidated ? { ...consolidated, totalInvested: consolidatedInvested, totalCurrent: consolidatedTotal, gain: consolidatedTotal - consolidatedInvested, gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0, assets: consolidatedAssets, portfolios: [] } : null,
+      });
+    } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
+  });
+
   app.patch("/api/family-groups/:id", requireAuth, async (req, res) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -12285,157 +12399,30 @@ Respond with ONLY valid JSON:
       if (!entityName) { res.status(400).json({ error: "entityName required" }); return; }
       const groups = await storage.getFamilyGroups(tenantId);
       if (!groups.find((g) => g.id === req.params.id)) { res.status(404).json({ error: "group not found" }); return; }
-      await storage.addFamilyGroupMember(req.params.id, entityName);
+      await storage.addFamilyGroupMember(req.params.id, tenantId, entityName);
       res.json({ ok: true });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  app.delete("/api/family-groups/:id/members", requireAuth, async (req, res) => {
+  app.delete("/api/family-groups/:id/members/:entityName", requireAuth, async (req, res) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const { entityName } = req.body;
-      if (!entityName) { res.status(400).json({ error: "entityName required" }); return; }
-      await storage.removeFamilyGroupMember(req.params.id, entityName);
+      const entityName = decodeURIComponent(req.params.entityName);
+      await storage.removeFamilyGroupMember(req.params.id, tenantId, entityName);
       res.json({ ok: true });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
-  // ─── Family Summary (aggregated wealth per group) ──────────────────────────
-  app.get("/api/family-summary", requireAuth, async (req, res) => {
+  // PATCH /api/portfolios/:id/family-group — override which family group a portfolio belongs to
+  app.patch("/api/portfolios/:id/family-group", requireAuth, async (req, res) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-
-      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems] = await Promise.all([
-        storage.getFamilyGroups(tenantId),
-        storage.getFamilyGroupMembers(tenantId),
-        storage.getPortfolios(undefined, tenantId),
-        storage.getEntities(undefined, tenantId),
-        storage.getDebtFunds(undefined, tenantId),
-        storage.getInsurancePolicies(undefined, tenantId),
-        storage.getFixedIncomeHoldings(undefined, tenantId),
-      ]);
-
-      // entityId → entity name lookup
-      const entityNameMap = new Map<string, string>();
-      for (const e of allEntities) entityNameMap.set(e.id, e.name);
-
-      // entityName (lower) → groupId
-      const memberMap = new Map<string, string>();
-      for (const m of members) memberMap.set(m.entityName.toLowerCase().trim(), m.groupId);
-
-      type AssetEntry = { type: string; label: string; value: number };
-      const groupData = new Map<string, { invested: number; current: number; assets: AssetEntry[] }>();
-      const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
-      for (const g of nonConsolidatedGroups) {
-        groupData.set(g.id, { invested: 0, current: 0, assets: [] });
-      }
-
-      const TYPE_LABEL: Record<string, string> = {
-        DIRECT_EQUITY: "Direct Equity",
-        MUTUAL_FUND: "Equity MF",
-        PMS: "PMS",
-        FOREIGN_STOCKS: "LRS / Foreign",
-        PRIVATE_INVESTMENT: "Private Investments",
-        PRIVATE_EQUITY: "Private Equity",
-        BANK_CASH: "Bank & Cash",
-        DEBT_FUND: "Debt Funds",
-        FIXED_INCOME: "Fixed Income",
-        INSURANCE: "Insurance",
-        REAL_ESTATE: "Real Estate",
-        SHORT_TERM_FUNDS: "Short Term Funds",
-        PROMOTER: "Promoter",
-        IIFL: "IIFL",
-        MANUAL_PORTFOLIO: "My Portfolio",
-      };
-
-      // Get latest snapshot for each portfolio (batched per portfolio)
-      for (const p of allPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        if (!snaps.length) continue;
-        const latest = snaps[0];
-        const value = latest.totalValue ?? 0;
-        if (!value) continue;
-
-        // Resolve groupId: explicit override > entity name match
-        let targetGroupId: string | null = p.familyGroupId ?? null;
-        if (!targetGroupId && p.entityId) {
-          const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
-          if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
-        }
-        if (!targetGroupId) continue;
-
-        const gd = groupData.get(targetGroupId);
-        if (!gd) continue;
-
-        const invested = latest.investedValue ?? 0;
-        gd.current += value;
-        gd.invested += invested;
-        const label = TYPE_LABEL[p.type] ?? p.type;
-        const existing = gd.assets.find((a) => a.type === p.type);
-        if (existing) existing.value += value;
-        else gd.assets.push({ type: p.type, label, value });
-      }
-
-      // Debt funds, insurance, fixed income — tenant-wide, no entity tag.
-      // Assign to the "Ashok" group or first non-consolidated group.
-      const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok"))
-        ?? nonConsolidatedGroups[0];
-
-      if (ashokGroup) {
-        const gd = groupData.get(ashokGroup.id);
-        if (gd) {
-          const dfTotal = dfs.reduce((s, d) => s + (d.currentValue ?? 0), 0);
-          if (dfTotal > 0) {
-            gd.current += dfTotal;
-            const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
-            if (ex) ex.value += dfTotal;
-            else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
-          }
-
-          const insTotal = ins.reduce((s, i) => s + (i.currentValue ?? i.fundValue ?? 0), 0);
-          if (insTotal > 0) {
-            gd.current += insTotal;
-            const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT");
-            if (ex) ex.value += insTotal;
-            else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal });
-          }
-
-          const fiTotal = fiItems.reduce((s, f) => s + (f.currentValue ?? 0), 0);
-          if (fiTotal > 0) {
-            gd.current += fiTotal;
-            const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
-            if (ex) ex.value += fiTotal;
-            else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
-          }
-        }
-      }
-
-      const result = nonConsolidatedGroups.map((g) => {
-        const gd = groupData.get(g.id) ?? { invested: 0, current: 0, assets: [] };
-        const gain = gd.current - gd.invested;
-        const gainPct = gd.invested > 0 ? (gain / gd.invested) * 100 : 0;
-        return { ...g, totalInvested: gd.invested, totalCurrent: gd.current, gain, gainPct, assets: gd.assets.sort((a, b) => b.value - a.value) };
-      });
-
-      const consolidated = groups.find((g) => g.isConsolidated);
-      const consolidatedTotal = result.reduce((s, r) => s + r.totalCurrent, 0);
-      const consolidatedInvested = result.reduce((s, r) => s + r.totalInvested, 0);
-
-      res.json({
-        groups: result,
-        consolidated: consolidated ? {
-          ...consolidated,
-          totalInvested: consolidatedInvested,
-          totalCurrent: consolidatedTotal,
-          gain: consolidatedTotal - consolidatedInvested,
-          gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0,
-        } : null,
-      });
-    } catch (e: any) {
-      console.error("[family-summary]", e);
-      res.status(500).json({ error: e.message });
-    }
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const { familyGroupId } = req.body; // null to clear
+      await storage.setPortfolioFamilyGroup(req.params.id, tenantId, familyGroupId ?? null);
+      res.json({ ok: true });
+    } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
   return httpServer;
