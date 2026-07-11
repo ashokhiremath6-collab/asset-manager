@@ -61,6 +61,8 @@ import {
   sifDisclosureEvent, type SifDisclosureEvent, type InsertSifDisclosureEvent,
   sifManagerHistory, type SifManagerHistory, type InsertSifManagerHistory,
   statementAttachments,
+  familyGroups, type FamilyGroup, type InsertFamilyGroup,
+  familyGroupMembers, type FamilyGroupMember, type InsertFamilyGroupMember,
 } from "@shared/schema";
 
 type UserIdFilter = string | string[];
@@ -347,6 +349,15 @@ export interface IStorage {
   createSifDisclosureEvent(data: InsertSifDisclosureEvent): Promise<SifDisclosureEvent>;
   getSifManagerHistory(sifId: string): Promise<SifManagerHistory[]>;
   appendSifManagerHistory(data: InsertSifManagerHistory): Promise<SifManagerHistory>;
+
+  getFamilyGroups(tenantId: string): Promise<FamilyGroup[]>;
+  getFamilyGroupMembers(tenantId: string): Promise<FamilyGroupMember[]>;
+  upsertFamilyGroup(data: InsertFamilyGroup): Promise<FamilyGroup>;
+  updateFamilyGroup(id: string, tenantId: string, patch: Partial<Pick<FamilyGroup, "name" | "color" | "displayOrder">>): Promise<FamilyGroup | null>;
+  deleteFamilyGroup(id: string, tenantId: string): Promise<void>;
+  addFamilyGroupMember(groupId: string, entityName: string): Promise<FamilyGroupMember>;
+  removeFamilyGroupMember(groupId: string, entityName: string): Promise<void>;
+  setPortfolioFamilyGroup(portfolioId: string, tenantId: string, familyGroupId: string | null): Promise<void>;
 }
 
 function userIdWhere(col: any, userId?: UserIdFilter) {
@@ -1890,6 +1901,67 @@ export class DatabaseStorage implements IStorage {
     }
     const [row] = await db.insert(sifManagerHistory).values(data).returning();
     return row;
+  }
+
+  // ─── Family Groups ────────────────────────────────────────────────────────
+  async getFamilyGroups(tenantId: string): Promise<FamilyGroup[]> {
+    return db
+      .select()
+      .from(familyGroups)
+      .where(eq(familyGroups.tenantId, tenantId))
+      .orderBy(familyGroups.displayOrder, familyGroups.name);
+  }
+
+  async getFamilyGroupMembers(tenantId: string): Promise<FamilyGroupMember[]> {
+    const groups = await this.getFamilyGroups(tenantId);
+    if (groups.length === 0) return [];
+    const ids = groups.map((g) => g.id);
+    return db
+      .select()
+      .from(familyGroupMembers)
+      .where(inArray(familyGroupMembers.groupId, ids));
+  }
+
+  async upsertFamilyGroup(data: InsertFamilyGroup): Promise<FamilyGroup> {
+    const [row] = await db.insert(familyGroups).values(data).returning();
+    return row;
+  }
+
+  async updateFamilyGroup(id: string, tenantId: string, patch: Partial<Pick<FamilyGroup, "name" | "color" | "displayOrder">>): Promise<FamilyGroup | null> {
+    const [row] = await db
+      .update(familyGroups)
+      .set(patch)
+      .where(and(eq(familyGroups.id, id), eq(familyGroups.tenantId, tenantId)))
+      .returning();
+    return row ?? null;
+  }
+
+  async deleteFamilyGroup(id: string, tenantId: string): Promise<void> {
+    await db
+      .delete(familyGroups)
+      .where(and(eq(familyGroups.id, id), eq(familyGroups.tenantId, tenantId)));
+  }
+
+  async addFamilyGroupMember(groupId: string, entityName: string): Promise<FamilyGroupMember> {
+    const [row] = await db
+      .insert(familyGroupMembers)
+      .values({ groupId, entityName })
+      .onConflictDoNothing()
+      .returning();
+    return row;
+  }
+
+  async removeFamilyGroupMember(groupId: string, entityName: string): Promise<void> {
+    await db
+      .delete(familyGroupMembers)
+      .where(and(eq(familyGroupMembers.groupId, groupId), eq(familyGroupMembers.entityName, entityName)));
+  }
+
+  async setPortfolioFamilyGroup(portfolioId: string, tenantId: string, familyGroupId: string | null): Promise<void> {
+    await db
+      .update(portfolios)
+      .set({ familyGroupId })
+      .where(and(eq(portfolios.id, portfolioId), eq(portfolios.tenantId, tenantId)));
   }
 }
 

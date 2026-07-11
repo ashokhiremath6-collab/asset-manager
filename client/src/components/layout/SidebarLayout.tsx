@@ -97,6 +97,7 @@ const OTHER_NAV_ITEMS = [
   { label: "ETF Research", icon: Globe, href: "/etf-research" },
   { label: "Exit Calendar", icon: CalendarClock, href: "/exit-calendar" },
   { label: "Forensic Analysis", icon: Microscope, href: "/forensic" },
+  { label: "Family Summary", icon: Users, href: "/family-summary" },
   { label: "Goals", icon: Target, href: "/goals" },
   { label: "Groups", icon: Users, href: "/groups" },
   { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },

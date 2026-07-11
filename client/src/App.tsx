@@ -54,6 +54,7 @@ import EtfResearch from "@/pages/EtfResearch";
 import OpportunityScreener from "@/pages/OpportunityScreener";
 import SuperinvestorTracker from "@/pages/SuperinvestorTracker";
 import DebtResearch from "@/pages/DebtResearch";
+import FamilySummary from "@/pages/FamilySummary";
 import SIFDirectory from "@/pages/SIFDirectory";
 import SIFDetail from "@/pages/SIFDetail";
 import ManualPortfolio from "@/pages/ManualPortfolio";
@@ -123,6 +124,7 @@ function Router() {
         <Route path="/real-estate" component={RealEstate} />
         <Route path="/manual-portfolio" component={ManualPortfolio} />
         <Route path="/cas-import" component={CasImport} />
+        <Route path="/family-summary" component={FamilySummary} />
         <Route path="/groups" component={GroupsPage} />
         <Route path="/sharing" component={SharingPage} />
         <Route path="/settings" component={Settings} />

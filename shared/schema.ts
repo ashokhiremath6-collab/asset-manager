@@ -117,6 +117,7 @@ export const portfolios = pgTable("portfolios", {
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
+  familyGroupId: varchar("family_group_id"),
 }, (t) => [
   index("idx_portfolios_tenant_id").on(t.tenantId),
   index("idx_portfolios_tenant_user").on(t.tenantId, t.userId),
@@ -1475,6 +1476,40 @@ export const superinvestorHoldings = pgTable("superinvestor_holdings", {
 export const insertSuperinvestorHoldingSchema = createInsertSchema(superinvestorHoldings).omit({ id: true, uploadedAt: true });
 export type SuperinvestorHolding = typeof superinvestorHoldings.$inferSelect;
 export type InsertSuperinvestorHolding = z.infer<typeof insertSuperinvestorHoldingSchema>;
+
+// ─── Family Groups ───────────────────────────────────────
+// Tenant-owned: defines named family branches (e.g. "Ashok Hiremath Family")
+// and one optional master consolidation group.
+export const familyGroups = pgTable("family_groups", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  name: text("name").notNull(),
+  color: text("color").default("#6366f1"),
+  displayOrder: integer("display_order").notNull().default(0),
+  isConsolidated: boolean("is_consolidated").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_family_groups_tenant").on(t.tenantId),
+]);
+
+export const insertFamilyGroupSchema = createInsertSchema(familyGroups).omit({ id: true, createdAt: true });
+export type FamilyGroup = typeof familyGroups.$inferSelect;
+export type InsertFamilyGroup = z.infer<typeof insertFamilyGroupSchema>;
+
+// Maps entity names (by canonical string) to a family group. Using name-match
+// rather than entity_id FK because duplicate entity records exist per user.
+export const familyGroupMembers = pgTable("family_group_members", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  groupId: varchar("group_id").notNull().references(() => familyGroups.id, { onDelete: "cascade" }),
+  entityName: text("entity_name").notNull(),
+}, (t) => [
+  index("idx_fgm_group").on(t.groupId),
+  uniqueIndex("uq_fgm_group_entity").on(t.groupId, t.entityName),
+]);
+
+export const insertFamilyGroupMemberSchema = createInsertSchema(familyGroupMembers).omit({ id: true });
+export type FamilyGroupMember = typeof familyGroupMembers.$inferSelect;
+export type InsertFamilyGroupMember = z.infer<typeof insertFamilyGroupMemberSchema>;
 
 // ─── PMS Statement Attachments ──────────────────────────
 export const statementAttachments = pgTable("statement_attachments", {
