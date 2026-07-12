@@ -12313,10 +12313,11 @@ Respond with ONLY valid JSON:
         PROMOTER: "Promoter", IIFL: "IIFL", MANUAL_PORTFOLIO: "My Portfolio",
       };
 
-      // Dedup key: prevent double-counting when the same snapshot data is imported under
-      // multiple portfolio records (e.g. same Excel upload for two user accounts).
-      // Key: groupId + type + snapshotDate + rounded value — if already seen, skip.
-      const seenSnapshots = new Set<string>();
+      // Dedup key: prevent double-counting when the same data is imported under multiple
+      // portfolio records (e.g. two user accounts in one tenant, same Excel upload).
+      // Key: groupId + type + name — portfolios with identical name+type in the same group
+      // are treated as duplicates; only the first encountered (latest snapshot) is counted.
+      const seenPortfolioKey = new Set<string>();
 
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
@@ -12335,12 +12336,11 @@ Respond with ONLY valid JSON:
         const gd = groupData.get(targetGroupId);
         if (!gd) continue;
 
-        // Skip if a portfolio with the same name+type+date already contributed to this group.
-        // This prevents double-counting when the same data is imported under two portfolio records
-        // (e.g. two user accounts, same tenant, same Excel upload date).
-        const dedupKey = `${targetGroupId}:${p.type}:${p.name}:${latest.asOfDate ?? ""}`;
-        if (seenSnapshots.has(dedupKey)) continue;
-        seenSnapshots.add(dedupKey);
+        // Skip if same-named portfolio of same type already contributed to this group.
+        // Dedup on name+type (no date) so different asOfDate formats don't break matching.
+        const dedupKey = `${targetGroupId}:${p.type}:${p.name.trim().toLowerCase()}`;
+        if (seenPortfolioKey.has(dedupKey)) continue;
+        seenPortfolioKey.add(dedupKey);
 
         // Snapshots have NO investedValue field — cost basis is unavailable here.
         // We track only current value; gain/return will show "—" in the UI.
