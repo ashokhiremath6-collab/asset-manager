@@ -12266,7 +12266,7 @@ Respond with ONLY valid JSON:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
-      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems] = await Promise.all([
+      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems, privInv, peFs] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
         storage.getPortfolios(undefined, tenantId),
@@ -12274,6 +12274,8 @@ Respond with ONLY valid JSON:
         storage.getDebtFunds(undefined, tenantId),
         storage.getInsurancePolicies(undefined, tenantId),
         storage.getFixedIncomeHoldings(undefined, tenantId),
+        storage.getPrivateInvestments(undefined, tenantId),
+        storage.getPrivateEquityFunds(undefined, tenantId),
       ]);
 
       // entityId → entity name lookup
@@ -12338,9 +12340,59 @@ Respond with ONLY valid JSON:
         });
       }
 
-      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group).
-      // Add both to aggregate totals AND as synthetic portfolio rows so the table is complete.
+      // Helper: resolve target group for an item that has an entityId
+      const resolveGroupForEntity = (entityId: string | null | undefined, fallbackGroupId: string): string => {
+        if (entityId) {
+          const eName = entityNameMap.get(entityId)?.toLowerCase().trim() ?? "";
+          if (eName) {
+            const mapped = memberMap.get(eName);
+            if (mapped && groupData.has(mapped)) return mapped;
+          }
+        }
+        return fallbackGroupId;
+      };
+
+      // Private investments: group by entity → group membership, fallback to Ashok
       const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
+      const ashokFallbackId = ashokGroup?.id ?? "";
+
+      // Bucket private investments per group
+      const piByGroup = new Map<string, number>();
+      for (const pi of privInv) {
+        const val = pi.currentValuation ?? 0;
+        if (!val) continue;
+        const gid = resolveGroupForEntity(pi.entityId, ashokFallbackId);
+        if (!gid) continue;
+        piByGroup.set(gid, (piByGroup.get(gid) ?? 0) + val);
+      }
+      for (const [gid, total] of piByGroup) {
+        const gd = groupData.get(gid);
+        if (!gd) continue;
+        gd.current += total;
+        const ex = gd.assets.find((a) => a.type === "PRIVATE_INVESTMENT");
+        if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_INVESTMENT", label: "Private Investments", value: total });
+        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+      }
+
+      // Bucket PE funds per group (by entityId of the fund LP)
+      const peByGroup = new Map<string, number>();
+      for (const pef of peFs) {
+        const val = pef.nav ?? 0;
+        if (!val) continue;
+        const gid = resolveGroupForEntity(pef.entityId, ashokFallbackId);
+        if (!gid) continue;
+        peByGroup.set(gid, (peByGroup.get(gid) ?? 0) + val);
+      }
+      for (const [gid, total] of peByGroup) {
+        const gd = groupData.get(gid);
+        if (!gd) continue;
+        gd.current += total;
+        const ex = gd.assets.find((a) => a.type === "PRIVATE_EQUITY");
+        if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_EQUITY", label: "Private Equity", value: total });
+        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+      }
+
+      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group).
       if (ashokGroup) {
         const gd = groupData.get(ashokGroup.id);
         if (gd) {
