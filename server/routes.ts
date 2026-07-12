@@ -12297,6 +12297,13 @@ Respond with ONLY valid JSON:
         id: string; name: string; type: string; typeLabel: string;
         currentValue: number; investedValue: number; gain: number; gainPct: number;
         snapshotDate: string | null; entityName: string | null;
+        irr: number | null;
+      };
+      // Weighted-average IRR helper — skips items with null/zero value or null irr
+      const weightedIrr = (items: Array<{ irr?: number | null; value?: number | null }>): number | null => {
+        let wSum = 0, wTotal = 0;
+        for (const it of items) { if (it.irr != null && it.value) { wSum += it.irr * it.value; wTotal += it.value; } }
+        return wTotal > 0 ? wSum / wTotal : null;
       };
       const groupData = new Map<string, { invested: number; current: number; assets: AssetEntry[]; portfolios: PortfolioRow[] }>();
       const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
@@ -12355,6 +12362,7 @@ Respond with ONLY valid JSON:
           currentValue: value, investedValue: 0, gain: 0, gainPct: 0,
           snapshotDate: latest.asOfDate ?? null,
           entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
+          irr: latest.rSI ?? null,
         });
       }
 
@@ -12389,7 +12397,8 @@ Respond with ONLY valid JSON:
         gd.current += total;
         const ex = gd.assets.find((a) => a.type === "PRIVATE_INVESTMENT");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_INVESTMENT", label: "Private Investments", value: total });
-        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+        const piIrr = weightedIrr(privInv.filter((pi) => resolveGroupForEntity(pi.entityId, ashokFallbackId) === gid).map((pi) => ({ irr: pi.irr, value: pi.currentValuation })));
+        gd.portfolios.push({ id: `synthetic-priv-inv-${gid}`, name: "Private Investments", type: "PRIVATE_INVESTMENT", typeLabel: "Private Investments", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: piIrr });
       }
 
       // Bucket PE funds per group (by entityId of the fund LP)
@@ -12407,7 +12416,8 @@ Respond with ONLY valid JSON:
         gd.current += total;
         const ex = gd.assets.find((a) => a.type === "PRIVATE_EQUITY");
         if (ex) ex.value += total; else gd.assets.push({ type: "PRIVATE_EQUITY", label: "Private Equity", value: total });
-        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+        const peIrr = weightedIrr(peFs.filter((pef) => resolveGroupForEntity(pef.entityId, ashokFallbackId) === gid).map((pef) => ({ irr: pef.irr, value: pef.nav })));
+        gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr });
       }
 
       // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group).
@@ -12419,21 +12429,21 @@ Respond with ONLY valid JSON:
             gd.current += dfTotal;
             const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
             if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
-            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
           }
           const insTotal = ins.reduce((s, i) => s + ((i as any).currentValue ?? (i as any).fundValue ?? 0), 0);
           if (insTotal > 0) {
             gd.current += insTotal;
             const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT");
             if (ex) ex.value += insTotal; else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal });
-            gd.portfolios.push({ id: "synthetic-insurance", name: "Insurance Policies", type: "INSURANCE_DIRECT", typeLabel: "Insurance", currentValue: insTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-insurance", name: "Insurance Policies", type: "INSURANCE_DIRECT", typeLabel: "Insurance", currentValue: insTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
           }
           const fiTotal = fiItems.reduce((s, f) => s + ((f as any).currentValue ?? 0), 0);
           if (fiTotal > 0) {
             gd.current += fiTotal;
             const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
             if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
-            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
           }
 
           const promoterTotal = promoterHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
@@ -12441,7 +12451,7 @@ Respond with ONLY valid JSON:
             gd.current += promoterTotal;
             const ex = gd.assets.find((a) => a.type === "PROMOTER");
             if (ex) ex.value += promoterTotal; else gd.assets.push({ type: "PROMOTER", label: "Promoter Investments", value: promoterTotal });
-            gd.portfolios.push({ id: "synthetic-promoter", name: "Promoter Investments", type: "PROMOTER", typeLabel: "Promoter Investments", currentValue: promoterTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-promoter", name: "Promoter Investments", type: "PROMOTER", typeLabel: "Promoter Investments", currentValue: promoterTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(promoterHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
           }
 
           const iiflTotal = iiflHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
@@ -12449,7 +12459,7 @@ Respond with ONLY valid JSON:
             gd.current += iiflTotal;
             const ex = gd.assets.find((a) => a.type === "IIFL");
             if (ex) ex.value += iiflTotal; else gd.assets.push({ type: "IIFL", label: "IIFL", value: iiflTotal });
-            gd.portfolios.push({ id: "synthetic-iifl", name: "IIFL", type: "IIFL", typeLabel: "IIFL", currentValue: iiflTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-iifl", name: "IIFL", type: "IIFL", typeLabel: "IIFL", currentValue: iiflTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(iiflHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
           }
 
           const cashTotal = cashHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
@@ -12457,7 +12467,7 @@ Respond with ONLY valid JSON:
             gd.current += cashTotal;
             const ex = gd.assets.find((a) => a.type === "BANK_CASH");
             if (ex) ex.value += cashTotal; else gd.assets.push({ type: "BANK_CASH", label: "Bank & Cash", value: cashTotal });
-            gd.portfolios.push({ id: "synthetic-cash", name: "Bank & Cash", type: "BANK_CASH", typeLabel: "Bank & Cash", currentValue: cashTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-cash", name: "Bank & Cash", type: "BANK_CASH", typeLabel: "Bank & Cash", currentValue: cashTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
           }
 
           const stfTotal = stfHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
@@ -12465,7 +12475,7 @@ Respond with ONLY valid JSON:
             gd.current += stfTotal;
             const ex = gd.assets.find((a) => a.type === "SHORT_TERM_FUNDS");
             if (ex) ex.value += stfTotal; else gd.assets.push({ type: "SHORT_TERM_FUNDS", label: "Short Term Funds", value: stfTotal });
-            gd.portfolios.push({ id: "synthetic-stf", name: "Short Term Funds", type: "SHORT_TERM_FUNDS", typeLabel: "Short Term Funds", currentValue: stfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-stf", name: "Short Term Funds", type: "SHORT_TERM_FUNDS", typeLabel: "Short Term Funds", currentValue: stfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(stfHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
           }
 
           const reTotal = realEstate.reduce((s, p) => s + (p.currentValue ?? 0), 0);
@@ -12473,7 +12483,7 @@ Respond with ONLY valid JSON:
             gd.current += reTotal;
             const ex = gd.assets.find((a) => a.type === "REAL_ESTATE");
             if (ex) ex.value += reTotal; else gd.assets.push({ type: "REAL_ESTATE", label: "Real Estate", value: reTotal });
-            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
           }
         }
       }

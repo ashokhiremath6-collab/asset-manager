@@ -34,6 +34,7 @@ interface PortfolioRow {
   id: string; name: string; type: string; typeLabel: string;
   currentValue: number; investedValue: number;
   snapshotDate: string | null; entityName: string | null;
+  irr: number | null;
 }
 
 interface GroupSummary {
@@ -120,6 +121,11 @@ function AssetBreakdownList({ assets, total, privacyMode }: { assets: AssetEntry
   );
 }
 
+function fmtIrr(irr: number | null): string {
+  if (irr == null) return "—";
+  return `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`;
+}
+
 function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[]; privacyMode: boolean }) {
   if (!portfolios.length) {
     return <p className="text-xs text-muted-foreground py-6 text-center">No portfolios or assets assigned to this group.</p>;
@@ -132,6 +138,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
             <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Portfolio / Asset</th>
             <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Type</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
+            <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">IRR / SI Return</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">As Of</th>
           </tr>
         </thead>
@@ -150,6 +157,15 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
               </td>
               <td className="text-right px-4 py-2.5">
                 <PrivateSpan className="font-mono font-medium" privacyMode={privacyMode}>{fmtCr(p.currentValue)}</PrivateSpan>
+              </td>
+              <td className="text-right px-4 py-2.5">
+                {p.irr != null ? (
+                  <span className={cn("font-mono font-medium", p.irr >= 0 ? "text-emerald-500" : "text-red-500")}>
+                    {fmtIrr(p.irr)}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
               </td>
               <td className="text-right px-4 py-2.5 text-muted-foreground">{p.snapshotDate ?? "—"}</td>
             </tr>
