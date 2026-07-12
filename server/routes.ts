@@ -12266,7 +12266,8 @@ Respond with ONLY valid JSON:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
-      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems, privInv, peFs] = await Promise.all([
+      const [groups, members, allPortfolios, allEntities, dfs, ins, fiItems, privInv, peFs,
+             promoterHoldings, iiflHoldings, cashHoldings, stfHoldings, realEstate] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
         storage.getPortfolios(undefined, tenantId),
@@ -12276,6 +12277,11 @@ Respond with ONLY valid JSON:
         storage.getFixedIncomeHoldings(undefined, tenantId),
         storage.getPrivateInvestments(undefined, tenantId),
         storage.getPrivateEquityFunds(undefined, tenantId),
+        storage.getEquityLineHoldings("PROMOTER", undefined, tenantId),
+        storage.getEquityLineHoldings("IIFL", undefined, tenantId),
+        storage.getEquityLineHoldings("CASH", undefined, tenantId),
+        storage.getEquityLineHoldings("STF", undefined, tenantId),
+        storage.getRealEstateProperties(undefined, tenantId),
       ]);
 
       // entityId → entity name lookup
@@ -12416,6 +12422,46 @@ Respond with ONLY valid JSON:
             const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
             if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
             gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+
+          const promoterTotal = promoterHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          if (promoterTotal > 0) {
+            gd.current += promoterTotal;
+            const ex = gd.assets.find((a) => a.type === "PROMOTER");
+            if (ex) ex.value += promoterTotal; else gd.assets.push({ type: "PROMOTER", label: "Promoter Investments", value: promoterTotal });
+            gd.portfolios.push({ id: "synthetic-promoter", name: "Promoter Investments", type: "PROMOTER", typeLabel: "Promoter Investments", currentValue: promoterTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+
+          const iiflTotal = iiflHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          if (iiflTotal > 0) {
+            gd.current += iiflTotal;
+            const ex = gd.assets.find((a) => a.type === "IIFL");
+            if (ex) ex.value += iiflTotal; else gd.assets.push({ type: "IIFL", label: "IIFL", value: iiflTotal });
+            gd.portfolios.push({ id: "synthetic-iifl", name: "IIFL", type: "IIFL", typeLabel: "IIFL", currentValue: iiflTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+
+          const cashTotal = cashHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          if (cashTotal > 0) {
+            gd.current += cashTotal;
+            const ex = gd.assets.find((a) => a.type === "BANK_CASH");
+            if (ex) ex.value += cashTotal; else gd.assets.push({ type: "BANK_CASH", label: "Bank & Cash", value: cashTotal });
+            gd.portfolios.push({ id: "synthetic-cash", name: "Bank & Cash", type: "BANK_CASH", typeLabel: "Bank & Cash", currentValue: cashTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+
+          const stfTotal = stfHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+          if (stfTotal > 0) {
+            gd.current += stfTotal;
+            const ex = gd.assets.find((a) => a.type === "SHORT_TERM_FUNDS");
+            if (ex) ex.value += stfTotal; else gd.assets.push({ type: "SHORT_TERM_FUNDS", label: "Short Term Funds", value: stfTotal });
+            gd.portfolios.push({ id: "synthetic-stf", name: "Short Term Funds", type: "SHORT_TERM_FUNDS", typeLabel: "Short Term Funds", currentValue: stfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
+          }
+
+          const reTotal = realEstate.reduce((s, p) => s + (p.currentValue ?? 0), 0);
+          if (reTotal > 0) {
+            gd.current += reTotal;
+            const ex = gd.assets.find((a) => a.type === "REAL_ESTATE");
+            if (ex) ex.value += reTotal; else gd.assets.push({ type: "REAL_ESTATE", label: "Real Estate", value: reTotal });
+            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null });
           }
         }
       }
