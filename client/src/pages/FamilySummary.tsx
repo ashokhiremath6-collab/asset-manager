@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Users, Plus, Settings2, Trash2, Minus, Crown, X, Check } from "lucide-react";
+import { Users, Plus, Settings2, Trash2, Minus, Crown, X, Check, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -126,50 +126,118 @@ function fmtIrr(irr: number | null): string {
   return `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`;
 }
 
+function groupWeightedIrr(rows: PortfolioRow[]): number | null {
+  const weighted = rows.filter((r) => r.irr != null && r.currentValue > 0);
+  if (!weighted.length) return null;
+  const totalVal = weighted.reduce((s, r) => s + r.currentValue, 0);
+  if (totalVal === 0) return null;
+  return weighted.reduce((s, r) => s + r.irr! * r.currentValue, 0) / totalVal;
+}
+
+function IrrCell({ irr }: { irr: number | null }) {
+  if (irr == null) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className={cn("font-mono font-medium", irr >= 0 ? "text-emerald-500" : "text-red-500")}>
+      {fmtIrr(irr)}
+    </span>
+  );
+}
+
 function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[]; privacyMode: boolean }) {
+  // Build ordered groups: preserve first-seen order per type
+  const typeOrder: string[] = [];
+  const byType = new Map<string, PortfolioRow[]>();
+  for (const p of portfolios) {
+    if (!byType.has(p.type)) { typeOrder.push(p.type); byType.set(p.type, []); }
+    byType.get(p.type)!.push(p);
+  }
+
+  // Start with groups that have >1 portfolio collapsed; singletons collapsed too (user can expand)
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const toggle = (type: string) => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (next.has(type)) next.delete(type); else next.add(type);
+    return next;
+  });
+
   if (!portfolios.length) {
     return <p className="text-xs text-muted-foreground py-6 text-center">No portfolios or assets assigned to this group.</p>;
   }
+
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className="rounded-lg border border-border overflow-hidden">
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border bg-muted/30">
-            <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Portfolio / Asset</th>
-            <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Type</th>
+            <th className="text-left px-4 py-2.5 font-medium text-muted-foreground w-[38%]">Portfolio / Asset</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">IRR / SI Return</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">As Of</th>
           </tr>
         </thead>
         <tbody>
-          {portfolios.map((p) => (
-            <tr key={p.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
-              <td className="px-4 py-2.5">
-                <div className="font-medium">{p.name}</div>
-                {p.entityName && <div className="text-muted-foreground text-[10px]">{p.entityName}</div>}
-              </td>
-              <td className="px-4 py-2.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: ASSET_COLORS[p.type] ?? "#6b7280" }} />
-                  <span className="text-muted-foreground">{p.typeLabel}</span>
-                </div>
-              </td>
-              <td className="text-right px-4 py-2.5">
-                <PrivateSpan className="font-mono font-medium" privacyMode={privacyMode}>{fmtCr(p.currentValue)}</PrivateSpan>
-              </td>
-              <td className="text-right px-4 py-2.5">
-                {p.irr != null ? (
-                  <span className={cn("font-mono font-medium", p.irr >= 0 ? "text-emerald-500" : "text-red-500")}>
-                    {fmtIrr(p.irr)}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </td>
-              <td className="text-right px-4 py-2.5 text-muted-foreground">{p.snapshotDate ?? "—"}</td>
-            </tr>
-          ))}
+          {typeOrder.map((type) => {
+            const rows = byType.get(type)!;
+            const isOpen = expanded.has(type);
+            const groupTotal = rows.reduce((s, r) => s + r.currentValue, 0);
+            const groupIrr = groupWeightedIrr(rows);
+            const label = rows[0].typeLabel;
+            const color = ASSET_COLORS[type] ?? "#6b7280";
+            const hasSubs = rows.length > 1;
+
+            return (
+              <>
+                {/* ── Group header row ── */}
+                <tr
+                  key={`grp-${type}`}
+                  onClick={() => hasSubs && toggle(type)}
+                  className={cn(
+                    "border-b border-border/60 bg-muted/10 transition-colors",
+                    hasSubs ? "cursor-pointer hover:bg-muted/30" : "cursor-default"
+                  )}
+                >
+                  <td className="px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      {hasSubs ? (
+                        <ChevronRight
+                          className={cn("size-3.5 text-muted-foreground shrink-0 transition-transform duration-150", isOpen && "rotate-90")}
+                        />
+                      ) : (
+                        <span className="size-3.5 shrink-0" />
+                      )}
+                      <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                      <span className="font-semibold text-foreground/90">{label}</span>
+                      {hasSubs && (
+                        <span className="text-[10px] text-muted-foreground ml-0.5">({rows.length})</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="text-right px-4 py-2.5">
+                    <PrivateSpan className="font-mono font-semibold" privacyMode={privacyMode}>{fmtCr(groupTotal)}</PrivateSpan>
+                  </td>
+                  <td className="text-right px-4 py-2.5"><IrrCell irr={groupIrr} /></td>
+                  <td className="text-right px-4 py-2.5 text-muted-foreground">
+                    {!hasSubs ? (rows[0].snapshotDate ?? "—") : ""}
+                  </td>
+                </tr>
+
+                {/* ── Sub-rows (only when expanded or single-item group always visible) ── */}
+                {(isOpen || !hasSubs) && hasSubs && rows.map((p) => (
+                  <tr key={p.id} className="border-b border-border/40 hover:bg-muted/10 transition-colors">
+                    <td className="pl-10 pr-4 py-2">
+                      <div className="font-medium text-foreground/80">{p.name}</div>
+                      {p.entityName && <div className="text-muted-foreground text-[10px] mt-0.5">{p.entityName}</div>}
+                    </td>
+                    <td className="text-right px-4 py-2">
+                      <PrivateSpan className="font-mono text-foreground/80" privacyMode={privacyMode}>{fmtCr(p.currentValue)}</PrivateSpan>
+                    </td>
+                    <td className="text-right px-4 py-2"><IrrCell irr={p.irr} /></td>
+                    <td className="text-right px-4 py-2 text-muted-foreground">{p.snapshotDate ?? "—"}</td>
+                  </tr>
+                ))}
+              </>
+            );
+          })}
         </tbody>
       </table>
     </div>
