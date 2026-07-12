@@ -107,6 +107,7 @@ export async function seedFamilyGroups(): Promise<void> {
     "REAL_ESTATE",         // Real estate
     "SHORT_TERM_FUNDS",    // Short term funds
     "BANK_CASH",           // Bank & cash
+    "DIRECT_EQUITY",       // Direct stocks (Varun override runs after to reclaim his)
   ];
 
   const ashokGroupId = groupIdByName.get("Ashok Hiremath Family");
