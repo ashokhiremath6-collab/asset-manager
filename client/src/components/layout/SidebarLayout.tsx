@@ -97,7 +97,6 @@ const OTHER_NAV_ITEMS = [
   { label: "ETF Research", icon: Globe, href: "/etf-research" },
   { label: "Exit Calendar", icon: CalendarClock, href: "/exit-calendar" },
   { label: "Forensic Analysis", icon: Microscope, href: "/forensic" },
-  { label: "Family Summary", icon: Users, href: "/family-summary" },
   { label: "Goals", icon: Target, href: "/goals" },
   { label: "Groups", icon: Users, href: "/groups" },
   { label: "Insider Activity", icon: UserCheck, href: "/insider-activity" },
@@ -404,6 +403,21 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
           >
             <LayoutDashboard className={cn("size-4", location === "/" ? "text-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground")} />
             Dashboard
+          </div>
+        </Link>
+
+        <Link href="/family-summary">
+          <div
+            data-testid="nav-family-summary"
+            className={cn(
+              "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer group",
+              location === "/family-summary"
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+            )}
+          >
+            <Users className={cn("size-4", location === "/family-summary" ? "text-primary" : "text-sidebar-foreground/50 group-hover:text-sidebar-foreground")} />
+            Family Summary
           </div>
         </Link>
 
