@@ -12313,6 +12313,11 @@ Respond with ONLY valid JSON:
         PROMOTER: "Promoter", IIFL: "IIFL", MANUAL_PORTFOLIO: "My Portfolio",
       };
 
+      // Dedup key: prevent double-counting when the same snapshot data is imported under
+      // multiple portfolio records (e.g. same Excel upload for two user accounts).
+      // Key: groupId + type + snapshotDate + rounded value — if already seen, skip.
+      const seenSnapshots = new Set<string>();
+
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         if (!snaps.length) continue;
@@ -12329,6 +12334,11 @@ Respond with ONLY valid JSON:
 
         const gd = groupData.get(targetGroupId);
         if (!gd) continue;
+
+        // Skip if this exact snapshot (group + type + date + value) was already counted
+        const dedupKey = `${targetGroupId}:${p.type}:${latest.asOfDate ?? ""}:${Math.round(value)}`;
+        if (seenSnapshots.has(dedupKey)) continue;
+        seenSnapshots.add(dedupKey);
 
         // Snapshots have NO investedValue field — cost basis is unavailable here.
         // We track only current value; gain/return will show "—" in the UI.
