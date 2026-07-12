@@ -30,6 +30,7 @@ import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonRe
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
+import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -793,6 +794,9 @@ export async function registerRoutes(
   });
   seedPeIndustryFunds().catch((err) => {
     console.error("[seed] PE industry funds seeding error:", err.message);
+  });
+  seedFamilyGroups().catch((err) => {
+    console.error("[seed] Family groups seeding error:", err.message);
   });
   validateAndFixSchemeCodeMappings().catch((err) => {
     console.error("[scheme-fix] Startup validation error:", err.message);
