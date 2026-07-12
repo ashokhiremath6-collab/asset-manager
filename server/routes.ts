@@ -12335,8 +12335,10 @@ Respond with ONLY valid JSON:
         const gd = groupData.get(targetGroupId);
         if (!gd) continue;
 
-        // Skip if this exact snapshot (group + type + date + value) was already counted
-        const dedupKey = `${targetGroupId}:${p.type}:${latest.asOfDate ?? ""}:${Math.round(value)}`;
+        // Skip if a portfolio with the same name+type+date already contributed to this group.
+        // This prevents double-counting when the same data is imported under two portfolio records
+        // (e.g. two user accounts, same tenant, same Excel upload date).
+        const dedupKey = `${targetGroupId}:${p.type}:${p.name}:${latest.asOfDate ?? ""}`;
         if (seenSnapshots.has(dedupKey)) continue;
         seenSnapshots.add(dedupKey);
 
