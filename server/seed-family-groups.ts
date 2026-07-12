@@ -96,17 +96,31 @@ export async function seedFamilyGroups(): Promise<void> {
     }
   }
 
-  // LRS portfolios → Ashok Hiremath Family
+  // These portfolio types all belong to Ashok Hiremath Family by default
+  // (entity-based matching via memberMap handles per-person portfolios that carry entityId)
+  const ASHOK_TYPE_DEFAULTS = [
+    "FOREIGN_STOCKS",      // LRS
+    "IIFL",                // IIFL
+    "PROMOTER",            // Promoter investments
+    "PRIVATE_INVESTMENT",  // Private investments
+    "PRIVATE_EQUITY",      // Private equity / PE funds
+    "REAL_ESTATE",         // Real estate
+    "SHORT_TERM_FUNDS",    // Short term funds
+    "BANK_CASH",           // Bank & cash
+  ];
+
   const ashokGroupId = groupIdByName.get("Ashok Hiremath Family");
   if (ashokGroupId) {
-    const lrs = await db
-      .select()
-      .from(portfolios)
-      .where(and(eq(portfolios.tenantId, TENANT_ID), eq(portfolios.type, "FOREIGN_STOCKS")));
-    for (const p of lrs) {
-      if (p.familyGroupId !== ashokGroupId) {
-        await db.update(portfolios).set({ familyGroupId: ashokGroupId }).where(eq(portfolios.id, p.id));
-        console.log(`[seed] LRS "${p.name}" → Ashok Hiremath Family`);
+    for (const pType of ASHOK_TYPE_DEFAULTS) {
+      const matched = await db
+        .select()
+        .from(portfolios)
+        .where(and(eq(portfolios.tenantId, TENANT_ID), eq(portfolios.type, pType)));
+      for (const p of matched) {
+        if (p.familyGroupId !== ashokGroupId) {
+          await db.update(portfolios).set({ familyGroupId: ashokGroupId }).where(eq(portfolios.id, p.id));
+          console.log(`[seed] "${p.name}" (${pType}) → Ashok Hiremath Family`);
+        }
       }
     }
   }
