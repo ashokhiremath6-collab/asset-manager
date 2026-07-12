@@ -12305,6 +12305,16 @@ Respond with ONLY valid JSON:
         for (const it of items) { if (it.irr != null && it.value) { wSum += it.irr * it.value; wTotal += it.value; } }
         return wTotal > 0 ? wSum / wTotal : null;
       };
+      // rSI from snapshots is only reliable as a percentage-return for certain portfolio types.
+      // PRIVATE_INVESTMENT snapshots may store MOIC-derived figures; PRIVATE_EQUITY similarly unreliable.
+      // Also cap any value outside ±500% as clearly erroneous.
+      const SNAPSHOT_IRR_TYPES = new Set(["DIRECT_EQUITY", "MUTUAL_FUND", "PMS", "FOREIGN_STOCKS", "MANUAL_PORTFOLIO"]);
+      const safeSnapshotIrr = (type: string, rSI: number | null | undefined): number | null => {
+        if (!SNAPSHOT_IRR_TYPES.has(type)) return null;
+        if (rSI == null) return null;
+        if (Math.abs(rSI) > 500) return null; // sanity cap — clearly not a percentage return
+        return rSI;
+      };
       const groupData = new Map<string, { invested: number; current: number; assets: AssetEntry[]; portfolios: PortfolioRow[] }>();
       const nonConsolidatedGroups = groups.filter((g) => !g.isConsolidated);
       for (const g of nonConsolidatedGroups) {
@@ -12362,7 +12372,7 @@ Respond with ONLY valid JSON:
           currentValue: value, investedValue: 0, gain: 0, gainPct: 0,
           snapshotDate: latest.asOfDate ?? null,
           entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
-          irr: latest.rSI ?? null,
+          irr: safeSnapshotIrr(p.type, latest.rSI),
         });
       }
 
