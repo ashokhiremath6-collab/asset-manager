@@ -12467,7 +12467,17 @@ Respond with ONLY valid JSON:
             gd.current += dfTotal;
             const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
             if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
-            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
+            // YTM is the standard return metric for debt funds; fall back to simple return
+            const dfIrr = weightedIrr(dfs.map((d) => {
+              const ytmIrr = d.ytm ?? null;
+              if (ytmIrr != null) return { irr: ytmIrr, value: d.currentValue };
+              // fallback: simple return from invested vs current
+              if (d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
+                return { irr: ((d.currentValue - d.investedAmount) / d.investedAmount) * 100, value: d.currentValue };
+              }
+              return { irr: null, value: d.currentValue };
+            }));
+            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: dfIrr });
           }
           const insTotal = ins.reduce((s, i) => s + ((i as any).currentValue ?? (i as any).fundValue ?? 0), 0);
           if (insTotal > 0) {
@@ -12481,7 +12491,20 @@ Respond with ONLY valid JSON:
             gd.current += fiTotal;
             const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
             if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
-            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
+            // couponRate is stored as text (e.g. "7.5" or "7.5%"); parse to number for weighted avg
+            const fiIrr = weightedIrr(fiItems.map((f: any) => {
+              const raw = f.couponRate;
+              if (raw != null) {
+                const parsed = parseFloat(String(raw).replace("%", "").trim());
+                if (!isNaN(parsed)) return { irr: parsed, value: f.currentValue ?? 0 };
+              }
+              // fallback: simple return from purchase vs current
+              if (f.purchasePrice && f.purchasePrice > 0 && f.currentValue > 0) {
+                return { irr: ((f.currentValue - f.purchasePrice) / f.purchasePrice) * 100, value: f.currentValue };
+              }
+              return { irr: null, value: f.currentValue ?? 0 };
+            }));
+            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: fiIrr });
           }
 
           const promoterTotal = promoterHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
