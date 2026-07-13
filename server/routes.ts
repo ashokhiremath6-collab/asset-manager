@@ -12374,18 +12374,30 @@ Respond with ONLY valid JSON:
         if (existing) existing.value += value;
         else gd.assets.push({ type: p.type, label, value });
 
-        // IRR: prefer rSI from snapshot; fall back to holdings-level data for types
-        // where rSI is not stored (DE, MF, LRS).
+        // IRR: cascade through the most reliable annualized metrics first.
+        // 1. rSI from snapshot (stated IRR/CAGR since inception on statement)
         let portfolioIrr: number | null = safeSnapshotIrr(p.type, latest.rSI);
+        // 2. r1y / r3y from snapshot — explicitly annualized period returns.
+        //    Prefer these over a holdings aggregate for MF/DE/PMS where statements
+        //    may not carry rSI but do carry period returns.
         if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
-          // Fetch holdings for this snapshot and compute a return from them.
-          // Try per-holding IRR first (populated by Wealth Register imports),
-          // then fall back to aggregate simple return from purchase/current value.
+          const r1y = (latest as any).r1y as number | null | undefined;
+          const r3y = (latest as any).r3y as number | null | undefined;
+          if (r1y != null && Math.abs(r1y) <= 500) portfolioIrr = r1y;
+          else if (r3y != null && Math.abs(r3y) <= 500) portfolioIrr = r3y;
+        }
+        // 3. Per-holding IRR (Wealth Register imports) then aggregate.
+        //    For MUTUAL_FUND: skip the non-annualized aggregate total-return fallback —
+        //    it gives multi-year cumulative P&L which looks like a massively inflated
+        //    annual return (e.g. 42% total over 3 yrs != 42% p.a.).
+        if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
           const hlds = await storage.getHoldingsBySnapshot(latest.id);
           const holdingIrr = weightedIrr(hlds.map((h) => ({ irr: h.irr, value: h.currentValue })));
           if (holdingIrr != null) {
             portfolioIrr = holdingIrr;
-          } else {
+          } else if (p.type !== "MUTUAL_FUND") {
+            // For non-MF types (DE, LRS, PMS, etc.) the aggregate simple return is still
+            // informative since holdings are typically single-purchase positions.
             const sumCost = hlds.reduce((s, h) => s + (h.purchaseValue ?? 0), 0);
             const sumCurr = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
             if (sumCost > 0 && sumCurr > 0) {
