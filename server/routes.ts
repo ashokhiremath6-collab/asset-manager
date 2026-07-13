@@ -12467,14 +12467,23 @@ Respond with ONLY valid JSON:
             gd.current += dfTotal;
             const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
             if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
-            // YTM is the standard return metric for debt funds; fall back to simple return
+            // YTM is the standard return metric for debt funds; fall back to annualized CAGR, then 1Y return
             const dfIrr = weightedIrr(dfs.map((d) => {
-              const ytmIrr = d.ytm ?? null;
-              if (ytmIrr != null) return { irr: ytmIrr, value: d.currentValue };
-              // fallback: simple return from invested vs current
-              if (d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
-                return { irr: ((d.currentValue - d.investedAmount) / d.investedAmount) * 100, value: d.currentValue };
+              // 1. YTM — forward-looking annualized yield (best metric)
+              if (d.ytm != null) return { irr: d.ytm, value: d.currentValue };
+              // 2. Annualized CAGR from purchaseDate (mirrors computeAnnualizedIRR in DebtFunds.tsx)
+              if (d.purchaseDate && d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
+                const t0 = new Date(d.purchaseDate).getTime();
+                if (!isNaN(t0)) {
+                  const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
+                  if (years > 0.01) {
+                    const cagr = (Math.pow(d.currentValue / d.investedAmount, 1 / years) - 1) * 100;
+                    return { irr: cagr, value: d.currentValue };
+                  }
+                }
               }
+              // 3. 1-year trailing return (Groww-sourced, annualized)
+              if (d.return1y != null) return { irr: d.return1y, value: d.currentValue };
               return { irr: null, value: d.currentValue };
             }));
             gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: dfIrr });
@@ -12491,18 +12500,25 @@ Respond with ONLY valid JSON:
             gd.current += fiTotal;
             const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
             if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
-            // couponRate is stored as text (e.g. "7.5" or "7.5%"); parse to number for weighted avg
+            // Fixed income return priority: couponRate → simple gain from purchasePrice → gain from face value
             const fiIrr = weightedIrr(fiItems.map((f: any) => {
+              const cv = f.currentValue ?? 0;
+              // 1. couponRate (stored as text like "8.5" or "8.5%")
               const raw = f.couponRate;
               if (raw != null) {
                 const parsed = parseFloat(String(raw).replace("%", "").trim());
-                if (!isNaN(parsed)) return { irr: parsed, value: f.currentValue ?? 0 };
+                if (!isNaN(parsed) && parsed > 0) return { irr: parsed, value: cv };
               }
-              // fallback: simple return from purchase vs current
-              if (f.purchasePrice && f.purchasePrice > 0 && f.currentValue > 0) {
-                return { irr: ((f.currentValue - f.purchasePrice) / f.purchasePrice) * 100, value: f.currentValue };
+              // 2. Simple return from total purchasePrice vs currentValue
+              if (f.purchasePrice && f.purchasePrice > 0 && cv > 0) {
+                return { irr: ((cv - f.purchasePrice) / f.purchasePrice) * 100, value: cv };
               }
-              return { irr: null, value: f.currentValue ?? 0 };
+              // 3. Simple return from face value (faceValuePerUnit × quantity) vs currentValue
+              if (f.faceValuePerUnit && f.faceValuePerUnit > 0 && f.quantity && f.quantity > 0 && cv > 0) {
+                const faceTotal = f.faceValuePerUnit * f.quantity;
+                if (faceTotal > 0) return { irr: ((cv - faceTotal) / faceTotal) * 100, value: cv };
+              }
+              return { irr: null, value: cv };
             }));
             gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: fiIrr });
           }
