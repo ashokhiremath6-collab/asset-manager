@@ -165,6 +165,7 @@ export interface IStorage {
   getThemeSources(themeId: string): Promise<ThemeSource[]>;
   createThemeSource(ts: InsertThemeSource): Promise<ThemeSource>;
   getMutualFundData(companyId: string): Promise<MutualFundData | undefined>;
+  getMutualFundDataBySchemeCodes(codes: string[]): Promise<Pick<MutualFundData, "schemeCode" | "return1y" | "return3y">[]>;
   getAllMutualFundData(): Promise<MutualFundData[]>;
   upsertMutualFundData(data: InsertMutualFundData): Promise<MutualFundData>;
   getResearchedEquityIds(userId?: UserIdFilter, tenantId?: string): Promise<string[]>;
@@ -893,6 +894,12 @@ export class DatabaseStorage implements IStorage {
   async getMutualFundData(companyId: string): Promise<MutualFundData | undefined> {
     const [data] = await db.select().from(mutualFundData).where(eq(mutualFundData.companyId, companyId));
     return data;
+  }
+  async getMutualFundDataBySchemeCodes(codes: string[]): Promise<Pick<MutualFundData, "schemeCode" | "return1y" | "return3y">[]> {
+    if (!codes.length) return [];
+    return db.select({ schemeCode: mutualFundData.schemeCode, return1y: mutualFundData.return1y, return3y: mutualFundData.return3y })
+      .from(mutualFundData)
+      .where(inArray(mutualFundData.schemeCode, codes));
   }
   async getAllMutualFundData(): Promise<MutualFundData[]> {
     return db.select().from(mutualFundData);

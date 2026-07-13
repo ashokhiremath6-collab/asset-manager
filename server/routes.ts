@@ -12405,6 +12405,35 @@ Respond with ONLY valid JSON:
               portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
             }
           }
+          // For MUTUAL_FUND: try ISIN → AMFI scheme code → mutual_fund_data.return1y.
+          // CAS-imported holdings store the ISIN in rawRowJson.isin.  The AMFI NAV map
+          // (already cached at startup) provides ISIN→schemeCode lookup.  We then query
+          // mutual_fund_data (populated whenever a user looks up a fund in MF Research)
+          // for per-scheme 1-year returns and value-weight them.
+          if (portfolioIrr == null && p.type === "MUTUAL_FUND" && hlds.length > 0) {
+            try {
+              const navMap = await fetchAmfiCurrentNavs();
+              const isinToCode = new Map<string, string>();
+              for (const [code, entry] of navMap) {
+                if (entry.isinGrowth && entry.isinGrowth !== "-") isinToCode.set(entry.isinGrowth, code);
+                if (entry.isinDiv && entry.isinDiv !== "-") isinToCode.set(entry.isinDiv, code);
+              }
+              const schemeCodes = hlds
+                .map((h) => { const isin = (h.rawRowJson as any)?.isin; return isin ? isinToCode.get(isin) ?? null : null; })
+                .filter((c): c is string => !!c);
+              if (schemeCodes.length > 0) {
+                const mfRows = await storage.getMutualFundDataBySchemeCodes(schemeCodes);
+                const byCode = new Map(mfRows.map((r) => [r.schemeCode!, r]));
+                const weighted = hlds.map((h) => {
+                  const isin = (h.rawRowJson as any)?.isin;
+                  const code = isin ? isinToCode.get(isin) ?? null : null;
+                  const row = code ? byCode.get(code) ?? null : null;
+                  return { irr: row?.return1y ?? null, value: h.currentValue };
+                });
+                portfolioIrr = weightedIrr(weighted);
+              }
+            } catch { /* ignore — returns null if lookup fails */ }
+          }
         }
 
         gd.portfolios.push({
