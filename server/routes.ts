@@ -12299,11 +12299,20 @@ Respond with ONLY valid JSON:
         snapshotDate: string | null; entityName: string | null;
         irr: number | null;
       };
-      // Weighted-average IRR helper — skips items with null/zero value or null irr
+      // Weighted-average IRR helper — skips items with null/zero value, null irr, or
+      // outlier IRR (> ±300%) which arise from short-hold annualisation artifacts.
+      const IRR_SANITY_CAP = 300;
       const weightedIrr = (items: Array<{ irr?: number | null; value?: number | null }>): number | null => {
         let wSum = 0, wTotal = 0;
-        for (const it of items) { if (it.irr != null && it.value) { wSum += it.irr * it.value; wTotal += it.value; } }
-        return wTotal > 0 ? wSum / wTotal : null;
+        for (const it of items) {
+          if (it.irr != null && it.value && Math.abs(it.irr) <= IRR_SANITY_CAP) {
+            wSum += it.irr * it.value;
+            wTotal += it.value;
+          }
+        }
+        if (wTotal === 0) return null;
+        const avg = wSum / wTotal;
+        return Math.abs(avg) <= IRR_SANITY_CAP ? avg : null;
       };
       // rSI from snapshots is only reliable as a percentage-return for certain portfolio types.
       // PRIVATE_INVESTMENT snapshots may store MOIC-derived figures; PRIVATE_EQUITY similarly unreliable.
