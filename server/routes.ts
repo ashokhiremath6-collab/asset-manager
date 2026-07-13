@@ -12368,20 +12368,39 @@ Respond with ONLY valid JSON:
         if (seenPortfolioKey.has(dedupKey)) continue;
         seenPortfolioKey.add(dedupKey);
 
-        // Snapshots have NO investedValue field — cost basis is unavailable here.
-        // We track only current value; gain/return will show "—" in the UI.
         gd.current += value;
         const label = TYPE_LABEL[p.type] ?? p.type;
         const existing = gd.assets.find((a) => a.type === p.type);
         if (existing) existing.value += value;
         else gd.assets.push({ type: p.type, label, value });
 
+        // IRR: prefer rSI from snapshot; fall back to holdings-level data for types
+        // where rSI is not stored (DE, MF, LRS).
+        let portfolioIrr: number | null = safeSnapshotIrr(p.type, latest.rSI);
+        if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
+          // Fetch holdings for this snapshot and compute a return from them.
+          // Try per-holding IRR first (populated by Wealth Register imports),
+          // then fall back to aggregate simple return from purchase/current value.
+          const hlds = await storage.getHoldingsBySnapshot(latest.id);
+          const holdingIrr = weightedIrr(hlds.map((h) => ({ irr: h.irr, value: h.currentValue })));
+          if (holdingIrr != null) {
+            portfolioIrr = holdingIrr;
+          } else {
+            const sumCost = hlds.reduce((s, h) => s + (h.purchaseValue ?? 0), 0);
+            const sumCurr = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+            if (sumCost > 0 && sumCurr > 0) {
+              const ret = ((sumCurr - sumCost) / sumCost) * 100;
+              portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
+            }
+          }
+        }
+
         gd.portfolios.push({
           id: p.id, name: p.name, type: p.type, typeLabel: label,
           currentValue: value, investedValue: 0, gain: 0, gainPct: 0,
           snapshotDate: latest.asOfDate ?? null,
           entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
-          irr: safeSnapshotIrr(p.type, latest.rSI),
+          irr: portfolioIrr,
         });
       }
 
@@ -12502,7 +12521,22 @@ Respond with ONLY valid JSON:
             gd.current += reTotal;
             const ex = gd.assets.find((a) => a.type === "REAL_ESTATE");
             if (ex) ex.value += reTotal; else gd.assets.push({ type: "REAL_ESTATE", label: "Real Estate", value: reTotal });
-            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
+            // Compute per-property CAGR then value-weight across properties
+            const reWithCagr = realEstate.map((prop) => {
+              const cost = prop.purchasePrice;
+              const curr = prop.currentValue;
+              if (!cost || cost <= 0 || !curr || curr <= 0) return { irr: null, value: curr ?? 0 };
+              let cagr: number;
+              if (prop.purchaseDate) {
+                const years = (Date.now() - new Date(prop.purchaseDate).getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+                cagr = years >= 0.1 ? (Math.pow(curr / cost, 1 / years) - 1) * 100
+                                    : ((curr - cost) / cost) * 100;
+              } else {
+                cagr = ((curr - cost) / cost) * 100;
+              }
+              return { irr: Math.abs(cagr) <= IRR_SANITY_CAP ? cagr : null, value: curr };
+            });
+            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(reWithCagr) });
           }
         }
       }

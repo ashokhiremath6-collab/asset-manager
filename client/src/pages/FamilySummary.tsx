@@ -171,7 +171,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
           <tr className="border-b border-border bg-muted/30">
             <th className="text-left px-4 py-2.5 font-medium text-muted-foreground w-[38%]">Portfolio / Asset</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
-            <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">IRR / SI Return</th>
+            <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Return %</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">As Of</th>
           </tr>
         </thead>
