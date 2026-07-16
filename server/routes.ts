@@ -12351,10 +12351,10 @@ Respond with ONLY valid JSON:
 
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        if (!snaps.length) continue;
+        if (!snaps.length) { if (p.type === "PMS") console.log(`[family-summary][PMS] NO-SNAP  "${p.name}"`); continue; }
         const latest = snaps[0];
         const value = latest.totalValue ?? 0;
-        if (!value) continue;
+        if (!value) { if (p.type === "PMS") console.log(`[family-summary][PMS] ZERO-VAL "${p.name}" asOf=${latest.asOfDate}`); continue; }
 
         let targetGroupId: string | null = p.familyGroupId ?? null;
         if (!targetGroupId && p.entityId) {
@@ -12362,6 +12362,7 @@ Respond with ONLY valid JSON:
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
         if (!targetGroupId) {
+          if (p.type === "PMS") console.log(`[family-summary][PMS] UNASSIGNED "${p.name}" val=${value} entityId=${p.entityId} familyGroupId=${p.familyGroupId}`);
           unassignedPortfolios.push({
             id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
@@ -12376,8 +12377,12 @@ Respond with ONLY valid JSON:
         // Skip if same-named portfolio of same type already contributed to this group.
         // Dedup on name+type (no date) so different asOfDate formats don't break matching.
         const dedupKey = `${targetGroupId}:${p.type}:${p.name.trim().toLowerCase()}`;
-        if (seenPortfolioKey.has(dedupKey)) continue;
+        if (seenPortfolioKey.has(dedupKey)) {
+          if (p.type === "PMS") console.log(`[family-summary][PMS] DEDUPED  "${p.name}" val=${value} groupId=${targetGroupId}`);
+          continue;
+        }
         seenPortfolioKey.add(dedupKey);
+        if (p.type === "PMS") console.log(`[family-summary][PMS] INCLUDED "${p.name}" val=${value} groupId=${targetGroupId} asOf=${latest.asOfDate}`);
 
         gd.current += value;
         const label = TYPE_LABEL[p.type] ?? p.type;
