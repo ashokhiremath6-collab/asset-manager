@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Users, Plus, Settings2, Trash2, Minus, Crown, X, Check, ChevronRight } from "lucide-react";
+import { Users, Plus, Settings2, Trash2, Minus, Crown, X, Check, ChevronRight, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -43,9 +43,15 @@ interface GroupSummary {
   assets: AssetEntry[]; portfolios: PortfolioRow[];
 }
 
+interface UnassignedRow {
+  id: string; name: string; type: string; typeLabel: string;
+  currentValue: number; snapshotDate: string | null; entityName: string | null;
+}
+
 interface FamilySummaryData {
   groups: GroupSummary[];
   consolidated: GroupSummary | null;
+  unassigned?: UnassignedRow[];
 }
 
 interface FamilyGroupMember { id: string; groupId: string; entityName: string }
@@ -582,6 +588,7 @@ export default function FamilySummary() {
 
   const groups = data?.groups ?? [];
   const consolidated = data?.consolidated;
+  const unassigned = data?.unassigned ?? [];
   const hasData = groups.length > 0 || consolidated;
 
   // Tab list: Consolidated first, then individual groups sorted by displayOrder
@@ -604,7 +611,49 @@ export default function FamilySummary() {
         <ManageGroupsSheet />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        {/* Unassigned portfolios — not included in Family Summary totals */}
+        {unassigned.length > 0 && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <AlertTriangle className="size-4 text-amber-500 shrink-0" />
+              <span className="text-sm font-semibold text-amber-500">
+                {unassigned.length} portfolio{unassigned.length > 1 ? "s" : ""} not assigned to any family group
+              </span>
+              <span className="text-xs text-muted-foreground ml-auto">
+                Gap total: {fmtCr(unassigned.reduce((s, p) => s + p.currentValue, 0))}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-muted-foreground border-b border-border/50">
+                    <th className="text-left pb-1.5 font-medium">Portfolio</th>
+                    <th className="text-left pb-1.5 font-medium">Type</th>
+                    <th className="text-left pb-1.5 font-medium">Entity</th>
+                    <th className="text-right pb-1.5 font-medium">Value</th>
+                    <th className="text-right pb-1.5 font-medium">As of</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/30">
+                  {unassigned.map((p) => (
+                    <tr key={p.id} className="text-foreground">
+                      <td className="py-1.5 pr-3 font-medium">{p.name}</td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">{p.typeLabel}</td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">{p.entityName ?? <span className="italic text-muted-foreground/50">none</span>}</td>
+                      <td className="py-1.5 text-right font-mono">{fmtCr(p.currentValue)}</td>
+                      <td className="py-1.5 pl-3 text-right text-muted-foreground">{p.snapshotDate ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[11px] text-muted-foreground/70 mt-3">
+              These portfolios appear in the Dashboard total but are excluded from Family Summary. Assign each portfolio to a family group (or add its entity as a group member) to include it here.
+            </p>
+          </div>
+        )}
+
         {!hasData ? (
           <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
             <Users className="size-12 text-muted-foreground/30" />

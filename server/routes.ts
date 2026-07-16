@@ -12345,6 +12345,10 @@ Respond with ONLY valid JSON:
       // are treated as duplicates; only the first encountered (latest snapshot) is counted.
       const seenPortfolioKey = new Set<string>();
 
+      // Collect portfolios that couldn't be matched to any family group — these
+      // represent the gap between the Dashboard total and Family Summary total.
+      const unassignedPortfolios: Array<{ id: string; name: string; type: string; typeLabel: string; currentValue: number; snapshotDate: string | null; entityName: string | null }> = [];
+
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         if (!snaps.length) continue;
@@ -12357,7 +12361,14 @@ Respond with ONLY valid JSON:
           const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
-        if (!targetGroupId) continue;
+        if (!targetGroupId) {
+          unassignedPortfolios.push({
+            id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
+            currentValue: value, snapshotDate: latest.asOfDate ?? null,
+            entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
+          });
+          continue;
+        }
 
         const gd = groupData.get(targetGroupId);
         if (!gd) continue;
@@ -12638,6 +12649,7 @@ Respond with ONLY valid JSON:
       res.json({
         groups: result,
         consolidated: consolidated ? { ...consolidated, totalInvested: consolidatedInvested, totalCurrent: consolidatedTotal, gain: consolidatedTotal - consolidatedInvested, gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0, assets: consolidatedAssets, portfolios: [] } : null,
+        unassigned: unassignedPortfolios,
       });
     } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
   });
