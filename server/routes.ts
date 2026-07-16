@@ -12371,7 +12371,19 @@ Respond with ONLY valid JSON:
         }
 
         const gd = groupData.get(targetGroupId);
-        if (!gd) continue;
+        if (!gd) {
+          // targetGroupId resolved to a group not in groupData (e.g. the consolidated
+          // group, which is excluded from the per-group breakdown). Treat as unassigned
+          // so it appears in the diagnostic banner and the gap is surfaced.
+          const resolvedGroupName = groups.find((g) => g.id === targetGroupId)?.name ?? null;
+          unassignedPortfolios.push({
+            id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
+            currentValue: value, snapshotDate: latest.asOfDate ?? null,
+            entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
+            note: resolvedGroupName ? `linked to "${resolvedGroupName}" (consolidated — not a member group)` : `linked to unknown group ${targetGroupId}`,
+          } as any);
+          continue;
+        }
 
         // Skip exact duplicates: same group + type + name + entity.
         // Include entityId for non-MF types so the same fund held by multiple family

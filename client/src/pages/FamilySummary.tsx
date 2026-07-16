@@ -46,6 +46,7 @@ interface GroupSummary {
 interface UnassignedRow {
   id: string; name: string; type: string; typeLabel: string;
   currentValue: number; snapshotDate: string | null; entityName: string | null;
+  note?: string;
 }
 
 interface FamilySummaryData {
@@ -640,7 +641,10 @@ export default function FamilySummary() {
                     <tr key={p.id} className="text-foreground">
                       <td className="py-1.5 pr-3 font-medium">{p.name}</td>
                       <td className="py-1.5 pr-3 text-muted-foreground">{p.typeLabel}</td>
-                      <td className="py-1.5 pr-3 text-muted-foreground">{p.entityName ?? <span className="italic text-muted-foreground/50">none</span>}</td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">
+                        {p.entityName ?? <span className="italic text-muted-foreground/50">none</span>}
+                        {p.note && <span className="block text-[10px] text-amber-400/80 mt-0.5">{p.note}</span>}
+                      </td>
                       <td className="py-1.5 text-right font-mono">{fmtCr(p.currentValue)}</td>
                       <td className="py-1.5 pl-3 text-right text-muted-foreground">{p.snapshotDate ?? "—"}</td>
                     </tr>
