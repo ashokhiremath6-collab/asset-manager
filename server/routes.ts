@@ -816,6 +816,33 @@ export async function registerRoutes(
     return storage.getVisibleUserIds(userId);
   }
 
+  // ─── Google OAuth ────────────────────────────────────────────────────────────
+  // Only active when GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET are set.
+  // Successful login → redirect to "/". No matching account → redirect with error.
+  app.get("/auth/google", (req, res, next) => {
+    if (!process.env.GOOGLE_CLIENT_ID) {
+      res.status(503).json({ message: "Google login is not configured" }); return;
+    }
+    passport.authenticate("google", { scope: ["profile", "email"] })(req, res, next);
+  });
+
+  app.get("/auth/google/callback", (req: Request, res: Response, next: NextFunction) => {
+    passport.authenticate("google", (err: any, user: any) => {
+      if (err) return next(err);
+      if (!user) {
+        return res.redirect("/?auth-error=no-account");
+      }
+      req.login(user, (loginErr) => {
+        if (loginErr) return next(loginErr);
+        res.redirect("/");
+      });
+    })(req, res, next);
+  });
+
+  app.get("/api/auth/providers", (_req, res) => {
+    res.json({ google: !!process.env.GOOGLE_CLIENT_ID });
+  });
+
   app.post("/api/register", async (req: Request, res: Response) => {
     try {
       const { username, password, email } = req.body;

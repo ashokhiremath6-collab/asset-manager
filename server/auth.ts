@@ -1,5 +1,6 @@
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
+import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import { storage } from "./storage";
@@ -34,6 +35,32 @@ export function setupAuth() {
       }
     })
   );
+
+  // Google OAuth — only allowed if GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET are set.
+  // Users must already have an account with a matching email; Google login never
+  // auto-creates accounts (the workspace is invite-only).
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    passport.use(new GoogleStrategy(
+      {
+        clientID: process.env.GOOGLE_CLIENT_ID,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        callbackURL: "/auth/google/callback",
+      },
+      async (_accessToken, _refreshToken, profile, done) => {
+        try {
+          const email = profile.emails?.[0]?.value?.toLowerCase();
+          if (!email) return done(null, false);
+          // Find existing account by email, or by username (email-as-username pattern)
+          let user = await storage.getUserByEmail(email);
+          if (!user) user = await storage.getUserByUsername(email);
+          if (!user) return done(null, false);
+          return done(null, user);
+        } catch (err) {
+          return done(err as Error);
+        }
+      }
+    ));
+  }
 
   passport.serializeUser((user: any, done) => {
     done(null, user.id);
