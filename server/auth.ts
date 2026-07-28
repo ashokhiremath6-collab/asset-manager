@@ -44,7 +44,9 @@ export function setupAuth() {
       {
         clientID: process.env.GOOGLE_CLIENT_ID,
         clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-        callbackURL: "/auth/google/callback",
+        callbackURL: process.env.REPLIT_APP_URL
+          ? `${process.env.REPLIT_APP_URL}/auth/google/callback`
+          : "/auth/google/callback",
       },
       async (_accessToken, _refreshToken, profile, done) => {
         try {

@@ -64,3 +64,8 @@ integrations = ["javascript_openai_ai_integrations:2.0.0", "javascript_anthropic
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 180000
+
+[userenv]
+
+[userenv.shared]
+REPLIT_APP_URL = "https://asset-manager-ashokhiremath6.replit.app"
