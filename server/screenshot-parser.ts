@@ -156,7 +156,7 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
   let responseText = "";
   try {
     const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+      model: "gpt-5",
       messages: [
         {
           role: "user",
@@ -364,7 +364,7 @@ export async function parsePmsStatement(
       const base64Image = buffer.toString("base64");
       const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: "gpt-5",
         messages: [
           {
             role: "user",
@@ -397,7 +397,7 @@ export async function parsePmsStatement(
       let textParsed: any = null;
       if (text.trim()) {
         const resp = await openai.chat.completions.create({
-          model: "gpt-4o",
+          model: "gpt-5",
           messages: [
             { role: "system", content: "You extract PMS account-level figures from statements. Return strict JSON only." },
             { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
@@ -432,7 +432,7 @@ export async function parsePmsStatement(
               });
             }
             const vResp = await openai.chat.completions.create({
-              model: "gpt-4o",
+              model: "gpt-5",
               messages: [{ role: "user", content: visionContent }],
               max_tokens: 1024,
               temperature: 0,
@@ -594,7 +594,7 @@ export async function parseIiflStatement(
       const base64Image = buffer.toString("base64");
       const mediaType = mimeType.startsWith("image/") ? mimeType : "image/png";
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: "gpt-5",
         messages: [
           {
             role: "user",
@@ -623,7 +623,7 @@ export async function parseIiflStatement(
       }
       if (!text.trim()) return empty(["Could not read text from the PDF. It may be scanned/image-only — upload a screenshot instead."]);
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: "gpt-5",
         messages: [
           { role: "system", content: "You extract IIFL / 360 ONE equity holdings from account statements. Return strict JSON only." },
           { role: "user", content: `${IIFL_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },

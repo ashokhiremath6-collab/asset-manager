@@ -476,7 +476,7 @@ async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName
   const truncated = textToSend.length > 60000 ? textToSend.slice(0, 60000) : textToSend;
 
   const response = await openai.chat.completions.create({
-    model: "gpt-4o",
+    model: "gpt-5",
     messages: [
       { role: "system", content: AI_PDF_PROMPT },
       { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },

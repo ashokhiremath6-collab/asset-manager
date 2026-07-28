@@ -131,7 +131,7 @@ async function parseRealEstateFile(buffer: Buffer, filename: string, mimetype: s
     if (!text.trim()) throw new Error("Could not read text from PDF");
     const { openai } = await import("./replit_integrations/image/client");
     const response = await openai.chat.completions.create({
-      model: "gpt-4o",
+      model: "gpt-5",
       messages: [
         { role: "system", content: "You extract real-estate property holdings from documents. Return strict JSON only." },
         { role: "user", content: `Extract every real-estate property from the text below. Return JSON of the form {"rows":[{"propertyName":string,"propertyType":string|null,"address":string|null,"city":string|null,"purchasePrice":number|null,"currentValue":number|null,"purchaseDate":string|null,"area":string|null,"ownership":string|null,"rentalIncome":number|null,"loanOutstanding":number|null,"notes":string|null}]}. Amounts are plain numbers (strip currency symbols and commas). Use null when unknown. Only include actual properties.\n\nTEXT:\n${text}` },
@@ -6453,7 +6453,7 @@ RULES:
           imageContent.push({ type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } });
         }
         const response = await openai.chat.completions.create({
-          model: "gpt-4o",
+          model: "gpt-5",
           max_tokens: 4096,
           messages: [{ role: "user", content: imageContent }],
         });
@@ -6495,7 +6495,7 @@ RULES:
         if (textContent.length > 50) {
           const { openai } = await import("./replit_integrations/image/client");
           const response = await openai.chat.completions.create({
-            model: "gpt-4o",
+            model: "gpt-5",
             max_tokens: 4096,
             messages: [{
               role: "user",
@@ -8662,7 +8662,7 @@ Respond with ONLY valid JSON:
           const base64Image = img.buffer.toString("base64");
           const mediaType = img.mimetype?.startsWith("image/") ? img.mimetype : "image/png";
           const response = await openai.chat.completions.create({
-            model: "gpt-4o",
+            model: "gpt-5",
             messages: [{
               role: "user",
               content: [
@@ -9159,7 +9159,7 @@ Respond with ONLY valid JSON:
           const base64Image = img.buffer.toString("base64");
           const mediaType = img.mimetype?.startsWith("image/") ? img.mimetype : "image/png";
           const response = await openai.chat.completions.create({
-            model: "gpt-4o",
+            model: "gpt-5",
             messages: [{ role: "user", content: [
               { type: "text", text: FI_PROMPT },
               { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
