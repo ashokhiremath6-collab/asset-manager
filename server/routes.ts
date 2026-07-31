@@ -516,6 +516,12 @@ let bulkMetricsResultCache: { data: any[]; timestamp: number } | null = null;
 const BULK_METRICS_RESULT_TTL = 5 * 60 * 1000;
 let bulkMetricsRefreshing = false;
 
+// Classification cache (mcap/sector/industry breakdown) — same stale-while-revalidate pattern
+let classificationCache: { data: any; timestamp: number } | null = null;
+const CLASSIFICATION_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours — data rarely changes
+const CLASSIFICATION_DB_CACHE_KEY = "dashboard_classification_result";
+let classificationRefreshing = false;
+
 async function buildMfFundInputs(userId?: string | string[], tenantId?: string): Promise<{ fundInputs: FundInput[]; skippedCount: number; skippedNames: string[]; deduplicatedNames: string[]; skippedFunds: { companyName: string; currentValue: number; investedValue: number; entityName: string | null }[] }> {
   const allPortfolios = tenantId ? await storage.getPortfolios(undefined, tenantId) : await storage.getPortfolios(userId);
   const mfPortfolios = allPortfolios.filter((p: any) => p.type === "MUTUAL_FUND");
@@ -3982,117 +3988,158 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Classification (aggregated) ─────────
+  // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
+  async function runClassificationFetch(tenantId: string): Promise<any> {
+    const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
+    const allPortfolios = allPortfoliosRaw.filter(p => {
+      const n = (p.name || "").trim().toUpperCase();
+      return !(n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL");
+    });
+    const allCompanies = await storage.getCompanies();
+    const companyTickerMap = getCompanyTickerMap();
+    const companyDbMap: Record<string, string> = {};
+    for (const c of allCompanies) {
+      if (c.ticker) {
+        companyDbMap[c.name.toUpperCase()] = c.ticker;
+        companyDbMap[c.name.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] = c.ticker;
+      }
+    }
+
+    const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
+    const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
+    for (const portfolio of allPortfolios) {
+      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const latest = snaps[0];
+      if (!latest) continue;
+      const holdings = await storage.getHoldingsBySnapshot(latest.id);
+      classEntriesRaw.push({ portfolio, latest, holdings });
+    }
+    for (const { holdings } of dedupePortfolioEntries(classEntriesRaw)) {
+      for (const h of holdings) {
+        if (isNonResearchable(h.companyName)) continue;
+        const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
+        const key = (resolvedTicker || h.companyName).toUpperCase();
+        const existing = uniqueStocks.get(key);
+        if (existing) {
+          existing.totalValue += h.currentValue || 0;
+        } else {
+          uniqueStocks.set(key, { companyName: h.companyName, ticker: resolvedTicker, totalValue: h.currentValue || 0 });
+        }
+      }
+    }
+
+    const stockList = Array.from(uniqueStocks.values());
+    const tickers = stockList.filter(s => s.ticker && !s.ticker.includes("-UNLISTED")).map(s => s.ticker!);
+    const screenerMap = getScreenerTickerMap();
+    const companyNameMap: Record<string, string> = {};
+    stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
+
+    const dashMarketMap: Record<string, string> = {};
+    const dbCompanyMarket: Record<string, string> = {};
+    const dbCompanySector: Record<string, string> = {};
+    const dbCompanyIndustry: Record<string, string> = {};
+    allCompanies.forEach((c: any) => {
+      if (c.ticker && c.market) dbCompanyMarket[c.ticker] = c.market;
+      if (c.name) dbCompanyMarket[c.name.toUpperCase()] = c.market || "India";
+      if (c.sector) {
+        if (c.ticker) dbCompanySector[c.ticker] = c.sector;
+        dbCompanySector[c.name.toUpperCase()] = c.sector;
+      }
+      if (c.industry) {
+        if (c.ticker) dbCompanyIndustry[c.ticker] = c.industry;
+        dbCompanyIndustry[c.name.toUpperCase()] = c.industry;
+      }
+    });
+    stockList.forEach(s => {
+      if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
+    });
+    const [metricsMap, profilesMap] = await Promise.all([
+      tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
+      tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
+    ]);
+
+    const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
+    const sectorMap = getTickerSectorMap();
+    const mcapBreakdown: Record<string, number> = {};
+    const sectorBreakdown: Record<string, number> = {};
+    const industryBreakdown: Record<string, number> = {};
+
+    for (const stock of stockList) {
+      const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
+      const profile = stock.ticker ? profilesMap[stock.ticker] : null;
+      const mcap = metrics?.marketCap || null;
+      const tickerMarket = stock.ticker ? detectMarket(stock.ticker) : "India";
+      const classification = classifyMarketCap(mcap, tickerMarket);
+      const sector = (stock.ticker ? sectorMap[stock.ticker] : null)
+        || profile?.sector
+        || (stock.ticker ? dbCompanySector[stock.ticker] : null)
+        || dbCompanySector[stock.companyName.toUpperCase()]
+        || "Other";
+      const industry = profile?.industry
+        || (stock.ticker ? dbCompanyIndustry[stock.ticker] : null)
+        || dbCompanyIndustry[stock.companyName.toUpperCase()]
+        || sector;
+
+      mcapBreakdown[classification] = (mcapBreakdown[classification] || 0) + stock.totalValue;
+      sectorBreakdown[sector] = (sectorBreakdown[sector] || 0) + stock.totalValue;
+      industryBreakdown[industry] = (industryBreakdown[industry] || 0) + stock.totalValue;
+
+      if (sector !== "Other" && stock.ticker) {
+        const dbCompany = allCompanies.find((c: any) => c.ticker === stock.ticker);
+        if (dbCompany && !dbCompany.sector) {
+          storage.updateCompany(dbCompany.id, {
+            sector,
+            industry: industry !== sector ? industry : dbCompany.industry || null
+          }).catch(() => {});
+        }
+      }
+    }
+
+    return { mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue };
+  }
+
   app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const now = Date.now();
+    const cacheKey = `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`;
+
+    function kickOffRefresh() {
+      if (classificationRefreshing) return;
+      classificationRefreshing = true;
+      runClassificationFetch(tenantId).then(async data => {
+        classificationCache = { data, timestamp: Date.now() };
+        classificationRefreshing = false;
+        await storage.setSystemCache(cacheKey, JSON.stringify(data)).catch(() => {});
+        console.log("[classification] Background refresh complete.");
+      }).catch(err => {
+        classificationRefreshing = false;
+        console.error("[classification] Background refresh failed:", err.message);
+      });
+    }
+
     try {
-      const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
-      const allPortfolios = allPortfoliosRaw.filter(p => {
-        const n = (p.name || "").trim().toUpperCase();
-        return !(n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL");
-      });
-      const allCompanies = await storage.getCompanies();
-      const companyTickerMap = getCompanyTickerMap();
-      const companyDbMap: Record<string, string> = {};
-      for (const c of allCompanies) {
-        if (c.ticker) {
-          companyDbMap[c.name.toUpperCase()] = c.ticker;
-          companyDbMap[c.name.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] = c.ticker;
-        }
+      // Warm in-memory cache
+      if (classificationCache) {
+        const age = now - classificationCache.timestamp;
+        if (age > CLASSIFICATION_CACHE_TTL) kickOffRefresh(); // stale → refresh in background
+        return res.json(classificationCache.data);
       }
 
-      const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
-
-      const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
-      for (const portfolio of allPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-        const latest = snaps[0];
-        if (!latest) continue;
-        const holdings = await storage.getHoldingsBySnapshot(latest.id);
-        classEntriesRaw.push({ portfolio, latest, holdings });
-      }
-      for (const { holdings } of dedupePortfolioEntries(classEntriesRaw)) {
-        for (const h of holdings) {
-          if (isNonResearchable(h.companyName)) continue;
-          const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
-          const key = (resolvedTicker || h.companyName).toUpperCase();
-          const existing = uniqueStocks.get(key);
-          if (existing) {
-            existing.totalValue += h.currentValue || 0;
-          } else {
-            uniqueStocks.set(key, { companyName: h.companyName, ticker: resolvedTicker, totalValue: h.currentValue || 0 });
-          }
-        }
+      // Cold in-memory: try DB cache
+      const dbCache = await storage.getSystemCache(cacheKey).catch(() => undefined);
+      if (dbCache) {
+        const age = now - new Date(dbCache.updatedAt).getTime();
+        const parsed = JSON.parse(dbCache.value);
+        classificationCache = { data: parsed, timestamp: Date.now() - age };
+        console.log(`[classification] Served from DB cache (age: ${Math.round(age / 60000)}m), refreshing in background...`);
+        kickOffRefresh(); // always refresh from DB warm-up so data stays current
+        return res.json(parsed);
       }
 
-      const stockList = Array.from(uniqueStocks.values());
-      const tickers = stockList.filter(s => s.ticker && !s.ticker.includes("-UNLISTED")).map(s => s.ticker!);
-      const screenerMap = getScreenerTickerMap();
-      const companyNameMap: Record<string, string> = {};
-      stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
-
-      const dashMarketMap: Record<string, string> = {};
-      const dbCompanyMarket: Record<string, string> = {};
-      const dbCompanySector: Record<string, string> = {};
-      const dbCompanyIndustry: Record<string, string> = {};
-      allCompanies.forEach((c: any) => {
-        if (c.ticker && c.market) dbCompanyMarket[c.ticker] = c.market;
-        if (c.name) dbCompanyMarket[c.name.toUpperCase()] = c.market || "India";
-        if (c.sector) {
-          if (c.ticker) dbCompanySector[c.ticker] = c.sector;
-          dbCompanySector[c.name.toUpperCase()] = c.sector;
-        }
-        if (c.industry) {
-          if (c.ticker) dbCompanyIndustry[c.ticker] = c.industry;
-          dbCompanyIndustry[c.name.toUpperCase()] = c.industry;
-        }
-      });
-      stockList.forEach(s => { 
-        if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
-      });
-      const [metricsMap, profilesMap] = await Promise.all([
-        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
-        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
-      ]);
-
-      const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
-      const sectorMap = getTickerSectorMap();
-
-      const mcapBreakdown: Record<string, number> = {};
-      const sectorBreakdown: Record<string, number> = {};
-      const industryBreakdown: Record<string, number> = {};
-
-      for (const stock of stockList) {
-        const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
-        const profile = stock.ticker ? profilesMap[stock.ticker] : null;
-        const mcap = metrics?.marketCap || null;
-        const tickerMarket = stock.ticker ? detectMarket(stock.ticker) : "India";
-        const classification = classifyMarketCap(mcap, tickerMarket);
-        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) 
-          || profile?.sector 
-          || (stock.ticker ? dbCompanySector[stock.ticker] : null)
-          || dbCompanySector[stock.companyName.toUpperCase()]
-          || "Other";
-        const industry = profile?.industry 
-          || (stock.ticker ? dbCompanyIndustry[stock.ticker] : null)
-          || dbCompanyIndustry[stock.companyName.toUpperCase()]
-          || sector;
-
-        mcapBreakdown[classification] = (mcapBreakdown[classification] || 0) + stock.totalValue;
-        sectorBreakdown[sector] = (sectorBreakdown[sector] || 0) + stock.totalValue;
-        industryBreakdown[industry] = (industryBreakdown[industry] || 0) + stock.totalValue;
-
-        if (sector !== "Other" && stock.ticker) {
-          const dbCompany = allCompanies.find((c: any) => c.ticker === stock.ticker);
-          if (dbCompany && !dbCompany.sector) {
-            storage.updateCompany(dbCompany.id, { 
-              sector, 
-              industry: industry !== sector ? industry : dbCompany.industry || null 
-            }).catch(() => {});
-          }
-        }
-      }
-
-      res.json({ mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue });
+      // True cold start: return empty immediately and fetch in background
+      console.log("[classification] Cold start — returning empty, fetching in background.");
+      kickOffRefresh();
+      return res.json({ mcapBreakdown: {}, sectorBreakdown: {}, industryBreakdown: {}, totalPortfolioValue: 0 });
     } catch (err: any) {
       console.error("[dashboard-classification] Error:", err.message);
       res.status(500).json({ error: err.message });
