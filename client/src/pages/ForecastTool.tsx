@@ -22,7 +22,7 @@ import {
   TrendingUp, TrendingDown, Search, AlertTriangle, CheckCircle2,
   Info, Zap, BarChart3, Target, ChevronRight, IndianRupee, RefreshCw,
   Pencil, X, Calculator, Building2, FileText, Sparkles, Presentation,
-  Video, Phone, ExternalLink, Loader2, Upload,
+  Video, Phone, ExternalLink, Loader2, Upload, Users, ShieldCheck, ShieldAlert, ShieldX,
 } from "lucide-react";
 
 const EXAMPLES_INDIA = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "BAJFINANCE"];
@@ -1152,6 +1152,71 @@ export default function ForecastTool() {
               className={(forecast.upside.bullCase ?? 0) > 0 ? "text-emerald-500" : "text-red-400"} />
           </div>
 
+          {/* Promoter Holding (India only, when shareholding data available) */}
+          {isIndianData && (forecast as any).shareholding && (() => {
+            const sh = (forecast as any).shareholding as {
+              quarters: string[];
+              promoterHoldingPct: (number | null)[];
+              pledgePct: (number | null)[];
+            };
+            if (!sh.quarters.length) return null;
+            const latestPct = sh.promoterHoldingPct.filter((v: number | null) => v != null).slice(-1)[0] as number | undefined;
+            const prevPct = sh.promoterHoldingPct.filter((v: number | null) => v != null).slice(-2, -1)[0] as number | undefined;
+            const latestPledge = sh.pledgePct.filter((v: number | null) => v != null).slice(-1)[0] as number | undefined;
+            const trend = latestPct != null && prevPct != null
+              ? latestPct > prevPct + 0.2 ? "up" : latestPct < prevPct - 0.2 ? "down" : "flat"
+              : null;
+            const trendColor = trend === "up" ? "text-emerald-500" : trend === "down" ? "text-amber-500" : "text-muted-foreground";
+            const hasPledge = latestPledge != null && latestPledge > 0;
+            const pledgeAlert = hasPledge && latestPledge! > 20;
+            return (
+              <Card data-testid="card-promoter-holding">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2 flex-wrap">
+                    <Users className="h-4 w-4 text-primary" />
+                    Promoter Holding
+                    {latestPct != null && (
+                      <Badge variant="secondary" className={`text-[11px] font-semibold ${latestPct >= 50 ? "bg-emerald-500/15 text-emerald-600 border-emerald-500/30" : latestPct >= 30 ? "bg-amber-500/15 text-amber-600 border-amber-500/30" : "bg-red-500/15 text-red-500 border-red-500/30"} border`}>
+                        {latestPct.toFixed(1)}%
+                      </Badge>
+                    )}
+                    {hasPledge && (
+                      <Badge variant="outline" className={`text-[11px] ${pledgeAlert ? "border-red-500/50 text-red-400" : "border-amber-500/40 text-amber-500"}`}>
+                        {pledgeAlert ? "⚠ " : ""}Pledge {latestPledge!.toFixed(1)}%
+                      </Badge>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {sh.quarters.map((q: string, i: number) => {
+                      const pct = sh.promoterHoldingPct[i];
+                      const pledge = sh.pledgePct[i];
+                      const isLatest = i === sh.quarters.length - 1;
+                      return (
+                        <div key={i} className={`flex-1 min-w-[60px] rounded-md border px-2 py-1.5 text-center ${isLatest ? "border-primary/40 bg-primary/5" : "bg-muted/20"}`}>
+                          <div className="text-[10px] text-muted-foreground truncate">{q}</div>
+                          <div className={`text-sm font-mono font-semibold mt-0.5 ${pct != null && pct >= 50 ? "text-emerald-500" : pct != null && pct >= 30 ? "text-foreground" : "text-amber-500"}`}>
+                            {pct != null ? `${pct.toFixed(1)}%` : "—"}
+                          </div>
+                          {pledge != null && pledge > 0 && (
+                            <div className={`text-[9px] mt-0.5 ${pledge > 20 ? "text-red-400" : "text-muted-foreground"}`}>
+                              ↳ {pledge.toFixed(1)}% pled
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1">
+                    <Info className="h-3 w-3 shrink-0" />
+                    Promoter pledging above 20% is a yellow flag — pledged shares can be force-sold if the stock falls, creating downward pressure.
+                  </p>
+                </CardContent>
+              </Card>
+            );
+          })()}
+
           {/* Analyst Consensus (Wall Street / Sell-Side targets) */}
           {(() => {
             const a = forecast.analystForecast;
@@ -2246,6 +2311,11 @@ export default function ForecastTool() {
               { k: "Forward DCF (FCFE)", v: val?.forwardDCF?.value, note: `CAPM cost of equity ${fmtPct((nz(val?.costOfEquity) ?? 0) * 100, 1)}` },
               { k: "Justified P/E (Gordon)", v: val?.justifiedPE?.value, note: val?.justifiedPE?.pe != null ? `fair P/E ${nz(val.justifiedPE.pe)?.toFixed(1)}×` : "—" },
               { k: "Relative P/E (peers)", v: val?.relativePE?.value, note: val?.relativePE?.pe != null ? `applied P/E ${nz(val.relativePE.pe)?.toFixed(1)}×` : "—" },
+              ...(adv?.fcfDCF?.intrinsicValue != null ? [{
+                k: "FCF DCF (2-stage)",
+                v: adv.fcfDCF.intrinsicValue,
+                note: `FCF/sh ${cSym}${(adv.fcfDCF.fcfPerShare ?? 0).toFixed(1)} · g₁ ${fmtPct((adv.fcfDCF.growthRate ?? 0) * 100, 1)} · r ${fmtPct((adv.fcfDCF.discountRate ?? 0) * 100, 1)}`,
+              }] : []),
             ];
             const blended = nz(val?.blendedFairValue);
             const fvUpside = blended != null && px != null && px > 0 ? (blended / px - 1) * 100 : null;
@@ -2334,6 +2404,32 @@ export default function ForecastTool() {
                     </table>
                   </div>
                   {val?.commentary && <p className="text-[11px] text-muted-foreground">{val.commentary}</p>}
+                  {/* EV/EBITDA reference */}
+                  {val?.evEbitda?.currentMultiple != null && (
+                    <div className="mt-3 pt-3 border-t border-border/60 flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
+                      <div>
+                        <span className="text-muted-foreground">EV/EBITDA (current): </span>
+                        <span className={`font-mono font-semibold ${val.evEbitda.currentMultiple > 30 ? "text-red-400" : val.evEbitda.currentMultiple < 10 ? "text-emerald-400" : "text-foreground"}`}>
+                          {(val.evEbitda.currentMultiple as number).toFixed(1)}×
+                        </span>
+                        <span className="text-muted-foreground ml-1">
+                          {val.evEbitda.currentMultiple > 30 ? "(elevated)" : val.evEbitda.currentMultiple < 10 ? "(cheap)" : "(moderate)"}
+                        </span>
+                      </div>
+                      {val.evEbitda.ebitda != null && (
+                        <div>
+                          <span className="text-muted-foreground">EBITDA: </span>
+                          <span className="font-mono">{cSym}{fmt(val.evEbitda.ebitda as number, 0)} Cr</span>
+                        </div>
+                      )}
+                      {val.evEbitda.ev != null && (
+                        <div>
+                          <span className="text-muted-foreground">Enterprise Value: </span>
+                          <span className="font-mono">{cSym}{fmt(val.evEbitda.ev as number, 0)} Cr</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </CardContent>
               </Card>
 
@@ -2456,45 +2552,87 @@ export default function ForecastTool() {
                 </Card>
               )}
 
-              {/* Quality overlay */}
-              {ql && (Array.isArray(ql.flags) && ql.flags.length > 0 || ql.beneishScore != null || ql.qualityAdjustedTarget != null) && (
-                <Card>
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-sm text-muted-foreground font-medium flex items-center gap-2">
-                      <AlertTriangle className="h-4 w-4" /> Earnings-Quality Overlay
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
-                      <div><span className="text-muted-foreground">Beneish M-Score: </span><span className="font-mono font-semibold">{nz(ql.beneishScore) != null ? (nz(ql.beneishScore) as number).toFixed(2) : "—"}</span></div>
-                      <div><span className="text-muted-foreground">Cash conversion (CFO/PAT): </span><span className="font-mono font-semibold">{nz(ql.cashConversion) != null ? (nz(ql.cashConversion) as number).toFixed(2) : "—"}</span></div>
-                      <div><span className="text-muted-foreground">Accrual ratio: </span><span className="font-mono font-semibold">{nz(ql.accrualRatio) != null ? (nz(ql.accrualRatio) as number).toFixed(2) : "—"}</span></div>
-                      {nz(ql.confidenceHaircut) != null && (nz(ql.confidenceHaircut) as number) > 0 && (
-                        <div><span className="text-muted-foreground">Target haircut: </span><span className="font-mono font-semibold text-red-400">−{fmtPct((nz(ql.confidenceHaircut) ?? 0) * 100, 0).replace("+", "")}</span></div>
+              {/* Earnings Quality — consolidated RAG verdict */}
+              {ql && ql.available && (() => {
+                const vrd = ql.verdict as string | undefined;
+                const ragMeta: Record<string, { bg: string; border: string; icon: any; label: string; labelCls: string }> = {
+                  "strong":   { bg: "bg-emerald-500/8", border: "border-emerald-500/30", icon: ShieldCheck,  label: "Strong",   labelCls: "text-emerald-400" },
+                  "mixed":    { bg: "bg-amber-500/8",   border: "border-amber-500/30",   icon: ShieldAlert,  label: "Mixed",    labelCls: "text-amber-400"   },
+                  "weak":     { bg: "bg-orange-500/8",  border: "border-orange-500/30",  icon: ShieldAlert,  label: "Weak",     labelCls: "text-orange-400"  },
+                  "red-flag": { bg: "bg-red-500/8",     border: "border-red-500/30",     icon: ShieldX,      label: "Red Flag", labelCls: "text-red-400"     },
+                };
+                const rm = ragMeta[vrd ?? "mixed"] ?? ragMeta["mixed"];
+                const QIcon = rm.icon;
+                return (
+                  <Card className={`border ${rm.border} ${rm.bg}`}>
+                    <CardHeader className="pb-3">
+                      <CardTitle className="text-sm font-medium flex items-center gap-2 flex-wrap">
+                        <QIcon className={`h-4 w-4 ${rm.labelCls}`} />
+                        Earnings Quality
+                        <Badge className={`text-[11px] px-2 py-0.5 ${rm.border} ${rm.bg} ${rm.labelCls} border font-semibold`}>
+                          {rm.label}
+                        </Badge>
+                        {ql.fcfTrend && (
+                          <Badge variant="outline" className={`text-[10px] ${ql.fcfTrend === "improving" ? "border-emerald-500/40 text-emerald-400" : ql.fcfTrend === "declining" ? "border-red-500/40 text-red-400" : "border-muted-foreground/30 text-muted-foreground"}`}>
+                            FCF {ql.fcfTrend}
+                          </Badge>
+                        )}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      {ql.reason && (
+                        <p className="text-xs leading-relaxed text-foreground/85">{ql.reason}</p>
                       )}
-                    </div>
-                    {nz(ql.qualityAdjustedTarget) != null && (
-                      <div className="text-xs">
-                        <span className="text-muted-foreground">Quality-adjusted 3yr target: </span>
-                        <span className="font-mono font-semibold">{cSym}{fmt(nz(ql.qualityAdjustedTarget), 0)}</span>
+                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
+                        <div className="rounded-md border bg-background/40 px-3 py-2">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wide mb-0.5">Beneish M-Score</div>
+                          <div className={`font-mono font-semibold ${nz(ql.beneishScore) != null && (nz(ql.beneishScore) as number) > -1.78 ? "text-red-400" : "text-foreground"}`}>
+                            {nz(ql.beneishScore) != null ? (nz(ql.beneishScore) as number).toFixed(2) : "—"}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground mt-0.5">{ql.beneishVerdict ?? "—"} · threshold −1.78</div>
+                        </div>
+                        <div className="rounded-md border bg-background/40 px-3 py-2">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wide mb-0.5">Cash Conversion</div>
+                          <div className={`font-mono font-semibold ${nz(ql.cashConversion) != null && (nz(ql.cashConversion) as number) < 0.6 ? "text-amber-400" : "text-foreground"}`}>
+                            {nz(ql.cashConversion) != null ? (nz(ql.cashConversion) as number).toFixed(2) : "—"}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground mt-0.5">CFO / PAT · good ≥ 0.8</div>
+                        </div>
+                        <div className="rounded-md border bg-background/40 px-3 py-2">
+                          <div className="text-[10px] text-muted-foreground uppercase tracking-wide mb-0.5">Accrual Ratio</div>
+                          <div className={`font-mono font-semibold ${nz(ql.accrualRatio) != null && (nz(ql.accrualRatio) as number) > 0.20 ? "text-amber-400" : "text-foreground"}`}>
+                            {nz(ql.accrualRatio) != null ? (nz(ql.accrualRatio) as number).toFixed(2) : "—"}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground mt-0.5">lower is better · flag &gt; 0.20</div>
+                        </div>
                       </div>
-                    )}
-                    {Array.isArray(ql.flags) && ql.flags.length > 0 && (
-                      <ul className="space-y-1.5">
-                        {ql.flags.map((f: any, i: number) => (
-                          <li key={i} className="flex items-start gap-2 text-xs">
-                            <span className={`mt-1.5 h-1.5 w-1.5 rounded-full flex-shrink-0 ${f.severity === "high" ? "bg-red-500" : f.severity === "medium" ? "bg-amber-500" : "bg-yellow-500"}`} />
-                            <span className={f.severity === "high" ? "text-red-400" : f.severity === "medium" ? "text-amber-400" : "text-muted-foreground"}>{f.label}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {(!Array.isArray(ql.flags) || ql.flags.length === 0) && (
-                      <p className="text-xs text-emerald-400 flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5" /> No earnings-quality red flags detected.</p>
-                    )}
-                  </CardContent>
-                </Card>
-              )}
+                      {Array.isArray(ql.flags) && ql.flags.length > 0 && (
+                        <ul className="space-y-1.5 pt-1 border-t border-border/50">
+                          {ql.flags.map((f: any, i: number) => (
+                            <li key={i} className="flex items-start gap-2 text-xs">
+                              <span className={`mt-1.5 h-1.5 w-1.5 rounded-full flex-shrink-0 ${f.severity === "high" ? "bg-red-500" : f.severity === "medium" ? "bg-amber-500" : "bg-yellow-500"}`} />
+                              <span className={f.severity === "high" ? "text-red-400" : f.severity === "medium" ? "text-amber-400" : "text-muted-foreground"}>{f.label}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {nz(ql.qualityAdjustedTarget) != null && (
+                        <div className="text-xs pt-1 border-t border-border/50 flex items-center justify-between">
+                          <span className="text-muted-foreground">Quality-adjusted 3yr target</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-semibold">{cSym}{fmt(nz(ql.qualityAdjustedTarget), 0)}</span>
+                            {nz(ql.confidenceHaircut) != null && (nz(ql.confidenceHaircut) as number) > 0 && (
+                              <Badge variant="outline" className="text-[10px] border-red-500/40 text-red-400">
+                                −{fmtPct((nz(ql.confidenceHaircut) ?? 0) * 100, 0).replace("+", "")} haircut
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })()}
 
               {/* Backtest */}
               {bt?.available && Array.isArray(bt.rows) && bt.rows.length > 0 && (

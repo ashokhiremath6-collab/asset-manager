@@ -1224,6 +1224,12 @@ export interface ScreenerHistoricals {
   keyPoints?: string | null;   // longer "Key Points" / business commentary
 }
 
+export interface ScreenerShareholding {
+  quarters: string[];
+  promoterHoldingPct: (number | null)[];
+  pledgePct: (number | null)[];
+}
+
 export interface ForecastScenario {
   year: string;
   // Scenario-specific EPS (each scenario gets its own growth rate)
@@ -1663,6 +1669,77 @@ export async function getScreenerHistoricals(screenerTicker: string): Promise<Sc
   } catch (err: any) {
     console.error(`[screener-hist] Error fetching ${key}: ${err.message}`);
     return empty;
+  }
+}
+
+// ─── Screener Shareholding (promoter holding + pledge %) ──────────────────────
+const shareholdingCache: Record<string, { data: ScreenerShareholding | null; ts: number }> = {};
+const SHAREHOLDING_TTL = 6 * 60 * 60 * 1000; // 6 hours
+
+export async function getScreenerShareholding(slug: string): Promise<ScreenerShareholding | null> {
+  const key = slug.toUpperCase().replace(/\.(NS|BO)$/i, '');
+  const cached = shareholdingCache[key];
+  if (cached && Date.now() - cached.ts < SHAREHOLDING_TTL) return cached.data;
+
+  const store = (data: ScreenerShareholding | null) => {
+    shareholdingCache[key] = { data, ts: Date.now() };
+    return data;
+  };
+
+  const fetchHtml = async (url: string): Promise<string> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.ok) return res.text();
+        if (res.status === 404) return '';
+        if (res.status === 429 || res.status >= 500) {
+          if (attempt < 2) await new Promise(r => setTimeout(r, 900 * (attempt + 1)));
+          continue;
+        }
+        return '';
+      } catch { /* timeout / network */ }
+      if (attempt < 2) await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+    }
+    return '';
+  };
+
+  try {
+    // Try consolidated first, fall back to standalone
+    let html = await fetchHtml(`https://www.screener.in/company/${key}/consolidated/`);
+    if (!html || !html.includes('id="shareholding"')) {
+      html = await fetchHtml(`https://www.screener.in/company/${key}/`);
+    }
+    if (!html || !html.includes('id="shareholding"')) return store(null);
+
+    const { years: rawQuarters, rows } = parseScreenerTableSection(html, 'shareholding');
+    if (!rawQuarters.length) return store(null);
+
+    const promoterRow =
+      rows['Promoters'] ??
+      rows['Promoter'] ??
+      rows['Promoter & Promoter Group'] ??
+      null;
+    const pledgeRow =
+      rows['Pledged percentage'] ??
+      rows['Pledged'] ??
+      rows['Pledge'] ??
+      null;
+
+    if (!promoterRow) return store(null);
+
+    // Return last 8 quarters only
+    const start = Math.max(0, rawQuarters.length - 8);
+    return store({
+      quarters: rawQuarters.slice(start),
+      promoterHoldingPct: promoterRow.slice(start),
+      pledgePct: pledgeRow ? pledgeRow.slice(start) : new Array(rawQuarters.slice(start).length).fill(null),
+    });
+  } catch (err: any) {
+    console.error(`[shareholding] ${key}: ${err.message}`);
+    return store(null);
   }
 }
 

@@ -139,6 +139,12 @@ export interface AdvancedForecast {
     relativePE: { pe: number; value: number | null };
     blendedFairValue: number | null;
     weights: { dcf: number; justified: number; relative: number };
+    evEbitda: {
+      ev: number | null;
+      ebitda: number | null;
+      currentMultiple: number | null;
+      netDebtPerShare: number | null;
+    } | null;
   };
 
   expectedReturn: {
@@ -163,6 +169,14 @@ export interface AdvancedForecast {
     inputs: { revGrowthSd: number; marginSd: number; exitPESd: number };
   } | null;
 
+  fcfDCF: {
+    fcfPerShare: number | null;
+    growthRate: number;
+    discountRate: number;
+    terminalGrowth: number;
+    intrinsicValue: number | null;
+  } | null;
+
   quality: {
     available: boolean;
     beneishScore: number | null;
@@ -173,6 +187,9 @@ export interface AdvancedForecast {
     confidenceHaircut: number;       // 0..0.30
     qualityAdjustedTarget: number | null;
     note: string;
+    verdict: "strong" | "mixed" | "weak" | "red-flag";
+    reason: string;
+    fcfTrend: "improving" | "declining" | "stable" | null;
   };
 
   backtest: {
@@ -466,6 +483,62 @@ export function computeAdvancedForecast(
   // ── Tier 4: backtest ─────────────────────────────────────────────────────
   const backtest = runBacktest(years, eps, sales, shares, mktTerminal);
 
+  // ── EV/EBITDA from forensic data (India only) ─────────────────────────────
+  let evEbitda: AdvancedForecast["valuation"]["evEbitda"] = null;
+  if (opts.forensic && opts.forensic.status === "ok") {
+    const fr = opts.forensic;
+    const mcap = fr.currentMarketCap; // ₹ Crore
+    const debtArr = (fr.balanceSheet?.borrowings ?? []).filter(fin) as number[];
+    const cashArr = (fr.balanceSheet?.cash ?? []).filter(fin) as number[];
+    const ebitdaArr = (fr.financials?.ebitda ?? []).filter(fin) as number[];
+    const debt  = debtArr.length  ? debtArr[debtArr.length - 1]   : 0;
+    const cash  = cashArr.length  ? cashArr[cashArr.length - 1]    : 0;
+    const ebitdaLast = ebitdaArr.length ? ebitdaArr[ebitdaArr.length - 1] : NaN;
+    if (fin(mcap) && mcap > 0 && fin(ebitdaLast) && ebitdaLast > 0) {
+      const ev = (mcap as number) + debt - cash;
+      const multiple = ev / ebitdaLast;
+      const netDebtPerShare = fin(shares) && shares > 0 ? (debt - cash) / shares : null;
+      evEbitda = {
+        ev: fin(ev) ? ev : null,
+        ebitda: ebitdaLast,
+        currentMultiple: fin(multiple) && multiple > 0 ? multiple : null,
+        netDebtPerShare,
+      };
+    }
+  }
+
+  // ── FCF DCF (2-stage, 5-yr near-term + terminal) from forensic ────────────
+  let fcfDCF: AdvancedForecast["fcfDCF"] = null;
+  if (opts.forensic && opts.forensic.status === "ok" && fin(shares) && shares > 0) {
+    const allFCF = opts.forensic.cashFlows?.fcf ?? [];
+    const posFCF = (allFCF.filter(v => fin(v) && (v as number) > 0) as number[]);
+    if (posFCF.length >= 1) {
+      const recentFCF = posFCF.slice(-Math.min(3, posFCF.length));
+      const medFCF = median(recentFCF);
+      const fcfPerShare = medFCF / (shares as number);
+      if (fin(fcfPerShare) && fcfPerShare > 0) {
+        const g1 = clamp(stage1RevGrowth, -0.05, 0.25);
+        const g2 = terminalGrowth;
+        const r = costOfEquity;
+        let pv = 0;
+        for (let t = 1; t <= 5; t++) {
+          pv += (fcfPerShare * Math.pow(1 + g1, t)) / Math.pow(1 + r, t);
+        }
+        const fcf5 = fcfPerShare * Math.pow(1 + g1, 5);
+        if (r - g2 > 0.01) {
+          pv += (fcf5 * (1 + g2) / (r - g2)) / Math.pow(1 + r, 5);
+        }
+        fcfDCF = {
+          fcfPerShare: fin(fcfPerShare) ? fcfPerShare : null,
+          growthRate: g1,
+          discountRate: r,
+          terminalGrowth: g2,
+          intrinsicValue: fin(pv) && pv > 0 ? pv : null,
+        };
+      }
+    }
+  }
+
   const detail: AdvancedForecast = {
     method: "driver-based-3stage",
     horizon: VISIBLE_HORIZON,
@@ -502,6 +575,7 @@ export function computeAdvancedForecast(
       relativePE: { pe: relativePE, value: relativeValue },
       blendedFairValue,
       weights: wRaw,
+      evEbitda,
     },
     expectedReturn: {
       currentPrice: fin(currentPrice) ? currentPrice! : null,
@@ -509,6 +583,7 @@ export function computeAdvancedForecast(
       hurdle: costOfEquity, verdict, pricedForPerfection, impliedGrowth,
     },
     monteCarlo,
+    fcfDCF,
     quality,
     backtest,
   };
@@ -578,11 +653,14 @@ function buildQuality(fr: ForensicReport | null, target: number | null): Advance
   // Guard against both a missing report AND a structured error report
   // (fetchForensicData returns a {status:'error'} object — not null — on failure).
   // Treating an error object as "available" would wrongly emit a clean bill of health.
-  if (!fr || fr.status !== "ok") return {
+  const unavailable: AdvancedForecast["quality"] = {
     available: false, beneishScore: null, beneishVerdict: null, cashConversion: null,
     accrualRatio: null, flags: [], confidenceHaircut: 0, qualityAdjustedTarget: target,
     note: "Earnings-quality data unavailable.",
+    verdict: "mixed", reason: "Earnings-quality data unavailable.", fcfTrend: null,
   };
+  if (!fr || fr.status !== "ok") return unavailable;
+
   const beneishScore = fr.beneish?.score ?? null;
   const beneishVerdict = fr.beneish?.verdict ?? null;
   const ccrArr = (fr.metrics?.cashConversionRatio ?? []).filter(fin) as number[];
@@ -609,12 +687,56 @@ function buildQuality(fr: ForensicReport | null, target: number | null): Advance
   }
   haircut = clamp(haircut, 0, 0.30);
   const qualityAdjustedTarget = fin(target) ? (target as number) * (1 - haircut) : null;
+
+  // FCF trend: direction of free cash flow over last 3 positive values
+  let fcfTrend: "improving" | "declining" | "stable" | null = null;
+  const fcfAll = (fr.cashFlows?.fcf ?? []).filter(fin) as number[];
+  const fcfPos = fcfAll.filter(v => v > 0);
+  if (fcfPos.length >= 3) {
+    const last3 = fcfPos.slice(-3);
+    const slope = (last3[2] - last3[0]) / 2;
+    const threshold = Math.abs(last3[0]) * 0.1;
+    fcfTrend = slope > threshold ? "improving" : slope < -threshold ? "declining" : "stable";
+  }
+
+  // RAG verdict + one-line reason
+  const isRedFlag = beneishVerdict === "manipulator" || (fin(beneishScore) && (beneishScore as number) > -1.78);
+  const isWeak = (fin(cashConversion) && (cashConversion as number) < 0.6) ||
+                 (fin(accrualRatio) && (accrualRatio as number) > 0.20);
+  const isGray = beneishVerdict === "gray";
+
+  let verdict: AdvancedForecast["quality"]["verdict"];
+  let reason: string;
+  if (isRedFlag) {
+    verdict = "red-flag";
+    reason = `Beneish M-Score elevated (${fin(beneishScore) ? (beneishScore as number).toFixed(2) : "n/a"}) — potential earnings-manipulation risk.`;
+  } else if (isWeak && isGray) {
+    verdict = "red-flag";
+    reason = `Multiple quality concerns: grey-zone Beneish score combined with weak cash conversion or high accruals.`;
+  } else if (isWeak) {
+    verdict = "weak";
+    if (fin(cashConversion) && (cashConversion as number) < 0.6) {
+      reason = `Earnings quality is weak — CFO is only ${((cashConversion as number) * 100).toFixed(0)}% of reported PAT. Profits may not be fully converting to cash.`;
+    } else {
+      reason = `High accrual ratio (${(accrualRatio as number).toFixed(2)}) — revenue recognition may be aggressive; cash earnings lag reported profits.`;
+    }
+  } else if (isGray || fcfTrend === "declining") {
+    verdict = "mixed";
+    reason = isGray
+      ? `Beneish M-Score in the grey zone (${fin(beneishScore) ? (beneishScore as number).toFixed(2) : "n/a"}) — monitor for further deterioration in earnings quality.`
+      : `FCF trend is declining even as reported profits grow — worth monitoring cash conversion over coming quarters.`;
+  } else {
+    verdict = "strong";
+    reason = `Cash conversion, accrual ratio and Beneish M-Score are all within normal ranges — no earnings-quality concerns.`;
+  }
+
   return {
     available: true, beneishScore, beneishVerdict, cashConversion, accrualRatio,
     flags, confidenceHaircut: haircut, qualityAdjustedTarget,
     note: flags.length
       ? `${flags.length} earnings-quality flag(s); base target haircut ${(haircut * 100).toFixed(0)}% for confidence.`
       : "No major earnings-quality flags; full confidence in the base target.",
+    verdict, reason, fcfTrend,
   };
 }
 

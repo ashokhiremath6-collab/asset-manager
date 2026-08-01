@@ -31,7 +31,7 @@ import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
@@ -10635,17 +10635,18 @@ Respond with ONLY valid JSON:
     try {
       if (forecast.status !== "ok") return fallback;
       const market = marketFromCurrency(forecast.currency);
-      // Forensic (Beneish/cash-conversion) data is Screener-based → India only.
-      const forensic = market === "IN"
-        ? await fetchForensicData(historicals.ticker).catch(() => null)
-        : null;
+      // Forensic (Beneish/cash-conversion) and shareholding data are Screener-based → India only.
+      const [forensic, shareholding] = await Promise.all([
+        market === "IN" ? fetchForensicData(historicals.ticker).catch(() => null) : Promise.resolve(null),
+        market === "IN" ? getScreenerShareholding(historicals.ticker).catch(() => null) : Promise.resolve(null),
+      ]);
       const adv = computeAdvancedForecast(historicals, forecast, {
         peerMedianPE,
         market,
         forensic,
         analystTargetMean: analystForecast?.targetMean ?? null,
       });
-      if (!adv) return fallback;
+      if (!adv) return { ...fallback, shareholding };
       const isFinancial = FORECAST_FIN_KEYWORDS.some(k => (forecast.companyName || "").toLowerCase().includes(k));
       return {
         ...forecast,
@@ -10653,6 +10654,7 @@ Respond with ONLY valid JSON:
         projections: isFinancial ? forecast.projections : adv.projections,
         assumptions: isFinancial ? forecast.assumptions : { ...forecast.assumptions, ...adv.assumptionPatch },
         advanced: isFinancial ? undefined : adv.detail,
+        shareholding,
         resolvedTicker,
         analystForecast,
       };
