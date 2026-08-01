@@ -342,6 +342,10 @@ export default function ForecastTool() {
   };
   const resetCustomPE = () => setCustomPE({ bear: '', base: '', bull: '' });
 
+  // FCF growth rate override — percentage value (e.g. 15 means 15%), null = use model
+  const [fcfGrowthOverride, setFcfGrowthOverride] = useState<number | null>(null);
+  const resetFcfGrowthOverride = () => setFcfGrowthOverride(null);
+
   // Client-side reverse-DCF solver — mirrors server logic so we can re-solve live
   // whenever the user overrides the Base PE (the exit multiple).
   // PV(g) = Σ(t=1..T) EPS₀(1+g)^t/(1+r)^t  +  EPS₀(1+g)^T × terminalPE/(1+r)^T
@@ -422,6 +426,7 @@ export default function ForecastTool() {
     resetCustomEPS();
     resetCustomPE();
     resetFsOverrides();
+    resetFcfGrowthOverride();
   };
 
   const { data: forecast, isLoading, error, refetch } = useQuery({
@@ -438,6 +443,7 @@ export default function ForecastTool() {
     if (!t) return;
     resetCustomEPS();
     resetCustomPE();
+    resetFcfGrowthOverride();
     if (t === ticker) {
       queryClient.invalidateQueries({ queryKey: ["stock-forecast", t] });
     } else {
@@ -2306,15 +2312,41 @@ export default function ForecastTool() {
               return `${cSym}${fmt(x, 0)}${revUnit}`;
             };
 
+            // Client-side FCF DCF re-computation when user overrides the growth rate
+            const fcfDCFBase = adv?.fcfDCF;
+            const computeFcfDCFValue = (growthPct: number): number | null => {
+              if (!fcfDCFBase?.fcfPerShare || !fcfDCFBase?.discountRate || !fcfDCFBase?.terminalGrowth) return null;
+              const fcfPS = fcfDCFBase.fcfPerShare as number;
+              const r = fcfDCFBase.discountRate as number;
+              const g2 = fcfDCFBase.terminalGrowth as number;
+              const g1 = Math.min(Math.max(growthPct / 100, -0.10), 0.40);
+              let pv = 0;
+              for (let t = 1; t <= 5; t++) {
+                pv += (fcfPS * Math.pow(1 + g1, t)) / Math.pow(1 + r, t);
+              }
+              const fcf5 = fcfPS * Math.pow(1 + g1, 5);
+              if (r - g2 > 0.01) {
+                pv += (fcf5 * (1 + g2) / (r - g2)) / Math.pow(1 + r, 5);
+              }
+              return isFinite(pv) && pv > 0 ? pv : null;
+            };
+            const hasFcfDCF = fcfDCFBase?.intrinsicValue != null;
+            const effectiveFcfGrowthPct = fcfGrowthOverride ?? (hasFcfDCF ? (fcfDCFBase!.growthRate as number) * 100 : null);
+            const effectiveFcfDCFValue = fcfGrowthOverride != null
+              ? computeFcfDCFValue(fcfGrowthOverride)
+              : (hasFcfDCF ? (fcfDCFBase!.intrinsicValue as number) : null);
+            const isFcfGrowthOverridden = fcfGrowthOverride != null;
+
             // Triangulation rows
             const triRows = [
               { k: "Forward DCF (FCFE)", v: val?.forwardDCF?.value, note: `CAPM cost of equity ${fmtPct((nz(val?.costOfEquity) ?? 0) * 100, 1)}` },
               { k: "Justified P/E (Gordon)", v: val?.justifiedPE?.value, note: val?.justifiedPE?.pe != null ? `fair P/E ${nz(val.justifiedPE.pe)?.toFixed(1)}×` : "—" },
               { k: "Relative P/E (peers)", v: val?.relativePE?.value, note: val?.relativePE?.pe != null ? `applied P/E ${nz(val.relativePE.pe)?.toFixed(1)}×` : "—" },
-              ...(adv?.fcfDCF?.intrinsicValue != null ? [{
+              ...(hasFcfDCF ? [{
                 k: "FCF DCF (2-stage)",
-                v: adv.fcfDCF.intrinsicValue,
-                note: `FCF/sh ${cSym}${(adv.fcfDCF.fcfPerShare ?? 0).toFixed(1)} · g₁ ${fmtPct((adv.fcfDCF.growthRate ?? 0) * 100, 1)} · r ${fmtPct((adv.fcfDCF.discountRate ?? 0) * 100, 1)}`,
+                v: effectiveFcfDCFValue,
+                note: `FCF/sh ${cSym}${(fcfDCFBase!.fcfPerShare ?? 0).toFixed(1)} · g₁ ${fmtPct((effectiveFcfGrowthPct ?? 0), 1)}${isFcfGrowthOverridden ? ' (custom)' : ''} · r ${fmtPct((fcfDCFBase!.discountRate ?? 0) * 100, 1)}`,
+                isOverridden: isFcfGrowthOverridden,
               }] : []),
             ];
             const blended = nz(val?.blendedFairValue);
@@ -2371,6 +2403,46 @@ export default function ForecastTool() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  {/* FCF Growth Rate Override — visible only when FCF DCF row is present */}
+                  {hasFcfDCF && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-yellow-500/5 border border-yellow-500/20 rounded-md px-3 py-2.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Pencil className="h-3.5 w-3.5 text-yellow-600 dark:text-yellow-400 shrink-0" />
+                        <span className="text-xs font-medium text-yellow-700 dark:text-yellow-300 whitespace-nowrap">FCF Growth Rate (g₁)</span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-1 min-w-[220px]">
+                        <span className="text-[11px] text-muted-foreground w-8 text-right font-mono">−10%</span>
+                        <input
+                          type="range"
+                          min={-10}
+                          max={40}
+                          step={0.5}
+                          value={fcfGrowthOverride ?? ((fcfDCFBase!.growthRate as number) * 100)}
+                          onChange={e => setFcfGrowthOverride(parseFloat(e.target.value))}
+                          className="flex-1 accent-yellow-500 cursor-pointer"
+                          data-testid="slider-fcf-growth"
+                        />
+                        <span className="text-[11px] text-muted-foreground w-8 font-mono">40%</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-sm font-bold font-mono w-14 text-right ${isFcfGrowthOverridden ? "text-yellow-600 dark:text-yellow-400" : "text-foreground"}`}>
+                          {fmtPct(effectiveFcfGrowthPct ?? 0, 1)}
+                        </span>
+                        {isFcfGrowthOverridden && (
+                          <button
+                            onClick={resetFcfGrowthOverride}
+                            className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-red-400 transition-colors"
+                            data-testid="button-reset-fcf-growth"
+                          >
+                            <X className="h-2.5 w-2.5" /> Reset
+                          </button>
+                        )}
+                        {!isFcfGrowthOverridden && (
+                          <span className="text-[10px] text-muted-foreground italic">model</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="overflow-auto">
                     <table className="w-full text-xs border rounded-md overflow-hidden">
                       <thead>
@@ -2385,10 +2457,14 @@ export default function ForecastTool() {
                         {triRows.map((r) => {
                           const fv = nz(r.v);
                           const up = fv != null && px != null && px > 0 ? (fv / px - 1) * 100 : null;
+                          const rowOverridden = (r as any).isOverridden;
                           return (
-                            <tr key={r.k} className="border-b last:border-0">
-                              <td className="px-3 py-2 font-medium">{r.k}</td>
-                              <td className="px-3 py-2 text-right font-mono font-semibold">{fv != null ? `${cSym}${fmt(fv, 0)}` : "—"}</td>
+                            <tr key={r.k} className={`border-b last:border-0 ${rowOverridden ? "bg-yellow-500/5" : ""}`}>
+                              <td className="px-3 py-2 font-medium">
+                                {r.k}
+                                {rowOverridden && <span className="ml-1.5 text-[9px] text-yellow-600 dark:text-yellow-400 font-normal">(custom g₁)</span>}
+                              </td>
+                              <td className={`px-3 py-2 text-right font-mono font-semibold ${rowOverridden ? "text-yellow-600 dark:text-yellow-400 underline decoration-dashed" : ""}`}>{fv != null ? `${cSym}${fmt(fv, 0)}` : "—"}</td>
                               <td className={`px-3 py-2 text-right font-mono ${up == null ? "text-muted-foreground" : up >= 0 ? "text-emerald-400" : "text-red-400"}`}>{up != null ? fmtPct(up, 1) : "—"}</td>
                               <td className="px-3 py-2 text-muted-foreground">{r.note}</td>
                             </tr>
