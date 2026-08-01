@@ -171,6 +171,7 @@ export interface AdvancedForecast {
 
   fcfDCF: {
     fcfPerShare: number | null;
+    fcfPerShareHistory: { year: string; value: number | null }[];
     growthRate: number;
     discountRate: number;
     terminalGrowth: number;
@@ -511,6 +512,17 @@ export function computeAdvancedForecast(
   let fcfDCF: AdvancedForecast["fcfDCF"] = null;
   if (opts.forensic && opts.forensic.status === "ok" && fin(shares) && shares > 0) {
     const allFCF = opts.forensic.cashFlows?.fcf ?? [];
+    const forensicYears = opts.forensic.years ?? [];
+
+    // Per-year FCF/share history — includes negative years so the chart can show
+    // when book profits and cash earnings diverged.
+    const fcfPerShareHistory: { year: string; value: number | null }[] =
+      forensicYears.map((yr, i) => {
+        const fcf = allFCF[i];
+        const value = (fin(fcf)) ? (fcf as number) / (shares as number) : null;
+        return { year: yr, value };
+      });
+
     const posFCF = (allFCF.filter(v => fin(v) && (v as number) > 0) as number[]);
     if (posFCF.length >= 1) {
       const recentFCF = posFCF.slice(-Math.min(3, posFCF.length));
@@ -530,12 +542,25 @@ export function computeAdvancedForecast(
         }
         fcfDCF = {
           fcfPerShare: fin(fcfPerShare) ? fcfPerShare : null,
+          fcfPerShareHistory,
           growthRate: g1,
           discountRate: r,
           terminalGrowth: g2,
           intrinsicValue: fin(pv) && pv > 0 ? pv : null,
         };
       }
+    }
+    // Even if no year had positive FCF, expose history so the chart still renders
+    // (all values will appear as red negative bars/dots).
+    if (!fcfDCF && fcfPerShareHistory.some(h => h.value !== null)) {
+      fcfDCF = {
+        fcfPerShare: null,
+        fcfPerShareHistory,
+        growthRate: 0,
+        discountRate: costOfEquity,
+        terminalGrowth,
+        intrinsicValue: null,
+      };
     }
   }
 

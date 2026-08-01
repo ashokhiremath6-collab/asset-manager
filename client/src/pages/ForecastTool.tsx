@@ -344,6 +344,7 @@ export default function ForecastTool() {
 
   // FCF growth rate override — percentage value (e.g. 15 means 15%), null = use model
   const [fcfGrowthOverride, setFcfGrowthOverride] = useState<number | null>(null);
+  const [showFCFPerShare, setShowFCFPerShare] = useState(true);
   const resetFcfGrowthOverride = () => setFcfGrowthOverride(null);
 
   // Client-side reverse-DCF solver — mirrors server logic so we can re-solve live
@@ -509,19 +510,31 @@ export default function ForecastTool() {
   const chartData = useMemo(() => {
     if (!forecast || forecast.status !== 'ok') return [];
     const hist = forecast.historicals;
-    const historical = hist.years.map((year: string, i: number) => ({
-      label: formatYear(year),
-      fullYear: year,
-      barValue: hist.eps[i],
-      normalizedEPS: hist.normalizedEps[i],
-      isDisrupted: forecast.disruption.disruptedYears.includes(year),
-      isProjected: false,
-    }));
+    // Build a lookup map: formatted year label → FCF/share value, from the advanced fcfDCF history
+    const fcfHistory: { year: string; value: number | null }[] =
+      (forecast as any).advanced?.fcfDCF?.fcfPerShareHistory ?? [];
+    const fcfByYear = new Map<string, number | null>();
+    for (const entry of fcfHistory) {
+      fcfByYear.set(formatYear(entry.year), entry.value ?? null);
+    }
+    const historical = hist.years.map((year: string, i: number) => {
+      const label = formatYear(year);
+      return {
+        label,
+        fullYear: year,
+        barValue: hist.eps[i],
+        normalizedEPS: hist.normalizedEps[i],
+        fcfPerShare: fcfByYear.has(label) ? fcfByYear.get(label) ?? null : null,
+        isDisrupted: forecast.disruption.disruptedYears.includes(year),
+        isProjected: false,
+      };
+    });
     const projected = forecast.projections.map((p: any) => ({
       label: p.year,
       fullYear: p.year,
       barValue: getEffectiveEPS(p.year, p.projectedEPS),  // updates live when user overrides EPS
       normalizedEPS: p.trendEPS,      // pure regression trend (reference — typically higher)
+      fcfPerShare: null,              // FCF/share is historical only
       isDisrupted: false,
       isProjected: true,
     }));
@@ -1386,14 +1399,24 @@ export default function ForecastTool() {
           {/* EPS Chart */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-base flex items-center gap-2">
+              <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                 <TrendingUp className="h-4 w-4 text-primary" />
                 EPS Trend & 3-Year Forecast
-                <div className="flex items-center gap-3 ml-auto text-[11px] font-normal text-muted-foreground">
+                <div className="flex items-center gap-3 ml-auto text-[11px] font-normal text-muted-foreground flex-wrap">
                   <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-blue-500" /> Normal</span>
                   <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-amber-500" /> Disrupted</span>
                   <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-emerald-500 opacity-75" /> Projected</span>
                   <span className="flex items-center gap-1"><span className="inline-block w-4 border-t-2 border-dashed border-orange-400" /> Trend</span>
+                  {isIndianData && chartData.some((d: any) => d.fcfPerShare != null) && (
+                    <button
+                      onClick={() => setShowFCFPerShare(v => !v)}
+                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${showFCFPerShare ? "text-cyan-500" : "text-muted-foreground/50"}`}
+                      title="Toggle FCF/share line"
+                    >
+                      <span className="inline-block w-4 border-t-2 border-cyan-500" />
+                      FCF/share
+                    </button>
+                  )}
                 </div>
               </CardTitle>
             </CardHeader>
@@ -1426,10 +1449,37 @@ export default function ForecastTool() {
                     dot={false}
                     type="monotone"
                   />
+                  {isIndianData && showFCFPerShare && (
+                    <Line
+                      dataKey="fcfPerShare"
+                      name={`FCF/share (${cSym})`}
+                      stroke="#06b6d4"
+                      strokeWidth={2}
+                      type="monotone"
+                      connectNulls={false}
+                      dot={(dotProps: any) => {
+                        const { cx, cy, payload } = dotProps;
+                        if (payload.fcfPerShare == null || cx == null || cy == null) return <g key={dotProps.key} />;
+                        const isNeg = payload.fcfPerShare < 0;
+                        return (
+                          <circle
+                            key={dotProps.key}
+                            cx={cx} cy={cy} r={4}
+                            fill={isNeg ? "#ef4444" : "#06b6d4"}
+                            stroke={isNeg ? "#ef4444" : "#06b6d4"}
+                            strokeWidth={1.5}
+                          />
+                        );
+                      }}
+                    />
+                  )}
                 </ComposedChart>
               </ResponsiveContainer>
               <p className="text-[11px] text-muted-foreground text-center mt-1">
                 Orange line = robust trend (Theil–Sen, winsorized — reference only). Green bars = base forecast — mean-reverted to 60% of trend + 40% long-run rate, more conservative.
+                {isIndianData && showFCFPerShare && chartData.some((d: any) => d.fcfPerShare != null) && (
+                  <> Cyan line = FCF/share (CFO − CapEx ÷ shares); <span className="text-red-400">red dot</span> = negative FCF year.</>
+                )}
               </p>
             </CardContent>
           </Card>
