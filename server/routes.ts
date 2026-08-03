@@ -33,6 +33,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
+import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
@@ -12678,17 +12679,10 @@ Respond with ONLY valid JSON:
         });
       }
 
-      // Helper: resolve target group for an item that has an entityId
-      const resolveGroupForEntity = (entityId: string | null | undefined, fallbackGroupId: string): string => {
-        if (entityId) {
-          const eName = entityNameMap.get(entityId)?.toLowerCase().trim() ?? "";
-          if (eName) {
-            const mapped = memberMap.get(eName);
-            if (mapped && groupData.has(mapped)) return mapped;
-          }
-        }
-        return fallbackGroupId;
-      };
+      // Helper: resolve target group for an item that has an entityId.
+      // Falls back when the entity maps to a stale/deleted or consolidated
+      // group id so that value is never silently dropped from family totals.
+      const resolveGroupForEntity = makeResolveGroupForEntity(entityNameMap, memberMap, groupData);
 
       // Private investments: group by entity → group membership, fallback to Ashok
       const ashokGroup = nonConsolidatedGroups.find((g) => g.name.toLowerCase().includes("ashok")) ?? nonConsolidatedGroups[0];
@@ -12746,14 +12740,12 @@ Respond with ONLY valid JSON:
           syntheticName: string,
           irrOf: (rows: T[]) => number | null,
         ) => {
-          const byGroup = new Map<string, T[]>();
-          for (const row of rows) {
-            const val = getValue(row);
-            if (!val) continue;
-            const gid = getGid(row);
-            if (!gid) continue;
-            if (!byGroup.has(gid)) byGroup.set(gid, []);
-            byGroup.get(gid)!.push(row);
+          const { byGroup, droppedValue } = bucketRowsByGroup(rows, getGid, getValue, groupData);
+          // Invariant: with the fallback-aware resolvers every non-zero row lands
+          // in an existing group. A non-zero droppedValue means a regression is
+          // silently dropping value from the family totals — surface it loudly.
+          if (droppedValue > 0) {
+            console.error(`[family-summary] INVARIANT VIOLATION: ${assetType} bucketing dropped ₹${droppedValue} (rows resolved to group ids missing from groupData)`);
           }
           for (const [gid, groupRows] of byGroup) {
             const gd = groupData.get(gid);
@@ -12766,14 +12758,10 @@ Respond with ONLY valid JSON:
             gd.portfolios.push({ id: `synthetic-${assetType.toLowerCase()}-${gid}`, name: syntheticName, type: assetType, typeLabel: label, currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: irrOf(groupRows) });
           }
         };
-        // entityName (free-text, equity_line_holdings) → groupId with fallback
-        const resolveGroupForName = (name: string | null | undefined): string => {
-          const key = (name ?? "").toLowerCase().trim();
-          const mapped = key ? memberMap.get(key) : null;
-          // Only honor mapped ids that exist in groupData — stale member rows
-          // pointing at deleted groups would otherwise silently drop value.
-          return (mapped && groupData.has(mapped)) ? mapped : ashokFallbackId;
-        };
+        // entityName (free-text, equity_line_holdings) → groupId with fallback.
+        // Only honors mapped ids that exist in groupData — stale member rows
+        // pointing at deleted groups would otherwise silently drop value.
+        const resolveGroupForName = makeResolveGroupForName(memberMap, groupData, ashokFallbackId);
 
         // Debt funds — entityId FK
         distribute(dfs, (d) => resolveGroupForEntity(d.entityId, ashokFallbackId), (d) => d.currentValue ?? 0,
