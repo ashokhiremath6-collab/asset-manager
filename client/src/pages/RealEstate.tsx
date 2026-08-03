@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
@@ -57,6 +58,12 @@ export default function RealEstate() {
     queryKey: ["/api/real-estate"],
     queryFn: () => fetch("/api/real-estate").then((r) => r.json()),
   });
+
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: () => fetch("/api/entities", { credentials: "include" }).then((r) => r.json()),
+  });
+  const entityMap = new Map(entities.map((e) => [e.id, e.name]));
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
@@ -204,6 +211,7 @@ export default function RealEstate() {
                       </div>
                       <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>
                         {property.area && <span>Area: {property.area}</span>}
+                        {(property as any).entityId && <span className="font-medium text-foreground">{entityMap.get((property as any).entityId) ?? (property as any).entityId}</span>}
                         {property.ownership && <span>Ownership: {property.ownership}</span>}
                         {property.rentalIncome != null && <span>Rent: {fmtINR(property.rentalIncome)}/mo</span>}
                         {property.loanOutstanding != null && <span>Loan: {fmtINR(property.loanOutstanding)}</span>}
@@ -415,6 +423,10 @@ function ImportPanel({ onDone }: { onDone: () => void }) {
 function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onSave: () => void }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
+  });
   const [form, setForm] = useState({
     propertyName: property?.propertyName || "",
     propertyType: property?.propertyType || "",
@@ -429,6 +441,7 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
     loanOutstanding: property?.loanOutstanding?.toString() || "",
     status: property?.status || "Owned",
     notes: property?.notes || "",
+    entityId: (property as any)?.entityId || "",
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -437,6 +450,7 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
     try {
       const body = {
         ...form,
+        entityId: form.entityId || null,
         purchasePrice: form.purchasePrice ? parseFloat(form.purchasePrice) : null,
         currentValue: form.currentValue ? parseFloat(form.currentValue) : null,
         rentalIncome: form.rentalIncome ? parseFloat(form.rentalIncome) : null,
@@ -512,8 +526,18 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
           <Input value={form.area} onChange={set("area")} placeholder="e.g. 1200 sqft" data-testid="input-area" />
         </div>
         <div>
-          <Label>Ownership</Label>
+          <Label>Ownership %</Label>
           <Input value={form.ownership} onChange={set("ownership")} placeholder="e.g. 100%" data-testid="input-ownership" />
+        </div>
+        <div>
+          <Label>Entity / Owner</Label>
+          <Select value={form.entityId || "__none__"} onValueChange={(v) => setForm((f) => ({ ...f, entityId: v === "__none__" ? "" : v }))}>
+            <SelectTrigger data-testid="select-property-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">— Unassigned —</SelectItem>
+              {entities.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
         <div>
           <Label>Monthly Rent</Label>

@@ -93,6 +93,7 @@ export interface IStorage {
   setAppSetting<T = unknown>(key: string, value: T): Promise<void>;
 
   getEntities(userId?: UserIdFilter, tenantId?: string): Promise<Entity[]>;
+  deduplicateEntities(): Promise<number>;
   backfillEntityTenantIds(): Promise<number>;
   createEntity(entity: InsertEntity): Promise<Entity>;
   getEntityAliases(): Promise<EntityAlias[]>;
@@ -486,6 +487,87 @@ export class DatabaseStorage implements IStorage {
     if (w) return db.select().from(entities).where(w);
     return db.select().from(entities);
   }
+  async deduplicateEntities(): Promise<number> {
+    // Find (name, tenant_id) groups that have more than one row and keep the
+    // oldest one, re-pointing every FK before deleting the duplicates.
+    const result = await db.execute(sql`
+      WITH dupes AS (
+        -- For each (name, tenant_id) group that has duplicates, find the winner
+        -- (oldest created_at) and list the losers.
+        SELECT
+          winner.id   AS winner_id,
+          loser.id    AS loser_id
+        FROM entities loser
+        JOIN (
+          -- Pick the lexicographically smallest id as the canonical winner
+          SELECT LOWER(name) AS lname, tenant_id, MIN(id) AS winner_id
+          FROM entities
+          GROUP BY LOWER(name), tenant_id
+          HAVING COUNT(*) > 1
+        ) grp ON LOWER(loser.name) = grp.lname
+               AND (loser.tenant_id = grp.tenant_id
+                    OR (loser.tenant_id IS NULL AND grp.tenant_id IS NULL))
+               AND loser.id <> grp.winner_id
+        JOIN entities winner ON winner.id = grp.winner_id
+      )
+      -- Re-point every FK table before deleting.
+      , _fix_entity_aliases AS (
+        UPDATE entity_aliases ea
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE ea.entity_id = d.loser_id
+        RETURNING ea.id
+      )
+      , _fix_portfolios AS (
+        UPDATE portfolios p
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE p.entity_id = d.loser_id
+        RETURNING p.id
+      )
+      , _fix_holdings AS (
+        UPDATE holdings h
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE h.entity_id = d.loser_id
+        RETURNING h.id
+      )
+      , _fix_private_investments AS (
+        UPDATE private_investments pi
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE pi.entity_id = d.loser_id
+        RETURNING pi.id
+      )
+      , _fix_private_equity_funds AS (
+        UPDATE private_equity_funds pef
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE pef.entity_id = d.loser_id
+        RETURNING pef.id
+      )
+      , _fix_debt_funds AS (
+        UPDATE debt_funds df
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE df.entity_id = d.loser_id
+        RETURNING df.id
+      )
+      , _fix_real_estate AS (
+        UPDATE real_estate_properties re
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE re.entity_id = d.loser_id
+        RETURNING re.id
+      )
+      , _fix_fixed_income AS (
+        UPDATE fixed_income_holdings fi
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE fi.entity_id = d.loser_id
+        RETURNING fi.id
+      )
+      DELETE FROM entities e
+      USING dupes d
+      WHERE e.id = d.loser_id
+      RETURNING e.id
+    `);
+    const count = (result as any).rowCount ?? (result as any).length ?? 0;
+    return count;
+  }
+
   async backfillEntityTenantIds(): Promise<number> {
     // Self-heal: entities created before tenant-aware resolution have a null
     // tenant_id and become invisible to tenant-scoped reads (showing as "Not

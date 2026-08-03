@@ -907,6 +907,7 @@ export type InsertAiInsight = z.infer<typeof insertAiInsightSchema>;
 export const debtFunds = pgTable("debt_funds", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
+  entityId: varchar("entity_id").references(() => entities.id),
   fundName: text("fund_name").notNull(),
   schemeCode: text("scheme_code"),
   category: text("category"),
@@ -992,6 +993,7 @@ export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
 export const realEstateProperties = pgTable("real_estate_properties", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
+  entityId: varchar("entity_id").references(() => entities.id),
   propertyName: text("property_name").notNull(),
   propertyType: text("property_type"),
   address: text("address"),
@@ -1055,6 +1057,7 @@ export type InsertEquityLineHolding = z.infer<typeof insertEquityLineHoldingSche
 export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
+  entityId: varchar("entity_id").references(() => entities.id),
   instrumentName: text("instrument_name").notNull(),
   isin: text("isin"),
   instrumentType: text("instrument_type").notNull(),

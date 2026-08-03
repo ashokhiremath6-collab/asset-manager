@@ -74,6 +74,7 @@ const emptyForm = {
   creditRating: "",
   interestFrequency: "",
   notes: "",
+  entityId: "",
 };
 
 export default function FixedIncome() {
@@ -91,6 +92,12 @@ export default function FixedIncome() {
       return res.json();
     },
   });
+
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
+  });
+  const entityMap = new Map(entities.map((e) => [e.id, e.name]));
 
   const enrichedRef = useRef(false);
   useEffect(() => {
@@ -251,6 +258,7 @@ export default function FixedIncome() {
       creditRating: form.creditRating || null,
       interestFrequency: form.interestFrequency || null,
       notes: form.notes || null,
+      entityId: form.entityId || null,
     };
     if (editId) {
       updateMut.mutate({ id: editId, data: payload });
@@ -275,6 +283,7 @@ export default function FixedIncome() {
       creditRating: h.creditRating || "",
       interestFrequency: h.interestFrequency || "",
       notes: h.notes || "",
+      entityId: (h as any).entityId || "",
     });
     setShowForm(true);
   }
@@ -387,6 +396,16 @@ export default function FixedIncome() {
                 </Select>
               </div>
               <div>
+                <Label>Entity / Owner</Label>
+                <Select value={form.entityId || "__none__"} onValueChange={v => setForm({ ...form, entityId: v === "__none__" ? "" : v })}>
+                  <SelectTrigger data-testid="select-fi-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">— Unassigned —</SelectItem>
+                    {entities.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
                 <Label>Notes</Label>
                 <Input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} data-testid="input-fi-notes" />
               </div>
@@ -483,6 +502,7 @@ export default function FixedIncome() {
                             <td className="p-2 max-w-[220px]">
                               <div className="font-medium truncate" title={h.instrumentName}>{h.instrumentName}</div>
                               {h.issuer && <div className="text-xs text-muted-foreground">{h.issuer}</div>}
+                              {(h as any).entityId && <Badge variant="outline" className="text-[10px] mt-0.5">{entityMap.get((h as any).entityId) ?? (h as any).entityId}</Badge>}
                             </td>
                             <td className="p-2 font-mono text-xs text-muted-foreground">{h.isin || "—"}</td>
                             <td className="p-2 text-right">{h.quantity.toLocaleString()}</td>

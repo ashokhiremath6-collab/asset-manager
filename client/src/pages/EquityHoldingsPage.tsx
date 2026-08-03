@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
@@ -407,6 +408,10 @@ function ImportPanel({ config, onDone }: { config: BucketConfig; onDone: () => v
 function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holding?: EquityLineHolding; onSave: () => void }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
+  });
   const [form, setForm] = useState({
     name: holding?.name || "",
     entityName: holding?.entityName || "",
@@ -462,7 +467,13 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         </div>
         <div className="col-span-2">
           <Label>Entity / Owner</Label>
-          <Input value={form.entityName} onChange={set("entityName")} data-testid="input-holding-entity" />
+          <Select value={form.entityName || "__none__"} onValueChange={(v) => setForm((f) => ({ ...f, entityName: v === "__none__" ? "" : v }))}>
+            <SelectTrigger data-testid="select-holding-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">— Unassigned —</SelectItem>
+              {entities.map((e) => <SelectItem key={e.id} value={e.name}>{e.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
         <div>
           <Label>Quantity</Label>

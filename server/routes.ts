@@ -773,6 +773,22 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
     if (bestMatch) return { entityId: bestMatch.entity.id, needsReview: false };
   }
 
+  // Check for a seed entity with null tenantId that has the same name — claim it
+  // rather than creating a duplicate. This prevents the seedEntities() + import
+  // race that produces two rows with the same name once backfill runs.
+  if (tenantId) {
+    const { db: _db } = await import("./db");
+    const { isNull: _isNull } = await import("drizzle-orm");
+    const unassigned = await _db.select().from(entities).where(_isNull(entities.tenantId));
+    const seedNameMatch = unassigned.find(
+      (e) => e.name.toLowerCase() === entityName.toLowerCase()
+    );
+    if (seedNameMatch) {
+      await _db.update(entities).set({ tenantId }).where(eq(entities.id, seedNameMatch.id));
+      return { entityId: seedNameMatch.id, needsReview: false };
+    }
+  }
+
   // No match found — auto-create the entity so data isn't lost
   const newEntity = await storage.createEntity({ name: entityName, userId, tenantId });
   return { entityId: newEntity.id, needsReview: false };
@@ -784,6 +800,9 @@ export async function registerRoutes(
 ): Promise<Server> {
   await seedEntities();
   await seedDefaultPortfolios();
+  storage.deduplicateEntities()
+    .then((n) => { if (n > 0) console.log(`[seed] Removed ${n} duplicate entity rows`); })
+    .catch((err) => console.error("[seed] entity dedup error:", err.message));
   storage.backfillEntityTenantIds()
     .then((n) => { if (n > 0) console.log(`[seed] Backfilled tenant_id for ${n} orphan entities`); })
     .catch((err) => console.error("[seed] entity tenant backfill error:", err.message));
@@ -1537,7 +1556,15 @@ export async function registerRoutes(
   app.get("/api/entities", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const data = await storage.getEntities(undefined, tenantId);
-    const safe = data.map(({ panNumber, ...rest }) => rest);
+    // Deduplicate by name (case-insensitive), keeping first occurrence (oldest/seeded)
+    const seen = new Set<string>();
+    const deduped = data.filter(e => {
+      const key = e.name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const safe = deduped.map(({ panNumber, ...rest }) => rest);
     res.json(safe);
   });
 

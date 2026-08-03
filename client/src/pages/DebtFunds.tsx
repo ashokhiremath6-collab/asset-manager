@@ -49,7 +49,7 @@ const EMPTY_FORM = {
   macaulayDuration: "", aum: "", expenseRatio: "", exitLoad: "",
   creditQualityAAA: "", creditQualityAA: "", creditQualityA: "",
   creditQualityBBB: "", creditQualityBelowBBB: "", creditQualitySovereign: "",
-  creditQualityCash: "", riskLevel: "", notes: "",
+  creditQualityCash: "", riskLevel: "", notes: "", entityId: "",
 };
 
 function fmtCurrency(val: number | null | undefined) {
@@ -137,6 +137,12 @@ export default function DebtFunds() {
     queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
     staleTime: 0,
   });
+
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
+  });
+  const entityMap = new Map(entities.map((e) => [e.id, e.name]));
 
   const autoPopulatedRef = useRef(false);
   useEffect(() => {
@@ -351,7 +357,7 @@ export default function DebtFunds() {
       creditQualityBelowBBB: f.creditQualityBelowBBB?.toString() || "",
       creditQualitySovereign: f.creditQualitySovereign?.toString() || "",
       creditQualityCash: f.creditQualityCash?.toString() || "",
-      riskLevel: f.riskLevel || "", notes: f.notes || "",
+      riskLevel: f.riskLevel || "", notes: f.notes || "", entityId: f.entityId || "",
     });
     setShowDialog(true);
   };
@@ -386,6 +392,7 @@ export default function DebtFunds() {
       creditQualityCash: form.creditQualityCash ? parseFloat(form.creditQualityCash) : null,
       riskLevel: form.riskLevel || null,
       notes: form.notes || null,
+      entityId: form.entityId || null,
     };
     if (editId) {
       updateMutation.mutate({ id: editId, data });
@@ -712,6 +719,7 @@ export default function DebtFunds() {
                             <TableCell>
                               <div className="font-medium text-sm">{f.fundName}</div>
                               {f.fundHouse && <div className="text-xs text-muted-foreground">{f.fundHouse}</div>}
+                              {f.entityId && <Badge variant="outline" className="text-[10px] mt-0.5">{entityMap.get(f.entityId) ?? f.entityId}</Badge>}
                             </TableCell>
                             <TableCell>{categoryBadge(f.category)}</TableCell>
                             {!noCostBasisTotal && <TableCell className="text-right font-mono text-sm">{fmtAmt(f.investedAmount)}</TableCell>}
@@ -1368,6 +1376,16 @@ export default function DebtFunds() {
               <div className="col-span-2">
                 <Label>Fund Name *</Label>
                 <Input value={form.fundName} onChange={e => setForm(f => ({ ...f, fundName: e.target.value }))} data-testid="input-fund-name" />
+              </div>
+              <div className="col-span-2">
+                <Label>Entity / Owner</Label>
+                <Select value={form.entityId || "__none__"} onValueChange={v => setForm(f => ({ ...f, entityId: v === "__none__" ? "" : v }))}>
+                  <SelectTrigger data-testid="select-debt-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">— Unassigned —</SelectItem>
+                    {entities.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <Label>Scheme Code</Label>
