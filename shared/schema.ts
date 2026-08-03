@@ -959,6 +959,7 @@ export type InsertDebtFund = z.infer<typeof insertDebtFundSchema>;
 export const insurancePolicies = pgTable("insurance_policies", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id"),
+  entityId: varchar("entity_id").references(() => entities.id),
   policyNumber: text("policy_number").notNull(),
   policyName: text("policy_name").notNull(),
   insurer: text("insurer"),

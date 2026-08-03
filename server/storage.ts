@@ -524,7 +524,7 @@ export class DatabaseStorage implements IStorage {
         RETURNING p.id
       )
       , _fix_holdings AS (
-        UPDATE holdings h
+        UPDATE equity_holdings h
         SET entity_id = d.winner_id
         FROM dupes d WHERE h.entity_id = d.loser_id
         RETURNING h.id
@@ -552,6 +552,12 @@ export class DatabaseStorage implements IStorage {
         SET entity_id = d.winner_id
         FROM dupes d WHERE re.entity_id = d.loser_id
         RETURNING re.id
+      )
+      , _fix_insurance AS (
+        UPDATE insurance_policies ip
+        SET entity_id = d.winner_id
+        FROM dupes d WHERE ip.entity_id = d.loser_id
+        RETURNING ip.id
       )
       , _fix_fixed_income AS (
         UPDATE fixed_income_holdings fi

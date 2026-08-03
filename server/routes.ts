@@ -12691,126 +12691,126 @@ Respond with ONLY valid JSON:
         gd.portfolios.push({ id: `synthetic-pe-${gid}`, name: "Private Equity Funds", type: "PRIVATE_EQUITY", typeLabel: "Private Equity", currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: peIrr });
       }
 
-      // Debt funds, insurance, fixed income: no entity tag → assign to Ashok group (or first group).
+      // Debt funds, insurance, fixed income, promoter/IIFL/cash/STF, real estate:
+      // distribute per-record by entity tag (entityId FK, or entityName for equity
+      // line buckets); untagged rows fall back to the Ashok/primary group.
       if (ashokGroup) {
-        const gd = groupData.get(ashokGroup.id);
-        if (gd) {
-          const dfTotal = dfs.reduce((s, d) => s + (d.currentValue ?? 0), 0);
-          if (dfTotal > 0) {
-            gd.current += dfTotal;
-            const ex = gd.assets.find((a) => a.type === "DEBT_FUND_DIRECT");
-            if (ex) ex.value += dfTotal; else gd.assets.push({ type: "DEBT_FUND_DIRECT", label: "Debt Funds", value: dfTotal });
-            // YTM is the standard return metric for debt funds; fall back to annualized CAGR, then 1Y return
-            const dfIrr = weightedIrr(dfs.map((d) => {
-              // 1. YTM — forward-looking annualized yield (best metric)
-              if (d.ytm != null) return { irr: d.ytm, value: d.currentValue };
-              // 2. Annualized CAGR from purchaseDate (mirrors computeAnnualizedIRR in DebtFunds.tsx)
-              if (d.purchaseDate && d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
-                const t0 = new Date(d.purchaseDate).getTime();
-                if (!isNaN(t0)) {
-                  const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
-                  if (years > 0.01) {
-                    const cagr = (Math.pow(d.currentValue / d.investedAmount, 1 / years) - 1) * 100;
-                    return { irr: cagr, value: d.currentValue };
-                  }
+        // Group rows by target family group and emit one synthetic portfolio per group.
+        const distribute = <T,>(
+          rows: T[],
+          getGid: (row: T) => string,
+          getValue: (row: T) => number,
+          assetType: string,
+          label: string,
+          syntheticName: string,
+          irrOf: (rows: T[]) => number | null,
+        ) => {
+          const byGroup = new Map<string, T[]>();
+          for (const row of rows) {
+            const val = getValue(row);
+            if (!val) continue;
+            const gid = getGid(row);
+            if (!gid) continue;
+            if (!byGroup.has(gid)) byGroup.set(gid, []);
+            byGroup.get(gid)!.push(row);
+          }
+          for (const [gid, groupRows] of byGroup) {
+            const gd = groupData.get(gid);
+            if (!gd) continue;
+            const total = groupRows.reduce((s, r) => s + getValue(r), 0);
+            if (!total) continue;
+            gd.current += total;
+            const ex = gd.assets.find((a) => a.type === assetType);
+            if (ex) ex.value += total; else gd.assets.push({ type: assetType, label, value: total });
+            gd.portfolios.push({ id: `synthetic-${assetType.toLowerCase()}-${gid}`, name: syntheticName, type: assetType, typeLabel: label, currentValue: total, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: irrOf(groupRows) });
+          }
+        };
+        // entityName (free-text, equity_line_holdings) → groupId with fallback
+        const resolveGroupForName = (name: string | null | undefined): string => {
+          const key = (name ?? "").toLowerCase().trim();
+          const mapped = key ? memberMap.get(key) : null;
+          // Only honor mapped ids that exist in groupData — stale member rows
+          // pointing at deleted groups would otherwise silently drop value.
+          return (mapped && groupData.has(mapped)) ? mapped : ashokFallbackId;
+        };
+
+        // Debt funds — entityId FK
+        distribute(dfs, (d) => resolveGroupForEntity(d.entityId, ashokFallbackId), (d) => d.currentValue ?? 0,
+          "DEBT_FUND_DIRECT", "Debt Funds", "Debt Funds",
+          (rows) => weightedIrr(rows.map((d) => {
+            // 1. YTM — forward-looking annualized yield (best metric)
+            if (d.ytm != null) return { irr: d.ytm, value: d.currentValue };
+            // 2. Annualized CAGR from purchaseDate (mirrors computeAnnualizedIRR in DebtFunds.tsx)
+            if (d.purchaseDate && d.investedAmount && d.investedAmount > 0 && d.currentValue > 0) {
+              const t0 = new Date(d.purchaseDate).getTime();
+              if (!isNaN(t0)) {
+                const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
+                if (years > 0.01) {
+                  const cagr = (Math.pow(d.currentValue / d.investedAmount, 1 / years) - 1) * 100;
+                  return { irr: cagr, value: d.currentValue };
                 }
               }
-              // 3. 1-year trailing return (Groww-sourced, annualized)
-              if (d.return1y != null) return { irr: d.return1y, value: d.currentValue };
-              return { irr: null, value: d.currentValue };
-            }));
-            gd.portfolios.push({ id: "synthetic-debt-funds", name: "Debt Funds", type: "DEBT_FUND_DIRECT", typeLabel: "Debt Funds", currentValue: dfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: dfIrr });
-          }
-          const insTotal = ins.reduce((s, i) => s + ((i as any).currentValue ?? (i as any).fundValue ?? 0), 0);
-          if (insTotal > 0) {
-            gd.current += insTotal;
-            const ex = gd.assets.find((a) => a.type === "INSURANCE_DIRECT");
-            if (ex) ex.value += insTotal; else gd.assets.push({ type: "INSURANCE_DIRECT", label: "Insurance", value: insTotal });
-            gd.portfolios.push({ id: "synthetic-insurance", name: "Insurance Policies", type: "INSURANCE_DIRECT", typeLabel: "Insurance", currentValue: insTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
-          }
-          const fiTotal = fiItems.reduce((s, f) => s + ((f as any).currentValue ?? 0), 0);
-          if (fiTotal > 0) {
-            gd.current += fiTotal;
-            const ex = gd.assets.find((a) => a.type === "FIXED_INCOME_DIRECT");
-            if (ex) ex.value += fiTotal; else gd.assets.push({ type: "FIXED_INCOME_DIRECT", label: "Fixed Income", value: fiTotal });
-            // Fixed income return priority: couponRate → simple gain from purchasePrice → gain from face value
-            const fiIrr = weightedIrr(fiItems.map((f: any) => {
-              const cv = f.currentValue ?? 0;
-              // 1. couponRate (stored as text like "8.5" or "8.5%")
-              const raw = f.couponRate;
-              if (raw != null) {
-                const parsed = parseFloat(String(raw).replace("%", "").trim());
-                if (!isNaN(parsed) && parsed > 0) return { irr: parsed, value: cv };
-              }
-              // 2. Simple return from total purchasePrice vs currentValue
-              if (f.purchasePrice && f.purchasePrice > 0 && cv > 0) {
-                return { irr: ((cv - f.purchasePrice) / f.purchasePrice) * 100, value: cv };
-              }
-              // 3. Simple return from face value (faceValuePerUnit × quantity) vs currentValue
-              if (f.faceValuePerUnit && f.faceValuePerUnit > 0 && f.quantity && f.quantity > 0 && cv > 0) {
-                const faceTotal = f.faceValuePerUnit * f.quantity;
-                if (faceTotal > 0) return { irr: ((cv - faceTotal) / faceTotal) * 100, value: cv };
-              }
-              return { irr: null, value: cv };
-            }));
-            gd.portfolios.push({ id: "synthetic-fixed-income", name: "Fixed Income", type: "FIXED_INCOME_DIRECT", typeLabel: "Fixed Income", currentValue: fiTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: fiIrr });
-          }
+            }
+            // 3. 1-year trailing return (Groww-sourced, annualized)
+            if (d.return1y != null) return { irr: d.return1y, value: d.currentValue };
+            return { irr: null, value: d.currentValue };
+          })));
 
-          const promoterTotal = promoterHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-          if (promoterTotal > 0) {
-            gd.current += promoterTotal;
-            const ex = gd.assets.find((a) => a.type === "PROMOTER");
-            if (ex) ex.value += promoterTotal; else gd.assets.push({ type: "PROMOTER", label: "Promoter Investments", value: promoterTotal });
-            gd.portfolios.push({ id: "synthetic-promoter", name: "Promoter Investments", type: "PROMOTER", typeLabel: "Promoter Investments", currentValue: promoterTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(promoterHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
-          }
+        // Insurance — entityId FK
+        distribute(ins, (i: any) => resolveGroupForEntity(i.entityId, ashokFallbackId), (i: any) => i.currentValue ?? i.fundValue ?? 0,
+          "INSURANCE_DIRECT", "Insurance", "Insurance Policies", () => null);
 
-          const iiflTotal = iiflHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-          if (iiflTotal > 0) {
-            gd.current += iiflTotal;
-            const ex = gd.assets.find((a) => a.type === "IIFL");
-            if (ex) ex.value += iiflTotal; else gd.assets.push({ type: "IIFL", label: "IIFL", value: iiflTotal });
-            gd.portfolios.push({ id: "synthetic-iifl", name: "IIFL", type: "IIFL", typeLabel: "IIFL", currentValue: iiflTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(iiflHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
-          }
+        // Fixed income — entityId FK
+        distribute(fiItems, (f: any) => resolveGroupForEntity(f.entityId, ashokFallbackId), (f: any) => f.currentValue ?? 0,
+          "FIXED_INCOME_DIRECT", "Fixed Income", "Fixed Income",
+          (rows) => weightedIrr(rows.map((f: any) => {
+            const cv = f.currentValue ?? 0;
+            // 1. couponRate (stored as text like "8.5" or "8.5%")
+            const raw = f.couponRate;
+            if (raw != null) {
+              const parsed = parseFloat(String(raw).replace("%", "").trim());
+              if (!isNaN(parsed) && parsed > 0) return { irr: parsed, value: cv };
+            }
+            // 2. Simple return from total purchasePrice vs currentValue
+            if (f.purchasePrice && f.purchasePrice > 0 && cv > 0) {
+              return { irr: ((cv - f.purchasePrice) / f.purchasePrice) * 100, value: cv };
+            }
+            // 3. Simple return from face value (faceValuePerUnit × quantity) vs currentValue
+            if (f.faceValuePerUnit && f.faceValuePerUnit > 0 && f.quantity && f.quantity > 0 && cv > 0) {
+              const faceTotal = f.faceValuePerUnit * f.quantity;
+              if (faceTotal > 0) return { irr: ((cv - faceTotal) / faceTotal) * 100, value: cv };
+            }
+            return { irr: null, value: cv };
+          })));
 
-          const cashTotal = cashHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-          if (cashTotal > 0) {
-            gd.current += cashTotal;
-            const ex = gd.assets.find((a) => a.type === "BANK_CASH");
-            if (ex) ex.value += cashTotal; else gd.assets.push({ type: "BANK_CASH", label: "Bank & Cash", value: cashTotal });
-            gd.portfolios.push({ id: "synthetic-cash", name: "Bank & Cash", type: "BANK_CASH", typeLabel: "Bank & Cash", currentValue: cashTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: null });
-          }
+        // Promoter / IIFL / Bank Cash / STF — equity_line_holdings, entityName text
+        const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => ({ irr: h.irrPct, value: h.currentValue })));
+        distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+          "PROMOTER", "Promoter Investments", "Promoter Investments", lineIrr);
+        distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+          "IIFL", "IIFL", "IIFL", lineIrr);
+        distribute(cashHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+          "BANK_CASH", "Bank & Cash", "Bank & Cash", () => null);
+        distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
+          "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
 
-          const stfTotal = stfHoldings.reduce((s, h) => s + (h.currentValue ?? 0), 0);
-          if (stfTotal > 0) {
-            gd.current += stfTotal;
-            const ex = gd.assets.find((a) => a.type === "SHORT_TERM_FUNDS");
-            if (ex) ex.value += stfTotal; else gd.assets.push({ type: "SHORT_TERM_FUNDS", label: "Short Term Funds", value: stfTotal });
-            gd.portfolios.push({ id: "synthetic-stf", name: "Short Term Funds", type: "SHORT_TERM_FUNDS", typeLabel: "Short Term Funds", currentValue: stfTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(stfHoldings.map((h) => ({ irr: h.irrPct, value: h.currentValue }))) });
-          }
-
-          const reTotal = realEstate.reduce((s, p) => s + (p.currentValue ?? 0), 0);
-          if (reTotal > 0) {
-            gd.current += reTotal;
-            const ex = gd.assets.find((a) => a.type === "REAL_ESTATE");
-            if (ex) ex.value += reTotal; else gd.assets.push({ type: "REAL_ESTATE", label: "Real Estate", value: reTotal });
-            // Compute per-property CAGR then value-weight across properties
-            const reWithCagr = realEstate.map((prop) => {
-              const cost = prop.purchasePrice;
-              const curr = prop.currentValue;
-              if (!cost || cost <= 0 || !curr || curr <= 0) return { irr: null, value: curr ?? 0 };
-              let cagr: number;
-              if (prop.purchaseDate) {
-                const years = (Date.now() - new Date(prop.purchaseDate).getTime()) / (365.25 * 24 * 60 * 60 * 1000);
-                cagr = years >= 0.1 ? (Math.pow(curr / cost, 1 / years) - 1) * 100
-                                    : ((curr - cost) / cost) * 100;
-              } else {
-                cagr = ((curr - cost) / cost) * 100;
-              }
-              return { irr: Math.abs(cagr) <= IRR_SANITY_CAP ? cagr : null, value: curr };
-            });
-            gd.portfolios.push({ id: "synthetic-real-estate", name: "Real Estate", type: "REAL_ESTATE", typeLabel: "Real Estate", currentValue: reTotal, investedValue: 0, gain: 0, gainPct: 0, snapshotDate: null, entityName: null, irr: weightedIrr(reWithCagr) });
-          }
-        }
+        // Real estate — entityId FK
+        distribute(realEstate, (p: any) => resolveGroupForEntity(p.entityId, ashokFallbackId), (p: any) => p.currentValue ?? 0,
+          "REAL_ESTATE", "Real Estate", "Real Estate",
+          (rows) => weightedIrr(rows.map((prop: any) => {
+            const cost = prop.purchasePrice;
+            const curr = prop.currentValue;
+            if (!cost || cost <= 0 || !curr || curr <= 0) return { irr: null, value: curr ?? 0 };
+            let cagr: number;
+            if (prop.purchaseDate) {
+              const years = (Date.now() - new Date(prop.purchaseDate).getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+              cagr = years >= 0.1 ? (Math.pow(curr / cost, 1 / years) - 1) * 100
+                                  : ((curr - cost) / cost) * 100;
+            } else {
+              cagr = ((curr - cost) / cost) * 100;
+            }
+            return { irr: Math.abs(cagr) <= IRR_SANITY_CAP ? cagr : null, value: curr };
+          })));
       }
 
       const result = nonConsolidatedGroups.map((g) => {
