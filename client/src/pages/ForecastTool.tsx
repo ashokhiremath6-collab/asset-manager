@@ -939,6 +939,14 @@ export default function ForecastTool() {
                 priceTargetBull: s.priceTargetBull,
               })),
               about: forecast.about ?? null,
+              reverseDcf: forecast.reverseDCF ? {
+                impliedGrowthAtBase: forecast.reverseDCF.impliedGrowthAtBase ?? null,
+                discountRate: (forecast.reverseDCF.baseDiscountRate ?? 0) * 100 || null,
+                terminalPE: forecast.reverseDCF.baseTerminalPE ?? null,
+                horizon: forecast.reverseDCF.horizon ?? null,
+              } : null,
+              forwardDcfValue: (forecast as any).advanced?.valuation?.forwardDCF?.value ?? null,
+              fcfDcfValue: (forecast as any).advanced?.fcfDCF?.intrinsicValue ?? null,
             }}
           />
 

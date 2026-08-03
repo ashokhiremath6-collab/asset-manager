@@ -35,6 +35,27 @@ export interface AiForecastContext {
     priceTargetBull?: number;
   }>;
   about?: string | null;
+  // Valuation cross-check inputs (from the app's DCF engines)
+  reverseDcf?: {
+    impliedGrowthAtBase?: number | null; // EPS CAGR implied by today's price
+    discountRate?: number | null;
+    terminalPE?: number | null;
+    horizon?: number | null;
+  } | null;
+  forwardDcfValue?: number | null;   // Forward DCF (FCFE) intrinsic value per share
+  fcfDcfValue?: number | null;       // 2-stage FCF DCF intrinsic value per share
+}
+
+// Compact accounting-integrity summary from the app's forensic engine (server-side).
+export interface ForensicSummary {
+  beneishScore: number | null;
+  beneishVerdict: string;
+  cfoToPatLatest: number | null;      // cash conversion (CFO/PAT), latest year
+  accrualRatioLatest: number | null;
+  debtorDays: (number | null)[];      // recent trend
+  debtToEquityLatest: number | null;
+  fcfYield: number | null;
+  redFlags: Array<{ flag: string; severity: string; detail: string }>;
 }
 
 export interface AiForecastScenario {
@@ -53,6 +74,8 @@ export interface AiForecastResult {
   risks: string[];
   watchItems: string[];
   qualitativeImpact: string; // how the user's research changed the purely quantitative view
+  valuationCrossCheck: string;   // does the forecast survive the DCF reality check?
+  accountingIntegrity: string;   // Beneish/forensic assessment in plain language
   confidence: "low" | "medium" | "high";
 }
 
@@ -72,12 +95,33 @@ function buildDataBlock(ctx: AiForecastContext): string {
       `${s.year}: EPS bear/base/bull=${num(s.projectedEPSBear, 2)}/${num(s.projectedEPS, 2)}/${num(s.projectedEPSBull, 2)}; price target bear/base/bull=${num(s.priceTargetBear, 0)}/${num(s.priceTargetBase, 0)}/${num(s.priceTargetBull, 0)}`,
     )
     .join("\n");
+  const dcfBits: string[] = [];
+  if (ctx.reverseDcf?.impliedGrowthAtBase != null) {
+    dcfBits.push(`Reverse DCF: today's price implies an EPS CAGR of ${num(ctx.reverseDcf.impliedGrowthAtBase)}% over ${ctx.reverseDcf.horizon ?? 10} years (discount rate ${num(ctx.reverseDcf.discountRate)}%, terminal P/E ${num(ctx.reverseDcf.terminalPE)}). Any forecast growth above this means the stock is undervalued at today's price; below means overvalued.`);
+  }
+  if (ctx.forwardDcfValue != null) dcfBits.push(`Forward DCF (FCFE) intrinsic value: ${num(ctx.forwardDcfValue, 0)} per share.`);
+  if (ctx.fcfDcfValue != null) dcfBits.push(`2-stage FCF DCF intrinsic value: ${num(ctx.fcfDcfValue, 0)} per share.`);
   return [
     `Current price: ${num(ctx.currentPrice, 2)} ${ctx.currency ?? ""}, P/E: ${num(ctx.currentPE)}, Market cap: ${num(ctx.marketCap, 0)}, ROE%: ${num(ctx.roe)}, Book value: ${num(ctx.bookValue)}, TTM EPS: ${num(ctx.ttmEps, 2)}`,
     `Historic annual financials:\n${rows.join("\n") || "n/a"}`,
     `Deterministic model scenarios (statistical extrapolation only — no qualitative input):\n${scen || "n/a"}`,
+    dcfBits.length ? `DCF VALUATION CROSS-CHECKS:\n${dcfBits.join("\n")}` : "",
     ctx.about ? `Company description: ${ctx.about}` : "",
   ].filter(Boolean).join("\n\n");
+}
+
+function buildForensicBlock(f: ForensicSummary | null | undefined): string {
+  if (!f) return "";
+  const flags = f.redFlags.slice(0, 8).map((r) => `- [${r.severity}] ${r.flag}: ${r.detail}`).join("\n");
+  return `ACCOUNTING INTEGRITY (app's forensic engine, from reported financials):
+Beneish M-Score: ${num(f.beneishScore, 2)} (verdict: ${f.beneishVerdict}; > -1.78 suggests possible earnings manipulation, < -2.22 is typically clean)
+Cash conversion (CFO/PAT, latest): ${num(f.cfoToPatLatest, 2)}
+Accrual ratio (latest): ${num(f.accrualRatioLatest, 3)}
+Debtor days trend (oldest→latest): ${f.debtorDays.map((d) => num(d, 0)).join(" → ") || "n/a"}
+Debt/Equity (latest): ${num(f.debtToEquityLatest, 2)}
+FCF yield: ${num(f.fcfYield, 1)}%
+Red flags:
+${flags || "none detected"}`;
 }
 
 export async function generateAiForecast(args: {
@@ -86,18 +130,24 @@ export async function generateAiForecast(args: {
   userNotes: string;
   context: AiForecastContext;
   researchNotes?: string | null; // saved thesis/catalysts from the app's research module
+  forensic?: ForensicSummary | null;
 }): Promise<AiForecastResult> {
-  const { ticker, companyName, userNotes, context, researchNotes } = args;
+  const { ticker, companyName, userNotes, context, researchNotes, forensic } = args;
 
   const prompt = `You are an experienced equity analyst producing a realistic 3-year forward view for ${companyName || ticker} (${ticker}).
 
 QUANTITATIVE DATA (from the app's financial database):
 ${buildDataBlock(context)}
+${forensic ? `\n${buildForensicBlock(forensic)}\n` : ""}
 ${researchNotes ? `\nSAVED RESEARCH IN THE APP (user's own thesis/catalysts):\n${researchNotes.slice(0, 8000)}\n` : ""}
 USER'S QUALITATIVE RESEARCH (gathered from various sources — treat as the key differentiating input, but apply analyst judgment and skepticism; do not simply accept optimistic claims):
 ${userNotes.slice(0, 20000)}
 
 TASK: Combine the qualitative information with the historic financials to produce a realistic forecast. Adjust the deterministic model's scenarios where the qualitative evidence justifies it, and say explicitly where and why you deviated. Be conservative about hype and one-off items; anchor on demonstrated financial history unless there is concrete evidence of change (orders, capacity, regulation, management guidance with track record).
+
+REALITY CHECKS (mandatory):
+1. Valuation: compare each scenario's EPS CAGR against the reverse-DCF implied growth and the DCF intrinsic values. If your base case requires growth well above what the market already prices in, say so and justify it or temper the scenario.
+2. Accounting integrity: weigh the Beneish M-Score, cash conversion, accrual ratio, debtor-days trend, and red flags. If reported earnings look low quality (poor CFO/PAT, rising receivables, gray/manipulator M-Score), discount the EPS base you project from and lower confidence accordingly — reported numbers that don't convert to cash should not be extrapolated at face value.
 
 Respond with ONLY a JSON object (no markdown fences) of this exact shape:
 {
@@ -109,6 +159,8 @@ Respond with ONLY a JSON object (no markdown fences) of this exact shape:
   "risks": ["3-6 short items"],
   "watchItems": ["2-5 concrete things to monitor that would confirm/refute the thesis"],
   "qualitativeImpact": "2-4 sentences on how the user's research changed the purely statistical forecast (or why it didn't)",
+  "valuationCrossCheck": "2-4 sentences: does the forecast survive the reverse-DCF / DCF reality check? Is the market already pricing in more or less growth than you project?",
+  "accountingIntegrity": "2-4 sentences: assessment of earnings quality from the Beneish score, cash conversion, accruals and red flags, and how it affected your forecast (write 'No forensic data available' if none was provided)",
   "confidence": "low" | "medium" | "high"
 }
 Price targets must be in the same currency as the current price. epsCagrPct is annualized EPS growth over the next 3 years in percent.`;
@@ -156,6 +208,8 @@ Price targets must be in the same currency as the current price. epsCagrPct is a
     risks: strArr(parsed.risks),
     watchItems: strArr(parsed.watchItems),
     qualitativeImpact: typeof parsed.qualitativeImpact === "string" ? parsed.qualitativeImpact : "",
+    valuationCrossCheck: typeof parsed.valuationCrossCheck === "string" ? parsed.valuationCrossCheck : "",
+    accountingIntegrity: typeof parsed.accountingIntegrity === "string" ? parsed.accountingIntegrity : "",
     confidence: ["low", "medium", "high"].includes(parsed.confidence) ? parsed.confidence : "medium",
   };
 }

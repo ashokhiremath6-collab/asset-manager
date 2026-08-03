@@ -11,11 +11,23 @@ import { useToast } from "@/hooks/use-toast";
 import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp } from "lucide-react";
 
 interface Scenario { epsCagrPct: number | null; exitPE: number | null; priceTarget3y: number | null; rationale: string }
+interface ForensicSnapshot {
+  beneishScore: number | null;
+  beneishVerdict: string;
+  cfoToPat: number | null;
+  accrualRatio: number | null;
+  debtToEquity: number | null;
+  fcfYield: number | null;
+  redFlags: Array<{ flag: string; severity: string; detail: string }>;
+}
 interface AiResult {
   summary: string;
   bear: Scenario; base: Scenario; bull: Scenario;
   keyDrivers: string[]; risks: string[]; watchItems: string[];
   qualitativeImpact: string;
+  valuationCrossCheck?: string;
+  accountingIntegrity?: string;
+  forensicSnapshot?: ForensicSnapshot | null;
   confidence: "low" | "medium" | "high";
 }
 interface SavedAnalysis { id: string; createdAt: string; userInput: string; result: AiResult; companyName: string | null }
@@ -56,6 +68,35 @@ function ResultView({ result }: { result: AiResult }) {
         <div className="rounded-md bg-primary/5 border border-primary/20 p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-primary mb-1">How your research changed the forecast</div>
           <p className="text-xs leading-relaxed text-foreground/85">{result.qualitativeImpact}</p>
+        </div>
+      )}
+      {result.valuationCrossCheck && (
+        <div className="rounded-md bg-blue-500/5 border border-blue-500/20 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400 mb-1">DCF reality check</div>
+          <p className="text-xs leading-relaxed text-foreground/85">{result.valuationCrossCheck}</p>
+        </div>
+      )}
+      {(result.accountingIntegrity || result.forensicSnapshot) && (
+        <div className="rounded-md bg-amber-500/5 border border-amber-500/20 p-3 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Accounting integrity</div>
+          {result.forensicSnapshot && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px]">
+              <span>Beneish M-Score: <span className="font-semibold">{fmt(result.forensicSnapshot.beneishScore, 2)}</span>{" "}
+                <Badge variant={result.forensicSnapshot.beneishVerdict === "clean" ? "outline" : "destructive"} className="text-[10px] ml-1 capitalize">{result.forensicSnapshot.beneishVerdict}</Badge>
+              </span>
+              <span>CFO/PAT: <span className="font-semibold">{fmt(result.forensicSnapshot.cfoToPat, 2)}</span></span>
+              <span>D/E: <span className="font-semibold">{fmt(result.forensicSnapshot.debtToEquity, 2)}</span></span>
+              <span>FCF yield: <span className="font-semibold">{fmt(result.forensicSnapshot.fcfYield)}%</span></span>
+            </div>
+          )}
+          {result.accountingIntegrity && <p className="text-xs leading-relaxed text-foreground/85">{result.accountingIntegrity}</p>}
+          {result.forensicSnapshot && result.forensicSnapshot.redFlags.length > 0 && (
+            <ul className="text-[11px] space-y-0.5 text-foreground/75">
+              {result.forensicSnapshot.redFlags.slice(0, 5).map((r, i) => (
+                <li key={i}>⚠ <span className="font-medium">{r.flag}</span> — {r.detail}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <div className="grid sm:grid-cols-3 gap-3 text-xs">

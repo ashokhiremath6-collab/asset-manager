@@ -23,7 +23,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
-import { generateAiForecast, type AiForecastContext } from "./ai-forecast";
+import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
@@ -10851,7 +10851,38 @@ Respond with ONLY valid JSON:
       const companyName = typeof req.body?.companyName === "string" ? req.body.companyName : null;
       const context: AiForecastContext = (req.body?.context && typeof req.body.context === "object") ? req.body.context : {};
 
-      const result = await generateAiForecast({ ticker, companyName, userNotes: notes, context });
+      // Server-side forensic (Beneish M-Score, cash conversion, red flags) for
+      // Indian tickers so the AI can reality-check reported numbers. Best-effort.
+      let forensic: ForensicSummary | null = null;
+      let forensicSnapshot: any = null;
+      if (!isNonIndianExchangeTicker(ticker)) {
+        const rep = await fetchForensicData(ticker.replace(/\.(NS|BO|BSE|NSE)$/i, "")).catch(() => null);
+        if (rep && rep.status === "ok") {
+          const last = <T,>(a: (T | null)[] | undefined): T | null => (a && a.length ? a[a.length - 1] : null);
+          forensic = {
+            beneishScore: rep.beneish.score,
+            beneishVerdict: rep.beneish.verdict,
+            cfoToPatLatest: last(rep.metrics.cashConversionRatio),
+            accrualRatioLatest: last(rep.metrics.accrualRatio),
+            debtorDays: (rep.metrics.receivablesDays ?? []).slice(-5),
+            debtToEquityLatest: last(rep.metrics.debtToEquity),
+            fcfYield: rep.metrics.fcfYield,
+            redFlags: rep.redFlags.map((r) => ({ flag: r.flag, severity: r.severity, detail: r.detail })),
+          };
+          forensicSnapshot = {
+            beneishScore: rep.beneish.score,
+            beneishVerdict: rep.beneish.verdict,
+            cfoToPat: forensic.cfoToPatLatest,
+            accrualRatio: forensic.accrualRatioLatest,
+            debtToEquity: forensic.debtToEquityLatest,
+            fcfYield: rep.metrics.fcfYield,
+            redFlags: forensic.redFlags,
+          };
+        }
+      }
+
+      const aiResult = await generateAiForecast({ ticker, companyName, userNotes: notes, context, forensic });
+      const result = { ...aiResult, forensicSnapshot };
       const saved = await storage.createAiForecast({
         userId: getUserId(req), tenantId, ticker, companyName,
         userInput: notes, resultJson: result as any,
