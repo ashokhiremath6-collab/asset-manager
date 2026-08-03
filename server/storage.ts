@@ -489,9 +489,10 @@ export class DatabaseStorage implements IStorage {
   async backfillEntityTenantIds(): Promise<number> {
     // Self-heal: entities created before tenant-aware resolution have a null
     // tenant_id and become invisible to tenant-scoped reads (showing as "Not
-    // linked"). Reattach each orphan entity to the tenant that already
-    // references it via a portfolio. Idempotent — only touches null tenant_id.
-    const rows = await db.execute(sql`
+    // linked"). Two passes — idempotent, only touches null tenant_id.
+
+    // Pass 1: reattach via portfolio reference (entity already has holdings)
+    const pass1 = await db.execute(sql`
       UPDATE entities e
       SET tenant_id = sub.tenant_id
       FROM (
@@ -504,7 +505,21 @@ export class DatabaseStorage implements IStorage {
       WHERE e.id = sub.entity_id AND e.tenant_id IS NULL
       RETURNING e.id
     `);
-    return (rows as any).rowCount ?? (rows as any).length ?? 0;
+
+    // Pass 2: reattach via the creator's tenant membership (entity exists but
+    // has no portfolios yet — e.g. a newly added family member)
+    const pass2 = await db.execute(sql`
+      UPDATE entities e
+      SET tenant_id = tm.tenant_id
+      FROM tenant_members tm
+      WHERE e.user_id = tm.user_id
+        AND e.tenant_id IS NULL
+      RETURNING e.id
+    `);
+
+    const c1 = (pass1 as any).rowCount ?? (pass1 as any).length ?? 0;
+    const c2 = (pass2 as any).rowCount ?? (pass2 as any).length ?? 0;
+    return c1 + c2;
   }
   async createEntity(entity: InsertEntity): Promise<Entity> {
     const [created] = await db.insert(entities).values(entity).returning();
