@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { classifyFinancialSector, sectorModelLabel } from "@/lib/sectorClassification";
+import { AiForecastPanel } from "@/components/AiForecastPanel";
 import {
   forecastEPSValue, forecastBookValue, combineFinancialValuation,
   getNBFCScenarioDefaults, getBankScenarioDefaults, getJustifiedPBRange,
@@ -910,6 +911,36 @@ export default function ForecastTool() {
               </CardContent>
             </Card>
           )}
+
+          {/* AI Analyst Forecast — user's qualitative research + historic financials */}
+          <AiForecastPanel
+            ticker={forecast.resolvedTicker || forecast.ticker}
+            companyName={forecast.companyName || null}
+            context={{
+              currency: forecast.currency ?? null,
+              currentPrice: forecast.currentPrice ?? null,
+              currentPE: forecast.currentPE ?? null,
+              marketCap: (forecast as any).marketCap ?? null,
+              roe: (forecast as any).roe ?? null,
+              bookValue: (forecast as any).bookValue ?? null,
+              years: forecast.historicals?.years ?? [],
+              sales: forecast.historicals?.sales ?? [],
+              netProfit: forecast.historicals?.netProfit ?? [],
+              eps: forecast.historicals?.eps ?? [],
+              opm: forecast.historicals?.opm ?? [],
+              ttmEps: forecast.historicals?.ttm?.eps ?? null,
+              modelScenarios: (forecast.projections ?? []).map((s: any) => ({
+                year: s.year,
+                projectedEPSBear: s.projectedEPSBear,
+                projectedEPS: s.projectedEPS,
+                projectedEPSBull: s.projectedEPSBull,
+                priceTargetBear: s.priceTargetBear,
+                priceTargetBase: s.priceTargetBase,
+                priceTargetBull: s.priceTargetBull,
+              })),
+              about: forecast.about ?? null,
+            }}
+          />
 
           {/* Concall (conference/investor call) transcripts — Screener.in, Indian stocks only */}
           {isIndianData && (concallsLoading || concalls.length > 0) && (

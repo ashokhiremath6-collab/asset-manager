@@ -1,0 +1,174 @@
+// AI Analyst Forecast panel — the user pastes qualitative research they've
+// gathered (concall takeaways, news, channel checks, guidance) and the app
+// combines it with the historic financials to produce a realistic 3-year view.
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp } from "lucide-react";
+
+interface Scenario { epsCagrPct: number | null; exitPE: number | null; priceTarget3y: number | null; rationale: string }
+interface AiResult {
+  summary: string;
+  bear: Scenario; base: Scenario; bull: Scenario;
+  keyDrivers: string[]; risks: string[]; watchItems: string[];
+  qualitativeImpact: string;
+  confidence: "low" | "medium" | "high";
+}
+interface SavedAnalysis { id: string; createdAt: string; userInput: string; result: AiResult; companyName: string | null }
+
+const fmt = (v: number | null | undefined, d = 1) => (v == null || !isFinite(v) ? "—" : v.toFixed(d));
+
+function ScenarioRow({ label, icon, s, tone }: { label: string; icon: React.ReactNode; s: Scenario; tone: string }) {
+  return (
+    <div className="grid grid-cols-[80px_1fr] gap-2 items-start py-2 border-b border-border/50 last:border-0">
+      <div className={`flex items-center gap-1.5 text-sm font-medium ${tone}`}>{icon}{label}</div>
+      <div className="text-sm">
+        <div className="flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-xs">
+          <span>EPS CAGR: <span className="font-semibold">{fmt(s.epsCagrPct)}%</span></span>
+          <span>Exit P/E: <span className="font-semibold">{fmt(s.exitPE)}</span></span>
+          <span>3Y Target: <span className="font-semibold">{fmt(s.priceTarget3y, 0)}</span></span>
+        </div>
+        {s.rationale && <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{s.rationale}</p>}
+      </div>
+    </div>
+  );
+}
+
+function ResultView({ result }: { result: AiResult }) {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <Badge variant={result.confidence === "high" ? "default" : "outline"} className="text-xs capitalize">
+          {result.confidence} confidence
+        </Badge>
+      </div>
+      <p className="text-sm leading-relaxed" data-testid="text-ai-forecast-summary">{result.summary}</p>
+      <div className="rounded-md border border-border/60 px-3 py-1">
+        <ScenarioRow label="Bear" icon={<TrendingDown className="h-3.5 w-3.5" />} s={result.bear} tone="text-red-500" />
+        <ScenarioRow label="Base" icon={<Minus className="h-3.5 w-3.5" />} s={result.base} tone="text-foreground" />
+        <ScenarioRow label="Bull" icon={<TrendingUp className="h-3.5 w-3.5" />} s={result.bull} tone="text-emerald-500" />
+      </div>
+      {result.qualitativeImpact && (
+        <div className="rounded-md bg-primary/5 border border-primary/20 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-primary mb-1">How your research changed the forecast</div>
+          <p className="text-xs leading-relaxed text-foreground/85">{result.qualitativeImpact}</p>
+        </div>
+      )}
+      <div className="grid sm:grid-cols-3 gap-3 text-xs">
+        {([["Key Drivers", result.keyDrivers], ["Risks", result.risks], ["Watch Items", result.watchItems]] as const).map(([title, items]) =>
+          items.length > 0 ? (
+            <div key={title}>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">{title}</div>
+              <ul className="space-y-1">
+                {items.map((it, i) => <li key={i} className="leading-snug">• {it}</li>)}
+              </ul>
+            </div>
+          ) : null
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AiForecastPanel({ ticker, companyName, context }: {
+  ticker: string;
+  companyName: string | null;
+  context: Record<string, unknown>;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [notes, setNotes] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [latest, setLatest] = useState<AiResult | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
+
+  const { data: history = [] } = useQuery<SavedAnalysis[]>({
+    queryKey: ["ai-forecast", ticker],
+    queryFn: () => fetch(`/api/forecast/${encodeURIComponent(ticker)}/ai-analysis`, { credentials: "include" }).then((r) => r.json()),
+    enabled: !!ticker,
+  });
+
+  const generate = async () => {
+    if (notes.trim().length < 20) {
+      toast({ title: "Add more detail", description: "Write at least a few sentences of research for a meaningful forecast.", variant: "destructive" });
+      return;
+    }
+    setGenerating(true);
+    try {
+      const res = await fetch(`/api/forecast/${encodeURIComponent(ticker)}/ai-analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ notes, companyName, context }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "Failed to generate forecast");
+      setLatest(data.result);
+      queryClient.invalidateQueries({ queryKey: ["ai-forecast", ticker] });
+      toast({ title: "AI forecast generated" });
+    } catch (err: any) {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <Card data-testid="card-ai-forecast">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          AI Analyst Forecast
+          <span className="text-xs font-normal text-muted-foreground">your research + historic financials</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Textarea
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder={`Paste what you've gathered about ${companyName || ticker}: concall takeaways, management guidance, order wins, capacity expansion, industry news, channel checks, competitive moves...`}
+          className="min-h-[110px] text-sm"
+          data-testid="input-ai-forecast-notes"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <Button onClick={generate} disabled={generating} size="sm" data-testid="button-generate-ai-forecast">
+            {generating ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Analyzing…</> : <><Sparkles className="h-4 w-4 mr-1.5" />Generate Forecast</>}
+          </Button>
+          {history.length > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => setShowHistory((v) => !v)} data-testid="button-ai-forecast-history">
+              <History className="h-4 w-4 mr-1.5" />
+              {history.length} saved {showHistory ? <ChevronUp className="h-3.5 w-3.5 ml-1" /> : <ChevronDown className="h-3.5 w-3.5 ml-1" />}
+            </Button>
+          )}
+        </div>
+
+        {latest && <div className="pt-2 border-t border-border/60"><ResultView result={latest} /></div>}
+
+        {showHistory && history.length > 0 && (
+          <div className="pt-2 border-t border-border/60 space-y-2">
+            {history.map((h) => (
+              <div key={h.id} className="rounded-md border border-border/50">
+                <button
+                  className="w-full flex items-center justify-between px-3 py-2 text-xs text-left hover:bg-muted/50"
+                  onClick={() => setOpenHistoryId(openHistoryId === h.id ? null : h.id)}
+                >
+                  <span className="text-muted-foreground">{new Date(h.createdAt).toLocaleString()}</span>
+                  <span className="truncate ml-3 flex-1 text-foreground/70">{h.userInput.slice(0, 80)}…</span>
+                  {openHistoryId === h.id ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+                {openHistoryId === h.id && (
+                  <div className="px-3 pb-3 pt-1"><ResultView result={h.result} /></div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

@@ -23,6 +23,7 @@ import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
+import { generateAiForecast, type AiForecastContext } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
@@ -10833,6 +10834,46 @@ Respond with ONLY valid JSON:
     } catch (err: any) {
       console.error("[concalls] error:", err?.message);
       return res.status(500).json({ error: "Failed to fetch concalls" });
+    }
+  });
+
+  // AI Analyst Forecast: combine the user's qualitative research with historic
+  // financials via Claude, and persist the analysis per ticker.
+  app.post("/api/forecast/:ticker/ai-analysis", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const ticker = String(req.params.ticker || "").trim().toUpperCase();
+      if (!ticker) return res.status(400).json({ error: "Invalid ticker" });
+      const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+      if (notes.length < 20) return res.status(400).json({ error: "Please provide your research notes (at least a few sentences)." });
+      if (notes.length > 30000) return res.status(400).json({ error: "Research notes too long (max ~30,000 characters). Please trim to the key points." });
+      const companyName = typeof req.body?.companyName === "string" ? req.body.companyName : null;
+      const context: AiForecastContext = (req.body?.context && typeof req.body.context === "object") ? req.body.context : {};
+
+      const result = await generateAiForecast({ ticker, companyName, userNotes: notes, context });
+      const saved = await storage.createAiForecast({
+        userId: getUserId(req), tenantId, ticker, companyName,
+        userInput: notes, resultJson: result as any,
+      });
+      return res.json({ id: saved.id, createdAt: saved.createdAt, result });
+    } catch (err: any) {
+      const status = err?.code === "AI_BAD_JSON" ? 502 : 500;
+      console.error("[ai-forecast] error:", err?.message);
+      return res.status(status).json({ error: err?.message || "Failed to generate AI forecast" });
+    }
+  });
+
+  app.get("/api/forecast/:ticker/ai-analysis", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const ticker = String(req.params.ticker || "").trim().toUpperCase();
+      if (!ticker) return res.status(400).json({ error: "Invalid ticker" });
+      const rows = await storage.getAiForecastsByTicker(tenantId, ticker, 10);
+      return res.json(rows.map((r) => ({ id: r.id, createdAt: r.createdAt, userInput: r.userInput, result: r.resultJson, companyName: r.companyName })));
+    } catch (err: any) {
+      console.error("[ai-forecast] list error:", err?.message);
+      return res.status(500).json({ error: "Failed to load AI forecasts" });
     }
   });
 

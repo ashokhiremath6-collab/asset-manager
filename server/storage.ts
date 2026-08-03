@@ -40,6 +40,7 @@ import {
   aiInsights, type AiInsight, type InsertAiInsight,
   debtFunds, type DebtFund, type InsertDebtFund,
   insurancePolicies, type InsurancePolicy, type InsertInsurancePolicy,
+  aiForecasts, type AiForecast, type InsertAiForecast,
   realEstateProperties, type RealEstateProperty, type InsertRealEstateProperty,
   equityLineHoldings, type EquityLineHolding, type InsertEquityLineHolding,
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
@@ -268,6 +269,8 @@ export interface IStorage {
   getInsurancePolicies(userId?: UserIdFilter, tenantId?: string): Promise<InsurancePolicy[]>;
   getInsurancePolicy(id: string): Promise<InsurancePolicy | undefined>;
   createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy>;
+  createAiForecast(data: InsertAiForecast): Promise<AiForecast>;
+  getAiForecastsByTicker(tenantId: string, ticker: string, limit?: number): Promise<AiForecast[]>;
   updateInsurancePolicy(id: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined>;
   deleteInsurancePolicy(id: string): Promise<void>;
   deleteAllInsurancePolicies(tenantId: string): Promise<number>;
@@ -1501,6 +1504,18 @@ export class DatabaseStorage implements IStorage {
   async createInsurancePolicy(data: InsertInsurancePolicy): Promise<InsurancePolicy> {
     const [row] = await db.insert(insurancePolicies).values(data).returning();
     return row;
+  }
+
+  async createAiForecast(data: InsertAiForecast): Promise<AiForecast> {
+    const [row] = await db.insert(aiForecasts).values(data).returning();
+    return row;
+  }
+
+  async getAiForecastsByTicker(tenantId: string, ticker: string, limit = 10): Promise<AiForecast[]> {
+    return db.select().from(aiForecasts)
+      .where(and(eq(aiForecasts.tenantId, tenantId), eq(aiForecasts.ticker, ticker.toUpperCase())))
+      .orderBy(desc(aiForecasts.createdAt))
+      .limit(limit);
   }
   async updateInsurancePolicy(id: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined> {
     const [row] = await db.update(insurancePolicies).set({ ...data, updatedAt: new Date() }).where(eq(insurancePolicies.id, id)).returning();

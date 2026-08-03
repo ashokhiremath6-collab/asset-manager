@@ -234,6 +234,25 @@ export const insertPeerSchema = createInsertSchema(peers).omit({ id: true });
 export type Peer = typeof peers.$inferSelect;
 export type InsertPeer = z.infer<typeof insertPeerSchema>;
 
+// ─── AI Forecast Analyses ───────────────────────────────
+// User-supplied qualitative research + AI-generated forecast, saved per ticker.
+export const aiForecasts = pgTable("ai_forecasts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id"),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  ticker: text("ticker").notNull(),
+  companyName: text("company_name"),
+  userInput: text("user_input").notNull(),
+  resultJson: jsonb("result_json").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_ai_forecasts_tenant_ticker").on(t.tenantId, t.ticker),
+]);
+
+export const insertAiForecastSchema = createInsertSchema(aiForecasts).omit({ id: true, createdAt: true });
+export type AiForecast = typeof aiForecasts.$inferSelect;
+export type InsertAiForecast = z.infer<typeof insertAiForecastSchema>;
+
 // ─── Catalysts ──────────────────────────────────────────
 export const catalysts = pgTable("catalysts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
