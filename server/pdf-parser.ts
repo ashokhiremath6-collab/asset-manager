@@ -481,7 +481,7 @@ async function parseWithAI(rawText: string): Promise<{ rows: any[][]; entityName
       { role: "system", content: AI_PDF_PROMPT },
       { role: "user", content: "Here is the raw text from the PDF:\n\n" + truncated },
     ],
-    max_tokens: 8192,
+    max_completion_tokens: 8192,
   });
 
   const responseText = response.choices[0]?.message?.content || "";

@@ -6500,7 +6500,7 @@ RULES:
         }
         const response = await openai.chat.completions.create({
           model: "gpt-5",
-          max_tokens: 4096,
+          max_completion_tokens: 4096,
           messages: [{ role: "user", content: imageContent }],
         });
         const result = await parseGptResponse(response.choices[0]?.message?.content || "");
@@ -6542,7 +6542,7 @@ RULES:
           const { openai } = await import("./replit_integrations/image/client");
           const response = await openai.chat.completions.create({
             model: "gpt-5",
-            max_tokens: 4096,
+            max_completion_tokens: 4096,
             messages: [{
               role: "user",
               content: PE_EXTRACTION_PROMPT + "\n\nHere is the document content:\n\n" + textContent.substring(0, 60000),
@@ -8716,7 +8716,7 @@ Respond with ONLY valid JSON:
                 { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
               ],
             }],
-            max_tokens: 4096,
+            max_completion_tokens: 4096,
           });
 
           const responseText = response.choices[0]?.message?.content || "";
@@ -9209,7 +9209,7 @@ Respond with ONLY valid JSON:
               { type: "text", text: FI_PROMPT },
               { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
             ] }],
-            max_tokens: 4096,
+            max_completion_tokens: 4096,
           });
           const responseText = response.choices[0]?.message?.content || "";
           const jsonMatch = responseText.match(/\{[\s\S]*\}/);

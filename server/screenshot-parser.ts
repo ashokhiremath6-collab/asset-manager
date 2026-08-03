@@ -172,7 +172,7 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
           ],
         },
       ],
-      max_tokens: 4096,
+      max_completion_tokens: 4096,
     });
 
     responseText = response.choices[0]?.message?.content || "";
@@ -373,7 +373,7 @@ export async function parsePmsStatement(
             ],
           },
         ],
-        max_tokens: 1024,
+        max_completion_tokens: 1024,
       });
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
@@ -431,7 +431,7 @@ export async function parsePmsStatement(
             const vResp = await openai.chat.completions.create({
               model: "gpt-5",
               messages: [{ role: "user", content: visionContent }],
-              max_tokens: 1024,
+              max_completion_tokens: 1024,
             });
             const vText = vResp.choices[0]?.message?.content || "";
             const vMatch = vText.match(/\{[\s\S]*\}/);
@@ -600,7 +600,7 @@ export async function parseIiflStatement(
             ],
           },
         ],
-        max_tokens: 4096,
+        max_completion_tokens: 4096,
       });
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
@@ -624,7 +624,7 @@ export async function parseIiflStatement(
           { role: "user", content: `${IIFL_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
         ],
         response_format: { type: "json_object" },
-        max_tokens: 4096,
+        max_completion_tokens: 4096,
       });
       parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
     } else {
