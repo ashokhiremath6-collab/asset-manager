@@ -137,7 +137,6 @@ async function parseRealEstateFile(buffer: Buffer, filename: string, mimetype: s
         { role: "user", content: `Extract every real-estate property from the text below. Return JSON of the form {"rows":[{"propertyName":string,"propertyType":string|null,"address":string|null,"city":string|null,"purchasePrice":number|null,"currentValue":number|null,"purchaseDate":string|null,"area":string|null,"ownership":string|null,"rentalIncome":number|null,"loanOutstanding":number|null,"notes":string|null}]}. Amounts are plain numbers (strip currency symbols and commas). Use null when unknown. Only include actual properties.\n\nTEXT:\n${text}` },
       ],
       response_format: { type: "json_object" },
-      temperature: 0,
     });
     const content = response.choices[0]?.message?.content || "{}";
     let parsed: any = {};
@@ -8718,7 +8717,6 @@ Respond with ONLY valid JSON:
               ],
             }],
             max_tokens: 4096,
-            temperature: 0,
           });
 
           const responseText = response.choices[0]?.message?.content || "";
@@ -9212,7 +9210,6 @@ Respond with ONLY valid JSON:
               { type: "image_url", image_url: { url: `data:${mediaType};base64,${base64Image}`, detail: "high" } },
             ] }],
             max_tokens: 4096,
-            temperature: 0,
           });
           const responseText = response.choices[0]?.message?.content || "";
           const jsonMatch = responseText.match(/\{[\s\S]*\}/);

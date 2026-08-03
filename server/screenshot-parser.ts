@@ -173,7 +173,6 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
         },
       ],
       max_tokens: 4096,
-      temperature: 0,
     });
 
     responseText = response.choices[0]?.message?.content || "";
@@ -375,7 +374,6 @@ export async function parsePmsStatement(
           },
         ],
         max_tokens: 1024,
-        temperature: 0,
       });
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
@@ -403,7 +401,6 @@ export async function parsePmsStatement(
             { role: "user", content: `${PMS_STATEMENT_PROMPT}\n\nSTATEMENT TEXT:\n${text}` },
           ],
           response_format: { type: "json_object" },
-          temperature: 0,
         });
         textParsed = JSON.parse(resp.choices[0]?.message?.content || "{}");
       }
@@ -435,7 +432,6 @@ export async function parsePmsStatement(
               model: "gpt-5",
               messages: [{ role: "user", content: visionContent }],
               max_tokens: 1024,
-              temperature: 0,
             });
             const vText = vResp.choices[0]?.message?.content || "";
             const vMatch = vText.match(/\{[\s\S]*\}/);
@@ -605,7 +601,6 @@ export async function parseIiflStatement(
           },
         ],
         max_tokens: 4096,
-        temperature: 0,
       });
       const responseText = response.choices[0]?.message?.content || "";
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
@@ -630,7 +625,6 @@ export async function parseIiflStatement(
         ],
         response_format: { type: "json_object" },
         max_tokens: 4096,
-        temperature: 0,
       });
       parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
     } else {
