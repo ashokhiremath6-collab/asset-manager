@@ -12403,6 +12403,16 @@ Respond with ONLY valid JSON:
         groupData.set(g.id, { invested: 0, current: 0, assets: [], portfolios: [] });
       }
 
+      // Primary (non-Supriya/Varun) group used as fallback for untagged holdings
+      const primaryGroup = nonConsolidatedGroups.find((g) => !g.isConsolidated && groupData.has(g.id) &&
+        !["supriya", "varun"].some((k) => g.name.toLowerCase().includes(k))) ??
+        nonConsolidatedGroups[0];
+      const primaryGroupId = primaryGroup?.id ?? "";
+
+      // Portfolio types that carry per-holding entity assignments when the portfolio
+      // itself has no entity_id. Value is distributed across groups by holding entity.
+      const HOLDING_ENTITY_TYPES = new Set(["DIRECT_EQUITY"]);
+
       const TYPE_LABEL: Record<string, string> = {
         DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
         FOREIGN_STOCKS: "LRS / Foreign", PRIVATE_INVESTMENT: "Private Investments",
@@ -12435,6 +12445,63 @@ Respond with ONLY valid JSON:
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
         if (!targetGroupId) {
+          // For portfolio types that carry per-holding entity assignments (e.g. a shared
+          // Direct Equity snapshot where each row is tagged to a different family member),
+          // distribute value across groups using the holding-level entityId instead of
+          // treating the whole portfolio as unassigned.
+          if (HOLDING_ENTITY_TYPES.has(p.type)) {
+            const hlds = await storage.getHoldingsBySnapshot(latest.id);
+            if (hlds.length > 0) {
+              // Aggregate holding current values by resolved group id
+              const byGroup = new Map<string, { value: number; cost: number; holdings: typeof hlds }>();
+              for (const h of hlds) {
+                const eName = h.entityId ? (entityNameMap.get(h.entityId)?.toLowerCase().trim() ?? "") : "";
+                const gId = (eName ? memberMap.get(eName) : null) ?? primaryGroupId;
+                if (!gId) continue;
+                if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
+                const bucket = byGroup.get(gId)!;
+                bucket.value += h.currentValue ?? 0;
+                bucket.cost += h.purchaseValue ?? 0;
+                bucket.holdings.push(h);
+              }
+              for (const [gId, chunk] of byGroup) {
+                if (!chunk.value) continue;
+                const gd = groupData.get(gId);
+                if (!gd) continue;
+                // Dedup: one slice per (group, type, portfolioName) — prevents double-count
+                // when the same portfolio is imported by multiple user accounts in the tenant.
+                const sliceKey = `${gId}:${p.type}:${p.name.trim().toLowerCase()}`;
+                if (seenPortfolioKey.has(sliceKey)) continue;
+                seenPortfolioKey.add(sliceKey);
+
+                gd.current += chunk.value;
+                const label = TYPE_LABEL[p.type] ?? p.type;
+                const existing = gd.assets.find((a) => a.type === p.type);
+                if (existing) existing.value += chunk.value;
+                else gd.assets.push({ type: p.type, label, value: chunk.value });
+
+                // IRR: weighted average from this slice's holdings, fallback to simple return
+                let portfolioIrr: number | null = weightedIrr(
+                  chunk.holdings.map((h) => ({ irr: h.irr, value: h.currentValue }))
+                );
+                if (portfolioIrr == null && chunk.cost > 0 && chunk.value > 0) {
+                  const ret = ((chunk.value - chunk.cost) / chunk.cost) * 100;
+                  portfolioIrr = Math.abs(ret) <= IRR_SANITY_CAP ? ret : null;
+                }
+                const sliceEntityName = chunk.holdings[0]?.entityId
+                  ? (entityNameMap.get(chunk.holdings[0].entityId) ?? null) : null;
+                gd.portfolios.push({
+                  id: p.id, name: p.name, type: p.type, typeLabel: label,
+                  currentValue: chunk.value, investedValue: chunk.cost, gain: chunk.value - chunk.cost,
+                  gainPct: chunk.cost > 0 ? ((chunk.value - chunk.cost) / chunk.cost) * 100 : 0,
+                  snapshotDate: latest.asOfDate ?? null,
+                  entityName: sliceEntityName,
+                  irr: portfolioIrr,
+                });
+              }
+              continue; // fully handled — skip the unassigned push below
+            }
+          }
           unassignedPortfolios.push({
             id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
