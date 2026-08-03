@@ -4339,11 +4339,26 @@ export async function registerRoutes(
       });
     }
 
+    // Resolves an entity_line_holdings entityName (free text) to a canonical
+    // entity name for entityBreakdown: exact case-insensitive match wins,
+    // otherwise the raw text is kept, otherwise "Unassigned".
+    const entityNameLookup = new Map(allEntities.map(e => [(e.name || "").trim().toUpperCase(), e.name]));
+    const resolveEntityNameText = (raw: string | null | undefined): string => {
+      const t = (raw || "").trim();
+      if (!t) return "Unassigned";
+      return entityNameLookup.get(t.toUpperCase()) || t;
+    };
+    const addEntityValue = (entityId: string | null | undefined, val: number) => {
+      const name = entityId ? entityMap[entityId] || "Unassigned" : "Unassigned";
+      entityBreakdown[name] = (entityBreakdown[name] || 0) + val;
+    };
+
     const debtFunds = await storage.getDebtFunds(undefined, tenantId);
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       const dfVal = df.currentValue || 0;
       debtFundsTotal += dfVal;
+      if (dfVal) addEntityValue(df.entityId, dfVal);
     }
     if (debtFundsTotal > 0) {
       grandTotal += debtFundsTotal;
@@ -4363,7 +4378,9 @@ export async function registerRoutes(
     const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
     let insuranceTotal = 0;
     for (const ip of insurancePolicies) {
-      insuranceTotal += ip.currentValue || 0;
+      const ipVal = ip.currentValue || 0;
+      insuranceTotal += ipVal;
+      if (ipVal) addEntityValue(ip.entityId, ipVal);
     }
     if (insuranceTotal > 0) {
       grandTotal += insuranceTotal;
@@ -4384,7 +4401,9 @@ export async function registerRoutes(
     let realEstateTotal = 0;
     for (const re of realEstateItems) {
       if (re.status === "Sold") continue;
-      realEstateTotal += re.currentValue || 0;
+      const reVal = re.currentValue || 0;
+      realEstateTotal += reVal;
+      if (reVal) addEntityValue(re.entityId, reVal);
     }
     if (realEstateTotal > 0) {
       grandTotal += realEstateTotal;
@@ -4404,7 +4423,9 @@ export async function registerRoutes(
     const fixedIncomeItems = await storage.getFixedIncomeHoldings(undefined, tenantId);
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
-      fixedIncomeTotal += fi.currentValue || 0;
+      const fiVal = fi.currentValue || 0;
+      fixedIncomeTotal += fiVal;
+      if (fiVal) addEntityValue(fi.entityId, fiVal);
     }
     if (fixedIncomeTotal > 0) {
       grandTotal += fixedIncomeTotal;
@@ -4439,7 +4460,12 @@ export async function registerRoutes(
     const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
-      promoterTotal += ph.currentValue || 0;
+      const phVal = ph.currentValue || 0;
+      promoterTotal += phVal;
+      if (phVal) {
+        const en = resolveEntityNameText(ph.entityName);
+        entityBreakdown[en] = (entityBreakdown[en] || 0) + phVal;
+      }
     }
     if (promoterTotal > 0) {
       grandTotal += promoterTotal;
@@ -4459,7 +4485,12 @@ export async function registerRoutes(
     const iiflHoldings = await storage.getEquityLineHoldings("IIFL", undefined, tenantId);
     let iiflTotal = 0;
     for (const ih of iiflHoldings) {
-      iiflTotal += ih.currentValue || 0;
+      const ihVal = ih.currentValue || 0;
+      iiflTotal += ihVal;
+      if (ihVal) {
+        const en = resolveEntityNameText(ih.entityName);
+        entityBreakdown[en] = (entityBreakdown[en] || 0) + ihVal;
+      }
     }
     if (iiflTotal > 0) {
       grandTotal += iiflTotal;
@@ -4479,7 +4510,12 @@ export async function registerRoutes(
     const cashHoldings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
     let cashTotal = 0;
     for (const ch of cashHoldings) {
-      cashTotal += ch.currentValue || 0;
+      const chVal = ch.currentValue || 0;
+      cashTotal += chVal;
+      if (chVal) {
+        const en = resolveEntityNameText(ch.entityName);
+        entityBreakdown[en] = (entityBreakdown[en] || 0) + chVal;
+      }
     }
     if (cashTotal > 0) {
       grandTotal += cashTotal;
@@ -4499,7 +4535,12 @@ export async function registerRoutes(
     const stfHoldings = await storage.getEquityLineHoldings("STF", undefined, tenantId);
     let stfTotal = 0;
     for (const sh of stfHoldings) {
-      stfTotal += sh.currentValue || 0;
+      const shVal = sh.currentValue || 0;
+      stfTotal += shVal;
+      if (shVal) {
+        const en = resolveEntityNameText(sh.entityName);
+        entityBreakdown[en] = (entityBreakdown[en] || 0) + shVal;
+      }
     }
     if (stfTotal > 0) {
       grandTotal += stfTotal;
