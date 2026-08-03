@@ -131,14 +131,19 @@ export async function generateAiForecast(args: {
   context: AiForecastContext;
   researchNotes?: string | null; // saved thesis/catalysts from the app's research module
   forensic?: ForensicSummary | null;
+  transcript?: { date?: string | null; text: string } | null; // management concall transcript
 }): Promise<AiForecastResult> {
-  const { ticker, companyName, userNotes, context, researchNotes, forensic } = args;
+  const { ticker, companyName, userNotes, context, researchNotes, forensic, transcript } = args;
+  const transcriptBlock = transcript?.text
+    ? `\nMANAGEMENT CONCALL TRANSCRIPT${transcript.date ? ` (${transcript.date})` : ""} — primary source, weigh management commentary against the reported numbers; guidance is a claim, not a fact:\n${transcript.text.slice(0, 60000)}\n`
+    : "";
 
   const prompt = `You are an experienced equity analyst producing a realistic 3-year forward view for ${companyName || ticker} (${ticker}).
 
 QUANTITATIVE DATA (from the app's financial database):
 ${buildDataBlock(context)}
 ${forensic ? `\n${buildForensicBlock(forensic)}\n` : ""}
+${transcriptBlock}
 ${researchNotes ? `\nSAVED RESEARCH IN THE APP (user's own thesis/catalysts):\n${researchNotes.slice(0, 8000)}\n` : ""}
 USER'S QUALITATIVE RESEARCH (gathered from various sources — treat as the key differentiating input, but apply analyst judgment and skepticism; do not simply accept optimistic claims):
 ${userNotes.slice(0, 20000)}

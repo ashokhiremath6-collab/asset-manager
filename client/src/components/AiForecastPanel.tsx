@@ -7,8 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp } from "lucide-react";
+import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp, FileText } from "lucide-react";
 
 interface Scenario { epsCagrPct: number | null; exitPE: number | null; priceTarget3y: number | null; rationale: string }
 interface ForensicSnapshot {
@@ -28,6 +29,7 @@ interface AiResult {
   valuationCrossCheck?: string;
   accountingIntegrity?: string;
   forensicSnapshot?: ForensicSnapshot | null;
+  transcriptDate?: string | null;
   confidence: "low" | "medium" | "high";
 }
 interface SavedAnalysis { id: string; createdAt: string; userInput: string; result: AiResult; companyName: string | null }
@@ -57,6 +59,11 @@ function ResultView({ result }: { result: AiResult }) {
         <Badge variant={result.confidence === "high" ? "default" : "outline"} className="text-xs capitalize">
           {result.confidence} confidence
         </Badge>
+        {result.transcriptDate && (
+          <Badge variant="outline" className="text-xs">
+            <FileText className="h-3 w-3 mr-1" />Concall {result.transcriptDate === "attached" ? "transcript" : result.transcriptDate}
+          </Badge>
+        )}
       </div>
       <p className="text-sm leading-relaxed" data-testid="text-ai-forecast-summary">{result.summary}</p>
       <div className="rounded-md border border-border/60 px-3 py-1">
@@ -115,14 +122,19 @@ function ResultView({ result }: { result: AiResult }) {
   );
 }
 
-export function AiForecastPanel({ ticker, companyName, context }: {
+export interface ConcallOption { date: string; transcriptUrl: string | null }
+
+export function AiForecastPanel({ ticker, companyName, context, concalls = [] }: {
   ticker: string;
   companyName: string | null;
   context: Record<string, unknown>;
+  concalls?: ConcallOption[];
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [notes, setNotes] = useState("");
+  const [transcriptUrl, setTranscriptUrl] = useState<string>("");
+  const transcriptOptions = concalls.filter((c) => c.transcriptUrl);
   const [generating, setGenerating] = useState(false);
   const [latest, setLatest] = useState<AiResult | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -135,17 +147,21 @@ export function AiForecastPanel({ ticker, companyName, context }: {
   });
 
   const generate = async () => {
-    if (notes.trim().length < 20) {
-      toast({ title: "Add more detail", description: "Write at least a few sentences of research for a meaningful forecast.", variant: "destructive" });
+    if (notes.trim().length < 20 && !transcriptUrl) {
+      toast({ title: "Add more detail", description: "Write a few sentences of research, or attach a concall transcript.", variant: "destructive" });
       return;
     }
     setGenerating(true);
     try {
+      const selected = transcriptOptions.find((c) => c.transcriptUrl === transcriptUrl);
       const res = await fetch(`/api/forecast/${encodeURIComponent(ticker)}/ai-analysis`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ notes, companyName, context }),
+        body: JSON.stringify({
+          notes, companyName, context,
+          ...(transcriptUrl ? { transcriptUrl, transcriptDate: selected?.date ?? null } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Failed to generate forecast");
@@ -176,6 +192,23 @@ export function AiForecastPanel({ ticker, companyName, context }: {
           className="min-h-[110px] text-sm"
           data-testid="input-ai-forecast-notes"
         />
+        {transcriptOptions.length > 0 && (
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+            <Select value={transcriptUrl || "__none__"} onValueChange={(v) => setTranscriptUrl(v === "__none__" ? "" : v)}>
+              <SelectTrigger className="h-8 text-xs w-auto min-w-[240px]" data-testid="select-ai-forecast-transcript">
+                <SelectValue placeholder="Attach concall transcript (optional)" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">No transcript</SelectItem>
+                {transcriptOptions.map((c) => (
+                  <SelectItem key={c.transcriptUrl!} value={c.transcriptUrl!}>Concall transcript — {c.date}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {transcriptUrl && <span className="text-[11px] text-muted-foreground">full transcript text will be read by the AI</span>}
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2">
           <Button onClick={generate} disabled={generating} size="sm" data-testid="button-generate-ai-forecast">
             {generating ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Analyzing…</> : <><Sparkles className="h-4 w-4 mr-1.5" />Generate Forecast</>}

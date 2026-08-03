@@ -914,6 +914,7 @@ export default function ForecastTool() {
 
           {/* AI Analyst Forecast — user's qualitative research + historic financials */}
           <AiForecastPanel
+            concalls={concalls.map((c: any) => ({ date: c.date, transcriptUrl: c.transcriptUrl ?? null }))}
             ticker={forecast.resolvedTicker || forecast.ticker}
             companyName={forecast.companyName || null}
             context={{

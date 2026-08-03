@@ -22,7 +22,7 @@ import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
-import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript } from "./concall-summary";
+import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
 import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
@@ -10847,10 +10847,26 @@ Respond with ONLY valid JSON:
       const ticker = String(req.params.ticker || "").trim().toUpperCase();
       if (!ticker) return res.status(400).json({ error: "Invalid ticker" });
       const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
-      if (notes.length < 20) return res.status(400).json({ error: "Please provide your research notes (at least a few sentences)." });
+      const transcriptUrl = typeof req.body?.transcriptUrl === "string" ? req.body.transcriptUrl.trim() : "";
+      const transcriptDate = typeof req.body?.transcriptDate === "string" ? req.body.transcriptDate.trim().slice(0, 40).replace(/[^\w\s.,'/-]/g, "") : null;
+      if (!transcriptUrl && notes.length < 20) return res.status(400).json({ error: "Please provide your research notes (at least a few sentences), or attach a concall transcript." });
       if (notes.length > 30000) return res.status(400).json({ error: "Research notes too long (max ~30,000 characters). Please trim to the key points." });
       const companyName = typeof req.body?.companyName === "string" ? req.body.companyName : null;
       const context: AiForecastContext = (req.body?.context && typeof req.body.context === "object") ? req.body.context : {};
+
+      // Optional: import a management concall transcript (exchange-hosted PDF)
+      // and feed the full text into the analysis. URL is allowlist-validated.
+      let transcript: { date?: string | null; text: string } | null = null;
+      if (transcriptUrl) {
+        try {
+          const pdf = await fetchExchangePdf(transcriptUrl); // validates host allowlist internally
+          const text = (await extractPdfText(pdf)).trim();
+          if (!text) return res.status(422).json({ error: "Transcript PDF contains no extractable text (likely a scanned document). Paste the key takeaways into the notes instead." });
+          transcript = { date: transcriptDate, text };
+        } catch (e: any) {
+          return res.status(422).json({ error: `Could not fetch the transcript PDF: ${e?.message || "download failed"}. You can paste the key takeaways into the notes instead.` });
+        }
+      }
 
       // Server-side forensic (Beneish M-Score, cash conversion, red flags) for
       // Indian tickers so the AI can reality-check reported numbers. Best-effort.
@@ -10882,11 +10898,11 @@ Respond with ONLY valid JSON:
         }
       }
 
-      const aiResult = await generateAiForecast({ ticker, companyName, userNotes: notes, context, forensic });
-      const result = { ...aiResult, forensicSnapshot };
+      const aiResult = await generateAiForecast({ ticker, companyName, userNotes: notes || "(none — transcript only)", context, forensic, transcript });
+      const result = { ...aiResult, forensicSnapshot, transcriptDate: transcript ? (transcriptDate ?? "attached") : null };
       const saved = await storage.createAiForecast({
         userId: getUserId(req), tenantId, ticker, companyName,
-        userInput: notes, resultJson: result as any,
+        userInput: notes || `[Concall transcript${transcriptDate ? ` ${transcriptDate}` : ""} attached]`, resultJson: result as any,
       });
       return res.json({ id: saved.id, createdAt: saved.createdAt, result });
     } catch (err: any) {

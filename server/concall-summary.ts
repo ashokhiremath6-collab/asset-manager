@@ -170,7 +170,7 @@ export async function fetchScreenerConcallSummary(
 // Claude summary of an uploaded transcript PDF (fallback path)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function extractPdfText(buf: Buffer): Promise<string> {
+export async function extractPdfText(buf: Buffer): Promise<string> {
   const parser = new PDFParse({ data: buf, verbosity: 0 } as any);
   try {
     const r = await parser.getText();
