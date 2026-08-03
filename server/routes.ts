@@ -780,13 +780,14 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
   // race that produces two rows with the same name once backfill runs.
   if (tenantId) {
     const { db: _db } = await import("./db");
-    const { isNull: _isNull } = await import("drizzle-orm");
-    const unassigned = await _db.select().from(entities).where(_isNull(entities.tenantId));
+    const { isNull: _isNull, eq: _eq } = await import("drizzle-orm");
+    const { entities: _entities } = await import("@shared/schema");
+    const unassigned = await _db.select().from(_entities).where(_isNull(_entities.tenantId));
     const seedNameMatch = unassigned.find(
       (e) => e.name.toLowerCase() === entityName.toLowerCase()
     );
     if (seedNameMatch) {
-      await _db.update(entities).set({ tenantId }).where(eq(entities.id, seedNameMatch.id));
+      await _db.update(_entities).set({ tenantId }).where(_eq(_entities.id, seedNameMatch.id));
       return { entityId: seedNameMatch.id, needsReview: false };
     }
   }
@@ -12585,25 +12586,47 @@ Respond with ONLY valid JSON:
           const entityName = entityNameMap.get(p.entityId)?.toLowerCase().trim() ?? "";
           if (entityName) targetGroupId = memberMap.get(entityName) ?? null;
         }
-        if (!targetGroupId) {
-          // For portfolio types that carry per-holding entity assignments (e.g. a shared
-          // Direct Equity snapshot where each row is tagged to a different family member),
-          // distribute value across groups using the holding-level entityId instead of
-          // treating the whole portfolio as unassigned.
-          if (HOLDING_ENTITY_TYPES.has(p.type)) {
-            const hlds = await storage.getHoldingsBySnapshot(latest.id);
-            if (hlds.length > 0) {
+        // For portfolio types that carry per-holding entity assignments (e.g. a shared
+        // Direct Equity snapshot where each row is tagged to a different family member),
+        // distribute value across groups using the holding-level entityId. This runs
+        // even when the portfolio itself is assigned to a group — the portfolio-level
+        // group then only acts as the fallback for rows without an entity tag.
+        // (Previously holding-level tags were ignored whenever the portfolio was
+        // assigned, which rolled every member's stocks into one branch.)
+        if (HOLDING_ENTITY_TYPES.has(p.type)) {
+          const hlds = await storage.getHoldingsBySnapshot(latest.id);
+          const anyTagged = hlds.some((h) => h.entityId);
+          if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
+            const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
+            // Cross-path dedup: if an identical portfolio was already counted via the
+            // assigned (single-group) path at the fallback group, skip; and mark this
+            // portfolio in that key shape so an assigned duplicate is skipped later.
+            const entityPartSlice = p.type === "MUTUAL_FUND" ? "" : (p.entityId || "");
+            const crossKey = `${fallbackGid}:${p.type}:${p.name.trim().toLowerCase()}:${entityPartSlice}`;
+            if (seenPortfolioKey.has(crossKey)) continue;
+            seenPortfolioKey.add(crossKey);
+            {
               // Aggregate holding current values by resolved group id
               const byGroup = new Map<string, { value: number; cost: number; holdings: typeof hlds }>();
               for (const h of hlds) {
                 const eName = h.entityId ? (entityNameMap.get(h.entityId)?.toLowerCase().trim() ?? "") : "";
-                const gId = (eName ? memberMap.get(eName) : null) ?? primaryGroupId;
+                const mapped = eName ? memberMap.get(eName) : null;
+                const gId = (mapped && groupData.has(mapped)) ? mapped : fallbackGid;
                 if (!gId) continue;
                 if (!byGroup.has(gId)) byGroup.set(gId, { value: 0, cost: 0, holdings: [] });
                 const bucket = byGroup.get(gId)!;
                 bucket.value += h.currentValue ?? 0;
                 bucket.cost += h.purchaseValue ?? 0;
                 bucket.holdings.push(h);
+              }
+              // Value preservation: if the snapshot's stated total differs from the
+              // holdings sum (rounding, cash rows, unparsed lines), assign the
+              // residual to the fallback group so family totals match the snapshot.
+              const holdingsSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+              const residual = value - holdingsSum;
+              if (Math.abs(residual) > 1 && fallbackGid && groupData.has(fallbackGid)) {
+                if (!byGroup.has(fallbackGid)) byGroup.set(fallbackGid, { value: 0, cost: 0, holdings: [] });
+                byGroup.get(fallbackGid)!.value += residual;
               }
               for (const [gId, chunk] of byGroup) {
                 if (!chunk.value) continue;
@@ -12640,9 +12663,12 @@ Respond with ONLY valid JSON:
                   irr: portfolioIrr,
                 });
               }
-              continue; // fully handled — skip the unassigned push below
+              continue; // fully handled — skip the paths below
             }
           }
+        }
+
+        if (!targetGroupId) {
           unassignedPortfolios.push({
             id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
