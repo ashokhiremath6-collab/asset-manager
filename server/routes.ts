@@ -8944,9 +8944,32 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Real Estate Properties ───────────────────────────────
+
+  // Match an ownership string (e.g. "Ashok Hiremath" from a Wealth Register
+  // import) to an existing entity by name. Match-only — never auto-creates,
+  // since ownership can also hold non-name values like "100%".
+  async function matchOwnershipToEntity(ownership: string | null | undefined, tenantId: string): Promise<string | null> {
+    const name = (ownership || "").trim().toLowerCase();
+    if (!name || !/[a-z]/.test(name)) return null;
+    const ents = await storage.getEntities(undefined, tenantId);
+    return ents.find((e) => e.name.trim().toLowerCase() === name)?.id ?? null;
+  }
+
   app.get("/api/real-estate", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const properties = await storage.getRealEstateProperties(undefined, tenantId);
+    // Self-heal: older imports stored the owner only as free-text `ownership`.
+    // Link them to the matching entity so they're tagged and flow to the right
+    // family branch. Runs once per untagged row; no-ops afterwards.
+    for (const p of properties) {
+      if (!p.entityId && p.ownership) {
+        const entityId = await matchOwnershipToEntity(p.ownership, tenantId);
+        if (entityId) {
+          await storage.updateRealEstateProperty(p.id, { entityId });
+          (p as any).entityId = entityId;
+        }
+      }
+    }
     res.json(properties);
   });
 
@@ -9023,7 +9046,8 @@ Respond with ONLY valid JSON:
       for (const r of rows) {
         const parsed = realEstateBodySchema.safeParse({ ...r, propertyName: String(r?.propertyName || "").trim() });
         if (!parsed.success || !parsed.data.propertyName) continue;
-        created.push(await storage.createRealEstateProperty({ ...parsed.data, source: parsed.data.source || "Import", userId, tenantId }));
+        const entityId = parsed.data.entityId || await matchOwnershipToEntity(parsed.data.ownership, tenantId);
+        created.push(await storage.createRealEstateProperty({ ...parsed.data, entityId, source: parsed.data.source || "Import", userId, tenantId }));
       }
       res.json({ imported: created.length, properties: created });
     } catch (err: any) {
