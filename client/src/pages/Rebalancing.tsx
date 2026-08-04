@@ -80,12 +80,16 @@ export default function Rebalancing() {
       const typeBreakdown = dashboard?.typeBreakdown as Record<string, number> | undefined;
       const total = dashboard?.totalValue as number | undefined;
       if (!typeBreakdown || !total || total === 0) return 0;
+      // Sum exact matches plus split sub-lines (e.g. "Alternatives — Commodity",
+      // "Alternatives (uncategorized)" should count toward "Alternatives").
+      let sum = 0;
       for (const [key, val] of Object.entries(typeBreakdown)) {
-        if (key.toLowerCase() === nameLower) {
-          return (val / total) * 100;
+        const keyLower = key.toLowerCase();
+        if (keyLower === nameLower || keyLower.startsWith(`${nameLower} — `) || keyLower.startsWith(`${nameLower} (`)) {
+          sum += val;
         }
       }
-      return 0;
+      return (sum / total) * 100;
     }
 
     if (dimension === "Sector") {

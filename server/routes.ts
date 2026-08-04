@@ -4504,7 +4504,12 @@ export async function registerRoutes(
         : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
         : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
         : portfolio.type === "FOREIGN_STOCKS" ? "LRS"
-        : portfolio.type === "ALTERNATIVES" ? "Alternatives"
+        // Alternatives are split by subcategory (portfolios.category) so the
+        // dashboard mirrors the Wealth Register report's structure.
+        : portfolio.type === "ALTERNATIVES"
+          ? ((portfolio.category || "").trim()
+              ? `Alternatives — ${(portfolio.category as string).trim()}`
+              : "Alternatives (uncategorized)")
         : portfolio.type;
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
@@ -12975,10 +12980,19 @@ Respond with ONLY valid JSON:
         seenPortfolioKey.add(dedupKey);
 
         gd.current += value;
-        const label = TYPE_LABEL[p.type] ?? p.type;
-        const existing = gd.assets.find((a) => a.type === p.type);
+        // Alternatives are broken down by subcategory (portfolios.category) so
+        // the Family Summary mirrors the Wealth Register report structure.
+        // Portfolios without a category fall under "Alternatives (uncategorized)".
+        let assetType = p.type;
+        let label = TYPE_LABEL[p.type] ?? p.type;
+        if (p.type === "ALTERNATIVES") {
+          const cat = ((p as any).category || "").trim();
+          assetType = `ALTERNATIVES::${cat || "Uncategorized"}`;
+          label = cat ? `Alternatives — ${cat}` : "Alternatives (uncategorized)";
+        }
+        const existing = gd.assets.find((a) => a.type === assetType);
         if (existing) existing.value += value;
-        else gd.assets.push({ type: p.type, label, value });
+        else gd.assets.push({ type: assetType, label, value });
 
         // IRR: cascade through the most reliable annualized metrics first.
         // 1. rSI from snapshot (stated IRR/CAGR since inception on statement)

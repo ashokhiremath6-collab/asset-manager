@@ -73,7 +73,20 @@ const ASSET_COLORS: Record<string, string> = {
   INSURANCE: "#f97316", INSURANCE_DIRECT: "#f97316",
   REAL_ESTATE: "#a78bfa", SHORT_TERM_FUNDS: "#94a3b8",
   PROMOTER: "#dc2626", IIFL: "#7c3aed", MANUAL_PORTFOLIO: "#14b8a6",
+  // Alternatives subcategories (server emits "ALTERNATIVES::<category>")
+  "ALTERNATIVES::Commodity": "#d97706",
+  "ALTERNATIVES::Debentures": "#0ea5e9",
+  "ALTERNATIVES::Insurance/Pension": "#fb7185",
+  "ALTERNATIVES::Invits": "#22c55e",
+  "ALTERNATIVES::Jewellery": "#eab308",
+  "ALTERNATIVES::Other": "#78716c",
+  "ALTERNATIVES::Uncategorized": "#78716c",
+  ALTERNATIVES: "#f43f5e",
 };
+
+function assetColor(type: string): string {
+  return ASSET_COLORS[type] ?? (type.startsWith("ALTERNATIVES") ? ASSET_COLORS.ALTERNATIVES : "#6b7280");
+}
 
 // ── Primitive components ──────────────────────────────────────────────────────
 
@@ -82,7 +95,7 @@ function AssetBar({ assets, total }: { assets: AssetEntry[]; total: number }) {
   return (
     <div className="flex h-1.5 w-full rounded-full overflow-hidden gap-px">
       {assets.map((a) => (
-        <div key={a.type} style={{ width: `${(a.value / total) * 100}%`, backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} title={`${a.label}: ${fmtCr(a.value)}`} />
+        <div key={a.type} style={{ width: `${(a.value / total) * 100}%`, backgroundColor: assetColor(a.type) }} title={`${a.label}: ${fmtCr(a.value)}`} />
       ))}
     </div>
   );
@@ -111,14 +124,14 @@ function AssetBreakdownList({ assets, total, privacyMode }: { assets: AssetEntry
     <div className="space-y-2">
       {assets.map((a) => (
         <div key={a.type} className="flex items-center gap-3">
-          <span className="size-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} />
+          <span className="size-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: assetColor(a.type) }} />
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between mb-0.5">
               <span className="text-xs text-muted-foreground truncate">{a.label}</span>
               <PrivateSpan className="text-xs font-mono font-medium ml-2" privacyMode={privacyMode}>{fmtCr(a.value)}</PrivateSpan>
             </div>
             <div className="h-1 bg-muted rounded-full overflow-hidden">
-              <div className="h-full rounded-full" style={{ width: total > 0 ? `${(a.value / total) * 100}%` : "0%", backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} />
+              <div className="h-full rounded-full" style={{ width: total > 0 ? `${(a.value / total) * 100}%` : "0%", backgroundColor: assetColor(a.type) }} />
             </div>
           </div>
           <span className="text-xs text-muted-foreground w-12 text-right">{total > 0 ? `${((a.value / total) * 100).toFixed(1)}%` : "—"}</span>
@@ -278,7 +291,7 @@ function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; 
             {group.assets.slice(0, 4).map((a) => (
               <div key={a.type} className="flex items-center justify-between text-[11px]">
                 <div className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} />
+                  <span className="size-1.5 rounded-full" style={{ backgroundColor: assetColor(a.type) }} />
                   <span className="text-muted-foreground">{a.label}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -311,7 +324,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
           <div className="mt-2 flex flex-wrap gap-3">
             {consolidated.assets.slice(0, 5).map((a) => (
               <div key={a.type} className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                <span className="size-1.5 rounded-full" style={{ backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} />
+                <span className="size-1.5 rounded-full" style={{ backgroundColor: assetColor(a.type) }} />
                 {a.label}
                 {consolidated.totalCurrent > 0 && ` ${((a.value / consolidated.totalCurrent) * 100).toFixed(0)}%`}
               </div>
@@ -406,7 +419,7 @@ function GroupTabContent({ group, privacyMode }: { group: GroupSummary; privacyM
               <div className="mt-2 flex flex-wrap gap-3">
                 {group.assets.map((a) => (
                   <div key={a.type} className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                    <span className="size-1.5 rounded-full" style={{ backgroundColor: ASSET_COLORS[a.type] ?? "#6b7280" }} />
+                    <span className="size-1.5 rounded-full" style={{ backgroundColor: assetColor(a.type) }} />
                     {a.label}
                     {group.totalCurrent > 0 && ` ${((a.value / group.totalCurrent) * 100).toFixed(0)}%`}
                   </div>
