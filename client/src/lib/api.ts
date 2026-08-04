@@ -16,7 +16,8 @@ async function fetchAPI(path: string, options?: RequestInit) {
 
 export const api = {
   // Dashboard
-  getDashboard: () => fetchAPI("/dashboard"),
+  getDashboard: (entityId?: string) =>
+    fetchAPI(`/dashboard${entityId ? `?entityId=${encodeURIComponent(entityId)}` : ""}`),
 
   // Portfolios
   getPortfolios: () => fetchAPI("/portfolios"),
@@ -189,7 +190,8 @@ export const api = {
 
   // Themes
   getSnapshotClassification: (snapshotId: string) => fetchAPI(`/snapshots/${snapshotId}/classification`),
-  getDashboardClassification: () => fetchAPI("/dashboard/classification"),
+  getDashboardClassification: (entityId?: string) =>
+    fetchAPI(`/dashboard/classification${entityId ? `?entityId=${encodeURIComponent(entityId)}` : ""}`),
 
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),

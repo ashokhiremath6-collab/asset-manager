@@ -10,6 +10,7 @@ import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis
 import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 
 const TYPE_COLORS: Record<string, string> = {
@@ -43,19 +44,32 @@ const SECTOR_COLORS = [
 
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
+  // "all" = whole family; otherwise an entity id — every number on the page follows it.
+  const [entityFilter, setEntityFilter] = useState<string>("all");
+  const activeEntityId = entityFilter === "all" ? undefined : entityFilter;
+
+  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
+    queryKey: ["entities"],
+    queryFn: api.getEntities,
+  });
+
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: api.getDashboard,
+    queryKey: ["dashboard", entityFilter],
+    queryFn: () => api.getDashboard(activeEntityId),
     staleTime: 24 * 60 * 60 * 1000,
     refetchInterval: 24 * 60 * 60 * 1000,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
-    queryKey: ["dashboard-classification"],
-    queryFn: api.getDashboardClassification,
+    queryKey: ["dashboard-classification", entityFilter],
+    queryFn: () => api.getDashboardClassification(activeEntityId),
     enabled: !!data?.hasSnapshot,
     staleTime: 5 * 60 * 1000,
   });
+
+  const activeEntityName = activeEntityId
+    ? entities.find(e => e.id === activeEntityId)?.name
+    : undefined;
 
   if (isLoading) {
     return (
@@ -64,6 +78,37 @@ export default function Dashboard() {
           {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-32 w-full rounded-lg" />)}
         </div>
         <Skeleton className="h-[300px] w-full rounded-lg" />
+      </div>
+    );
+  }
+
+  const entitySelect = (
+    <Select value={entityFilter} onValueChange={setEntityFilter}>
+      <SelectTrigger className="w-full md:w-[240px]" data-testid="select-dashboard-entity">
+        <SelectValue placeholder="All entities" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">All entities</SelectItem>
+        {entities.map(e => (
+          <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+
+  if (!data?.hasSnapshot && entityFilter !== "all") {
+    return (
+      <div className="space-y-8 animate-in fade-in duration-500">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h2>
+            <p className="text-muted-foreground">No investments found for {activeEntityName || "this entity"}</p>
+          </div>
+          {entitySelect}
+        </div>
+        <div className="flex flex-col items-center justify-center min-h-[40vh] text-center text-muted-foreground">
+          <p>Nothing is tagged to this entity yet. Choose another entity or switch back to All entities.</p>
+        </div>
       </div>
     );
   }
@@ -117,9 +162,12 @@ export default function Dashboard() {
         <div>
           <h2 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h2>
           <p className="text-muted-foreground">
-            Consolidated view across {data.portfolioCount || 0} portfolios
+            {activeEntityName
+              ? <>Showing investments of <span className="font-medium text-foreground">{activeEntityName}</span> only</>
+              : <>Consolidated view across {data.portfolioCount || 0} portfolios</>}
           </p>
         </div>
+        {entitySelect}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

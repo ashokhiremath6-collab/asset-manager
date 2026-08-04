@@ -518,8 +518,9 @@ let bulkMetricsResultCache: { data: any[]; timestamp: number } | null = null;
 const BULK_METRICS_RESULT_TTL = 5 * 60 * 1000;
 let bulkMetricsRefreshing = false;
 
-// Classification cache (mcap/sector/industry breakdown) — same stale-while-revalidate pattern
-let classificationCache: { data: any; timestamp: number } | null = null;
+// Classification cache (mcap/sector/industry breakdown) — same stale-while-revalidate
+// pattern, keyed per tenant so one tenant can never be served another's payload.
+const classificationCacheByTenant = new Map<string, { data: any; timestamp: number }>();
 const CLASSIFICATION_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours — data rarely changes
 const CLASSIFICATION_DB_CACHE_KEY = "dashboard_classification_result";
 let classificationRefreshing = false;
@@ -4255,7 +4256,7 @@ export async function registerRoutes(
 
   // ─── Dashboard Classification (aggregated) ─────────
   // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
-  async function runClassificationFetch(tenantId: string): Promise<any> {
+  async function runClassificationFetch(tenantId: string, entityFilter: string | null = null): Promise<any> {
     const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
     const allPortfolios = allPortfoliosRaw.filter(p => {
       const n = (p.name || "").trim().toUpperCase();
@@ -4280,8 +4281,9 @@ export async function registerRoutes(
       const holdings = await storage.getHoldingsBySnapshot(latest.id);
       classEntriesRaw.push({ portfolio, latest, holdings });
     }
-    for (const { holdings } of dedupePortfolioEntries(classEntriesRaw)) {
+    for (const { portfolio, holdings } of dedupePortfolioEntries(classEntriesRaw)) {
       for (const h of holdings) {
+        if (entityFilter && (h.entityId || portfolio.entityId) !== entityFilter) continue;
         if (isNonResearchable(h.companyName)) continue;
         const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
         const key = (resolvedTicker || h.companyName).toUpperCase();
@@ -4364,16 +4366,49 @@ export async function registerRoutes(
     return { mcapBreakdown, sectorBreakdown, industryBreakdown, totalPortfolioValue };
   }
 
+  // Per-entity classification results (small subsets; underlying metric fetches
+  // are themselves cached, so a filtered run is cheap after the unfiltered one).
+  const classificationEntityCache = new Map<string, { data: any; timestamp: number }>();
+
   app.get("/api/dashboard/classification", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const now = Date.now();
     const cacheKey = `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`;
 
+    // Entity-filtered requests bypass the tenant-wide cache pipeline. The id is
+    // validated against the tenant's entities before any work or caching.
+    const entityIdParam = typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
+    if (entityIdParam) {
+      const tenantEntities = await storage.getEntities(undefined, tenantId);
+      if (!tenantEntities.some(e => e.id === entityIdParam)) {
+        return res.status(400).json({ error: "Unknown entity" });
+      }
+      const ecKey = `${tenantId}:${entityIdParam}`;
+      const cached = classificationEntityCache.get(ecKey);
+      if (cached && now - cached.timestamp < CLASSIFICATION_CACHE_TTL) {
+        return res.json(cached.data);
+      }
+      try {
+        const data = await runClassificationFetch(tenantId, entityIdParam);
+        // Bounded cache: evict oldest entries beyond a small cap.
+        if (classificationEntityCache.size >= 200) {
+          const oldest = Array.from(classificationEntityCache.entries())
+            .sort((a, b) => a[1].timestamp - b[1].timestamp)[0];
+          if (oldest) classificationEntityCache.delete(oldest[0]);
+        }
+        classificationEntityCache.set(ecKey, { data, timestamp: Date.now() });
+        return res.json(data);
+      } catch (err: any) {
+        console.error("[dashboard-classification] entity-filtered fetch failed:", err.message);
+        return res.status(500).json({ error: err.message });
+      }
+    }
+
     function kickOffRefresh() {
       if (classificationRefreshing) return;
       classificationRefreshing = true;
       runClassificationFetch(tenantId).then(async data => {
-        classificationCache = { data, timestamp: Date.now() };
+        classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
         classificationRefreshing = false;
         await storage.setSystemCache(cacheKey, JSON.stringify(data)).catch(() => {});
         console.log("[classification] Background refresh complete.");
@@ -4385,10 +4420,11 @@ export async function registerRoutes(
 
     try {
       // Warm in-memory cache
-      if (classificationCache) {
-        const age = now - classificationCache.timestamp;
+      const tenantCache = classificationCacheByTenant.get(tenantId);
+      if (tenantCache) {
+        const age = now - tenantCache.timestamp;
         if (age > CLASSIFICATION_CACHE_TTL) kickOffRefresh(); // stale → refresh in background
-        return res.json(classificationCache.data);
+        return res.json(tenantCache.data);
       }
 
       // Cold in-memory: try DB cache
@@ -4396,7 +4432,7 @@ export async function registerRoutes(
       if (dbCache) {
         const age = now - new Date(dbCache.updatedAt).getTime();
         const parsed = JSON.parse(dbCache.value);
-        classificationCache = { data: parsed, timestamp: Date.now() - age };
+        classificationCacheByTenant.set(tenantId, { data: parsed, timestamp: Date.now() - age });
         console.log(`[classification] Served from DB cache (age: ${Math.round(age / 60000)}m), refreshing in background...`);
         kickOffRefresh(); // always refresh from DB warm-up so data stays current
         return res.json(parsed);
@@ -4418,6 +4454,18 @@ export async function registerRoutes(
     const allPortfolios = await storage.getPortfolios(undefined, tenantId);
     const allEntities = await storage.getEntities(undefined, tenantId);
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
+
+    // Optional entity filter: ?entityId=<id> narrows every dashboard number to
+    // that entity. Row-level sources filter by their own entityId; snapshot
+    // holdings fall back to the portfolio's entity when untagged.
+    const entityFilterRaw = typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
+    const entityFilter = entityFilterRaw && entityMap[entityFilterRaw] ? entityFilterRaw : null;
+    const entityFilterName = entityFilter ? (entityMap[entityFilter] || "").trim().toUpperCase() : null;
+    const rowMatches = (rowEntityId: string | null | undefined) =>
+      !entityFilter || rowEntityId === entityFilter;
+    // equity_line_holdings carry free-text entityName instead of an entityId.
+    const rowNameMatches = (rawName: string | null | undefined) =>
+      !entityFilterName || (rawName || "").trim().toUpperCase() === entityFilterName;
 
     const isConsolidatedPortfolio = (p: any) => {
       const n = (p.name || "").trim().toUpperCase();
@@ -4453,7 +4501,20 @@ export async function registerRoutes(
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
-    const portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    let portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
+    if (entityFilter) {
+      // Keep a portfolio when it belongs to the entity, or when it contains
+      // holdings tagged to the entity (holding tag overrides portfolio tag).
+      portfolioEntries = portfolioEntries
+        .map(entry => {
+          const { portfolio, holdings } = entry;
+          const kept = holdings.filter(h => (h.entityId || portfolio.entityId) === entityFilter);
+          if (portfolio.entityId === entityFilter && kept.length === holdings.length) return entry;
+          if (kept.length === 0) return null;
+          return { ...entry, holdings: kept, partial: true } as any;
+        })
+        .filter((e): e is NonNullable<typeof e> => e !== null);
+    }
     const liveSymbols: string[] = [];
     for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
@@ -4467,7 +4528,9 @@ export async function registerRoutes(
     // Phase 2: total each portfolio. Listed equity holdings use quantity ×
     // live price when available; anything unpriced falls back to the stored
     // snapshot value so a feed outage never zeroes out the total.
-    for (const { portfolio, latest, holdings } of portfolioEntries) {
+    for (const entry of portfolioEntries) {
+      const { portfolio, latest, holdings } = entry;
+      const isPartial = !!(entry as any).partial;
       let pValue: number;
       const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
       if (usesLivePricing) {
@@ -4477,6 +4540,9 @@ export async function registerRoutes(
           if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
           return sum + (liveValue ?? (h.currentValue || 0));
         }, 0);
+      } else if (isPartial) {
+        // Entity filter kept only some holdings: total those, never the full snapshot.
+        pValue = holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
       } else {
         pValue = latest.totalValue || 0;
       }
@@ -4525,7 +4591,7 @@ export async function registerRoutes(
 
     // Include private investments in aggregation (FX-normalized to INR)
     const piInvestments = await storage.getPrivateInvestments(undefined, tenantId);
-    const activePi = piInvestments.filter(i => i.status === "Active");
+    const activePi = piInvestments.filter(i => i.status === "Active" && rowMatches(i.entityId));
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
       const piCurrency = (pi.currency || "INR").toUpperCase();
@@ -4556,7 +4622,7 @@ export async function registerRoutes(
 
     // Include private equity funds in aggregation (FX-normalized to INR)
     const peFunds = await storage.getPrivateEquityFunds(undefined, tenantId);
-    const activePe = peFunds.filter(f => f.status === "Active" || f.status === "Partially Realized");
+    const activePe = peFunds.filter(f => (f.status === "Active" || f.status === "Partially Realized") && rowMatches(f.entityId));
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
       const peCurrency = (pe.currency || "INR").toUpperCase();
@@ -4602,6 +4668,7 @@ export async function registerRoutes(
     const debtFunds = await storage.getDebtFunds(undefined, tenantId);
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
+      if (!rowMatches(df.entityId)) continue;
       const dfVal = df.currentValue || 0;
       debtFundsTotal += dfVal;
       if (dfVal) addEntityValue(df.entityId, dfVal);
@@ -4624,6 +4691,7 @@ export async function registerRoutes(
     const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
     let insuranceTotal = 0;
     for (const ip of insurancePolicies) {
+      if (!rowMatches(ip.entityId)) continue;
       const ipVal = ip.currentValue || 0;
       insuranceTotal += ipVal;
       if (ipVal) addEntityValue(ip.entityId, ipVal);
@@ -4646,7 +4714,7 @@ export async function registerRoutes(
     const realEstateItems = await storage.getRealEstateProperties(undefined, tenantId);
     let realEstateTotal = 0;
     for (const re of realEstateItems) {
-      if (re.status === "Sold") continue;
+      if (re.status === "Sold" || !rowMatches(re.entityId)) continue;
       const reVal = re.currentValue || 0;
       realEstateTotal += reVal;
       if (reVal) addEntityValue(re.entityId, reVal);
@@ -4669,6 +4737,7 @@ export async function registerRoutes(
     const fixedIncomeItems = await storage.getFixedIncomeHoldings(undefined, tenantId);
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
+      if (!rowMatches(fi.entityId)) continue;
       const fiVal = fi.currentValue || 0;
       fixedIncomeTotal += fiVal;
       if (fiVal) addEntityValue(fi.entityId, fiVal);
@@ -4706,6 +4775,7 @@ export async function registerRoutes(
     const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
+      if (!rowNameMatches(ph.entityName)) continue;
       const phVal = ph.currentValue || 0;
       promoterTotal += phVal;
       if (phVal) {
@@ -4731,6 +4801,7 @@ export async function registerRoutes(
     const iiflHoldings = await storage.getEquityLineHoldings("IIFL", undefined, tenantId);
     let iiflTotal = 0;
     for (const ih of iiflHoldings) {
+      if (!rowNameMatches(ih.entityName)) continue;
       const ihVal = ih.currentValue || 0;
       iiflTotal += ihVal;
       if (ihVal) {
@@ -4756,6 +4827,7 @@ export async function registerRoutes(
     const cashHoldings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
     let cashTotal = 0;
     for (const ch of cashHoldings) {
+      if (!rowNameMatches(ch.entityName)) continue;
       const chVal = ch.currentValue || 0;
       cashTotal += chVal;
       if (chVal) {
@@ -4781,6 +4853,7 @@ export async function registerRoutes(
     const stfHoldings = await storage.getEquityLineHoldings("STF", undefined, tenantId);
     let stfTotal = 0;
     for (const sh of stfHoldings) {
+      if (!rowNameMatches(sh.entityName)) continue;
       const shVal = sh.currentValue || 0;
       stfTotal += shVal;
       if (shVal) {
@@ -4817,7 +4890,9 @@ export async function registerRoutes(
       .slice(0, 5);
 
     res.json({
-      hasSnapshot: allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0,
+      hasSnapshot: entityFilter
+        ? (allHoldings.length > 0 || grandTotal > 0)
+        : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
       totalValue: grandTotal,
       holdingsCount: allHoldings.length,
       portfolioBreakdown,
@@ -4829,7 +4904,7 @@ export async function registerRoutes(
       watchlistCount: watchlistItems.length,
       themesCount: themes.length,
       needsReviewCount: allHoldings.filter(h => h.needsReview).length,
-      portfolioCount: dashboardPortfolios.length,
+      portfolioCount: entityFilter ? portfolioEntries.length : dashboardPortfolios.length,
       privateInvestmentsCount: piInvestments.length,
       fxRates,
     });
