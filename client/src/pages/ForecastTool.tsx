@@ -1436,6 +1436,11 @@ export default function ForecastTool() {
             isIndian={isIndianData}
           />
 
+          {/* Balance Sheet Strength — cash / debt / net-cash trend (Indian tickers) */}
+          {isIndianData && (
+            <BalanceSheetStrengthCard ticker={(forecast as any).resolvedTicker || forecast.ticker} />
+          )}
+
           {/* EPS Chart */}
           <Card>
             <CardHeader className="pb-2">
@@ -3143,6 +3148,123 @@ function MetricTile({ label, value, sub, icon: Icon, className }: {
       <div className={`text-lg font-bold font-mono text-foreground ${className || ""}`}>{value}</div>
       {sub && <div className="text-[10px] text-foreground/65 font-medium mt-0.5">{sub}</div>}
     </div>
+  );
+}
+
+/** Balance Sheet Strength — cash, investments, borrowings & net cash trend (₹ Cr).
+ *  Data comes from /api/forensic/:ticker (Screener balance sheet), Indian stocks only. */
+function BalanceSheetStrengthCard({ ticker }: { ticker: string }) {
+  const { data, isLoading } = useQuery<any>({
+    queryKey: ["forensic-bs", ticker],
+    queryFn: () => api.getForensicData(ticker),
+    enabled: !!ticker,
+    staleTime: 30 * 60 * 1000,
+    retry: 1,
+  });
+
+  if (isLoading) {
+    return (
+      <Card data-testid="card-balance-sheet-strength">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-primary" />
+            Balance Sheet Strength
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-24 w-full" />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  // fetchForensicData returns {status:'error'} objects — gate on status==='ok'
+  if (!data || data.status !== "ok") return null;
+
+  const bs = data.balanceSheet || {};
+  const allYears: string[] = data.years || [];
+  const n = allYears.length;
+  if (n === 0) return null;
+
+  // Show up to the last 5 years
+  const count = Math.min(5, n);
+  const start = n - count;
+  const years = allYears.slice(start);
+  const pick = (arr: (number | null)[] | undefined) =>
+    years.map((_, i) => (arr && arr.length === n ? arr[start + i] : arr?.[start + i] ?? null));
+
+  const cash = pick(bs.cash);
+  const investments = pick(bs.investments);
+  const borrowings = pick(bs.borrowings);
+  const netCash = years.map((_, i) => {
+    const c = cash[i], inv = investments[i], b = borrowings[i];
+    if (c == null && inv == null && b == null) return null;
+    return (c ?? 0) + (inv ?? 0) - (b ?? 0);
+  });
+
+  const hasAny = [...cash, ...investments, ...borrowings].some(v => v != null);
+  if (!hasAny) return null;
+
+  const latestNet = netCash[netCash.length - 1];
+  const fmtCr = (v: number | null) =>
+    v == null ? "—" : v.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+
+  const rows: { label: string; values: (number | null)[]; cls?: (v: number | null) => string }[] = [
+    { label: "Cash & Equivalents", values: cash },
+    { label: "Investments", values: investments },
+    { label: "Borrowings", values: borrowings, cls: v => (v != null && v > 0 ? "text-amber-500" : "") },
+    { label: "Net Cash", values: netCash, cls: v => (v == null ? "" : v >= 0 ? "text-emerald-500 font-semibold" : "text-red-400 font-semibold") },
+  ];
+
+  return (
+    <Card data-testid="card-balance-sheet-strength">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base flex items-center gap-2 flex-wrap">
+          <Building2 className="h-4 w-4 text-primary" />
+          Balance Sheet Strength
+          <span className="text-xs font-normal text-muted-foreground">(₹ Cr, from Screener)</span>
+          {latestNet != null && (
+            <Badge
+              variant="secondary"
+              className={`text-[11px] font-semibold border ml-auto ${latestNet >= 0 ? "bg-emerald-500/15 text-emerald-600 border-emerald-500/30" : "bg-red-500/15 text-red-500 border-red-500/30"}`}
+              data-testid="badge-net-cash"
+            >
+              {latestNet >= 0 ? "Net Cash" : "Net Debt"} ₹{fmtCr(Math.abs(latestNet))} Cr
+            </Badge>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" data-testid="table-balance-sheet-strength">
+            <thead>
+              <tr className="text-muted-foreground text-xs border-b">
+                <th className="text-left py-1.5 pr-2 font-medium"></th>
+                {years.map((y, i) => (
+                  <th key={i} className={`text-right py-1.5 px-2 font-medium whitespace-nowrap ${i === years.length - 1 ? "text-foreground" : ""}`}>{y}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.label} className="border-b last:border-0 border-border/40">
+                  <td className="py-1.5 pr-2 text-muted-foreground whitespace-nowrap">{r.label}</td>
+                  {r.values.map((v, i) => (
+                    <td key={i} className={`text-right py-1.5 px-2 font-mono ${r.cls ? r.cls(v) : ""} ${i === years.length - 1 ? "bg-primary/5" : ""}`}>
+                      {fmtCr(v)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1">
+          <Info className="h-3 w-3 shrink-0" />
+          Net Cash = Cash &amp; Equivalents + Investments − Borrowings. A rising net-cash trend signals balance-sheet strength; verify against the AI narrative above.
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
