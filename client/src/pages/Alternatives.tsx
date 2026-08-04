@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Layers, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, Pencil,
-  Loader2, Upload,
+  Loader2, Upload, FileSpreadsheet,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 interface AltItem {
   id: string;
   name: string;
+  category: string | null;
   manager: string | null;
   description: string | null;
   currency: string;
@@ -34,7 +35,9 @@ interface AltItem {
   asOfDate: string | null;
 }
 
-type SortKey = "name" | "entityName" | "manager" | "latestValue" | "asOfDate";
+type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "asOfDate";
+
+const ALT_CATEGORIES = ["Commodity", "Debentures", "Insurance/Pension", "Invits", "Jewellery", "Other"];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function fmtValue(val: number, currency = "INR") {
@@ -71,8 +74,68 @@ export default function Alternatives() {
   // Add dialog
   const [showCreate, setShowCreate] = useState(false);
   const [newAlt, setNewAlt] = useState({
-    name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+    name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
   });
+
+  // Import from Wealth Register — one ALTERNATIVES portfolio per line
+  const excelInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [wrResult, setWrResult] = useState<any>(null); // { reportTitle, reportDate, items: [] }
+  const [wrSelected, setWrSelected] = useState<Set<number>>(new Set());
+  const [importingWr, setImportingWr] = useState(false);
+
+  const handleWrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploading(true);
+    try {
+      const result = await api.uploadAlternativesWealthRegister(file);
+      setWrResult(result);
+      setWrSelected(new Set(result.items.map((_: any, i: number) => i)));
+    } catch (err: any) {
+      toast({ title: "Could not read file", description: err.message || "Parse failed", variant: "destructive" });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleWr = (i: number) => setWrSelected(prev => {
+    const n = new Set(prev);
+    if (n.has(i)) n.delete(i); else n.add(i);
+    return n;
+  });
+
+  const toggleWrAll = () => setWrSelected(prev =>
+    prev.size === (wrResult?.items.length ?? 0)
+      ? new Set()
+      : new Set<number>((wrResult?.items || []).map((_: any, i: number) => i))
+  );
+
+  const closeWr = () => { setWrResult(null); setWrSelected(new Set()); setImportingWr(false); };
+
+  const handleWrImport = async () => {
+    if (!wrResult) return;
+    const selected = wrResult.items.filter((_: any, i: number) => wrSelected.has(i));
+    if (selected.length === 0) return;
+    setImportingWr(true);
+    try {
+      const res = await api.confirmAlternativesWealthRegister({ items: selected, reportDate: wrResult.reportDate });
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      const nCreated = res.created?.length ?? selected.length;
+      const nSkipped = res.skipped?.length ?? 0;
+      toast({
+        title: "Alternatives imported",
+        description: `${nCreated} investment${nCreated !== 1 ? "s" : ""} created${nSkipped ? `, ${nSkipped} skipped (already imported)` : ""}`,
+      });
+      closeWr();
+    } catch (err: any) {
+      toast({ title: "Import failed", description: err.message || "Could not import", variant: "destructive" });
+      setImportingWr(false);
+    }
+  };
 
   // Data
   const { data: altList, isLoading } = useQuery<AltItem[]>({
@@ -135,7 +198,7 @@ export default function Alternatives() {
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
-      setNewAlt({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
+      setNewAlt({ name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
       toast({ title: "Alternative investment created" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -196,6 +259,10 @@ export default function Alternatives() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+        <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleWrFile} data-testid="input-import-alternatives-excel" />
+        <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-alternatives">
+          {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import from Wealth Register</>}
+        </Button>
         <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-alternative">
@@ -225,6 +292,19 @@ export default function Alternatives() {
                   <SelectContent>
                     {(entities || []).map((e: any) => (
                       <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Category</Label>
+                <Select value={newAlt.category} onValueChange={v => setNewAlt({ ...newAlt, category: v })}>
+                  <SelectTrigger data-testid="select-alternative-category">
+                    <SelectValue placeholder="Select category..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ALT_CATEGORIES.map(c => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -406,6 +486,7 @@ export default function Alternatives() {
                 <thead>
                   <tr className="border-b border-border/60">
                     <SortTh label="Name" k="name" />
+                    <SortTh label="Category" k="category" />
                     <SortTh label="Entity" k="entityName" />
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
@@ -433,6 +514,12 @@ export default function Alternatives() {
                             )}
                           </div>
                         </div>
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {alt.category
+                          ? <Badge variant="secondary" className="text-xs font-normal">{alt.category}</Badge>
+                          : <span className="text-muted-foreground/50 text-xs">—</span>}
                       </td>
 
                       <td className="px-4 py-3">
@@ -513,6 +600,78 @@ export default function Alternatives() {
           </CardContent>
         </Card>
       )}
+
+      {/* Import Alternatives from Wealth Register — line selection */}
+      <Dialog open={!!wrResult} onOpenChange={o => { if (!o) closeWr(); }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Import Alternatives from Wealth Register</DialogTitle>
+          </DialogHeader>
+          {wrResult && (
+            <div className="space-y-3 mt-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge variant="outline">{wrResult.items.length} investment{wrResult.items.length !== 1 ? "s" : ""} found</Badge>
+                {wrResult.reportDate && <Badge>Report date: {wrResult.reportDate}</Badge>}
+                <span className="text-muted-foreground">Each selected line becomes its own investment, tagged with its category and entity.</span>
+              </div>
+
+              <div className="rounded-lg border border-border/60 overflow-hidden">
+                <div className="max-h-[22rem] overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left w-8">
+                          <input
+                            type="checkbox"
+                            checked={wrSelected.size === wrResult.items.length && wrResult.items.length > 0}
+                            onChange={toggleWrAll}
+                            data-testid="checkbox-alt-wr-select-all"
+                          />
+                        </th>
+                        <th className="px-3 py-2 text-left">Investment</th>
+                        <th className="px-3 py-2 text-left">Category</th>
+                        <th className="px-3 py-2 text-left">Entity</th>
+                        <th className="px-3 py-2 text-right">Invested</th>
+                        <th className="px-3 py-2 text-right">Current</th>
+                        <th className="px-3 py-2 text-right">IRR</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {wrResult.items.map((m: any, i: number) => (
+                        <tr key={i} className="border-t border-border/40 hover:bg-muted/30" data-testid={`row-alt-wr-item-${i}`}>
+                          <td className="px-3 py-2">
+                            <input
+                              type="checkbox"
+                              checked={wrSelected.has(i)}
+                              onChange={() => toggleWr(i)}
+                              data-testid={`checkbox-alt-wr-item-${i}`}
+                            />
+                          </td>
+                          <td className="px-3 py-2 font-medium">{m.name}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{m.subcategory || "—"}</td>
+                          <td className="px-3 py-2 text-muted-foreground">{m.entityName || "—"}</td>
+                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.invested || 0)}</td>
+                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.currentValue || 0)}</td>
+                          <td className="px-3 py-2 text-right font-mono">{m.irrPct != null ? `${m.irrPct.toFixed(2)}%` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex gap-2 justify-end pt-1">
+                <Button variant="outline" onClick={closeWr}>Cancel</Button>
+                <Button onClick={handleWrImport} disabled={wrSelected.size === 0 || importingWr} data-testid="button-confirm-alt-wr-import">
+                  {importingWr
+                    ? <><Loader2 className="size-4 mr-2 animate-spin" />Importing…</>
+                    : `Import ${wrSelected.size} investment${wrSelected.size !== 1 ? "s" : ""}`}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={!!confirmDeleteId}

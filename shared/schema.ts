@@ -111,6 +111,9 @@ export const portfolios = pgTable("portfolios", {
   parentId: varchar("parent_id"),
   manager: text("manager"),
   description: text("description"),
+  // Sub-category within a type (used by ALTERNATIVES: Commodity, Debentures,
+  // Insurance/Pension, Invits, Jewellery, …)
+  category: text("category"),
   market: text("market"),
   currency: text("currency"),
   entityId: varchar("entity_id").references(() => entities.id),

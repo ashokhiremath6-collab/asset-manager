@@ -441,6 +441,189 @@ export function parseWealthRegisterPms(buffer: Buffer): WealthPmsResult | null {
   return { isWealthRegister: true, reportTitle, reportDate, mandates };
 }
 
+// ─── Alternatives extraction ────────────────────────────────────────────────
+// The Wealth Register report lists alternative investments under the
+// "Alternatives" top-level section, grouped by subcategory (Commodity,
+// Debentures, Insurance/Pension, Invits, Jewellery, …). Each line carries the
+// investing entity encoded as "Name\n(Entity:account:currency)" and shares the
+// PMS column layout. These are extracted so they can be imported as
+// ALTERNATIVES portfolios (one per line), tagged with entity + subcategory.
+
+export interface WealthAlternativeItem {
+  name: string;
+  subcategory: string;
+  /** True when the line is a collapsed subcategory summary row (no per-investment detail in the export). */
+  isSummary?: boolean;
+  entityName: string;
+  accountId: string;
+  currency: string;
+  invested: number | null;
+  currentValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
+  irrPct: number | null;
+  allocationPct: number | null;
+  valuationDate: string | null;
+  rawText: string;
+}
+
+export interface WealthAlternativesResult {
+  isWealthRegister: true;
+  reportTitle: string;
+  reportDate: string | null;
+  items: WealthAlternativeItem[];
+}
+
+export function parseWealthRegisterAlternatives(buffer: Buffer): WealthAlternativesResult | null {
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return null;
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return null;
+  const ws = wb.Sheets[sheetName];
+  const rawRows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+  const isWealthRegister = rawRows.slice(0, 4).some((row) =>
+    (row || []).some((cell: any) =>
+      typeof cell === "string" && cell.includes("Wealth Register Report")
+    )
+  );
+  if (!isWealthRegister) return null;
+
+  let reportDate: string | null = null;
+  let reportTitle = "Wealth Register Report";
+  const row1 = (rawRows[1] || []).find((c: any) => typeof c === "string" && c.includes("as on"));
+  if (row1) {
+    reportTitle = row1;
+    const dm = row1.match(/as on (\d{2}-\w{3}-\d{4})/i);
+    if (dm) reportDate = parseValuationDate(dm[1]) || dm[1];
+  }
+
+  let headerRowIndex = -1;
+  for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const col1 = String(row[1] || "").trim().toLowerCase();
+    const col3 = String(row[3] || "").trim().toLowerCase();
+    if (col1.includes("irr") && col3.includes("quantity")) { headerRowIndex = i; break; }
+  }
+  if (headerRowIndex < 0) return null;
+
+  const COL_NAME = 0, COL_IRR = 1, COL_ALLOC = 2, COL_QTY = 3;
+  const COL_VALDATE = 7, COL_PURCHVAL = 8, COL_CURVAL = 9, COL_GAINVAL = 10, COL_GAINPCT = 11;
+
+  const items: WealthAlternativeItem[] = [];
+  let inAlternatives = false;
+  let subcategory = "";
+  // Collapsed exports carry values on the subcategory header row itself with no
+  // detail lines beneath. Track the header row and emit a summary item when the
+  // subcategory closes without any detail rows (mirrors equity-bucket behavior).
+  let pendingSummary: WealthAlternativeItem | null = null;
+  let subcatHadDetail = false;
+
+  const flushPendingSummary = () => {
+    if (pendingSummary && !subcatHadDetail &&
+        (pendingSummary.currentValue !== null || pendingSummary.invested !== null)) {
+      items.push(pendingSummary);
+    }
+    pendingSummary = null;
+    subcatHadDetail = false;
+  };
+
+  const makeSummary = (name: string, row: any[]): WealthAlternativeItem => {
+    const invested = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+    const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+    const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+    let gainPct = typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null;
+    if (gainPct === null && gainValue !== null && invested && invested > 0) {
+      gainPct = (gainValue / invested) * 100;
+    }
+    const alloc = typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null;
+    return {
+      name,
+      subcategory: name,
+      isSummary: true,
+      entityName: "",
+      accountId: "",
+      currency: "INR",
+      invested,
+      currentValue,
+      gainValue,
+      gainPct,
+      irrPct: extractIRR(row[COL_IRR]),
+      allocationPct: alloc != null ? alloc * 100 : null,
+      valuationDate: parseValuationDate(row[COL_VALDATE]),
+      rawText: name,
+    };
+  };
+
+  for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    if (!row) continue;
+    const nameRaw = row[COL_NAME];
+    if (!nameRaw || String(nameRaw).trim() === "") continue;
+
+    const nameStr = String(nameRaw).trim();
+    const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
+    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+
+    const qty = row[COL_QTY];
+    const hasQty = typeof qty === "number" && qty > 0;
+
+    if (!hasQty) {
+      // Header row: enter/exit the Alternatives section; inside it, plain
+      // header rows are subcategory headers (Commodity, Debentures, …).
+      if (TOP_LEVEL_SECTIONS.has(nameLower)) {
+        flushPendingSummary();
+        inAlternatives = nameLower === "alternatives";
+        subcategory = "";
+      } else if (inAlternatives) {
+        flushPendingSummary();
+        subcategory = nameStr.replace(/\n/g, " ").trim();
+        pendingSummary = makeSummary(subcategory, row);
+      }
+      continue;
+    }
+
+    if (!inAlternatives) continue;
+    subcatHadDetail = true;
+
+    const { companyName, entityName, accountId, currency } = parseEntityBlock(nameStr);
+    const irrPct = extractIRR(row[COL_IRR]);
+    const alloc = typeof row[COL_ALLOC] === "number" ? row[COL_ALLOC] : null;
+    const invested = typeof row[COL_PURCHVAL] === "number" ? row[COL_PURCHVAL] : null;
+    const currentValue = typeof row[COL_CURVAL] === "number" ? row[COL_CURVAL] : null;
+    const gainValue = typeof row[COL_GAINVAL] === "number" ? row[COL_GAINVAL] : null;
+    let gainPct = typeof row[COL_GAINPCT] === "number" ? row[COL_GAINPCT] : null;
+    if (gainPct === null && gainValue !== null && invested && invested > 0) {
+      gainPct = (gainValue / invested) * 100;
+    }
+
+    items.push({
+      name: companyName,
+      subcategory,
+      entityName,
+      accountId,
+      currency: currency || "INR",
+      invested,
+      currentValue,
+      gainValue,
+      gainPct,
+      irrPct,
+      allocationPct: alloc != null ? alloc * 100 : null,
+      valuationDate: parseValuationDate(row[COL_VALDATE]),
+      rawText: nameStr.replace(/\n/g, " "),
+    });
+  }
+  flushPendingSummary();
+
+  return { isWealthRegister: true, reportTitle, reportDate, items };
+}
+
 // The Wealth Register report lists each property as a single line under the
 // "Real Estate Direct Property" subcategory, with the owning entity encoded in
 // the name as "Property Name\n(Entity:account:currency)". These share the exact

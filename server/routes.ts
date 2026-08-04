@@ -20,7 +20,7 @@ import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer } from "./excel-parser";
-import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, type WealthRegisterResult, type WealthPmsMandate } from "./wealth-register-parser";
+import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
 import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
@@ -1373,6 +1373,7 @@ export async function registerRoutes(
         return {
           id: alt.id,
           name: alt.name,
+          category: alt.category || null,
           manager: alt.manager || null,
           description: alt.description || null,
           currency: alt.currency || "INR",
@@ -2057,6 +2058,116 @@ export async function registerRoutes(
   });
 
   // ─── PMS Wealth Register Upload (preview mandates) ──────────────────────────
+  // ─── Alternatives Wealth Register import (Commodity, Debentures, Insurance/Pension, Invits, Jewellery, …) ──
+  app.post("/api/alternatives/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      const result = parseWealthRegisterAlternatives(file.buffer);
+      if (!result) {
+        res.status(400).json({ message: "File does not appear to be a Wealth Register Report. Please upload the correct Excel file." });
+        return;
+      }
+      if (result.items.length === 0) {
+        res.status(400).json({ message: "No Alternatives investments were found in this Wealth Register Report." });
+        return;
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse file" });
+    }
+  });
+
+  app.post("/api/alternatives/confirm-wealth-register", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = getUserId(req);
+      const { items, reportDate } = req.body as {
+        items: WealthAlternativeItem[];
+        reportDate: string | null;
+      };
+      if (!items || !Array.isArray(items) || items.length === 0) {
+        res.status(400).json({ message: "No alternatives provided" }); return;
+      }
+
+      // Dedupe guard: skip items that already exist as an ALTERNATIVES portfolio
+      // (same normalized name + entity) so re-importing a file or retrying after
+      // a partial failure never creates duplicates.
+      const existing = await storage.getPortfolios(userId, tenantId);
+      const existingKeys = new Set(
+        existing
+          .filter((p: any) => p.type === "ALTERNATIVES")
+          .map((p: any) => `${(p.name || "").trim().toLowerCase()}::${p.entityId || ""}`)
+      );
+
+      const created: { portfolioName: string; entityName: string; category: string }[] = [];
+      const skipped: { portfolioName: string; reason: string }[] = [];
+      for (const m of items) {
+        const { entityId, needsReview } = await resolveEntityId(m.entityName || "", userId, tenantId);
+        const asOfDate = m.valuationDate || reportDate || new Date().toISOString().split("T")[0];
+        const category = (m.subcategory || "").trim() || null;
+
+        const dedupeKey = `${(m.name || "").trim().toLowerCase()}::${entityId || ""}`;
+        if (existingKeys.has(dedupeKey)) {
+          skipped.push({ portfolioName: m.name, reason: "already imported" });
+          continue;
+        }
+        existingKeys.add(dedupeKey);
+
+        const portfolio = await storage.createPortfolio({
+          name: m.name,
+          type: "ALTERNATIVES",
+          category,
+          market: "India",
+          currency: m.currency || "INR",
+          description: `Imported from Wealth Register Report (${reportDate || asOfDate}).`,
+          entityId,
+          userId,
+          tenantId,
+        });
+
+        const snapshot = await storage.createSnapshot({
+          asOfDate,
+          sourceName: "Wealth Register Report",
+          totalValue: m.currentValue ?? null,
+          portfolioId: portfolio.id,
+        });
+
+        await storage.createHoldings([{
+          snapshotId: snapshot.id,
+          entityId,
+          companyName: m.name,
+          ticker: null,
+          exchange: null,
+          market: "India",
+          currency: m.currency || "INR",
+          accountId: m.accountId || null,
+          quantity: 1,
+          lotSize: null,
+          avgCost: m.invested ?? null,
+          allocationPct: m.allocationPct ?? null,
+          purchaseValue: m.invested ?? null,
+          marketPrice: m.currentValue ?? null,
+          currentValue: m.currentValue ?? null,
+          gainValue: m.gainValue ?? null,
+          gainPct: m.gainPct ?? null,
+          irr: m.irrPct ?? null,
+          purchaseDate: null,
+          needsReview: !m.entityName || needsReview,
+          rawHoldingText: m.rawText || m.name,
+          rawRowJson: { irr: m.irrPct, valuationDate: m.valuationDate, accountId: m.accountId, subcategory: m.subcategory, isAlternative: true },
+        }]);
+
+        created.push({ portfolioName: m.name, entityName: m.entityName || "", category: category || "" });
+      }
+
+      res.json({ created, skipped });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to import alternatives" });
+    }
+  });
+
   app.post("/api/pms/upload-wealth-register", upload.single("file"), async (req: Request, res: Response) => {
     try {
       const file = req.file;

@@ -42,6 +42,18 @@ export const api = {
   },
   confirmPmsWealthRegister: (data: { mandates: any[]; reportDate: string | null }) =>
     fetchAPI("/pms/confirm-wealth-register", { method: "POST", body: JSON.stringify(data) }),
+  uploadAlternativesWealthRegister: async (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/alternatives/upload-wealth-register", { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || err.error || "Failed to parse file");
+    }
+    return res.json();
+  },
+  confirmAlternativesWealthRegister: (data: { items: any[]; reportDate: string | null }) =>
+    fetchAPI("/alternatives/confirm-wealth-register", { method: "POST", body: JSON.stringify(data) }),
   getForeignSummary: () => fetchAPI("/portfolios/foreign-summary"),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
 
