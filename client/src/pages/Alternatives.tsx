@@ -1,0 +1,731 @@
+import { useState, useMemo } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
+import { api } from "@/lib/api";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Plus, Layers, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, Pencil,
+  Loader2, Upload,
+} from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface AltItem {
+  id: string;
+  name: string;
+  manager: string | null;
+  description: string | null;
+  currency: string;
+  market: string;
+  entityId: string | null;
+  entityName: string | null;
+  latestValue: number;
+  holdingsCount: number;
+  asOfDate: string | null;
+}
+
+type SortKey = "name" | "entityName" | "manager" | "latestValue" | "asOfDate";
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function fmtValue(val: number, currency = "INR") {
+  if (!val) return "—";
+  const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : "";
+  if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(2)} Cr`;
+  if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(2)} L`;
+  return `${sym}${val.toLocaleString("en-IN")}`;
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
+export default function Alternatives() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  // Filters
+  const [entityFilter, setEntityFilter] = useState<string>("all");
+  const [fundSearch, setFundSearch] = useState("");
+
+  // Sort
+  const [sortKey, setSortKey] = useState<SortKey>("entityName");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // Delete confirm
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Edit entity dialog
+  const [editEntityAlt, setEditEntityAlt] = useState<AltItem | null>(null);
+  const [editEntityId, setEditEntityId] = useState<string>("");
+
+  // Upload statement dialog
+  const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
+
+  // Add dialog
+  const [showCreate, setShowCreate] = useState(false);
+  const [newAlt, setNewAlt] = useState({
+    name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+  });
+
+  // Data
+  const { data: altList, isLoading } = useQuery<AltItem[]>({
+    queryKey: ["alternatives-list"],
+    queryFn: () => fetch("/api/portfolios/alternatives-list").then(r => r.json()),
+    staleTime: 60000,
+  });
+
+  const { data: entities } = useQuery({
+    queryKey: ["entities"],
+    queryFn: api.getEntities,
+  });
+
+  // Summary stats
+  const totalValue = (altList || []).reduce((s, p) => s + p.latestValue, 0);
+
+  // Unique entities for filter pills
+  const entityOptions = useMemo(() => {
+    const names = Array.from(new Set((altList || []).map(p => p.entityName).filter(Boolean))) as string[];
+    return names.sort();
+  }, [altList]);
+
+  // Filter + sort
+  const filtered = useMemo(() => {
+    let rows = altList || [];
+    if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
+    if (fundSearch.trim()) {
+      const q = fundSearch.trim().toLowerCase();
+      rows = rows.filter(p =>
+        p.name.toLowerCase().includes(q) ||
+        (p.manager || "").toLowerCase().includes(q)
+      );
+    }
+    const cmp = (a: AltItem, b: AltItem, key: SortKey, dir: "asc" | "desc") => {
+      let av: any = a[key];
+      let bv: any = b[key];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      if (typeof av === "string") av = av.toLowerCase();
+      if (typeof bv === "string") bv = bv.toLowerCase();
+      return dir === "asc" ? (av < bv ? -1 : av > bv ? 1 : 0) : (av > bv ? -1 : av < bv ? 1 : 0);
+    };
+    return [...rows].sort((a, b) => {
+      const primary = cmp(a, b, sortKey, sortDir);
+      if (primary === 0 && sortKey === "entityName") return cmp(a, b, "name", "asc");
+      return primary;
+    });
+  }, [altList, entityFilter, fundSearch, sortKey, sortDir]);
+
+  const handleSort = (k: SortKey) => {
+    if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(k); setSortDir("asc"); }
+  };
+
+  // Mutations
+  const createMutation = useMutation({
+    mutationFn: (data: any) => api.createPortfolio({ ...data, type: "ALTERNATIVES" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      setShowCreate(false);
+      setNewAlt({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
+      toast({ title: "Alternative investment created" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.deletePortfolio(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      toast({ title: "Alternative investment deleted" });
+    },
+  });
+
+  const updateEntityMutation = useMutation({
+    mutationFn: ({ id, entityId }: { id: string; entityId: string }) =>
+      fetch(`/api/portfolios/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entityId: entityId || null }),
+      }).then(r => r.json()),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      setEditEntityAlt(null);
+      toast({ title: "Entity updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const SortTh = ({ label, k, right }: { label: string; k: SortKey; right?: boolean }) => (
+    <th
+      className={cn(
+        "px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wide cursor-pointer select-none hover:text-foreground transition-colors whitespace-nowrap",
+        right ? "text-right" : "text-left"
+      )}
+      onClick={() => handleSort(k)}
+    >
+      <span className={cn("inline-flex items-center gap-0.5", right && "justify-end w-full")}>
+        {label}
+        {sortKey === k
+          ? sortDir === "asc" ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />
+          : <span className="size-3" />}
+      </span>
+    </th>
+  );
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-300">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-alternatives-title">
+            Alternatives
+          </h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            AIFs, venture funds, structured products and other alternative investments
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+        <Dialog open={showCreate} onOpenChange={setShowCreate}>
+          <DialogTrigger asChild>
+            <Button data-testid="button-add-alternative">
+              <Plus className="size-4 mr-2" /> Add Alternative
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Add Alternative Investment</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 mt-4">
+              <div>
+                <Label>Name *</Label>
+                <Input
+                  data-testid="input-alternative-name"
+                  placeholder="e.g., Avendus Structured Credit Fund II"
+                  value={newAlt.name}
+                  onChange={e => setNewAlt({ ...newAlt, name: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Investing Entity *</Label>
+                <Select value={newAlt.entityId} onValueChange={v => setNewAlt({ ...newAlt, entityId: v })}>
+                  <SelectTrigger data-testid="select-alternative-entity">
+                    <SelectValue placeholder="Select entity..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(entities || []).map((e: any) => (
+                      <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Manager / Provider</Label>
+                <Input
+                  data-testid="input-alternative-manager"
+                  placeholder="e.g., Avendus, Edelweiss Alternatives"
+                  value={newAlt.manager}
+                  onChange={e => setNewAlt({ ...newAlt, manager: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Description</Label>
+                <Textarea
+                  data-testid="input-alternative-description"
+                  placeholder="e.g., Category II AIF, private credit strategy"
+                  value={newAlt.description}
+                  onChange={e => setNewAlt({ ...newAlt, description: e.target.value })}
+                  rows={2}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <Label>Market</Label>
+                  <Select value={newAlt.market} onValueChange={v => setNewAlt({ ...newAlt, market: v })}>
+                    <SelectTrigger data-testid="select-alternative-market"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="India">India</SelectItem>
+                      <SelectItem value="US">US</SelectItem>
+                      <SelectItem value="Global">Global</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Currency</Label>
+                  <Select value={newAlt.currency} onValueChange={v => setNewAlt({ ...newAlt, currency: v })}>
+                    <SelectTrigger data-testid="select-alternative-currency"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="INR">INR</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                      <SelectItem value="EUR">EUR</SelectItem>
+                      <SelectItem value="GBP">GBP</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <Button
+                data-testid="button-create-alternative"
+                className="w-full"
+                disabled={!newAlt.name.trim() || !newAlt.entityId || createMutation.isPending}
+                onClick={() => createMutation.mutate(newAlt)}
+              >
+                {createMutation.isPending ? "Creating..." : "Create Alternative Investment"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+        </div>
+      </div>
+
+      {/* Summary stats */}
+      {!isLoading && (altList?.length ?? 0) > 0 && (
+        <div className="grid grid-cols-3 gap-4" data-testid="alternatives-summary-banner">
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Value</p>
+              <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-alternatives-total-value" data-private>
+                {fmtValue(totalValue)}
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">Across {altList?.length} investments</p>
+            </CardContent>
+          </Card>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Investments</p>
+              <p className="text-2xl font-bold tracking-tight mt-1.5">{altList?.length}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Alternative investments tracked</p>
+            </CardContent>
+          </Card>
+          <Card className="border-border/60">
+            <CardContent className="px-5 py-4">
+              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Entities</p>
+              <p className="text-2xl font-bold tracking-tight mt-1.5">{entityOptions.length}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">{entityOptions.join(" · ") || "—"}</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Filter bar */}
+      {(altList?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={() => setEntityFilter("all")}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
+                entityFilter === "all"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "border-border text-muted-foreground hover:text-foreground hover:border-border"
+              )}
+            >
+              All Entities
+            </button>
+            {entityOptions.map(name => (
+              <button
+                key={name}
+                onClick={() => setEntityFilter(entityFilter === name ? "all" : name)}
+                className={cn(
+                  "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border",
+                  entityFilter === name
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "border-border text-muted-foreground hover:text-foreground hover:border-border"
+                )}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative ml-auto">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+            <Input
+              placeholder="Search name or manager…"
+              value={fundSearch}
+              onChange={e => setFundSearch(e.target.value)}
+              className="pl-8 h-8 text-xs w-56"
+            />
+            {fundSearch && (
+              <button
+                onClick={() => setFundSearch("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >×</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Table */}
+      {isLoading ? (
+        <Card>
+          <CardContent className="p-0">
+            {[...Array(4)].map((_, i) => (
+              <div key={i} className="flex items-center gap-4 px-4 py-3 border-b border-border/40 last:border-0">
+                <Skeleton className="h-4 w-48" />
+                <Skeleton className="h-4 w-24 ml-auto" />
+                <Skeleton className="h-4 w-16" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : (altList?.length ?? 0) === 0 ? (
+        <Card className="border-dashed">
+          <CardContent className="flex flex-col items-center justify-center py-16">
+            <Layers className="size-12 text-muted-foreground/40 mb-4" />
+            <h3 className="text-lg font-semibold mb-2">No alternative investments yet</h3>
+            <p className="text-muted-foreground text-sm text-center max-w-md mb-4">
+              Track AIFs, venture funds, structured products and other alternatives alongside the rest of the family portfolio. Each investment is tagged to an entity, then upload statements to keep values current.
+            </p>
+            <Button data-testid="button-add-alternative-empty" onClick={() => setShowCreate(true)}>
+              <Plus className="size-4 mr-2" /> Add Your First Alternative
+            </Button>
+          </CardContent>
+        </Card>
+      ) : filtered.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center text-muted-foreground text-sm">
+            No investments match the current filters.
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/60">
+                    <SortTh label="Name" k="name" />
+                    <SortTh label="Entity" k="entityName" />
+                    <SortTh label="Manager / Provider" k="manager" />
+                    <SortTh label="Current Value" k="latestValue" right />
+                    <SortTh label="As of Date" k="asOfDate" right />
+                    <th className="w-10" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map(alt => (
+                    <tr
+                      key={alt.id}
+                      className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
+                      data-testid={`row-alternative-${alt.id}`}
+                      onClick={() => window.location.href = `/pms/${alt.id}`}
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="size-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <Layers className="size-3.5 text-primary" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-sm truncate max-w-[240px]">{alt.name}</div>
+                            {alt.description && (
+                              <div className="text-xs text-muted-foreground truncate max-w-[240px]">{alt.description}</div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3">
+                        {alt.entityName
+                          ? <Badge variant="outline" className="text-xs font-normal">{alt.entityName}</Badge>
+                          : <Badge variant="outline" className="text-xs font-normal border-amber-500/50 text-amber-500 bg-amber-500/10">Not linked</Badge>}
+                      </td>
+
+                      <td className="px-4 py-3 text-sm text-muted-foreground">
+                        {alt.manager || <span className="text-muted-foreground/50">—</span>}
+                      </td>
+
+                      <td className="px-4 py-3 text-right" data-private>
+                        <span className="font-mono font-semibold text-sm" data-testid={`text-alternative-value-${alt.id}`}>
+                          {fmtValue(alt.latestValue, alt.currency)}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
+                        {alt.asOfDate || "—"}
+                      </td>
+
+                      <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={e => { e.stopPropagation(); setConfirmDeleteId(alt.id); }}
+                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                            data-testid={`button-delete-alternative-${alt.id}`}
+                            title="Delete investment"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                          <button
+                            onClick={e => { e.stopPropagation(); setEditEntityAlt(alt); setEditEntityId(alt.entityId || ""); }}
+                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                            data-testid={`button-edit-entity-alternative-${alt.id}`}
+                            title="Change entity"
+                          >
+                            <Pencil className="size-3.5" />
+                          </button>
+                          <button
+                            onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
+                            className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
+                            data-testid={`button-upload-statement-alternative-${alt.id}`}
+                            title="Upload statement"
+                          >
+                            <Upload className="size-3.5" />
+                          </button>
+                          <Link href={`/pms/${alt.id}`}>
+                            <button
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-colors whitespace-nowrap"
+                              data-testid={`button-view-alternative-${alt.id}`}
+                              onClick={e => e.stopPropagation()}
+                            >
+                              View <ArrowRight className="size-3" />
+                            </button>
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-2.5 border-t border-border/40 flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                {filtered.length} of {altList?.length} investment{altList?.length !== 1 ? "s" : ""}
+                {entityFilter !== "all" && ` · ${entityFilter}`}
+              </span>
+              {totalValue > 0 && (
+                <span className="font-mono font-medium text-foreground">
+                  Total: {fmtValue(filtered.reduce((s, p) => s + p.latestValue, 0))}
+                </span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <ConfirmDialog
+        open={!!confirmDeleteId}
+        onOpenChange={open => { if (!open) setConfirmDeleteId(null); }}
+        title="Delete this investment?"
+        description="This will permanently remove this alternative investment and all its statements. This action cannot be undone."
+        confirmLabel="Delete Investment"
+        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+      />
+
+      {/* Upload Statement Dialog */}
+      <UploadStatementDialog
+        alt={statementAlt}
+        onClose={() => setStatementAlt(null)}
+      />
+
+      {/* Edit Entity Dialog */}
+      <Dialog open={!!editEntityAlt} onOpenChange={open => { if (!open) setEditEntityAlt(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Change Entity</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <div>
+              <p className="text-sm text-muted-foreground mb-3">
+                Reassign <span className="font-medium text-foreground">{editEntityAlt?.name}</span> to a different entity.
+              </p>
+              <Label className="mb-2 block">Entity</Label>
+              <Select value={editEntityId} onValueChange={setEditEntityId}>
+                <SelectTrigger data-testid="select-edit-entity-alternative">
+                  <SelectValue placeholder="Select entity…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(entities || []).map((e: any) => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" onClick={() => setEditEntityAlt(null)}>Cancel</Button>
+              <Button
+                disabled={!editEntityId || updateEntityMutation.isPending}
+                onClick={() => editEntityAlt && updateEntityMutation.mutate({ id: editEntityAlt.id, entityId: editEntityId })}
+                data-testid="button-confirm-edit-entity-alternative"
+              >
+                {updateEntityMutation.isPending ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ─── Upload Statement Dialog ──────────────────────────────────────────────────
+// Reuses the PMS statement parse + save routes (they accept ALTERNATIVES portfolios).
+function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [parsing, setParsing] = useState(false);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+
+  const sym = !alt ? "₹" : alt.currency === "USD" ? "$" : alt.currency === "EUR" ? "€" : alt.currency === "GBP" ? "£" : "₹";
+
+  const reset = () => {
+    setFileName(null);
+    setUploadedFile(null);
+    setParsing(false);
+    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  };
+
+  const handleClose = () => { onClose(); reset(); };
+
+  const handleFile = async (file: File | undefined | null) => {
+    if (!file || !alt) return;
+    setFileName(file.name);
+    setUploadedFile(file);
+    setParsing(true);
+    try {
+      const r = await api.parsePmsStatement(alt.id, file);
+      setForm({
+        asOfDate: r.asOfDate || "",
+        invested: r.invested != null ? String(r.invested) : "",
+        currentValue: r.currentValue != null ? String(r.currentValue) : "",
+        irrPct: r.irrPct != null ? String(r.irrPct) : "",
+      });
+      if (r.errors?.length) {
+        toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
+      } else {
+        toast({ title: "Extracted", description: "Review the figures below, then save." });
+      }
+    } catch (err: any) {
+      toast({ title: "Could not read statement", description: err.message, variant: "destructive" });
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.addPmsStatement(alt!.id, {
+      asOfDate: form.asOfDate,
+      invested: form.invested === "" ? null : Number(form.invested),
+      currentValue: Number(form.currentValue),
+      irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      file: uploadedFile,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("dashboard"));
+      }});
+      toast({ title: "Statement saved", description: `${alt?.name} updated.` });
+      handleClose();
+    },
+    onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
+  });
+
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing;
+
+  return (
+    <Dialog open={!!alt} onOpenChange={open => { if (!open) handleClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Upload Statement — {alt?.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Upload the statement PDF or screenshot. We'll extract the headline figures — review and edit before saving.
+          </p>
+
+          <label
+            className="flex flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-4 py-6 text-center cursor-pointer hover:bg-muted/50 transition-colors"
+            data-testid="dropzone-alternative-statement"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { e.preventDefault(); handleFile(e.dataTransfer.files?.[0]); }}
+          >
+            <input
+              type="file"
+              accept=".pdf,image/*"
+              className="hidden"
+              data-testid="input-alternative-statement-file"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+            />
+            {parsing
+              ? <><Loader2 className="size-5 animate-spin text-muted-foreground mb-1" /><span className="text-sm text-muted-foreground">Reading statement…</span></>
+              : <><Upload className="size-5 text-muted-foreground mb-1" /><span className="text-sm font-medium">{fileName ? fileName : "Drop statement or click to upload"}</span><span className="text-[11px] text-muted-foreground">PDF, PNG or JPG</span></>
+            }
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs" htmlFor="alt-stmt-asofdate">Statement date</Label>
+              <Input
+                id="alt-stmt-asofdate"
+                type="date"
+                value={form.asOfDate}
+                onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
+                data-testid="input-alt-stmt-asofdate"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="alt-stmt-invested">Invested ({sym})</Label>
+              <Input
+                id="alt-stmt-invested"
+                inputMode="decimal"
+                placeholder="0"
+                value={form.invested}
+                onChange={(e) => setForm({ ...form, invested: e.target.value })}
+                data-testid="input-alt-stmt-invested"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs" htmlFor="alt-stmt-current">Current value ({sym})</Label>
+              <Input
+                id="alt-stmt-current"
+                inputMode="decimal"
+                placeholder="0"
+                value={form.currentValue}
+                onChange={(e) => setForm({ ...form, currentValue: e.target.value })}
+                data-testid="input-alt-stmt-current"
+              />
+            </div>
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs" htmlFor="alt-stmt-irr">Stated IRR / CAGR (%)</Label>
+              <Input
+                id="alt-stmt-irr"
+                inputMode="decimal"
+                placeholder="e.g. 14.5"
+                value={form.irrPct}
+                onChange={(e) => setForm({ ...form, irrPct: e.target.value })}
+                data-testid="input-alt-stmt-irr"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={handleClose} data-testid="button-cancel-alt-stmt">Cancel</Button>
+            <Button
+              size="sm"
+              disabled={!canSave || saveMutation.isPending}
+              onClick={() => saveMutation.mutate()}
+              data-testid="button-save-alt-stmt"
+            >
+              {saveMutation.isPending ? <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Saving…</> : "Save statement"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

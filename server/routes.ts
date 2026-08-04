@@ -1347,6 +1347,49 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/portfolios/alternatives-list", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const [allPortfolios, allEntities] = await Promise.all([
+        storage.getPortfolios(undefined, tenantId),
+        storage.getEntities(undefined, tenantId),
+      ]);
+      const entityMap: Record<string, string> = {};
+      for (const e of allEntities) entityMap[e.id] = e.name;
+
+      const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
+      const results = await Promise.all(altPortfolios.map(async (alt: any) => {
+        const snaps = await storage.getSnapshotsByPortfolio(alt.id);
+        const latest = snaps[0] || null;
+        let latestValue = 0;
+        let holdingsCount = 0;
+        let asOfDate: string | null = null;
+        if (latest) {
+          latestValue = latest.totalValue || 0;
+          const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          holdingsCount = holdings.length;
+          asOfDate = latest.asOfDate || null;
+        }
+        return {
+          id: alt.id,
+          name: alt.name,
+          manager: alt.manager || null,
+          description: alt.description || null,
+          currency: alt.currency || "INR",
+          market: alt.market || "India",
+          entityId: alt.entityId || null,
+          entityName: alt.entityId ? (entityMap[alt.entityId] || null) : null,
+          latestValue,
+          holdingsCount,
+          asOfDate,
+        };
+      }));
+      res.json(results);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get("/api/portfolios/pms-summary", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     try {
@@ -2050,7 +2093,7 @@ export async function registerRoutes(
       const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-      if (portfolio.type !== "PMS") { res.status(400).json({ message: "Statements can only be added to PMS portfolios" }); return; }
+      if (portfolio.type !== "PMS" && portfolio.type !== "ALTERNATIVES") { res.status(400).json({ message: "Statements can only be added to PMS or Alternatives portfolios" }); return; }
 
       const toNumOrNull = (v: any): number | null => {
         if (v == null || v === "") return null;
@@ -4268,6 +4311,7 @@ export async function registerRoutes(
         : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
         : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
         : portfolio.type === "FOREIGN_STOCKS" ? "LRS"
+        : portfolio.type === "ALTERNATIVES" ? "Alternatives"
         : portfolio.type;
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
@@ -7608,11 +7652,13 @@ RULES:
 
   app.get("/api/portfolios/:id/real-irr", async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const { calculateXIRR } = await import("./xirr");
       const portfolioId = param(req, "id");
 
       const portfolio = await storage.getPortfolio(portfolioId);
       if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
       const flows = await storage.getPmsCashFlows(portfolioId);
 
@@ -12596,6 +12642,7 @@ Respond with ONLY valid JSON:
         DEBT_FUND: "Debt Funds", FIXED_INCOME: "Fixed Income", INSURANCE: "Insurance",
         REAL_ESTATE: "Real Estate", SHORT_TERM_FUNDS: "Short Term Funds",
         PROMOTER: "Promoter", IIFL: "IIFL", MANUAL_PORTFOLIO: "My Portfolio",
+        ALTERNATIVES: "Alternatives",
       };
 
       // Dedup key: prevent double-counting when the same data is imported under multiple
