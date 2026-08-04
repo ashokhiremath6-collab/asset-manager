@@ -1600,8 +1600,90 @@ export async function registerRoutes(
   });
 
   // ─── Entities ───────────────────────────────────────
+  // Self-heal: merge duplicate entities (same name, case-insensitive) within a tenant.
+  // Duplicates arose from imports creating a second entity instead of reusing the
+  // existing one; holdings tagged with the duplicate ID then render as "unassigned"
+  // in the UI because /api/entities dedupes by name. Merging repoints every
+  // referencing table to one canonical entity and deletes the duplicates.
+  const entityMergeLastRun = new Map<string, number>();
+  const entityMergeInFlight = new Set<string>();
+  const ENTITY_MERGE_INTERVAL_MS = 5 * 60 * 1000;
+  async function mergeDuplicateEntities(tenantId: string) {
+    const last = entityMergeLastRun.get(tenantId) || 0;
+    if (entityMergeInFlight.has(tenantId) || Date.now() - last < ENTITY_MERGE_INTERVAL_MS) return;
+    entityMergeInFlight.add(tenantId);
+    try {
+      const { db } = await import("./db");
+      const schema = await import("@shared/schema");
+      const { eq: _eq, or: _or, and: _and, isNull: _isNull, isNotNull: _isNotNull, ne: _ne, inArray: _inArray, sql: _sql } = await import("drizzle-orm");
+
+      await db.transaction(async (tx) => {
+        // Cross-instance safety: serialize merges per tenant with an advisory lock.
+        await tx.execute(_sql`SELECT pg_advisory_xact_lock(hashtext(${"entity-merge:" + tenantId}))`);
+
+        const rows = await tx.select().from(schema.entities)
+          .where(_or(_eq(schema.entities.tenantId, tenantId), _isNull(schema.entities.tenantId)));
+        const groups = new Map<string, typeof rows>();
+        for (const e of rows) {
+          const k = (e.name || "").trim().toLowerCase();
+          if (!k) continue;
+          const g = groups.get(k) || [];
+          g.push(e);
+          groups.set(k, g);
+        }
+        const refTables = [
+          schema.entityAliases, schema.portfolios, schema.equityHoldings,
+          schema.privateInvestments, schema.privateEquityFunds, schema.debtFunds,
+          schema.insurancePolicies, schema.realEstateProperties, schema.fixedIncomeHoldings,
+        ] as const;
+
+        for (const [, g] of Array.from(groups)) {
+          if (g.length < 2) continue;
+          // Canonical: prefer an entity linked to the tenant, then one with a PAN, then lowest id (stable).
+          const sorted = [...g].sort((a, b) =>
+            ((b.tenantId ? 1 : 0) - (a.tenantId ? 1 : 0)) ||
+            ((b.panNumber ? 1 : 0) - (a.panNumber ? 1 : 0)) ||
+            a.id.localeCompare(b.id));
+          const canon = sorted[0];
+          if (!canon.tenantId) continue; // never merge into an unowned entity
+          const dupIds = sorted.slice(1).map(d => d.id);
+
+          // Tenant-isolation guard: skip the group if any tenant-scoped referencing row
+          // belongs to a DIFFERENT tenant (NULL-tenant legacy rows are treated as ours —
+          // this app runs a single shared tenant, but we never touch another tenant's rows).
+          let foreignRef = false;
+          for (const tbl of refTables) {
+            const t: any = tbl;
+            if (!t.tenantId) continue;
+            const [hit] = await tx.select({ id: t.id }).from(t)
+              .where(_and(_inArray(t.entityId, dupIds), _isNotNull(t.tenantId), _ne(t.tenantId, tenantId)))
+              .limit(1);
+            if (hit) { foreignRef = true; break; }
+          }
+          if (foreignRef) {
+            console.warn(`[entities] skipping merge of "${canon.name}" — duplicates referenced by another tenant`);
+            continue;
+          }
+
+          for (const tbl of refTables) {
+            await tx.update(tbl as any).set({ entityId: canon.id } as any)
+              .where(_inArray((tbl as any).entityId, dupIds));
+          }
+          await tx.delete(schema.entities).where(_inArray(schema.entities.id, dupIds));
+          console.log(`[entities] merged ${dupIds.length} duplicate(s) of "${canon.name}" into ${canon.id}`);
+        }
+      });
+      entityMergeLastRun.set(tenantId, Date.now());
+    } catch (err: any) {
+      console.error("[entities] duplicate merge failed:", err?.message || err);
+    } finally {
+      entityMergeInFlight.delete(tenantId);
+    }
+  }
+
   app.get("/api/entities", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    await mergeDuplicateEntities(tenantId);
     const data = await storage.getEntities(undefined, tenantId);
     // Deduplicate by name (case-insensitive), keeping first occurrence (oldest/seeded)
     const seen = new Set<string>();
