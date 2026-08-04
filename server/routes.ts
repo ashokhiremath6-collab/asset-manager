@@ -11241,6 +11241,33 @@ Respond with ONLY valid JSON:
             fcfYield: rep.metrics.fcfYield,
             redFlags: rep.redFlags.map((r) => ({ flag: r.flag, severity: r.severity, detail: r.detail })),
           };
+          // Inject real balance-sheet history (cash, investments, borrowings)
+          // so the AI can verify claims like "huge cash reserves" with figures.
+          // Forensic years include a trailing TTM column with null BS values — drop it.
+          const bsYearsAll = rep.years ?? [];
+          const annualIdx = bsYearsAll
+            .map((y, i) => ({ y, i }))
+            .filter(({ y }) => !String(y).toLowerCase().includes("ttm"))
+            .map(({ i }) => i)
+            .slice(-6); // last 6 annual years
+          const pick = (arr: (number | null)[] | undefined) => annualIdx.map((i) => arr?.[i] ?? null);
+          const bsCash = pick(rep.balanceSheet.cash);
+          const bsInv = pick(rep.balanceSheet.investments);
+          const bsBorr = pick(rep.balanceSheet.borrowings);
+          if (bsCash.some((v) => v != null) || bsBorr.some((v) => v != null)) {
+            context.balanceSheet = {
+              years: annualIdx.map((i) => bsYearsAll[i]),
+              cash: bsCash,
+              investments: bsInv,
+              borrowings: bsBorr,
+              netCash: annualIdx.map((_, j) =>
+                bsCash[j] == null && bsInv[j] == null && bsBorr[j] == null
+                  ? null
+                  : (bsCash[j] ?? 0) + (bsInv[j] ?? 0) - (bsBorr[j] ?? 0),
+              ),
+              unit: "₹ Cr",
+            };
+          }
           forensicSnapshot = {
             beneishScore: rep.beneish.score,
             beneishVerdict: rep.beneish.verdict,

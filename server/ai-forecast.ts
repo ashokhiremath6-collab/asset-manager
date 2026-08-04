@@ -44,6 +44,16 @@ export interface AiForecastContext {
   } | null;
   forwardDcfValue?: number | null;   // Forward DCF (FCFE) intrinsic value per share
   fcfDcfValue?: number | null;       // 2-stage FCF DCF intrinsic value per share
+  // Balance-sheet history (server-injected from Screener for Indian tickers) so
+  // claims like "huge cash reserves" can be verified with actual figures.
+  balanceSheet?: {
+    years: string[];                     // annual years (no TTM)
+    cash: (number | null)[];             // cash & equivalents
+    investments: (number | null)[];      // investments (incl. current)
+    borrowings: (number | null)[];       // total borrowings
+    netCash: (number | null)[];          // cash + investments − borrowings
+    unit?: string | null;                // e.g. "₹ Cr"
+  } | null;
 }
 
 // Compact accounting-integrity summary from the app's forensic engine (server-side).
@@ -101,9 +111,18 @@ function buildDataBlock(ctx: AiForecastContext): string {
   }
   if (ctx.forwardDcfValue != null) dcfBits.push(`Forward DCF (FCFE) intrinsic value: ${num(ctx.forwardDcfValue, 0)} per share.`);
   if (ctx.fcfDcfValue != null) dcfBits.push(`2-stage FCF DCF intrinsic value: ${num(ctx.fcfDcfValue, 0)} per share.`);
+  let bsBlock = "";
+  const bs = ctx.balanceSheet;
+  if (bs && bs.years?.length) {
+    const bsRows = bs.years.map((y, i) =>
+      `${y}: cash&equivalents=${num(bs.cash?.[i], 0)} investments=${num(bs.investments?.[i], 0)} totalBorrowings=${num(bs.borrowings?.[i], 0)} netCash=${num(bs.netCash?.[i], 0)}`,
+    );
+    bsBlock = `Balance sheet (annual${bs.unit ? `, ${bs.unit}` : ""}; netCash = cash + investments − borrowings; use these actual figures to confirm or refute any claims about cash reserves, debt or balance-sheet strength):\n${bsRows.join("\n")}`;
+  }
   return [
     `Current price: ${num(ctx.currentPrice, 2)} ${ctx.currency ?? ""}, P/E: ${num(ctx.currentPE)}, Market cap: ${num(ctx.marketCap, 0)}, ROE%: ${num(ctx.roe)}, Book value: ${num(ctx.bookValue)}, TTM EPS: ${num(ctx.ttmEps, 2)}`,
     `Historic annual financials:\n${rows.join("\n") || "n/a"}`,
+    bsBlock,
     `Deterministic model scenarios (statistical extrapolation only — no qualitative input):\n${scen || "n/a"}`,
     dcfBits.length ? `DCF VALUATION CROSS-CHECKS:\n${dcfBits.join("\n")}` : "",
     ctx.about ? `Company description: ${ctx.about}` : "",
