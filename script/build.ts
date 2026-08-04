@@ -28,6 +28,9 @@ const allowlist = [
   "uuid",
   "ws",
   "xlsx",
+  // Must be bundled: as a runtime require() the CJS/ESM default-export interop
+  // breaks ("SX.default is not a constructor") and prod crashes on boot.
+  "yahoo-finance2",
   "zod",
   "zod-validation-error",
 ];
