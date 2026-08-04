@@ -25,11 +25,11 @@ export function sanitizeTranscriptDate(raw: unknown): string | null {
   return raw.trim().slice(0, 40).replace(/[^\w\s.,'/-]/g, "");
 }
 
-export function parseAiAnalysisRequest(body: any): ParsedAiAnalysisRequest {
+export function parseAiAnalysisRequest(body: any, hasUploadedTranscript = false): ParsedAiAnalysisRequest {
   const notes = typeof body?.notes === "string" ? body.notes.trim() : "";
   const transcriptUrl = typeof body?.transcriptUrl === "string" ? body.transcriptUrl.trim() : "";
   const transcriptDate = sanitizeTranscriptDate(body?.transcriptDate);
-  if (!transcriptUrl && notes.length < NOTES_MIN_CHARS) {
+  if (!transcriptUrl && !hasUploadedTranscript && notes.length < NOTES_MIN_CHARS) {
     return {
       ok: false,
       status: 400,

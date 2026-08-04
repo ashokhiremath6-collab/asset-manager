@@ -1,7 +1,7 @@
 // AI Analyst Forecast panel — the user pastes qualitative research they've
 // gathered (concall takeaways, news, channel checks, guidance) and the app
 // combines it with the historic financials to produce a realistic 3-year view.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp, FileText } from "lucide-react";
+import { Sparkles, Loader2, TrendingDown, TrendingUp, Minus, History, ChevronDown, ChevronUp, FileText, Upload, X } from "lucide-react";
 
 interface Scenario { epsCagrPct: number | null; exitPE: number | null; priceTarget3y: number | null; rationale: string }
 interface ForensicSnapshot {
@@ -134,6 +134,8 @@ export function AiForecastPanel({ ticker, companyName, context, concalls = [] }:
   const queryClient = useQueryClient();
   const [notes, setNotes] = useState("");
   const [transcriptUrl, setTranscriptUrl] = useState<string>("");
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const transcriptOptions = concalls.filter((c) => c.transcriptUrl);
   const [generating, setGenerating] = useState(false);
   const [latest, setLatest] = useState<AiResult | null>(null);
@@ -147,22 +149,35 @@ export function AiForecastPanel({ ticker, companyName, context, concalls = [] }:
   });
 
   const generate = async () => {
-    if (notes.trim().length < 20 && !transcriptUrl) {
+    if (notes.trim().length < 20 && !transcriptUrl && !uploadedFile) {
       toast({ title: "Add more detail", description: "Write a few sentences of research, or attach a concall transcript.", variant: "destructive" });
       return;
     }
     setGenerating(true);
     try {
       const selected = transcriptOptions.find((c) => c.transcriptUrl === transcriptUrl);
-      const res = await fetch(`/api/forecast/${encodeURIComponent(ticker)}/ai-analysis`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          notes, companyName, context,
-          ...(transcriptUrl ? { transcriptUrl, transcriptDate: selected?.date ?? null } : {}),
-        }),
-      });
+      const url = `/api/forecast/${encodeURIComponent(ticker)}/ai-analysis`;
+      let res: Response;
+      if (uploadedFile) {
+        // Uploaded transcript PDF → multipart; the server extracts the text.
+        const fd = new FormData();
+        fd.append("transcriptFile", uploadedFile);
+        fd.append("notes", notes);
+        if (companyName) fd.append("companyName", companyName);
+        fd.append("context", JSON.stringify(context));
+        fd.append("transcriptDate", uploadedFile.name.replace(/\.pdf$/i, "").slice(0, 40));
+        res = await fetch(url, { method: "POST", credentials: "include", body: fd });
+      } else {
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            notes, companyName, context,
+            ...(transcriptUrl ? { transcriptUrl, transcriptDate: selected?.date ?? null } : {}),
+          }),
+        });
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Failed to generate forecast");
       setLatest(data.result);
@@ -192,9 +207,9 @@ export function AiForecastPanel({ ticker, companyName, context, concalls = [] }:
           className="min-h-[110px] text-sm"
           data-testid="input-ai-forecast-notes"
         />
-        {transcriptOptions.length > 0 && (
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+        <div className="flex items-center gap-2 flex-wrap">
+          <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+          {transcriptOptions.length > 0 && !uploadedFile && (
             <Select value={transcriptUrl || "__none__"} onValueChange={(v) => setTranscriptUrl(v === "__none__" ? "" : v)}>
               <SelectTrigger className="h-8 text-xs w-auto min-w-[240px]" data-testid="select-ai-forecast-transcript">
                 <SelectValue placeholder="Attach concall transcript (optional)" />
@@ -206,9 +221,46 @@ export function AiForecastPanel({ ticker, companyName, context, concalls = [] }:
                 ))}
               </SelectContent>
             </Select>
-            {transcriptUrl && <span className="text-[11px] text-muted-foreground">full transcript text will be read by the AI</span>}
-          </div>
-        )}
+          )}
+          {uploadedFile ? (
+            <span className="flex items-center gap-1.5 text-xs rounded-md border border-border px-2 py-1.5 bg-muted/40" data-testid="text-uploaded-transcript">
+              <FileText className="h-3.5 w-3.5 text-primary" />
+              <span className="max-w-[220px] truncate">{uploadedFile.name}</span>
+              <button
+                type="button"
+                onClick={() => { setUploadedFile(null); if (fileInputRef.current) fileInputRef.current.value = ""; }}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label="Remove uploaded transcript"
+                data-testid="button-remove-uploaded-transcript"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => fileInputRef.current?.click()}
+              data-testid="button-upload-transcript"
+            >
+              <Upload className="h-3.5 w-3.5 mr-1.5" />Upload transcript PDF
+            </Button>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              if (f) { setUploadedFile(f); setTranscriptUrl(""); }
+            }}
+            data-testid="input-upload-transcript"
+          />
+          {(transcriptUrl || uploadedFile) && <span className="text-[11px] text-muted-foreground">full transcript text will be read by the AI</span>}
+        </div>
         <div className="flex items-center justify-between gap-2">
           <Button onClick={generate} disabled={generating} size="sm" data-testid="button-generate-ai-forecast">
             {generating ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Analyzing…</> : <><Sparkles className="h-4 w-4 mr-1.5" />Generate Forecast</>}

@@ -11184,22 +11184,40 @@ Respond with ONLY valid JSON:
 
   // AI Analyst Forecast: combine the user's qualitative research with historic
   // financials via Claude, and persist the analysis per ticker.
-  app.post("/api/forecast/:ticker/ai-analysis", requireAuth, async (req: Request, res: Response) => {
+  // Accepts JSON (notes + optional exchange-hosted transcript URL) or multipart
+  // with a user-uploaded transcript PDF under "transcriptFile" (multer no-ops on
+  // non-multipart requests, so the JSON path is unchanged).
+  app.post("/api/forecast/:ticker/ai-analysis", requireAuth, upload.single("transcriptFile"), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const ticker = String(req.params.ticker || "").trim().toUpperCase();
       if (!ticker) return res.status(400).json({ error: "Invalid ticker" });
-      const parsed = parseAiAnalysisRequest(req.body);
+      const uploadedFile = (req as any).file as Express.Multer.File | undefined;
+      const parsed = parseAiAnalysisRequest(req.body, !!uploadedFile);
       if (!parsed.ok) return res.status(parsed.status).json({ error: parsed.error });
       const { notes, transcriptUrl, transcriptDate } = parsed;
       const companyName = typeof req.body?.companyName === "string" ? req.body.companyName : null;
-      const context: AiForecastContext = (req.body?.context && typeof req.body.context === "object") ? req.body.context : {};
+      // In multipart requests, context arrives as a JSON string.
+      let context: AiForecastContext = {};
+      if (req.body?.context && typeof req.body.context === "object") context = req.body.context;
+      else if (typeof req.body?.context === "string") {
+        try { context = JSON.parse(req.body.context); } catch { /* ignore malformed */ }
+      }
 
-      // Optional: import a management concall transcript (exchange-hosted PDF)
-      // and feed the full text into the analysis. URL is allowlist-validated.
+      // Optional transcript: either an uploaded PDF or an exchange-hosted PDF
+      // (URL is allowlist-validated). Uploaded file wins if both are present.
       let transcript: { date?: string | null; text: string } | null = null;
-      if (transcriptUrl) {
+      if (uploadedFile) {
+        if (!uploadedFile.buffer?.subarray(0, 5).toString("latin1").startsWith("%PDF")) {
+          return res.status(422).json({ error: "That file isn't a PDF. Please upload the transcript PDF." });
+        }
+        const text = (await extractPdfText(uploadedFile.buffer).catch(() => "")).trim();
+        if (!text) {
+          return res.status(422).json({ error: "Transcript PDF contains no extractable text (likely a scanned document). Paste the key takeaways into the notes instead." });
+        }
+        transcript = { date: transcriptDate, text };
+      } else if (transcriptUrl) {
         const loaded = await loadTranscript(transcriptUrl, transcriptDate);
         if (!loaded.ok) return res.status(loaded.status).json({ error: loaded.error });
         transcript = loaded.transcript;
