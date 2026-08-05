@@ -397,7 +397,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
       <div className="px-4 pt-3">
         <Select value={entityFilter.selection} onValueChange={entityFilter.setSelection}>
-          <SelectTrigger data-testid="select-master-entity" className="h-8 text-xs bg-sidebar-accent/40 border-sidebar-border">
+          <SelectTrigger data-testid="select-master-entity" className="h-8 text-xs bg-sidebar-accent/40 border-sidebar-border text-sidebar-foreground data-[placeholder]:text-sidebar-foreground/60">
             <SelectValue placeholder="All entities" />
           </SelectTrigger>
           <SelectContent>
