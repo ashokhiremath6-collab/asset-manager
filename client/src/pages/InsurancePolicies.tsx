@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -23,10 +24,12 @@ export default function InsurancePolicies() {
   const [editingPolicy, setEditingPolicy] = useState<InsurancePolicy | null>(null);
   const [showAdd, setShowAdd] = useState(false);
 
-  const { data: policies = [], isLoading } = useQuery<InsurancePolicy[]>({
+  const { data: allPolicies = [], isLoading } = useQuery<InsurancePolicy[]>({
     queryKey: ["/api/insurance-policies"],
     queryFn: () => fetch("/api/insurance-policies").then(r => r.json()),
   });
+  const globalEntityFilter = useEntityFilter();
+  const policies = allPolicies.filter((p) => globalEntityFilter.matchesId((p as any).entityId));
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],

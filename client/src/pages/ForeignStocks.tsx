@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -43,17 +44,20 @@ export default function ForeignStocks() {
     queryKey: ["/api/portfolios"],
     queryFn: api.getPortfolios,
   });
+  const globalEntityFilter = useEntityFilter();
 
   const { data: entities } = useQuery({
     queryKey: ["entities"],
     queryFn: api.getEntities,
   });
 
-  const foreignPortfolios = (allPortfolios || []).filter((p: any) => p.type === "FOREIGN_STOCKS");
+  const foreignPortfolios = (allPortfolios || []).filter((p: any) =>
+    p.type === "FOREIGN_STOCKS" && (globalEntityFilter.matchesId(p.entityId) || globalEntityFilter.matchesName(p.entityName)));
 
+  const fsIdsKey = (globalEntityFilter.entityIds ? [...globalEntityFilter.entityIds].sort().join(",") : "") + (globalEntityFilter.includeUnassigned ? ":u1" : "");
   const { data: foreignSummary } = useQuery({
-    queryKey: ["foreign-summary"],
-    queryFn: api.getForeignSummary,
+    queryKey: ["foreign-summary", fsIdsKey],
+    queryFn: () => api.getForeignSummary(globalEntityFilter.entityIds, globalEntityFilter.includeUnassigned),
     staleTime: 60000,
     enabled: foreignPortfolios.length > 0,
   });

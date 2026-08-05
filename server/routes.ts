@@ -1277,7 +1277,14 @@ export async function registerRoutes(
         const n = (name || "").trim().toUpperCase();
         return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
       };
-      const foreignPortfolios = allPortfolios.filter((p: any) => p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
+      // Optional master entity filter (?entityIds=a,b&includeUnassigned=1).
+      const fsIdsRaw = typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
+      const fsIds = fsIdsRaw ? new Set(fsIdsRaw.split(",").map(s => s.trim()).filter(Boolean)) : null;
+      const fsIncludeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
+      const fsMatches = (entityId: string | null | undefined) =>
+        !fsIds || (entityId ? fsIds.has(entityId) : fsIncludeUnassigned);
+      const foreignPortfolios = allPortfolios.filter((p: any) =>
+        p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
       let totalValue = 0;
       let totalValueInr = 0;
       let totalStocks = 0;
@@ -4256,7 +4263,7 @@ export async function registerRoutes(
 
   // ─── Dashboard Classification (aggregated) ─────────
   // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
-  async function runClassificationFetch(tenantId: string, entityFilter: string | null = null): Promise<any> {
+  async function runClassificationFetch(tenantId: string, entityFilter: Set<string> | null = null, includeUnassigned = false): Promise<any> {
     const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
     const allPortfolios = allPortfoliosRaw.filter(p => {
       const n = (p.name || "").trim().toUpperCase();
@@ -4283,7 +4290,10 @@ export async function registerRoutes(
     }
     for (const { portfolio, holdings } of dedupePortfolioEntries(classEntriesRaw)) {
       for (const h of holdings) {
-        if (entityFilter && (h.entityId || portfolio.entityId) !== entityFilter) continue;
+        if (entityFilter) {
+          const rowEntityId = h.entityId || portfolio.entityId || "";
+          if (rowEntityId ? !entityFilter.has(rowEntityId) : !includeUnassigned) continue;
+        }
         if (isNonResearchable(h.companyName)) continue;
         const resolvedTicker = h.ticker || companyTickerMap[h.companyName] || companyDbMap[h.companyName.toUpperCase()] || companyDbMap[h.companyName.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] || null;
         const key = (resolvedTicker || h.companyName).toUpperCase();
@@ -4378,18 +4388,25 @@ export async function registerRoutes(
     // Entity-filtered requests bypass the tenant-wide cache pipeline. The id is
     // validated against the tenant's entities before any work or caching.
     const entityIdParam = typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
-    if (entityIdParam) {
+    const entityIdsParam = typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
+    const requestedIds = entityIdsParam
+      ? entityIdsParam.split(",").map(s => s.trim()).filter(Boolean)
+      : entityIdParam ? [entityIdParam] : [];
+    if (requestedIds.length > 0) {
       const tenantEntities = await storage.getEntities(undefined, tenantId);
-      if (!tenantEntities.some(e => e.id === entityIdParam)) {
+      const tenantIds = new Set(tenantEntities.map(e => e.id));
+      if (!requestedIds.every(id => tenantIds.has(id))) {
         return res.status(400).json({ error: "Unknown entity" });
       }
-      const ecKey = `${tenantId}:${entityIdParam}`;
+      const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
+      const idSet = new Set(requestedIds);
+      const ecKey = `${tenantId}:${[...idSet].sort().join(",")}:${includeUnassigned ? "u1" : "u0"}`;
       const cached = classificationEntityCache.get(ecKey);
       if (cached && now - cached.timestamp < CLASSIFICATION_CACHE_TTL) {
         return res.json(cached.data);
       }
       try {
-        const data = await runClassificationFetch(tenantId, entityIdParam);
+        const data = await runClassificationFetch(tenantId, idSet, includeUnassigned);
         // Bounded cache: evict oldest entries beyond a small cap.
         if (classificationEntityCache.size >= 200) {
           const oldest = Array.from(classificationEntityCache.entries())
@@ -4459,13 +4476,28 @@ export async function registerRoutes(
     // that entity. Row-level sources filter by their own entityId; snapshot
     // holdings fall back to the portfolio's entity when untagged.
     const entityFilterRaw = typeof req.query.entityId === "string" ? req.query.entityId.trim() : "";
-    const entityFilter = entityFilterRaw && entityMap[entityFilterRaw] ? entityFilterRaw : null;
-    const entityFilterName = entityFilter ? (entityMap[entityFilter] || "").trim().toUpperCase() : null;
+    const entityIdsRaw = typeof req.query.entityIds === "string" ? req.query.entityIds.trim() : "";
+    const requestedEntityIds = entityIdsRaw
+      ? entityIdsRaw.split(",").map(s => s.trim()).filter(Boolean)
+      : entityFilterRaw ? [entityFilterRaw] : [];
+    if (requestedEntityIds.some(id => !entityMap[id])) {
+      return res.status(400).json({ error: "Unknown entity" });
+    }
+    // includeUnassigned=1: untagged rows count toward the filtered total (used
+    // by family-group selections that own the unassigned bucket).
+    const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
+    const entityFilter: Set<string> | null = requestedEntityIds.length > 0 ? new Set(requestedEntityIds) : null;
+    const entityFilterNames: Set<string> | null = entityFilter
+      ? new Set([...entityFilter].map(id => (entityMap[id] || "").trim().toUpperCase()).filter(Boolean))
+      : null;
     const rowMatches = (rowEntityId: string | null | undefined) =>
-      !entityFilter || rowEntityId === entityFilter;
+      !entityFilter || (rowEntityId ? entityFilter.has(rowEntityId) : includeUnassigned);
     // equity_line_holdings carry free-text entityName instead of an entityId.
-    const rowNameMatches = (rawName: string | null | undefined) =>
-      !entityFilterName || (rawName || "").trim().toUpperCase() === entityFilterName;
+    const rowNameMatches = (rawName: string | null | undefined) => {
+      if (!entityFilterNames) return true;
+      const n = (rawName || "").trim().toUpperCase();
+      return n ? entityFilterNames.has(n) : includeUnassigned;
+    };
 
     const isConsolidatedPortfolio = (p: any) => {
       const n = (p.name || "").trim().toUpperCase();
@@ -4508,8 +4540,11 @@ export async function registerRoutes(
       portfolioEntries = portfolioEntries
         .map(entry => {
           const { portfolio, holdings } = entry;
-          const kept = holdings.filter(h => (h.entityId || portfolio.entityId) === entityFilter);
-          if (portfolio.entityId === entityFilter && kept.length === holdings.length) return entry;
+          const kept = holdings.filter(h => {
+            const rowEntityId = h.entityId || portfolio.entityId || "";
+            return rowEntityId ? entityFilter.has(rowEntityId) : includeUnassigned;
+          });
+          if (portfolio.entityId && entityFilter.has(portfolio.entityId) && kept.length === holdings.length) return entry;
           if (kept.length === 0) return null;
           return { ...entry, holdings: kept, partial: true } as any;
         })

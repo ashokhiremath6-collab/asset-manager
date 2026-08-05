@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -75,6 +76,7 @@ function fmtPct(val: number | null | undefined) {
 }
 
 export default function PrivateEquity() {
+  const globalEntityFilter = useEntityFilter();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
@@ -200,7 +202,7 @@ export default function PrivateEquity() {
   };
 
   const filteredFunds = (allFunds || []).filter((f: any) =>
-    filterStatus === "all" || f.status === filterStatus
+    (filterStatus === "all" || f.status === filterStatus) && globalEntityFilter.matchesId(f.entityId)
   );
 
   const entityGroups: Record<string, any[]> = {};
@@ -270,8 +272,29 @@ export default function PrivateEquity() {
     }
   };
 
-  const calledPct = summary?.totalCommitted > 0
-    ? ((summary.totalCalled / summary.totalCommitted) * 100)
+  // When the master entity filter is active, derive summary numbers from the
+  // filtered fund list so cards match the visible rows.
+  const globallyFilteredFunds = (allFunds || []).filter((f: any) => globalEntityFilter.matchesId(f.entityId));
+  const derivedSummary = (() => {
+    const committed = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.committedCapital || 0), 0);
+    const called = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.calledCapital || 0), 0);
+    const nav = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.nav || 0), 0);
+    const distributed = globallyFilteredFunds.reduce((s: number, f: any) => s + (f.distributions || 0), 0);
+    return {
+      totalFunds: globallyFilteredFunds.length,
+      totalCommitted: committed,
+      totalCalled: called,
+      totalNav: nav,
+      totalDistributed: distributed,
+      uncalledCapital: Math.max(committed - called, 0),
+      overallTvpi: called > 0 ? (nav + distributed) / called : 0,
+      overallDpi: called > 0 ? distributed / called : 0,
+    } as any;
+  })();
+  const displaySummary = globalEntityFilter.isActive ? derivedSummary : summary;
+
+  const calledPct = displaySummary?.totalCommitted > 0
+    ? ((displaySummary.totalCalled / displaySummary.totalCommitted) * 100)
     : 0;
 
   if (isLoading) {
@@ -615,9 +638,9 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Committed</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-committed">
-                  {fmtCurrency(summary?.totalCommitted)}
+                  {fmtCurrency(displaySummary?.totalCommitted)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-0.5">{summary?.totalFunds || 0} funds</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{displaySummary?.totalFunds || 0} funds</p>
               </div>
               <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 ml-3">
                 <Briefcase className="size-4 text-primary" />
@@ -631,10 +654,10 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current NAV</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-nav">
-                  {fmtCurrency(summary?.totalNav)}
+                  {fmtCurrency(displaySummary?.totalNav)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Called: {fmtCurrency(summary?.totalCalled)}
+                  Called: {fmtCurrency(displaySummary?.totalCalled)}
                   {calledPct > 0 && <span className="ml-1.5 text-blue-600">{calledPct.toFixed(2)}% drawn</span>}
                 </p>
               </div>
@@ -650,10 +673,10 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">TVPI / DPI</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-tvpi">
-                  {fmtMultiple(summary?.overallTvpi)}
+                  {fmtMultiple(displaySummary?.overallTvpi)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  DPI: {fmtMultiple(summary?.overallDpi)}
+                  DPI: {fmtMultiple(displaySummary?.overallDpi)}
                 </p>
               </div>
               <div className="size-9 rounded-lg bg-violet-500/10 flex items-center justify-center flex-shrink-0 ml-3">
@@ -668,10 +691,10 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Uncalled Capital</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-uncalled">
-                  {fmtCurrency(summary?.uncalledCapital)}
+                  {fmtCurrency(displaySummary?.uncalledCapital)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Distributed: {fmtCurrency(summary?.totalDistributed)}
+                  Distributed: {fmtCurrency(displaySummary?.totalDistributed)}
                 </p>
               </div>
               <div className="size-9 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0 ml-3">

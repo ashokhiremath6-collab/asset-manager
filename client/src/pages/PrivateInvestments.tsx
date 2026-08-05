@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -82,6 +83,7 @@ function gainPct(invested: number | null | undefined, current: number | null | u
 }
 
 export default function PrivateInvestments() {
+  const globalEntityFilter = useEntityFilter();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
@@ -260,7 +262,7 @@ export default function PrivateInvestments() {
   };
 
   const filteredInvestments = (allInvestments || []).filter((i: any) =>
-    filterStatus === "all" || i.status === filterStatus
+    (filterStatus === "all" || i.status === filterStatus) && globalEntityFilter.matchesId(i.entityId)
   );
 
   const entityMap = Object.fromEntries((entities || []).map((e: any) => [e.id, e.name]));
@@ -283,8 +285,28 @@ export default function PrivateInvestments() {
     );
   }
 
-  const totalUnrealizedGainPct = summary?.totalInvested > 0
-    ? ((summary.totalCurrentValue - summary.totalInvested) / summary.totalInvested) * 100
+  // When the master entity filter is active, derive summary numbers from the
+  // filtered investment list so cards match the visible rows.
+  const globallyFiltered = (allInvestments || []).filter((i: any) => globalEntityFilter.matchesId(i.entityId));
+  const derivedSummary = (() => {
+    const invested = globallyFiltered.reduce((s: number, i: any) => s + (i.amountInvested || 0), 0);
+    const current = globallyFiltered.reduce((s: number, i: any) => s + (i.status === "Active" ? (i.currentValuation || 0) : 0), 0);
+    const proceeds = globallyFiltered.reduce((s: number, i: any) => s + (i.exitAmount || 0), 0);
+    return {
+      totalInvestments: globallyFiltered.length,
+      activeCount: globallyFiltered.filter((i: any) => i.status === "Active").length,
+      exitedCount: globallyFiltered.filter((i: any) => i.status === "Exited").length,
+      writtenOffCount: globallyFiltered.filter((i: any) => i.status === "Written Off").length,
+      totalInvested: invested,
+      totalCurrentValue: current,
+      totalExitProceeds: proceeds,
+      overallMoic: invested > 0 ? (current + proceeds) / invested : 0,
+    } as any;
+  })();
+  const displaySummary = globalEntityFilter.isActive ? derivedSummary : summary;
+
+  const totalUnrealizedGainPct = displaySummary?.totalInvested > 0
+    ? ((displaySummary.totalCurrentValue - displaySummary.totalInvested) / displaySummary.totalInvested) * 100
     : 0;
 
   return (
@@ -611,9 +633,9 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-total-invested">
-                  {fmtCurrency(summary?.totalInvested)}
+                  {fmtCurrency(displaySummary?.totalInvested)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-0.5">{summary?.totalInvestments || 0} investments</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{displaySummary?.totalInvestments || 0} investments</p>
               </div>
               <div className="size-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 ml-3">
                 <IndianRupee className="size-4 text-primary" />
@@ -627,7 +649,7 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (Active)</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-current-value">
-                  {fmtCurrency(summary?.totalCurrentValue)}
+                  {fmtCurrency(displaySummary?.totalCurrentValue)}
                 </p>
                 {totalUnrealizedGainPct !== 0 && (
                   <p className={`text-xs mt-0.5 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600 font-semibold" : "text-red-600"}`}>
@@ -648,9 +670,9 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Overall MOIC</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-moic">
-                  {fmtMoic(summary?.overallMoic)}
+                  {fmtMoic(displaySummary?.overallMoic)}
                 </p>
-                <p className="text-xs text-muted-foreground mt-0.5">{summary?.activeCount || 0} active</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{displaySummary?.activeCount || 0} active</p>
               </div>
               <div className="size-9 rounded-lg bg-violet-500/10 flex items-center justify-center flex-shrink-0 ml-3">
                 <CircleDollarSign className="size-4 text-violet-600" />
@@ -664,11 +686,11 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Exits / Write-offs</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-exits">
-                  {summary?.exitedCount || 0} / {summary?.writtenOffCount || 0}
+                  {displaySummary?.exitedCount || 0} / {displaySummary?.writtenOffCount || 0}
                 </p>
-                {(summary?.totalExitProceeds || 0) > 0 && (
+                {(displaySummary?.totalExitProceeds || 0) > 0 && (
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Proceeds: {fmtCurrency(summary.totalExitProceeds)}
+                    Proceeds: {fmtCurrency(displaySummary.totalExitProceeds)}
                   </p>
                 )}
               </div>

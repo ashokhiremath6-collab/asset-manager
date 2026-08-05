@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,32 +45,25 @@ const SECTOR_COLORS = [
 
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
-  // "all" = whole family; otherwise an entity id — every number on the page follows it.
-  const [entityFilter, setEntityFilter] = useState<string>("all");
-  const activeEntityId = entityFilter === "all" ? undefined : entityFilter;
-
-  const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ["entities"],
-    queryFn: api.getEntities,
-  });
+  // The master entity filter (sidebar) drives every number on the page.
+  const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
+  const idsKey = (entityIds ? [...entityIds].sort().join(",") : "") + (includeUnassigned ? ":u1" : "");
 
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard", entityFilter],
-    queryFn: () => api.getDashboard(activeEntityId),
+    queryKey: ["dashboard", idsKey],
+    queryFn: () => api.getDashboard(entityIds, includeUnassigned),
     staleTime: 24 * 60 * 60 * 1000,
     refetchInterval: 24 * 60 * 60 * 1000,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
-    queryKey: ["dashboard-classification", entityFilter],
-    queryFn: () => api.getDashboardClassification(activeEntityId),
+    queryKey: ["dashboard-classification", idsKey],
+    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
     enabled: !!data?.hasSnapshot,
     staleTime: 5 * 60 * 1000,
   });
 
-  const activeEntityName = activeEntityId
-    ? entities.find(e => e.id === activeEntityId)?.name
-    : undefined;
+  const activeEntityName = isActive ? label : undefined;
 
   if (isLoading) {
     return (
@@ -83,20 +77,23 @@ export default function Dashboard() {
   }
 
   const entitySelect = (
-    <Select value={entityFilter} onValueChange={setEntityFilter}>
+    <Select value={selection} onValueChange={setSelection}>
       <SelectTrigger className="w-full md:w-[240px]" data-testid="select-dashboard-entity">
         <SelectValue placeholder="All entities" />
       </SelectTrigger>
       <SelectContent>
         <SelectItem value="all">All entities</SelectItem>
+        {groups.map(g => (
+          <SelectItem key={g.id} value={`group:${g.id}`}>{g.name}</SelectItem>
+        ))}
         {entities.map(e => (
-          <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+          <SelectItem key={e.id} value={`entity:${e.id}`}>{e.name}</SelectItem>
         ))}
       </SelectContent>
     </Select>
   );
 
-  if (!data?.hasSnapshot && entityFilter !== "all") {
+  if (!data?.hasSnapshot && isActive) {
     return (
       <div className="space-y-8 animate-in fade-in duration-500">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">

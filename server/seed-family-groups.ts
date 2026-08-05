@@ -2,9 +2,14 @@ import { db } from "./db";
 import { familyGroups, familyGroupMembers, portfolios, tenants } from "../shared/schema";
 import { eq, and } from "drizzle-orm";
 
+// Old-name → new-name migrations applied in place before upserting.
+const RENAMES: Record<string, string> = {
+  "Ashok Hiremath Family": "Hiremath Family",
+};
+
 const GROUPS = [
   {
-    name: "Ashok Hiremath Family",
+    name: "Hiremath Family",
     color: "#10b981",
     displayOrder: 0,
     isConsolidated: false,
@@ -46,6 +51,22 @@ export async function seedFamilyGroups(): Promise<void> {
   const TENANT_ID = rows[0].id;
 
   const groupIdByName = new Map<string, string>();
+
+  // Apply renames in place so re-seeding doesn't create duplicates.
+  for (const [oldName, newName] of Object.entries(RENAMES)) {
+    const [oldRow] = await db
+      .select()
+      .from(familyGroups)
+      .where(and(eq(familyGroups.tenantId, TENANT_ID), eq(familyGroups.name, oldName)));
+    if (!oldRow) continue;
+    const [newRow] = await db
+      .select()
+      .from(familyGroups)
+      .where(and(eq(familyGroups.tenantId, TENANT_ID), eq(familyGroups.name, newName)));
+    if (newRow) continue; // both exist — leave data alone rather than guess
+    await db.update(familyGroups).set({ name: newName }).where(eq(familyGroups.id, oldRow.id));
+    console.log(`[seed] Family group renamed: "${oldName}" → "${newName}"`);
+  }
 
   for (const g of GROUPS) {
     const existing = await db
@@ -110,7 +131,7 @@ export async function seedFamilyGroups(): Promise<void> {
     "DIRECT_EQUITY",       // Direct stocks (Varun override runs after to reclaim his)
   ];
 
-  const ashokGroupId = groupIdByName.get("Ashok Hiremath Family");
+  const ashokGroupId = groupIdByName.get("Hiremath Family");
   if (ashokGroupId) {
     for (const pType of ASHOK_TYPE_DEFAULTS) {
       const matched = await db

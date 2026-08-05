@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef, useEffect, useCallback, Fragment } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
@@ -132,11 +133,13 @@ export default function DebtFunds() {
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
-  const { data: funds = [], isLoading } = useQuery({
+  const { data: allDebtFunds = [], isLoading } = useQuery({
     queryKey: ["debt-funds"],
     queryFn: async () => { const r = await fetch("/api/debt-funds"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
     staleTime: 0,
   });
+  const globalEntityFilter = useEntityFilter();
+  const funds = allDebtFunds.filter((f: any) => globalEntityFilter.matchesId(f.entityId));
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
@@ -162,8 +165,10 @@ export default function DebtFunds() {
     queryKey: ["debt-fund-consolidated"],
     queryFn: async () => { const r = await fetch("/api/portfolios/debt-fund-consolidated"); if (!r.ok) throw new Error("Failed to fetch"); return r.json(); },
   });
-  const casHoldingsList: any[] = casHoldings?.holdings || [];
-  const casTotalValue: number = casHoldings?.totalValue || 0;
+  const casHoldingsList: any[] = (casHoldings?.holdings || []).filter((h: any) => globalEntityFilter.matchesName(h.entityName));
+  const casTotalValue: number = globalEntityFilter.isActive
+    ? casHoldingsList.reduce((s: number, h: any) => s + (h.currentValue || h.value || 0), 0)
+    : (casHoldings?.totalValue || 0);
 
   const { data: singleFundBorrowers, isLoading: singleFundLoading } = useQuery({
     queryKey: ["debt-fund-borrowers", borrowerFundId],

@@ -16,8 +16,8 @@ async function fetchAPI(path: string, options?: RequestInit) {
 
 export const api = {
   // Dashboard
-  getDashboard: (entityId?: string) =>
-    fetchAPI(`/dashboard${entityId ? `?entityId=${encodeURIComponent(entityId)}` : ""}`),
+  getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+    fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
 
   // Portfolios
   getPortfolios: () => fetchAPI("/portfolios"),
@@ -55,7 +55,8 @@ export const api = {
   },
   confirmAlternativesWealthRegister: (data: { items: any[]; reportDate: string | null }) =>
     fetchAPI("/alternatives/confirm-wealth-register", { method: "POST", body: JSON.stringify(data) }),
-  getForeignSummary: () => fetchAPI("/portfolios/foreign-summary"),
+  getForeignSummary: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+    fetchAPI(`/portfolios/foreign-summary${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
 
   // Entities
@@ -190,8 +191,8 @@ export const api = {
 
   // Themes
   getSnapshotClassification: (snapshotId: string) => fetchAPI(`/snapshots/${snapshotId}/classification`),
-  getDashboardClassification: (entityId?: string) =>
-    fetchAPI(`/dashboard/classification${entityId ? `?entityId=${encodeURIComponent(entityId)}` : ""}`),
+  getDashboardClassification: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+    fetchAPI(`/dashboard/classification${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
 
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),

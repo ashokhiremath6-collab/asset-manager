@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -18,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 export default function MutualFunds() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const globalEntityFilter = useEntityFilter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const excelInputRef = useRef<HTMLInputElement>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -48,7 +50,8 @@ export default function MutualFunds() {
     queryFn: api.getEntities,
   });
 
-  const mfPortfoliosRaw = (allPortfolios || []).filter((p: any) => p.type === "MUTUAL_FUND");
+  const mfPortfoliosRaw = (allPortfolios || []).filter((p: any) =>
+    p.type === "MUTUAL_FUND" && (globalEntityFilter.matchesId(p.entityId) || globalEntityFilter.matchesName(p.entityName)));
   // Deduplicate by name — when the same portfolio name exists across shared-group users,
   // keep only the most recently created one (array is ordered by createdAt ASC, so last wins)
   const mfPortfolios = Object.values(

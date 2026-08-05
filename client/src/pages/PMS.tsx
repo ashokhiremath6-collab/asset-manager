@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -52,6 +53,7 @@ export default function PMS() {
 
   // Filters
   const [entityFilter, setEntityFilter] = useState<string>("all");
+  const globalEntityFilter = useEntityFilter();
   const [fundSearch, setFundSearch] = useState("");
 
   // Sort
@@ -142,8 +144,9 @@ export default function PMS() {
   });
 
   // Summary stats
-  const totalValue = (pmsList || []).reduce((s, p) => s + p.latestValue, 0);
-  const totalStocks = (pmsList || []).reduce((s, p) => s + p.holdingsCount, 0);
+  const globalBase = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
+  const totalValue = globalBase.reduce((s, p) => s + p.latestValue, 0);
+  const totalStocks = globalBase.reduce((s, p) => s + p.holdingsCount, 0);
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
@@ -159,7 +162,7 @@ export default function PMS() {
 
   // Filter + sort
   const filtered = useMemo(() => {
-    let rows = pmsList || [];
+    let rows = (pmsList || []).filter(p => globalEntityFilter.matchesName(p.entityName));
     if (entityFilter !== "all") rows = rows.filter(p => p.entityName === entityFilter);
     if (fundSearch.trim()) {
       const q = fundSearch.trim().toLowerCase();
@@ -184,7 +187,7 @@ export default function PMS() {
       if (primary === 0 && sortKey === "entityName") return cmp(a, b, "name", "asc");
       return primary;
     });
-  }, [pmsList, entityFilter, fundSearch, sortKey, sortDir]);
+  }, [pmsList, entityFilter, fundSearch, sortKey, sortDir, globalEntityFilter]);
 
   const handleSort = (k: SortKey) => {
     if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");

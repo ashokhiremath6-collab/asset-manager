@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -54,6 +55,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [searchQuery, setSearchQuery] = useState("");
   const [sectorFilter, setSectorFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
+  const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
 
   const { data: allPortfolios } = useQuery({
@@ -234,6 +236,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   };
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
+    if (!globalEntityFilter.matchesName(h.entityName)) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (entityFilter !== "all" && (h.entityName || "—") !== entityFilter) return false;
@@ -251,7 +254,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     }
   }, [entityFilter, entityOptions]);
 
-  const totalCurrentValue = (holdings || []).reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
+  const totalCurrentValue = (holdings || [])
+    .filter((h: any) => globalEntityFilter.matchesName(h.entityName))
+    .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   useEffect(() => {
     if (classification && activeSnapshotId) {

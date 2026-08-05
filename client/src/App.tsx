@@ -65,6 +65,7 @@ import ResetPasswordPage from "@/pages/ResetPasswordPage";
 import { SidebarLayout } from "@/components/layout/SidebarLayout";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { PrivacyProvider } from "@/contexts/PrivacyContext";
+import { EntityFilterProvider } from "@/contexts/EntityFilterContext";
 import { Loader2 } from "lucide-react";
 
 function Router() {
@@ -173,9 +174,11 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <PrivacyProvider>
-          <Toaster />
-          <AppContent />
-          <UpdateBanner />
+          <EntityFilterProvider>
+            <Toaster />
+            <AppContent />
+            <UpdateBanner />
+          </EntityFilterProvider>
         </PrivacyProvider>
       </TooltipProvider>
     </QueryClientProvider>

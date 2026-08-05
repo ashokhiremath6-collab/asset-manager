@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -52,10 +53,12 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [showStatement, setShowStatement] = useState(false);
   const Icon = config.icon;
 
-  const { data: holdings = [], isLoading } = useQuery<EquityLineHolding[]>({
+  const { data: allLineHoldings = [], isLoading } = useQuery<EquityLineHolding[]>({
     queryKey: [config.queryKey],
     queryFn: () => fetch(config.apiBase).then((r) => r.json()),
   });
+  const globalEntityFilter = useEntityFilter();
+  const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>

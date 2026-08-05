@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -54,10 +55,12 @@ export default function RealEstate() {
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
 
-  const { data: properties = [], isLoading } = useQuery<RealEstateProperty[]>({
+  const { data: allProperties = [], isLoading } = useQuery<RealEstateProperty[]>({
     queryKey: ["/api/real-estate"],
     queryFn: () => fetch("/api/real-estate").then((r) => r.json()),
   });
+  const globalEntityFilter = useEntityFilter();
+  const properties = allProperties.filter((p) => globalEntityFilter.matchesId((p as any).entityId));
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],

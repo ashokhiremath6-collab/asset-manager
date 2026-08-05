@@ -1,3 +1,4 @@
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -84,7 +85,8 @@ export default function FixedIncome() {
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
 
-  const { data: holdings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
+  const globalEntityFilter = useEntityFilter();
+  const { data: allFiHoldings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
     queryKey: ["/api/fixed-income"],
     queryFn: async () => {
       const res = await fetch("/api/fixed-income", { credentials: "include" });
@@ -92,6 +94,7 @@ export default function FixedIncome() {
       return res.json();
     },
   });
+  const holdings = allFiHoldings.filter((h) => globalEntityFilter.matchesId((h as any).entityId));
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],

@@ -1,4 +1,6 @@
 import { Link, useLocation } from "wouter";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { 
   LayoutDashboard, 
   PieChart, 
@@ -128,6 +130,7 @@ const OTHER_NAV_ITEMS = [
 
 export function SidebarLayout({ children }: SidebarLayoutProps) {
   const [location] = useLocation();
+  const entityFilter = useEntityFilter();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [portfolioExpanded, setPortfolioExpanded] = useState(true);
   const [pmsExpanded, setPmsExpanded] = useState(false);
@@ -390,6 +393,33 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
             <p className="text-xs text-sidebar-foreground/60">Research & Workflow</p>
           </div>
         </div>
+      </div>
+
+      <div className="px-4 pt-3">
+        <Select value={entityFilter.selection} onValueChange={entityFilter.setSelection}>
+          <SelectTrigger data-testid="select-master-entity" className="h-8 text-xs bg-sidebar-accent/40 border-sidebar-border">
+            <SelectValue placeholder="All entities" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All entities</SelectItem>
+            {entityFilter.groups.length > 0 && (
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide">Family groups</SelectLabel>
+                {entityFilter.groups.map((g) => (
+                  <SelectItem key={g.id} value={`group:${g.id}`}>{g.name}</SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+            {entityFilter.entities.length > 0 && (
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide">Entities</SelectLabel>
+                {entityFilter.entities.map((e) => (
+                  <SelectItem key={e.id} value={`entity:${e.id}`}>{e.name}</SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+          </SelectContent>
+        </Select>
       </div>
 
       <nav ref={navScrollRef} onScroll={handleNavScroll} className="flex-1 p-4 space-y-1 overflow-y-auto">
