@@ -19,6 +19,8 @@ export interface ChevronRow {
   groupId: string;
   groupLabel: string;
   irr?: number | null;
+  /** Purchase date shown right after IRR. */
+  purchaseDate?: string | null;
   quantity?: number | null;
   avgCost?: number | null;
   marketPrice?: number | null;
@@ -121,7 +123,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
       <table className="w-full text-sm">
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
-            {["", "IRR %", "Allocation %", "Quantity", "Average Cost", "Market Price", "Purchase Value", "Current Value", "Un-realized Gain/Loss", "Gain/Loss %"].map((label, i) => (
+            {["", "IRR %", "Purchase Date", "Quantity", "Average Cost", "Market Price", "Purchase Value", "Current Value", "Un-realized Gain/Loss", "Gain/Loss %", "Allocation %"].map((label, i) => (
               <th key={i} className={`px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`}>
                 {label}
               </th>
@@ -148,10 +150,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
                   <td className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums">
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                    {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
-                  </td>
-                  <td /><td /><td />
+                  <td /><td /><td /><td />
                   <td className="px-2 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {g.investedRaw > 0 ? fmtTotals(g.invested) : "—"}
                   </td>
@@ -163,6 +162,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
                   </td>
                   <td className={`px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums ${posNeg(g.gainPct ?? 0)}`}>
                     {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
+                  </td>
+                  <td className="px-2 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
                   </td>
                 </tr>
                 {!isCollapsed && g.rows.map((h: ChevronRow) => (
@@ -183,8 +185,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
+                    <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap">
+                      {h.purchaseDate || "—"}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
                       {h.quantity != null ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
@@ -212,6 +214,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.gainPct)}`}>{h.gainPct.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
+                    <td className="px-2 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                      {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
+                    </td>
                   </tr>
                 ))}
               </Fragment>
@@ -234,6 +239,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
             <td className={`px-2 py-2 text-right font-mono text-xs font-bold tabular-nums ${posNeg(grand.currentRaw - sumAllOf(grand.invested))}`}>
               {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
             </td>
+            <td />
           </tr>
         </tfoot>
       </table>

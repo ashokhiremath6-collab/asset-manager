@@ -471,6 +471,7 @@ export default function DebtFunds() {
       avgCost: null,
       marketPrice: f.nav ?? null,
       priceDate: null,
+      purchaseDate: f.purchaseDate ?? null,
       purchaseValue: invested,
       currentValue: f.currentValue ?? null,
       gainValue,
