@@ -1,5 +1,5 @@
-import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState, useRef } from "react";
+import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -13,7 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, Trash2, TrendingUp, Upload, FileSpreadsheet, CheckCircle } from "lucide-react";
+import { Plus, Globe, ArrowRight, Trash2, TrendingUp, Upload, FileSpreadsheet, CheckCircle, ArrowUpDown, ArrowUp, ArrowDown, Users, LayoutGrid, List } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 
@@ -53,6 +53,72 @@ export default function ForeignStocks() {
 
   const foreignPortfolios = (allPortfolios || []).filter((p: any) =>
     p.type === "FOREIGN_STOCKS" && (globalEntityFilter.matchesId(p.entityId) || globalEntityFilter.matchesName(p.entityName)));
+
+  // ── List view state ──────────────────────────────────────────────
+  // Page-local scope filter (same options as the master sidebar filter):
+  // "all" | "group:<id>" | "entity:<id>". Defaults to viewing the whole.
+  const [localScope, setLocalScope] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"list" | "cards">("list");
+  type LrsSortKey = "name" | "portfolioName" | "entityName" | "purchaseValue" | "currentValue" | "irr";
+  const [sortKey, setSortKey] = useState<LrsSortKey>("currentValue");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
+    queryKey: ["/api/family-groups"],
+    queryFn: async () => {
+      const r = await fetch("/api/family-groups", { credentials: "include" });
+      if (!r.ok) return { groups: [], members: [] };
+      return r.json();
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+  const fgGroups = useMemo(() => (fg?.groups || []).slice().sort((a: any, b: any) => a.displayOrder - b.displayOrder), [fg]);
+
+  const { data: lrsHoldings, isLoading: holdingsLoading } = useQuery({
+    queryKey: ["lrs-holdings"],
+    queryFn: async () => {
+      const r = await fetch("/api/portfolios/lrs-holdings", { credentials: "include" });
+      if (!r.ok) throw new Error("Failed to load LRS holdings");
+      return r.json();
+    },
+    staleTime: 60000,
+  });
+
+  const localFilter = useMemo(
+    () => resolveEntitySelection(localScope, entities || [], fgGroups, fg?.members || []),
+    [localScope, entities, fgGroups, fg],
+  );
+
+  const filteredHoldings = useMemo(() => {
+    const rows = (lrsHoldings || []).filter((h: any) =>
+      // Master sidebar filter still applies, then the page-local scope on top.
+      (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
+      (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...rows].sort((a: any, b: any) => {
+      const av = a[sortKey]; const bv = b[sortKey];
+      if (typeof av === "string" || typeof bv === "string")
+        return dir * String(av || "").localeCompare(String(bv || ""));
+      return dir * ((av ?? -Infinity) - (bv ?? -Infinity));
+    });
+  }, [lrsHoldings, globalEntityFilter, localFilter, sortKey, sortDir]);
+
+  // Totals are per-currency — never sum across currencies.
+  const listTotals = useMemo(() => {
+    const byCur: Record<string, { invested: number; current: number }> = {};
+    for (const h of filteredHoldings) {
+      const cur = (h.currency || "INR").toUpperCase();
+      const t = (byCur[cur] ||= { invested: 0, current: 0 });
+      t.invested += h.purchaseValue || 0;
+      t.current += h.currentValue || 0;
+    }
+    return Object.entries(byCur).map(([cur, t]) => ({ cur, ...t }));
+  }, [filteredHoldings]);
+
+  const toggleSort = (k: LrsSortKey) => {
+    if (sortKey === k) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(k); setSortDir(k === "name" || k === "portfolioName" || k === "entityName" ? "asc" : "desc"); }
+  };
 
   const fsIdsKey = (globalEntityFilter.entityIds ? [...globalEntityFilter.entityIds].sort().join(",") : "") + (globalEntityFilter.includeUnassigned ? ":u1" : "");
   const { data: foreignSummary } = useQuery({
@@ -402,6 +468,49 @@ export default function ForeignStocks() {
         </div>
       )}
 
+      {/* Scope filter + view toggle */}
+      {foreignPortfolios.length > 0 && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Users className="size-4 text-muted-foreground" />
+            <Select value={localScope} onValueChange={setLocalScope}>
+              <SelectTrigger className="w-[240px]" data-testid="select-lrs-scope">
+                <SelectValue placeholder="View as..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Whole family — everything</SelectItem>
+                {fgGroups.length > 0 && (
+                  <>
+                    {fgGroups.map((g: any) => (
+                      <SelectItem key={g.id} value={`group:${g.id}`}>{g.name}</SelectItem>
+                    ))}
+                  </>
+                )}
+                {(entities || []).map((e: any) => (
+                  <SelectItem key={e.id} value={`entity:${e.id}`}>{e.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="ml-auto flex items-center rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("list")}
+              data-testid="button-lrs-view-list"
+            >
+              <List className="size-3.5" /> List
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "cards" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("cards")}
+              data-testid="button-lrs-view-cards"
+            >
+              <LayoutGrid className="size-3.5" /> Portfolios
+            </button>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
       ) : foreignPortfolios.length === 0 ? (
@@ -418,12 +527,91 @@ export default function ForeignStocks() {
             </Button>
           </CardContent>
         </Card>
-      ) : (
+      ) : viewMode === "cards" ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {foreignPortfolios.map((p: any) => (
             <ForeignCard key={p.id} portfolio={p} onDelete={() => setConfirmDeleteId(p.id)} />
           ))}
         </div>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            {holdingsLoading ? (
+              <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
+            ) : filteredHoldings.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground text-sm">No holdings match this filter.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border/60">
+                      <LrsSortTh label="Holding" k="name" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <LrsSortTh label="Portfolio" k="portfolioName" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <LrsSortTh label="Entity" k="entityName" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <LrsSortTh label="Invested" k="purchaseValue" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                      <LrsSortTh label="Current Value" k="currentValue" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                      <LrsSortTh label="IRR" k="irr" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredHoldings.map((h: any) => (
+                      <tr
+                        key={h.id}
+                        className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
+                        data-testid={`row-lrs-holding-${h.id}`}
+                        onClick={() => window.location.href = `/foreign-stocks/${h.portfolioId}`}
+                      >
+                        <td className="px-4 py-2.5">
+                          <div className="font-medium truncate max-w-[280px]">{h.name}</div>
+                          {h.ticker && <div className="text-xs text-muted-foreground">{h.ticker}</div>}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant="secondary" className="text-xs font-normal whitespace-nowrap">
+                            {String(h.portfolioName || "").replace(/^LRS\s*[–-]\s*/, "")}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {h.entityName
+                            ? <Badge variant="outline" className="text-xs font-normal whitespace-nowrap">{h.entityName}</Badge>
+                            : <span className="text-muted-foreground/50 text-xs">—</span>}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono text-xs text-muted-foreground whitespace-nowrap" data-private>
+                          {h.purchaseValue != null ? fmtHoldingVal(h.purchaseValue, h.currency) : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap" data-private data-testid={`text-lrs-value-${h.id}`}>
+                          {h.currentValue != null ? fmtHoldingVal(h.currentValue, h.currency) : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {h.irr != null ? (
+                            <span className={`font-mono text-sm tabular-nums ${h.irr >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              {h.irr.toFixed(1)}%
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-border/60 bg-muted/30">
+                      <td className="px-4 py-2.5 font-semibold text-xs uppercase tracking-wider text-muted-foreground" colSpan={3}>
+                        {filteredHoldings.length} holding{filteredHoldings.length !== 1 ? "s" : ""}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
+                        {listTotals.map(t => fmtHoldingVal(t.invested, t.cur)).join(" + ") || "—"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap" data-private data-testid="text-lrs-list-total">
+                        {listTotals.map(t => fmtHoldingVal(t.current, t.cur)).join(" + ") || "—"}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       <ConfirmDialog
@@ -435,6 +623,40 @@ export default function ForeignStocks() {
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
     </div>
+  );
+}
+
+function fmtHoldingVal(val: number, currency: string) {
+  const cur = (currency || "INR").toUpperCase();
+  if (cur === "INR") {
+    if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${Math.round(val).toLocaleString("en-IN")}`;
+  }
+  const sym = cur === "GBP" ? "£" : cur === "EUR" ? "€" : cur === "SGD" ? "S$" : "$";
+  if (Math.abs(val) >= 1e6) return `${sym}${(val / 1e6).toFixed(2)}M`;
+  if (Math.abs(val) >= 1e3) return `${sym}${(val / 1e3).toFixed(1)}K`;
+  return `${sym}${val.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+
+function LrsSortTh({ label, k, sortKey, sortDir, onSort, right }: {
+  label: string; k: string; sortKey: string; sortDir: "asc" | "desc";
+  onSort: (k: any) => void; right?: boolean;
+}) {
+  const active = sortKey === k;
+  return (
+    <th
+      className={`px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground transition-colors ${right ? "text-right" : "text-left"}`}
+      onClick={() => onSort(k)}
+      data-testid={`th-lrs-${k}`}
+    >
+      <span className={`inline-flex items-center gap-1 ${right ? "flex-row-reverse" : ""}`}>
+        {label}
+        {active
+          ? (sortDir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)
+          : <ArrowUpDown className="size-3 opacity-40" />}
+      </span>
+    </th>
   );
 }
 

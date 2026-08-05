@@ -1323,6 +1323,69 @@ export async function registerRoutes(
     }
   });
 
+  // Batch: flattened holdings across all LRS portfolios (latest snapshot each),
+  // powering the LRS list view. Entity/group scoping happens client-side.
+  app.get("/api/portfolios/lrs-holdings", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    try {
+      const [allPortfolios, allEntities] = await Promise.all([
+        storage.getPortfolios(undefined, tenantId),
+        storage.getEntities(undefined, tenantId),
+      ]);
+      const entityMap: Record<string, string> = {};
+      for (const e of allEntities) entityMap[e.id] = e.name;
+      const isConsolidated = (name: string) => {
+        const n = (name || "").trim().toUpperCase();
+        return n.startsWith("ALL ") || n.includes("CONSOLIDATED") || n.includes("COMBINED") || n === "ALL";
+      };
+      const lrsPortfolios = allPortfolios.filter((p: any) =>
+        p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
+      const rows: any[] = [];
+      await Promise.all(lrsPortfolios.map(async (p: any) => {
+        const snaps = await storage.getSnapshotsByPortfolio(p.id);
+        const sortedSnaps = [...snaps].sort((a: any, b: any) => {
+          const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+          if (d !== 0) return d;
+          const ac = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bc = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return bc - ac;
+        });
+        const latest = sortedSnaps[0];
+        if (!latest) return;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        for (const h of holdings) {
+          // Prefer the holding's own entity link; fall back to the portfolio's.
+          const entityId = h.entityId || p.entityId || null;
+          rows.push({
+            id: h.id,
+            name: h.companyName,
+            ticker: h.ticker || null,
+            portfolioId: p.id,
+            portfolioName: p.name,
+            entityId,
+            entityName: entityId ? (entityMap[entityId] || p.entityName || null) : (p.entityName || null),
+            currency: h.currency || p.currency || "USD",
+            quantity: h.quantity ?? null,
+            purchaseValue: h.purchaseValue ?? null,
+            currentValue: h.currentValue ?? null,
+            gainPct: h.gainPct ?? null,
+            irr: typeof h.irr === "number" ? h.irr
+              : (h.rawRowJson ? (() => {
+                  for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {
+                    if (/^\s*x?irr\b/i.test(k)) { const n = parseLenientNumber(v); if (n !== null) return n; }
+                  }
+                  return null;
+                })() : null),
+            asOfDate: latest.asOfDate || null,
+          });
+        }
+      }));
+      res.json(rows);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Batch: all PMS portfolios with entity names and latest snapshot in one call
   app.get("/api/portfolios/pms-list", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

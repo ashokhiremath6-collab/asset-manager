@@ -32,6 +32,64 @@ export interface EntityFilterValue {
 
 const EntityFilterContext = createContext<EntityFilterValue | null>(null);
 
+/**
+ * Resolve a selection string ("all" | "group:<id>" | "entity:<id>") into
+ * entity ids/names + match predicates. Shared by the global sidebar filter
+ * and page-local filters (e.g. the LRS list view) so both scope identically.
+ */
+export function resolveEntitySelection(
+  selection: string,
+  entities: Entity[],
+  groups: FamilyGroup[],
+  members: FamilyGroupMember[],
+) {
+  const norm = (s: string | null | undefined) => (s || "").trim().toUpperCase();
+  let entityIds: string[] | null = null;
+  let includeUnassigned = false;
+  let label = "All entities";
+
+  if (selection.startsWith("entity:")) {
+    const id = selection.slice("entity:".length);
+    const ent = entities.find(e => e.id === id);
+    if (ent) { entityIds = [ent.id]; label = ent.name; }
+  } else if (selection.startsWith("group:")) {
+    const id = selection.slice("group:".length);
+    const group = groups.find(g => g.id === id);
+    if (group) {
+      label = group.name;
+      if (group.isConsolidated) {
+        entityIds = entities.map(e => e.id); // everyone
+        includeUnassigned = true;
+      } else {
+        const memberNames = new Set(members.filter(m => m.groupId === id).map(m => norm(m.entityName)));
+        entityIds = entities.filter(e => memberNames.has(norm(e.name))).map(e => e.id);
+        // The primary family branch (not a Supriya/Varun branch) also owns
+        // untagged rows — same fallback rule the Family Summary uses.
+        includeUnassigned = !["supriya", "varun"].some(k => group.name.toLowerCase().includes(k));
+      }
+    }
+  }
+
+  const idSet = entityIds ? new Set(entityIds) : null;
+  const entityNames = entityIds
+    ? new Set(entities.filter(e => idSet!.has(e.id)).map(e => norm(e.name)))
+    : null;
+
+  const matchesId = (entityId: string | null | undefined) => {
+    if (!idSet) return true;
+    if (!entityId) return includeUnassigned;
+    return idSet.has(entityId);
+  };
+  const matchesName = (entityName: string | null | undefined) => {
+    if (!entityNames) return true;
+    const n = norm(entityName);
+    if (!n || n === "—") return includeUnassigned;
+    return entityNames.has(n);
+  };
+
+  return { entityIds, entityNames, includeUnassigned, matchesId, matchesName, label };
+}
+
 export function EntityFilterProvider({ children }: { children: ReactNode }) {
   const [selection, setSelectionState] = useState<string>(() => {
     try { return localStorage.getItem(STORAGE_KEY) || "all"; } catch { return "all"; }
@@ -74,53 +132,10 @@ export function EntityFilterProvider({ children }: { children: ReactNode }) {
   }, [selection, entities, groups]);
 
   const value = useMemo<EntityFilterValue>(() => {
-    const norm = (s: string | null | undefined) => (s || "").trim().toUpperCase();
-    let entityIds: string[] | null = null;
-    let includeUnassigned = false;
-    let label = "All entities";
-
-    if (selection.startsWith("entity:")) {
-      const id = selection.slice("entity:".length);
-      const ent = entities.find(e => e.id === id);
-      if (ent) { entityIds = [ent.id]; label = ent.name; }
-    } else if (selection.startsWith("group:")) {
-      const id = selection.slice("group:".length);
-      const group = groups.find(g => g.id === id);
-      if (group) {
-        label = group.name;
-        if (group.isConsolidated) {
-          entityIds = entities.map(e => e.id); // everyone
-          includeUnassigned = true;
-        } else {
-          const memberNames = new Set(members.filter(m => m.groupId === id).map(m => norm(m.entityName)));
-          entityIds = entities.filter(e => memberNames.has(norm(e.name))).map(e => e.id);
-          // The primary family branch (not a Supriya/Varun branch) also owns
-          // untagged rows — same fallback rule the Family Summary uses.
-          includeUnassigned = !["supriya", "varun"].some(k => group.name.toLowerCase().includes(k));
-        }
-      }
-    }
-
-    const idSet = entityIds ? new Set(entityIds) : null;
-    const entityNames = entityIds
-      ? new Set(entities.filter(e => idSet!.has(e.id)).map(e => norm(e.name)))
-      : null;
-
-    const matchesId = (entityId: string | null | undefined) => {
-      if (!idSet) return true;
-      if (!entityId) return includeUnassigned;
-      return idSet.has(entityId);
-    };
-    const matchesName = (entityName: string | null | undefined) => {
-      if (!entityNames) return true;
-      const n = norm(entityName);
-      if (!n || n === "—") return includeUnassigned;
-      return entityNames.has(n);
-    };
-
+    const resolved = resolveEntitySelection(selection, entities, groups, members);
     return {
-      selection, setSelection, entityIds, entityNames, includeUnassigned,
-      matchesId, matchesName, isActive: entityIds !== null, label, entities, groups,
+      selection, setSelection, entities, groups, ...resolved,
+      isActive: resolved.entityIds !== null,
     };
   }, [selection, entities, groups, members]);
 
