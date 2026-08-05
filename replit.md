@@ -88,3 +88,6 @@ Equity Decision Desk is a professional equity portfolio management application d
     - `PostgreSQL`
 - **ORM**:
     - `Drizzle ORM`
+## Attached assets hygiene
+- Images (png/jpg/jpeg/gif/webp) in `attached_assets/` are git-ignored — chat screenshots previously bloated git history and broke publishing (413). Document uploads (xlsx/pdf/csv/docx/txt) remain tracked.
+- Periodic cleanup: `find attached_assets -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -mtime +30 -delete` removes screenshots older than 30 days from disk if they pile up.
