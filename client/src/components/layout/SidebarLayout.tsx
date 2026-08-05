@@ -554,7 +554,7 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
 
   return (
     <div className="flex h-screen w-full bg-background overflow-hidden">
-      <aside className="hidden md:block w-64 h-full shrink-0">
+      <aside className="hidden md:block w-56 h-full shrink-0">
         {navContent}
       </aside>
 
@@ -565,14 +565,14 @@ export function SidebarLayout({ children }: SidebarLayoutProps) {
               <Menu className="size-4" />
             </Button>
           </SheetTrigger>
-          <SheetContent side="left" className="p-0 w-64 border-r-sidebar-border bg-sidebar text-sidebar-foreground">
+          <SheetContent side="left" className="p-0 w-56 border-r-sidebar-border bg-sidebar text-sidebar-foreground">
             {navContent}
           </SheetContent>
         </Sheet>
       </div>
 
       <main className="flex-1 h-full overflow-y-auto w-full min-w-0">
-        <div className="min-h-full p-4 pt-16 md:p-8 md:pt-8 max-w-7xl mx-auto space-y-8">
+        <div className="min-h-full p-4 pt-16 md:p-6 md:pt-6 max-w-none mx-auto space-y-6">
           {children}
         </div>
       </main>

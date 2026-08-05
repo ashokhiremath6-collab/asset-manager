@@ -13,7 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
@@ -331,11 +332,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               {activeSnapshot && (
                 <>
                   <Badge variant="outline" className="font-mono text-xs" data-private>
-                    {formatCurrencyPlain(activeSnapshot.totalValue, portfolioCurrency)} total
+                    {formatCurrencyPlain(totalCurrentValue, portfolioCurrency)}{globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
-                  <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" data-testid="button-snapshot-menu">
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
+                        <Trash2 className="h-4 w-4 mr-2" /> Delete snapshot
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </>
               )}
             </div>
