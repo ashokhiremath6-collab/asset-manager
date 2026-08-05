@@ -4,3 +4,16 @@ dist
 server/public
 vite.config.ts.*
 *.tar.gz
+
+# Chat screenshots pasted into agent chat land here and bloat git history.
+# Ignore images only; document uploads (xlsx/pdf/csv/docx/txt) stay tracked.
+attached_assets/*.png
+attached_assets/*.PNG
+attached_assets/*.jpg
+attached_assets/*.JPG
+attached_assets/*.jpeg
+attached_assets/*.JPEG
+attached_assets/*.gif
+attached_assets/*.GIF
+attached_assets/*.webp
+attached_assets/*.WEBP
