@@ -18,4 +18,5 @@
 - [Duplicate entities merge](duplicate-entities-merge.md) — same-name duplicate entities make entity Selects render blank; /api/entities self-heals by merging; new entity_id FK tables must join its refTables.
 - [Publish 413 size failures](deploy-size-413.md) — chat-screenshot bloat in attached_assets breaks the publish upload; images are unreferenced and safe to purge, keep document uploads.
 - [Master entity filter](master-entity-filter.md) — sidebar scope: group members match by NAME; primary/consolidated groups own unassigned rows (includeUnassigned=1); totals must use the same filtered rows as lists.
+- [Dev DB is nearly empty](dev-db-empty.md) — real portfolio data lives only in production; dev checks must self-seed fixtures or they pass vacuously.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
