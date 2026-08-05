@@ -34,9 +34,10 @@ interface AltItem {
   latestValue: number;
   holdingsCount: number;
   asOfDate: string | null;
+  irr: number | null;
 }
 
-type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "asOfDate";
+type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
 
 const ALT_CATEGORIES = ["Commodity", "Debentures", "Insurance/Pension", "Invits", "Jewellery", "Other"];
 
@@ -493,6 +494,7 @@ export default function Alternatives() {
                     <SortTh label="Entity" k="entityName" />
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
+                    <SortTh label="IRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
                   </tr>
@@ -539,6 +541,19 @@ export default function Alternatives() {
                         <span className="font-mono font-semibold text-sm" data-testid={`text-alternative-value-${alt.id}`}>
                           {fmtValue(alt.latestValue, alt.currency)}
                         </span>
+                      </td>
+
+                      <td className="px-4 py-3 text-right">
+                        {alt.irr != null ? (
+                          <span
+                            className={`font-mono text-sm tabular-nums ${alt.irr >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}
+                            data-testid={`text-alternative-irr-${alt.id}`}
+                          >
+                            {alt.irr.toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
 
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">

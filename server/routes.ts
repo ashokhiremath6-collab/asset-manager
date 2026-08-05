@@ -1386,15 +1386,29 @@ export async function registerRoutes(
       const altPortfolios = allPortfolios.filter((p: any) => p.type === "ALTERNATIVES");
       const results = await Promise.all(altPortfolios.map(async (alt: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(alt.id);
-        const latest = snaps[0] || null;
+        const sortedSnaps = [...snaps].sort((a: any, b: any) => {
+          const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+          if (d !== 0) return d;
+          const ac = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bc = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return bc - ac;
+        });
+        const latest = sortedSnaps[0] || null;
         let latestValue = 0;
         let holdingsCount = 0;
         let asOfDate: string | null = null;
+        let irr: number | null = null;
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
+          let irrW = 0, irrA = 0;
+          for (const h of holdings) {
+            const cv = typeof h.currentValue === "number" ? h.currentValue : 0;
+            if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
+          }
+          irr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
         }
         return {
           id: alt.id,

@@ -20,4 +20,5 @@
 - [Master entity filter](master-entity-filter.md) — sidebar scope: group members match by NAME; primary/consolidated groups own unassigned rows (includeUnassigned=1); totals must use the same filtered rows as lists.
 - [Dev DB is nearly empty](dev-db-empty.md) — real portfolio data lives only in production; dev checks must self-seed fixtures or they pass vacuously.
 - [Equity-line free-text names](equity-line-name-matching.md) — equity_line_holdings.entity_name is free text; exact-match filters drop misspelled rows ("Astec Crop Care" vs "…Pvt Ltd") that summary fallback still counts.
+- [Snapshot dates & stated IRR](snapshot-dates-and-irr.md) — as_of_date is free-text ("04-Aug-2026"); never sort lexically; IRR = value-weighted holdings irr → rSI fallback; parse "260.10 *" leniently.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
