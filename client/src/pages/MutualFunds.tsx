@@ -99,9 +99,9 @@ export default function MutualFunds() {
     return (filteredHoldings || []).map((h: any) => ({
       id: h.id,
       name: h.companyName,
-      subLabel: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
-      groupId: h.portfolioId,
-      groupLabel: h.portfolioName || "Unassigned",
+      subLabel: h.portfolioName || null,
+      groupId: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
+      groupLabel: h.entityName && h.entityName !== "Unknown" ? h.entityName : "Unassigned",
       irr: h.irr ?? null,
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
@@ -515,15 +515,43 @@ export default function MutualFunds() {
           </div>
         </>
       ) : (
-        <Card>
-          <CardContent className="p-0">
-            {holdingsLoading ? (
-              <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
-            ) : (
-              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" />
-            )}
-          </CardContent>
-        </Card>
+        <>
+          {!holdingsLoading && filteredHoldings.length > 0 && (() => {
+            const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
+            const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
+            const gain = total - invested;
+            const fmt = (v: number) => Math.abs(v) >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${Math.round(v).toLocaleString("en-IN")}`;
+            return (
+              <Card>
+                <CardContent className="py-4 flex flex-wrap items-center gap-x-8 gap-y-2">
+                  <div>
+                    <p className="text-xs text-muted-foreground">Total Mutual Funds — whole family</p>
+                    <p className="text-2xl font-bold font-mono" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Invested</p>
+                    <p className="text-sm font-semibold font-mono" data-private>{invested > 0 ? fmt(invested) : "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Un-realized Gain/Loss</p>
+                    <p className={`text-sm font-semibold font-mono ${gain >= 0 ? "text-emerald-600" : "text-red-600"}`} data-private>
+                      {invested > 0 ? `${fmt(gain)} (${((gain / invested) * 100).toFixed(2)}%)` : "—"}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })()}
+          <Card>
+            <CardContent className="p-0">
+              {holdingsLoading ? (
+                <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
+              ) : (
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" />
+              )}
+            </CardContent>
+          </Card>
+        </>
       )}
 
       <ConfirmDialog
