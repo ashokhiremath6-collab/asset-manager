@@ -55,7 +55,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [confirmDeleteSnapshot, setConfirmDeleteSnapshot] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sectorFilter, setSectorFilter] = useState("all");
-  const [entityFilter, setEntityFilter] = useState("all");
   const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
@@ -241,7 +240,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     if (!globalEntityFilter.matchesName(h.entityName)) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
-    if (entityFilter !== "all" && (h.entityName || "—") !== entityFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
     return true;
   });
@@ -249,12 +247,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const entityOptions = Array.from(new Set((holdings || []).map((h: any) => h.entityName).filter(Boolean))).sort() as string[];
   const entityChoices = (entitiesList || []) as { id: string; name: string }[];
   const showEntityColumn = (holdings?.length ?? 0) > 0 && (entityChoices.length > 0 || entityOptions.length > 0);
-
-  useEffect(() => {
-    if (entityFilter !== "all" && !entityOptions.includes(entityFilter)) {
-      setEntityFilter("all");
-    }
-  }, [entityFilter, entityOptions]);
 
   const totalCurrentValue = (holdings || [])
     .filter((h: any) => globalEntityFilter.matchesName(h.entityName))
@@ -356,20 +348,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   </Select>
                 ) : null;
               })()}
-              {entityOptions.length > 0 && (
-                <Select value={entityFilter} onValueChange={setEntityFilter}>
-                  <SelectTrigger className="w-[200px]" data-testid="select-entity-filter">
-                    <SelectValue placeholder="All Entities" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Entities ({(holdings || []).length})</SelectItem>
-                    {entityOptions.map((e: string) => {
-                      const count = (holdings || []).filter((h: any) => (h.entityName || "—") === e).length;
-                      return <SelectItem key={e} value={e}>{e} ({count})</SelectItem>;
-                    })}
-                  </SelectContent>
-                </Select>
-              )}
               {!isSubPortfolio && (
                 <Button variant={showNeedsReview ? "default" : "outline"} size="sm" onClick={() => setShowNeedsReview(!showNeedsReview)} data-testid="button-needs-review-filter">
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
