@@ -23,7 +23,7 @@
 import express from "express";
 import { createServer } from "http";
 import { db, pool } from "../server/db";
-import { users, tenantMembers, entities, portfolios, snapshots } from "../shared/schema";
+import { users, tenantMembers, entities, portfolios, snapshots, equityLineHoldings } from "../shared/schema";
 import { eq, inArray } from "drizzle-orm";
 import { registerRoutes } from "../server/routes";
 
@@ -72,7 +72,7 @@ async function main() {
   };
 
   // ── Fixture: seed member-tagged + untagged portfolios when the DB is empty ──
-  const fixtureIds = { entities: [] as string[], portfolios: [] as string[], snapshots: [] as string[] };
+  const fixtureIds = { entities: [] as string[], portfolios: [] as string[], snapshots: [] as string[], equityLines: [] as string[] };
   const seedFixture = async (memberNames: string[]) => {
     console.log(`[fixture] Seeding parity fixture (members: ${memberNames.join(", ")})`);
     const mk = async (name: string | null, value: number) => {
@@ -97,8 +97,18 @@ async function main() {
     // Untagged portfolio: must land in the primary group's bucket on BOTH the
     // Family Summary and a Dashboard filter with includeUnassigned=1.
     await mk(null, 750_000);
+    // Misspelled free-text equity-line row (the "Astec Crop Care" vs
+    // "Astec Crop Care Pvt Ltd" case): entityName matches NO known entity, so
+    // it must fall back to the primary group's bucket on BOTH surfaces.
+    const misspelled = `${memberNames[0]} (misspeled)`;
+    const [el] = await db.insert(equityLineHoldings).values({
+      bucket: "CASH", name: `${FIXTURE_TAG} Bank Cash`, entityName: misspelled,
+      currentValue: 840_000, userId: owner.id, tenantId,
+    }).returning();
+    fixtureIds.equityLines.push(el.id);
   };
   const cleanupFixture = async () => {
+    if (fixtureIds.equityLines.length) await db.delete(equityLineHoldings).where(inArray(equityLineHoldings.id, fixtureIds.equityLines));
     if (fixtureIds.snapshots.length) await db.delete(snapshots).where(inArray(snapshots.id, fixtureIds.snapshots));
     if (fixtureIds.portfolios.length) await db.delete(portfolios).where(inArray(portfolios.id, fixtureIds.portfolios));
     if (fixtureIds.entities.length) await db.delete(entities).where(inArray(entities.id, fixtureIds.entities));

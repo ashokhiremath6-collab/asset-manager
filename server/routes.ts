@@ -35,7 +35,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
-import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup } from "./familySummaryBucketing";
+import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
@@ -4488,16 +4488,21 @@ export async function registerRoutes(
     const includeUnassigned = req.query.includeUnassigned === "1" || req.query.includeUnassigned === "true";
     const entityFilter: Set<string> | null = requestedEntityIds.length > 0 ? new Set(requestedEntityIds) : null;
     const entityFilterNames: Set<string> | null = entityFilter
-      ? new Set([...entityFilter].map(id => (entityMap[id] || "").trim().toUpperCase()).filter(Boolean))
+      ? new Set([...entityFilter].map(id => normalizeEntityName(entityMap[id])).filter(Boolean))
       : null;
     const rowMatches = (rowEntityId: string | null | undefined) =>
       !entityFilter || (rowEntityId ? entityFilter.has(rowEntityId) : includeUnassigned);
     // equity_line_holdings carry free-text entityName instead of an entityId.
-    const rowNameMatches = (rawName: string | null | undefined) => {
-      if (!entityFilterNames) return true;
-      const n = (rawName || "").trim().toUpperCase();
-      return n ? entityFilterNames.has(n) : includeUnassigned;
-    };
+    // Shared rule with the Family Summary bucketing: names that match no known
+    // entity fall into the unassigned bucket instead of being silently dropped.
+    const allKnownEntityNames = new Set(
+      allEntities.map(e => normalizeEntityName(e.name)).filter(Boolean),
+    );
+    const rowNameMatches = makeFreeTextNameMatcher(
+      entityFilterNames,
+      allKnownEntityNames,
+      includeUnassigned,
+    );
 
     const isConsolidatedPortfolio = (p: any) => {
       const n = (p.name || "").trim().toUpperCase();

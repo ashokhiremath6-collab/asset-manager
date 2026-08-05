@@ -53,6 +53,42 @@ export function makeResolveGroupForName(
 }
 
 /**
+ * Dashboard-side twin of makeResolveGroupForName: decide whether a free-text
+ * entityName (equity_line_holdings) matches an entity-filter selection.
+ *
+ * Same resolution/fallback rule as the Family Summary bucketing:
+ *  - name matches a selected entity name → include;
+ *  - name matches some OTHER known entity name → exclude (belongs elsewhere);
+ *  - name is empty or matches NO known entity name (misspelled free text,
+ *    e.g. "Astec Crop Care" vs entity "Astec Crop Care Pvt Ltd") → treat as
+ *    UNASSIGNED, included only when the selection owns the unassigned bucket
+ *    (includeUnassigned=1 — the primary family group), exactly like the
+ *    summary's fallback-to-primary-group rule. Rows must never silently
+ *    vanish from both surfaces' filtered totals.
+ *
+ * All names are compared case-insensitively after trimming; `selectedNames`
+ * and `knownNames` must be normalized with `normalizeEntityName`.
+ */
+export const normalizeEntityName = (s: string | null | undefined): string =>
+  (s ?? "").trim().toUpperCase();
+
+export function makeFreeTextNameMatcher(
+  selectedNames: Set<string> | null,
+  knownNames: Set<string>,
+  includeUnassigned: boolean,
+) {
+  return (rawName: string | null | undefined): boolean => {
+    if (!selectedNames) return true;
+    const n = normalizeEntityName(rawName);
+    if (!n) return includeUnassigned;
+    if (selectedNames.has(n)) return true;
+    // Known entity outside the selection → excluded; unknown free text →
+    // unassigned bucket (falls back like the Family Summary's primary group).
+    return knownNames.has(n) ? false : includeUnassigned;
+  };
+}
+
+/**
  * Bucket rows by resolved group id. Rows with zero/absent value are skipped
  * intentionally (they contribute nothing to totals). Rows whose resolved gid
  * is empty or absent from groupData are counted in `droppedValue` so callers

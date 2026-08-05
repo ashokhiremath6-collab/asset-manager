@@ -15,6 +15,8 @@ import {
   makeResolveGroupForName,
   bucketRowsByGroup,
   sumBucketedValues,
+  makeFreeTextNameMatcher,
+  normalizeEntityName,
 } from "./familySummaryBucketing";
 
 // ── Fixture mirroring the route's data shapes ────────────────────────────────
@@ -137,4 +139,27 @@ test("bucketRowsByGroup surfaces (not hides) value when a resolver regresses", (
   // The dropped value is reported instead of silently vanishing.
   assert.equal(droppedValue, 999);
   assert.equal(sumBucketedValues(byGroup, (r) => r.currentValue), 1);
+});
+
+test("makeFreeTextNameMatcher applies the summary fallback rule to dashboard filters", () => {
+  const selected = new Set(["ASTEC CROP CARE PVT LTD", "ASHOK HIREMATH"].map(normalizeEntityName));
+  const known = new Set(["Astec Crop Care Pvt Ltd", "Ashok Hiremath", "Supriya Hiremath"].map(normalizeEntityName));
+
+  // No filter → everything matches.
+  const noFilter = makeFreeTextNameMatcher(null, known, false);
+  assert.equal(noFilter("anything"), true);
+
+  // Primary-group style selection (owns unassigned bucket).
+  const primary = makeFreeTextNameMatcher(selected, known, true);
+  assert.equal(primary("Astec Crop Care Pvt Ltd"), true); // exact match
+  assert.equal(primary(" astec crop care pvt ltd "), true); // case/space-insensitive
+  assert.equal(primary("Astec Crop Care"), true); // misspelled free text → unassigned → primary
+  assert.equal(primary(""), true); // untagged → unassigned → primary
+  assert.equal(primary("Supriya Hiremath"), false); // known entity outside the selection
+
+  // Non-primary selection (does NOT own the unassigned bucket).
+  const secondary = makeFreeTextNameMatcher(new Set([normalizeEntityName("Supriya Hiremath")]), known, false);
+  assert.equal(secondary("Supriya Hiremath"), true);
+  assert.equal(secondary("Astec Crop Care"), false); // unknown free text stays with the primary group
+  assert.equal(secondary(""), false);
 });
