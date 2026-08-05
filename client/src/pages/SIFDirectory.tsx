@@ -204,9 +204,9 @@ export default function SIFDirectory() {
               {isAdmin && " Use the buttons above to add the first one."}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto md:overflow-x-visible">
               <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-xs uppercase text-muted-foreground">
+                <thead className="sticky top-0 z-20 bg-muted text-xs uppercase text-muted-foreground">
                   <tr>
                     <th className="text-left px-4 py-2">Name</th>
                     <th className="text-left px-4 py-2">AMC</th>

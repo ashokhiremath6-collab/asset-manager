@@ -697,7 +697,7 @@ export default function OpportunityScreener() {
             <Input placeholder="Search ticker / name" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="input-search" />
           </div>
 
-          <div className="border rounded overflow-x-auto">
+          <div className="border rounded overflow-x-auto md:overflow-x-visible">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -918,7 +918,7 @@ export default function OpportunityScreener() {
                 : "Pin tickers from the screener to compare them here."}
             </DialogDescription>
           </DialogHeader>
-          <div className="border rounded overflow-x-auto max-h-[70vh]">
+          <div className="border rounded overflow-x-auto md:overflow-x-visible max-h-[70vh]">
             <Table>
               <TableHeader>
                 <TableRow>

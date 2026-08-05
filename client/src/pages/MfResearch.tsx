@@ -548,7 +548,7 @@ export default function MfResearch() {
                       );
                     })()}
                     <table className="w-full text-sm">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card">
                         <tr className="text-xs text-muted-foreground border-b border-border">
                           <th className="text-left pb-2 font-normal">Period</th>
                           <th className="text-right pb-2 font-normal">Fund</th>
@@ -874,9 +874,9 @@ export default function MfResearch() {
                 </div>
               </CardHeader>
               <CardContent className="px-0 pb-0">
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto md:overflow-x-visible">
                   <table className="w-full text-sm">
-                    <thead className="border-b border-border">
+                    <thead className="sticky top-0 z-20 bg-card border-b border-border">
                       <tr>
                         <th className="text-left pb-2 pl-4 pr-2 font-normal text-xs text-muted-foreground w-8">#</th>
                         <th className="text-left pb-2 pr-4 font-normal text-xs text-muted-foreground">Fund</th>

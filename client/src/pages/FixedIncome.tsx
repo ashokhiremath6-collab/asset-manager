@@ -549,7 +549,7 @@ export default function FixedIncome() {
                 <CardContent>
                   <div className="border rounded-md overflow-auto">
                     <table className="w-full text-sm">
-                      <thead className="bg-muted/50">
+                      <thead className="sticky top-0 z-20 bg-muted">
                         <tr>
                           <th className="text-left p-2 font-medium">Instrument</th>
                           <th className="text-left p-2 font-medium">ISIN</th>
@@ -657,9 +657,9 @@ export default function FixedIncome() {
             </div>
           )}
           {importPreview?.asOfDate && <p className="text-xs text-muted-foreground">As of: {importPreview.asOfDate}</p>}
-          <div className="border rounded-md overflow-x-auto">
+          <div className="border rounded-md overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm">
-              <thead className="bg-muted/50">
+              <thead className="sticky top-0 z-20 bg-muted">
                 <tr className="text-left">
                   <th className="p-2 font-medium">Instrument</th>
                   <th className="p-2 font-medium">Type</th>

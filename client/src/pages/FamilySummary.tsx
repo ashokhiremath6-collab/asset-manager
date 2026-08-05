@@ -187,7 +187,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
   return (
     <div className="rounded-lg border border-border overflow-hidden">
       <table className="w-full text-xs">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border bg-muted/30">
             <th className="text-left px-4 py-2.5 font-medium text-muted-foreground w-[38%]">Portfolio / Asset</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
@@ -348,9 +348,9 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
         <div className="px-5 py-3 border-b border-border">
           <h3 className="text-sm font-semibold">Branch Summary</h3>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto md:overflow-x-visible">
           <table className="w-full text-xs">
-            <thead>
+            <thead className="sticky top-0 z-20 bg-card">
               <tr className="border-b border-border bg-muted/30">
                 <th className="text-left px-5 py-2.5 font-medium text-muted-foreground">Branch</th>
                 <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
@@ -638,9 +638,9 @@ export default function FamilySummary() {
                 Gap total: {fmtCr(unassigned.reduce((s, p) => s + p.currentValue, 0))}
               </span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto md:overflow-x-visible">
               <table className="w-full text-xs">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card">
                   <tr className="text-muted-foreground border-b border-border/50">
                     <th className="text-left pb-1.5 font-medium">Portfolio</th>
                     <th className="text-left pb-1.5 font-medium">Type</th>

@@ -428,9 +428,9 @@ export default function PerformanceScorecard() {
           )}
 
           <div className="rounded-lg border border-border">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto md:overflow-x-visible">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card">
                   <tr className="text-xs uppercase tracking-wide text-muted-foreground">
                     <th className="px-3 py-2.5 text-left font-medium bg-muted sticky top-0 z-10 rounded-tl-lg">Equity Bucket</th>
                     <th className="px-3 py-2.5 text-right font-medium bg-muted sticky top-0 z-10">Value</th>

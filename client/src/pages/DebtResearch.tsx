@@ -1005,9 +1005,9 @@ function LiveFundsSection({ categoryId }: { categoryId: string }) {
         <p className="text-xs text-muted-foreground px-1">Category avg 1Y: <span className="font-semibold text-foreground">{catAvg1y.toFixed(2)}%</span></p>
       )}
       <div className="rounded-lg border border-border/50 overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto md:overflow-x-visible">
           <table className="w-full text-xs">
-            <thead className="bg-muted/40 text-muted-foreground">
+            <thead className="sticky top-0 z-20 bg-muted text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 text-left font-medium">Fund</th>
                 <th className="px-2 py-2 text-right font-medium">1Y</th>
@@ -1155,9 +1155,9 @@ export default function DebtResearch() {
       {/* Table */}
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-card">
                 <tr className="border-b border-border/60 text-xs text-muted-foreground">
                   <th className="px-4 py-3 text-left font-medium">Product</th>
                   <th className="px-3 py-3 text-left font-medium">Type</th>
@@ -1296,7 +1296,7 @@ export default function DebtResearch() {
                       <SectionHeading>After-Tax at Various Yield Points</SectionHeading>
                       <div className="rounded-lg border border-border/50 overflow-hidden -mt-3">
                         <table className="w-full text-xs">
-                          <thead className="bg-muted/40">
+                          <thead className="sticky top-0 z-20 bg-muted">
                             <tr>
                               <th className="px-3 py-2 text-left font-medium text-muted-foreground">Gross Yield</th>
                               <th className="px-3 py-2 text-right font-medium text-muted-foreground">Tax</th>

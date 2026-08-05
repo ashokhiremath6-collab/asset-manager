@@ -249,9 +249,9 @@ function BridgeResults({ bridge, currency }: { bridge: any; currency: string }) 
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-card">
                 <tr className="border-b bg-muted/30 text-xs text-muted-foreground">
                   <th className="text-left px-4 py-2.5 font-medium">Holding</th>
                   <th className="text-right px-4 py-2.5 font-medium">Type</th>

@@ -182,9 +182,9 @@ export default function CorrelationMatrix() {
           <CardTitle>Price Correlation Heatmap</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full border-collapse" data-testid="table-heatmap">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-card">
                 <tr>
                   <th className="p-2 text-xs font-medium text-muted-foreground text-left sticky left-0 bg-card z-10 min-w-[100px]" />
                   {stocks.map((s, j) => (

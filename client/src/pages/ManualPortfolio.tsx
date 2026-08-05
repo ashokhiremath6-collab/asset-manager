@@ -746,9 +746,9 @@ export default function ManualPortfolio() {
                           <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Open Positions</p>
                           <span className="text-xs text-muted-foreground">{openHoldings.length} stock{openHoldings.length !== 1 ? "s" : ""}</span>
                         </div>
-                        <div className="overflow-x-auto">
+                        <div className="overflow-x-auto md:overflow-x-visible">
                           <table className="w-full text-sm">
-                            <thead>
+                            <thead className="sticky top-0 z-20 bg-card">
                               <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                                 <th className="text-left px-5 py-2.5 font-semibold">Stock</th>
                                 <th className="text-right px-4 py-2.5 font-semibold">Qty</th>
@@ -877,9 +877,9 @@ export default function ManualPortfolio() {
                         </button>
                         {showClosedPositions && (
                           <Card className="border-border/60 overflow-hidden">
-                            <div className="overflow-x-auto">
+                            <div className="overflow-x-auto md:overflow-x-visible">
                               <table className="w-full text-sm">
-                                <thead>
+                                <thead className="sticky top-0 z-20 bg-card">
                                   <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                                     <th className="text-left px-5 py-2.5 font-semibold">Stock</th>
                                     <th className="text-right px-4 py-2.5 font-semibold">Invested</th>
@@ -989,9 +989,9 @@ export default function ManualPortfolio() {
                       <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Mutual Fund Holdings</p>
                       <span className="text-xs text-muted-foreground">{mfHoldings.length} fund{mfHoldings.length !== 1 ? "s" : ""}</span>
                     </div>
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto md:overflow-x-visible">
                       <table className="w-full text-sm">
-                        <thead>
+                        <thead className="sticky top-0 z-20 bg-card">
                           <tr className="bg-muted/40 border-b border-border/60 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                             <th className="text-left px-5 py-2.5 font-semibold">Fund</th>
                             <th className="text-right px-4 py-2.5 font-semibold">Units</th>

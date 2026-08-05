@@ -308,9 +308,9 @@ function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; 
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto md:overflow-x-visible">
         <table className="w-full text-sm border-collapse">
-          <thead>
+          <thead className="sticky top-0 z-20 bg-card">
             <tr className="border-b">
               <th className="text-left p-2 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
               {schemes.map((s, i) => (

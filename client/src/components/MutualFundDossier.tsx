@@ -1058,9 +1058,9 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto md:overflow-x-visible">
                         <table className="w-full text-xs">
-                          <thead>
+                          <thead className="sticky top-0 z-20 bg-card">
                             <tr className="border-b border-border/50">
                               <th className="text-left py-2 text-muted-foreground font-medium">Period</th>
                               <th className="text-right py-2 text-muted-foreground font-medium">Fund Return</th>
@@ -1510,7 +1510,7 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto md:overflow-x-visible">
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -2339,7 +2339,7 @@ function HoldingsTab({ companyId }: { companyId: string }) {
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:overflow-x-visible">
             <Table>
               <TableHeader>
                 <TableRow className="text-xs">

@@ -527,9 +527,9 @@ export default function PMS() {
       ) : (
         <Card>
           <CardContent className="p-0">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto md:overflow-x-visible">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card">
                   <tr className="border-b border-border/60">
                     <SortTh label="Fund Name" k="name" />
                     <SortTh label="Entity" k="entityName" />
@@ -688,7 +688,7 @@ export default function PMS() {
               <div className="rounded-lg border border-border/60 overflow-hidden">
                 <div className="max-h-[22rem] overflow-y-auto">
                   <table className="w-full text-sm">
-                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground sticky top-0">
+                    <thead className="sticky top-0 z-20 bg-muted text-[11px] uppercase tracking-wide text-muted-foreground">
                       <tr>
                         <th className="px-3 py-2 text-left w-8">
                           <input

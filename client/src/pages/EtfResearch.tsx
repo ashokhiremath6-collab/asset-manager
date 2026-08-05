@@ -556,9 +556,9 @@ function RegionalExplorer({ onSelectEtf }: { onSelectEtf: (r: EtfSearchResult) =
             <div className="py-8 text-center text-sm text-destructive">Failed to load comparison data.</div>
           )}
           {!compareQ.isLoading && funds.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto md:overflow-x-visible">
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-20 bg-card">
                   <tr className="border-b border-border/60">
                     <th
                       className="pl-4 pr-3 py-2.5 text-left text-xs font-medium text-muted-foreground uppercase tracking-wide cursor-pointer select-none hover:text-foreground transition-colors"

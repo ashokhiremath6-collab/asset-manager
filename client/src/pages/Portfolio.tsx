@@ -751,7 +751,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <Badge variant="destructive">{preview.errors.length} warnings</Badge>
                 )}
               </div>
-              <div className="overflow-x-auto border rounded-lg max-h-[400px]">
+              <div className="overflow-x-auto md:overflow-x-visible border rounded-lg max-h-[400px]">
                 <Table>
                   <TableHeader>
                     <TableRow>

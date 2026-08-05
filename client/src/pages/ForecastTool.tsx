@@ -1573,7 +1573,7 @@ export default function ForecastTool() {
             <CardContent className="p-0">
               <div className="overflow-auto">
                 <table className="w-full text-sm">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-card">
                     <tr className="border-b bg-muted/30">
                       <th className="text-left px-4 py-2.5 text-xs font-medium text-muted-foreground">Scenario</th>
                       <th className="text-left px-3 py-2.5 text-xs font-medium text-muted-foreground">Assumption</th>
@@ -1845,7 +1845,7 @@ export default function ForecastTool() {
             <CardContent className="p-0 pb-2">
               <div className="overflow-auto">
                 <table className="w-full text-xs">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-card">
                     <tr className="border-b bg-muted/30">
                       <th className="text-left px-4 py-2 font-medium text-muted-foreground">PE Multiple</th>
                       {forecast.projections.map((p: any) => (
@@ -2006,7 +2006,7 @@ export default function ForecastTool() {
               {/* Per-scenario overrides */}
               <div className="overflow-auto">
                 <table className="w-full text-xs">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-card">
                     <tr className="text-muted-foreground border-b">
                       <th className="text-left py-1.5 pr-3 font-medium w-16">Scenario</th>
                       <th className="text-center py-1.5 px-1.5 font-medium whitespace-nowrap">EPS Growth %</th>
@@ -2128,7 +2128,7 @@ export default function ForecastTool() {
                 )}
                 <div className="overflow-auto">
                   <table className="w-full text-xs">
-                    <thead>
+                    <thead className="sticky top-0 z-20 bg-card">
                       <tr className="border-b bg-muted/30">
                         <th className="text-left px-4 py-2.5 font-medium text-muted-foreground whitespace-nowrap">Scenario</th>
                         <th className="text-left px-3 py-2.5 font-medium text-muted-foreground">Assumption</th>
@@ -2249,7 +2249,7 @@ export default function ForecastTool() {
                     {hasPE && hasPB && (
                       <div className="overflow-auto">
                         <table className="w-full text-xs">
-                          <thead>
+                          <thead className="sticky top-0 z-20 bg-card">
                             <tr className="border-b bg-muted/30">
                               <th className="text-left px-4 py-2 font-medium text-muted-foreground whitespace-nowrap">
                                 P/B ↓ &nbsp;/&nbsp; P/E →
@@ -2289,7 +2289,7 @@ export default function ForecastTool() {
                     {hasPE && !hasPB && (
                       <div className="overflow-auto">
                         <table className="w-full text-xs">
-                          <thead>
+                          <thead className="sticky top-0 z-20 bg-card">
                             <tr className="border-b bg-muted/30">
                               {sensColsPE.map(col => (
                                 <th key={col.key} className="text-right px-4 py-2 font-medium whitespace-nowrap">
@@ -2316,7 +2316,7 @@ export default function ForecastTool() {
                     {!hasPE && hasPB && (
                       <div className="overflow-auto">
                         <table className="w-full text-xs">
-                          <thead>
+                          <thead className="sticky top-0 z-20 bg-card">
                             <tr className="border-b bg-muted/30">
                               <th className="text-left px-4 py-2 font-medium text-muted-foreground whitespace-nowrap">Scenario</th>
                               <th className="text-right px-3 py-2 font-medium text-muted-foreground whitespace-nowrap">Exit P/B</th>
@@ -2540,7 +2540,7 @@ export default function ForecastTool() {
                   )}
                   <div className="overflow-auto">
                     <table className="w-full text-xs border rounded-md overflow-hidden">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card">
                         <tr className="bg-muted/40 border-b">
                           <th className="text-left px-3 py-2 text-muted-foreground font-medium">Method</th>
                           <th className="text-right px-3 py-2 text-muted-foreground font-medium">Fair Value</th>
@@ -2617,7 +2617,7 @@ export default function ForecastTool() {
                 <CardContent className="space-y-3">
                   <div className="overflow-auto">
                     <table className="w-full text-xs border rounded-md overflow-hidden">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card">
                         <tr className="bg-muted/40 border-b">
                           <th className="text-left px-3 py-2 text-muted-foreground font-medium">Driver</th>
                           {(dr?.years || []).map((y: string) => (
@@ -2820,7 +2820,7 @@ export default function ForecastTool() {
                     </div>
                     <div className="overflow-auto">
                       <table className="w-full text-xs border rounded-md overflow-hidden">
-                        <thead>
+                        <thead className="sticky top-0 z-20 bg-card">
                           <tr className="bg-muted/40 border-b">
                             <th className="text-left px-3 py-2 text-muted-foreground font-medium">As of</th>
                             <th className="text-right px-3 py-2 text-muted-foreground font-medium">Predicted EPS</th>
@@ -2954,7 +2954,7 @@ export default function ForecastTool() {
                   </div>
                   <div className="overflow-auto">
                     <table className="w-full text-xs border rounded-md overflow-hidden">
-                      <thead>
+                      <thead className="sticky top-0 z-20 bg-card">
                         <tr className="bg-muted/40 border-b">
                           <th className="text-left px-3 py-2 text-muted-foreground font-medium">Exit PE</th>
                           {[0.10, 0.12, 0.14].map(r => (
@@ -3235,9 +3235,9 @@ function BalanceSheetStrengthCard({ ticker }: { ticker: string }) {
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto md:overflow-x-visible">
           <table className="w-full text-sm" data-testid="table-balance-sheet-strength">
-            <thead>
+            <thead className="sticky top-0 z-20 bg-card">
               <tr className="text-muted-foreground text-xs border-b">
                 <th className="text-left py-1.5 pr-2 font-medium"></th>
                 {years.map((y, i) => (
@@ -3481,9 +3481,9 @@ function FinancialsPanel({ ticker, currency, historicals, roe, isIndian }: {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto md:overflow-x-visible">
           <table className="w-full text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-20 bg-card">
               <tr className="border-b border-border">
                 <th className="text-left py-2 pr-3 font-semibold text-foreground sticky left-0 bg-card">&nbsp;</th>
                 {years.map(y => (

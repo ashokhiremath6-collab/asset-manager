@@ -744,9 +744,9 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
             {[...Array(2)].map((_, i) => <Skeleton key={i} className="h-4 w-full" />)}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm" data-testid="table-statement-history">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-card">
                 <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-2.5 text-left font-medium">Date</th>
                   <th className="px-4 py-2.5 text-left font-medium">Source</th>

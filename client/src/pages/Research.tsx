@@ -366,7 +366,7 @@ export default function Research() {
 
       {topTabs.length > 1 && (
         <div className="border-b">
-          <div className="flex gap-0 overflow-x-auto">
+          <div className="flex gap-0 overflow-x-auto md:overflow-x-visible">
             {topTabs.map((tab) => (
               <button
                 key={tab.id}

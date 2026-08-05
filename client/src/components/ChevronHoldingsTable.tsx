@@ -117,9 +117,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
   }
 
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto md:overflow-x-visible">
       <table className="w-full text-sm">
-        <thead>
+        <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {["", "IRR %", "Allocation %", "Quantity", "Average Cost", "Market Price", "Purchase Value", "Current Value", "Un-realized Gain/Loss", "Gain/Loss %"].map((label, i) => (
               <th key={i} className={`px-2 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`}>
