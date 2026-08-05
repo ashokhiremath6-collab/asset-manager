@@ -876,6 +876,10 @@ export function parseWealthRegisterEquityBucket(
   const holdings: WealthEquityBucketHolding[] = [];
   let capturing = false;
   let summaryRow: any[] | null = null;
+  // Buckets like STF match a top-level section header ("Short term funds")
+  // rather than an Equity subsection; their expanded exports can contain
+  // interior subgroup headers that must not terminate capture.
+  const bucketIsTopLevel = bucket === "STF";
 
   for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
     const row = rawRows[i];
@@ -895,8 +899,14 @@ export function parseWealthRegisterEquityBucket(
 
     if (!hasQty && !(capturing && hasEntityBlock)) {
       // Header/summary row. Enter capture on the matched subsection; any other
-      // header ends the block.
+      // header ends the block — except that for buckets whose matched header is
+      // itself a top-level section (e.g. "Short term funds"), interior subgroup
+      // headers (like "Liquid Funds") must NOT end capture; only another
+      // top-level section header does.
       if (matcher.test(nameLower)) { capturing = true; summaryRow = row; }
+      else if (capturing && bucketIsTopLevel && !TOP_LEVEL_SECTIONS.has(nameLower)) {
+        // Subgroup header inside the captured top-level section — keep capturing.
+      }
       else capturing = false;
       continue;
     }

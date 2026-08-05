@@ -463,6 +463,19 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const userId = (req.user as any)?.id || "";
       const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
       if (rows.length === 0) return res.status(400).json({ message: "No rows to import" });
+      // A detailed (expanded) Wealth Register import supersedes any previously
+      // imported collapsed group-total row for this bucket — remove those so
+      // totals are not double-counted.
+      const isGroupTotalNote = (n: any) => typeof n === "string" && n.startsWith("Group total");
+      const importingDetail = rows.some(
+        (r) => r?.source === "Wealth Register Report" && !isGroupTotalNote(r?.notes),
+      );
+      if (importingDetail) {
+        const existing = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
+        for (const h of existing) {
+          if (isGroupTotalNote(h.notes)) await storage.deleteEquityLineHolding(h.id);
+        }
+      }
       const created: any[] = [];
       for (const r of rows) {
         const parsed = equityLineBodySchema.safeParse({ ...r, name: String(r?.name || "").trim() });
