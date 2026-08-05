@@ -3249,6 +3249,19 @@ export async function registerRoutes(
       }
       update.entityId = entityId;
     }
+    if ("purchaseDate" in req.body) {
+      const pd = req.body.purchaseDate;
+      if (pd != null && typeof pd !== "string") {
+        res.status(400).json({ message: "purchaseDate must be a string or null" });
+        return;
+      }
+      const trimmed = typeof pd === "string" ? pd.trim() : null;
+      if (trimmed && trimmed.length > 40) {
+        res.status(400).json({ message: "purchaseDate too long" });
+        return;
+      }
+      update.purchaseDate = trimmed || null;
+    }
     const updated = await storage.updateHolding(id, update);
     res.json(updated);
   });

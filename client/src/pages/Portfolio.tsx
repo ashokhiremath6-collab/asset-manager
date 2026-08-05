@@ -418,6 +418,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
+                    purchaseDateEndpoint={(id) => `/api/holdings/${id}`}
                     rows={filteredHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,

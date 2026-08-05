@@ -224,6 +224,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="eh"
+              purchaseDateEndpoint={(id) => `${config.apiBase}/${id}`}
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,

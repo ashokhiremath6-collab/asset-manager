@@ -1,5 +1,8 @@
-import { Fragment, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Pencil } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -50,11 +53,55 @@ function fmtMoney(val: number, cur?: string | null) {
 const posNeg = (v: number) =>
   v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
+  /**
+   * When provided, the Purchase Date cell becomes editable inline. Given a row
+   * id, returns the URL to PATCH with `{ purchaseDate }` (row ids must be the
+   * backing table's ids, e.g. `/api/holdings/:id` or `/api/iifl-investments/:id`).
+   */
+  purchaseDateEndpoint?: (id: string) => string;
 }) {
+  const editablePurchaseDate = !!purchaseDateEndpoint;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [dateInput, setDateInput] = useState("");
+  const originalDateRef = useRef<string>("");
+  const cancelEditRef = useRef(false);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const saveDateMut = useMutation({
+    mutationFn: async ({ id, purchaseDate }: { id: string; purchaseDate: string | null }) => {
+      await apiRequest("PATCH", purchaseDateEndpoint!(id), { purchaseDate });
+      return id;
+    },
+    onSuccess: (id) => {
+      setEditingId((cur) => (cur === id ? null : cur));
+      queryClient.invalidateQueries();
+      toast({ title: "Purchase date saved" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Could not save purchase date", description: err?.message, variant: "destructive" });
+    },
+  });
+
+  const startEdit = (h: ChevronRow) => {
+    if (saveDateMut.isPending) return;
+    cancelEditRef.current = false;
+    originalDateRef.current = h.purchaseDate || "";
+    setDateInput(h.purchaseDate || "");
+    setEditingId(h.id);
+  };
+  // Single commit path: Enter/Escape just blur; blur decides save vs cancel.
+  const commitEdit = (id: string) => {
+    if (cancelEditRef.current) { setEditingId((cur) => (cur === id ? null : cur)); return; }
+    const trimmed = dateInput.trim();
+    if (trimmed === originalDateRef.current.trim()) { setEditingId((cur) => (cur === id ? null : cur)); return; }
+    if (saveDateMut.isPending) return;
+    saveDateMut.mutate({ id, purchaseDate: trimmed || null });
+  };
 
   const { groups, grand, singleCurrency } = useMemo(() => {
     // Totals are aggregated per currency — never summed across currencies.
@@ -185,8 +232,40 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap">
-                      {h.purchaseDate || "—"}
+                    <td
+                      className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap"
+                      onClick={editablePurchaseDate ? (e) => e.stopPropagation() : undefined}
+                    >
+                      {editablePurchaseDate && editingId === h.id ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={dateInput}
+                          onChange={(e) => setDateInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.currentTarget.blur();
+                            if (e.key === "Escape") { cancelEditRef.current = true; e.currentTarget.blur(); }
+                          }}
+                          onBlur={() => commitEdit(h.id)}
+                          placeholder="e.g. 15-Mar-2021"
+                          disabled={saveDateMut.isPending}
+                          className="w-28 px-1 py-0.5 text-xs font-mono text-right bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+                          data-testid={`input-${testIdPrefix}-purchase-date-${h.id}`}
+                        />
+                      ) : editablePurchaseDate ? (
+                        <button
+                          type="button"
+                          onClick={() => startEdit(h)}
+                          className="group inline-flex items-center gap-1 hover:text-foreground"
+                          title="Click to set purchase date"
+                          data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
+                        >
+                          {h.purchaseDate || "—"}
+                          <Pencil className="size-3 opacity-0 group-hover:opacity-60 transition-opacity" />
+                        </button>
+                      ) : (
+                        h.purchaseDate || "—"
+                      )}
                     </td>
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
                       {h.quantity != null ? Math.round(h.quantity).toLocaleString("en-IN") : "—"}
