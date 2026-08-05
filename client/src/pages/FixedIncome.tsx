@@ -41,8 +41,28 @@ const INSTRUMENT_TYPES = [
   { value: "SECURITISED", label: "Securitised Instrument" },
   { value: "PREFERENCE_SHARE", label: "Preference Share" },
   { value: "TAX_FREE_BOND", label: "Tax-Free Bond" },
+  { value: "FIXED_DEPOSIT", label: "Fixed Deposit" },
+  { value: "LOAN", label: "Loan" },
+  { value: "PROVIDENT_FUND", label: "Provident Fund" },
+  { value: "ALTERNATIVE", label: "Alternative" },
   { value: "OTHER", label: "Other" },
 ];
+
+// Section (sub-heading) buckets for the chevron view. Every instrument type
+// rolls up into one of five headings; unknown/other types land in Alternatives.
+function fiBucket(type: string | null | undefined): { id: string; label: string } {
+  switch (type) {
+    case "FIXED_DEPOSIT": return { id: "FIXED_DEPOSITS", label: "Fixed Deposits" };
+    case "LOAN": return { id: "LOANS", label: "Loans" };
+    case "PROVIDENT_FUND": return { id: "PROVIDENT_FUND", label: "Provident Fund" };
+    case "ALTERNATIVE":
+    case "OTHER":
+    case null:
+    case undefined:
+      return { id: "ALTERNATIVES", label: "Alternatives" };
+    default: return { id: "BONDS_DEBENTURES", label: "Bonds & Debentures" };
+  }
+}
 
 function fmtINR(v: number | null | undefined): string {
   if (v == null) return "—";
@@ -250,6 +270,7 @@ export default function FixedIncome() {
 
   const chevronRows: ChevronRow[] = holdings.map((h): ChevronRow => {
     const typeLabel = INSTRUMENT_TYPES.find(t => t.value === h.instrumentType)?.label || (h.instrumentType || "Other").replace(/_/g, " ");
+    const bucket = fiBucket(h.instrumentType);
     // "Purchase Price" is a single free-entry field: some rows hold a total
     // invested amount, others a per-unit price. Pick the interpretation whose
     // magnitude is closer to the (total) current value.
@@ -265,9 +286,9 @@ export default function FixedIncome() {
     return {
       id: h.id,
       name: h.instrumentName,
-      subLabel: (h as any).entityId ? (entityMap.get((h as any).entityId) ?? null) : null,
-      groupId: h.instrumentType || "OTHER",
-      groupLabel: typeLabel,
+      subLabel: [(h as any).entityId ? entityMap.get((h as any).entityId) : null, typeLabel].filter(Boolean).join(" · ") || null,
+      groupId: bucket.id,
+      groupLabel: bucket.label,
       irr: null,
       quantity: h.quantity ?? null,
       avgCost: null,

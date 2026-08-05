@@ -44,6 +44,8 @@ interface BucketConfig {
   queryKey: string;
   icon: React.ComponentType<{ className?: string }>;
   itemLabel: string;
+  /** When set, the chevron view groups all rows under this single sub-heading (entity moves to the sub-label). */
+  sectionLabel?: string;
 }
 
 function EquityHoldingsPage({ config }: { config: BucketConfig }) {
@@ -228,8 +230,9 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,
-                groupId: h.entityName || "Unassigned",
-                groupLabel: h.entityName || "Unassigned",
+                subLabel: config.sectionLabel ? (h.entityName || null) : null,
+                groupId: config.sectionLabel || h.entityName || "Unassigned",
+                groupLabel: config.sectionLabel || h.entityName || "Unassigned",
                 irr: h.irrPct ?? null,
                 quantity: h.quantity ?? null,
                 avgCost: h.avgCost ?? null,
@@ -892,6 +895,7 @@ export function ShortTermFunds() {
         queryKey: "/api/short-term-funds",
         icon: Clock,
         itemLabel: "fund",
+        sectionLabel: "Liquid Funds",
       }}
     />
   );
