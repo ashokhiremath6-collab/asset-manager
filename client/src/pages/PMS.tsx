@@ -33,9 +33,10 @@ interface PmsItem {
   latestValue: number;
   holdingsCount: number;
   asOfDate: string | null;
+  irr: number | null;
 }
 
-type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "asOfDate";
+type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "irr" | "asOfDate";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function fmtValue(val: number, currency = "INR") {
@@ -487,6 +488,7 @@ export default function PMS() {
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
                     <SortTh label="Holdings" k="holdingsCount" right />
+                    <SortTh label="IRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
                   </tr>
@@ -538,6 +540,20 @@ export default function PMS() {
                         <span className="text-sm tabular-nums" data-testid={`text-pms-stocks-${pms.id}`}>
                           {pms.holdingsCount > 0 ? pms.holdingsCount : <span className="text-muted-foreground">—</span>}
                         </span>
+                      </td>
+
+                      {/* IRR */}
+                      <td className="px-4 py-3 text-right">
+                        {pms.irr != null ? (
+                          <span
+                            className={cn("font-mono text-sm tabular-nums", pms.irr >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400")}
+                            data-testid={`text-pms-irr-${pms.id}`}
+                          >
+                            {pms.irr.toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
 
                       {/* As of date */}
