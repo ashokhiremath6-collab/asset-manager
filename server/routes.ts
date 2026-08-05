@@ -1366,8 +1366,11 @@ export async function registerRoutes(
             entityName: entityId ? (entityMap[entityId] || p.entityName || null) : (p.entityName || null),
             currency: h.currency || p.currency || "USD",
             quantity: h.quantity ?? null,
+            avgCost: h.avgCost ?? null,
+            marketPrice: h.marketPrice ?? null,
             purchaseValue: h.purchaseValue ?? null,
             currentValue: h.currentValue ?? null,
+            gainValue: h.gainValue ?? ((h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null),
             gainPct: h.gainPct ?? null,
             irr: typeof h.irr === "number" ? h.irr
               : (h.rawRowJson ? (() => {
