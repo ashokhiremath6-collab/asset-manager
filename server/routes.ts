@@ -1621,7 +1621,15 @@ export async function registerRoutes(
               if (/^\s*x?irr\b/i.test(k)) { const n = parseLenientNumber(v); if (n !== null) { irr = n; break; } }
             }
           }
-          allHoldings.push({ ...h, irr, entityName, portfolioName: p.name, portfolioId: p.id });
+          allHoldings.push({
+            ...h,
+            irr,
+            entityName,
+            portfolioName: p.name,
+            portfolioId: p.id,
+            gainValue: h.gainValue ?? ((h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null),
+            asOfDate: latest.asOfDate || null,
+          });
         }
       }
 
