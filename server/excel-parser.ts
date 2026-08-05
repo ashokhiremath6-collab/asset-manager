@@ -14,10 +14,25 @@ interface ParsedHolding {
   currentValue: number | null;
   gainValue: number | null;
   gainPct: number | null;
+  irr: number | null;
   purchaseDate: string | null;
   needsReview: boolean;
   rawHoldingText: string;
   rawRowJson: Record<string, any>;
+}
+
+// Lenient numeric parse for return columns — statements sometimes render
+// values as strings with annotations, e.g. "260.10 *" or "24.93%".
+export function parseLenientNumber(val: any): number | null {
+  if (typeof val === "number") return isFinite(val) ? val : null;
+  if (typeof val === "string") {
+    const m = val.replace(/,/g, "").match(/-?\d+(\.\d+)?/);
+    if (m) {
+      const n = parseFloat(m[0]);
+      return isFinite(n) ? n : null;
+    }
+  }
+  return null;
 }
 
 function parseExcelDate(val: any): string | null {
@@ -147,6 +162,7 @@ function parsePmsFormat(
     purchaseDate: headers.findIndex(
       (h) => h && /purchase\s*date|investment\s*date|buy\s*date|date\s*of\s*(purchase|investment|buy)/i.test(h)
     ),
+    irr: headers.findIndex((h) => h && /^\s*x?irr\b/i.test(h.trim())),
   };
 
   let asOfDate: string | null = null;
@@ -276,6 +292,7 @@ function parsePmsFormat(
       currentValue,
       gainValue,
       gainPct,
+      irr: colMap.irr >= 0 ? parseLenientNumber(row[colMap.irr]) : null,
       purchaseDate: colMap.purchaseDate >= 0 ? parseExcelDate(row[colMap.purchaseDate]) : null,
       needsReview,
       rawHoldingText: holdingText,
@@ -324,6 +341,7 @@ function parseMfFormat(
   const colPurchaseDate = headers.findIndex(
     (h) => h && /purchase\s*date|investment\s*date|buy\s*date|date\s*of\s*(purchase|investment|buy)/i.test(h)
   );
+  const colIrr = headers.findIndex((h) => h && /^\s*x?irr\b/i.test(String(h).trim()));
 
   if (colScheme < 0) {
     return {
@@ -455,6 +473,7 @@ function parseMfFormat(
       currentValue,
       gainValue,
       gainPct,
+      irr: colIrr >= 0 ? parseLenientNumber(row[colIrr]) : null,
       purchaseDate: colPurchaseDate >= 0 ? parseExcelDate(row[colPurchaseDate]) : null,
       needsReview: !investorName,
       rawHoldingText: schemeName,

@@ -19,7 +19,7 @@ import { storage } from "./storage";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
-import { parseExcelBuffer } from "./excel-parser";
+import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
@@ -1328,8 +1328,8 @@ export async function registerRoutes(
         // Latest = newest statement date (asOfDate), createdAt tie-break — matches scorecard,
         // so a late import of an OLD statement doesn't hijack the displayed value/IRR.
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
-          const ad = a.asOfDate || "", bd = b.asOfDate || "";
-          if (ad !== bd) return ad < bd ? 1 : -1;
+          const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
+          if (d !== 0) return d;
           const ac = a.createdAt ? new Date(a.createdAt).getTime() : 0;
           const bc = b.createdAt ? new Date(b.createdAt).getTime() : 0;
           return bc - ac;
@@ -1951,6 +1951,7 @@ export async function registerRoutes(
           currentValue: h.currentValue,
           gainValue: h.gainValue,
           gainPct: h.gainPct,
+          irr: h.irr ?? null,
           purchaseDate: h.purchaseDate || null,
           needsReview: h.needsReview || needsReview,
           rawHoldingText: h.rawHoldingText,
@@ -2851,7 +2852,18 @@ export async function registerRoutes(
     const enriched = holdings.map((h: any) => {
       const match = companyMap[h.companyName.toLowerCase()] ||
         companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];
-      return { ...h, sector: match?.sector || null, entityName: h.entityId ? (entityMap[h.entityId] || null) : null };
+      // Backfill IRR for holdings imported before the parser captured the "IRR %" column:
+      // pull it from the preserved raw row so old snapshots show IRR without a re-import.
+      let irr = h.irr;
+      if (irr == null && h.rawRowJson && typeof h.rawRowJson === "object") {
+        for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {
+          if (/^\s*x?irr\b/i.test(k)) {
+            const n = parseLenientNumber(v);
+            if (n != null) { irr = n; break; }
+          }
+        }
+      }
+      return { ...h, irr, sector: match?.sector || null, entityName: h.entityId ? (entityMap[h.entityId] || null) : null };
     });
     res.json(enriched);
   });
