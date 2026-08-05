@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Home, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { Home, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
 import type { RealEstateProperty } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -54,6 +55,7 @@ export default function RealEstate() {
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   const { data: allProperties = [], isLoading } = useQuery<RealEstateProperty[]>({
     queryKey: ["/api/real-estate"],
@@ -84,6 +86,31 @@ export default function RealEstate() {
   const totalLoan = properties.reduce((s, p) => s + (p.loanOutstanding || 0), 0);
   const totalGain = totalCurrent - totalPurchase;
   const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : null;
+
+  const chevronRows: ChevronRow[] = properties.map((p): ChevronRow => {
+    const groupLabel = p.propertyType || "Other";
+    const purchaseValue = p.purchasePrice ?? null;
+    const gainValue = purchaseValue != null && p.currentValue != null ? p.currentValue - purchaseValue : null;
+    const gainPctVal = gainPct(p.purchasePrice, p.currentValue);
+    const irr = annualizedIRR(p.purchasePrice, p.currentValue, p.purchaseDate);
+    return {
+      id: p.id,
+      name: p.propertyName,
+      subLabel: (p as any).entityId ? (entityMap.get((p as any).entityId) ?? null) : null,
+      groupId: groupLabel,
+      groupLabel,
+      irr,
+      quantity: null,
+      avgCost: null,
+      marketPrice: null,
+      priceDate: p.purchaseDate ? fmtDate(p.purchaseDate) : null,
+      purchaseValue,
+      currentValue: p.currentValue ?? null,
+      gainValue,
+      gainPct: gainPctVal,
+      currency: "INR",
+    };
+  });
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-6" data-testid="page-real-estate">
@@ -194,6 +221,33 @@ export default function RealEstate() {
         </Card>
       ) : (
         <div className="space-y-3">
+          <div className="flex">
+            <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+              <button
+                className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                onClick={() => setViewMode("chevron")}
+                data-testid="button-re-view-chevron"
+              >
+                <List className="size-3.5" /> Sections
+              </button>
+              <button
+                className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                onClick={() => setViewMode("flat")}
+                data-testid="button-re-view-flat"
+              >
+                <LayoutGrid className="size-3.5" /> Detailed
+              </button>
+            </div>
+          </div>
+
+          {viewMode === "chevron" ? (
+            <Card>
+              <CardContent className="p-0">
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} />
+              </CardContent>
+            </Card>
+          ) : (
+          <>
           {properties.map((property) => {
             const g = gainPct(property.purchasePrice, property.currentValue);
             const irr = annualizedIRR(property.purchasePrice, property.currentValue, property.purchaseDate);
@@ -291,6 +345,8 @@ export default function RealEstate() {
               </Card>
             );
           })}
+          </>
+          )}
         </div>
       )}
     </div>

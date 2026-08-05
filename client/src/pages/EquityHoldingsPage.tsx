@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Briefcase, Building2, Wallet, Clock, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown } from "lucide-react";
+import { Briefcase, Building2, Wallet, Clock, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import type { EquityLineHolding } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -51,6 +52,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showStatement, setShowStatement] = useState(false);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const Icon = config.icon;
 
   const { data: allLineHoldings = [], isLoading } = useQuery<EquityLineHolding[]>({
@@ -184,6 +186,27 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
         </Card>
       </div>
 
+      {!isLoading && holdings.length > 0 && (
+        <div className="flex justify-end">
+          <div className="flex rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("chevron")}
+              data-testid="button-eh-view-chevron"
+            >
+              <List className="size-3.5" /> Sections
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("flat")}
+              data-testid="button-eh-view-flat"
+            >
+              <LayoutGrid className="size-3.5" /> Detailed
+            </button>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -194,6 +217,30 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             <Icon className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
             <p className="text-muted-foreground">No holdings yet.</p>
             <p className="text-sm text-muted-foreground mt-1">Add a holding manually or import from the Wealth Register Excel or a CSV file.</p>
+          </CardContent>
+        </Card>
+      ) : viewMode === "chevron" ? (
+        <Card>
+          <CardContent className="p-0">
+            <ChevronHoldingsTable
+              testIdPrefix="eh"
+              rows={holdings.map((h): ChevronRow => ({
+                id: h.id,
+                name: h.name,
+                groupId: h.entityName || "Unassigned",
+                groupLabel: h.entityName || "Unassigned",
+                irr: h.irrPct ?? null,
+                quantity: h.quantity ?? null,
+                avgCost: h.avgCost ?? null,
+                marketPrice: h.marketPrice ?? null,
+                priceDate: (h as any).asOfDate || h.purchaseDate || null,
+                purchaseValue: h.purchaseValue ?? null,
+                currentValue: h.currentValue ?? null,
+                gainValue: (h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null,
+                gainPct: gainPct(h.purchaseValue, h.currentValue),
+                currency: "INR",
+              }))}
+            />
           </CardContent>
         </Card>
       ) : (

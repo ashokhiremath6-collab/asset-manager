@@ -13,7 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid } from "lucide-react";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
@@ -57,6 +58,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [entityFilter, setEntityFilter] = useState("all");
   const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -373,10 +375,54 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
                 </Button>
               )}
+              <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+                <button
+                  className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  onClick={() => setViewMode("chevron")}
+                  data-testid="button-de-view-chevron"
+                >
+                  <List className="size-3.5" /> Sections
+                </button>
+                <button
+                  className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                  onClick={() => setViewMode("flat")}
+                  data-testid="button-de-view-flat"
+                >
+                  <LayoutGrid className="size-3.5" /> Detailed
+                </button>
+              </div>
             </div>
 
             {loadingHoldings ? (
               <Skeleton className="h-[400px] w-full rounded-lg" />
+            ) : filteredHoldings.length > 0 && viewMode === "chevron" ? (
+              <Card>
+                <CardContent className="p-0">
+                  <ChevronHoldingsTable
+                    testIdPrefix="de"
+                    rows={filteredHoldings.map((h: any): ChevronRow => ({
+                      id: h.id,
+                      name: h.companyName,
+                      subLabel: h.entityName || null,
+                      groupId: h.sector || "Other",
+                      groupLabel: h.sector || "Other",
+                      irr: h.irr ?? null,
+                      quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
+                      avgCost: h.avgCost ?? null,
+                      marketPrice: h.marketPrice ?? null,
+                      priceDate: activeSnapshot?.asOfDate || null,
+                      purchaseValue: h.purchaseValue ?? null,
+                      currentValue: h.currentValue ?? null,
+                      gainValue: h.gainValue ?? null,
+                      gainPct: h.gainPct ?? null,
+                      currency: portfolioCurrency,
+                      onClick: (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
+                        ? undefined
+                        : () => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`),
+                    }))}
+                  />
+                </CardContent>
+              </Card>
             ) : filteredHoldings.length > 0 ? (
               <Card>
                 <CardContent className="p-0">

@@ -17,12 +17,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Trash2, Pencil, TrendingUp,
   IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
   ArrowUpRight, Landmark, Briefcase, Upload, FileSpreadsheet,
-  Loader2, Check, Image
+  Loader2, Check, Image, List, LayoutGrid
 } from "lucide-react";
 
 const STRATEGIES = [
@@ -86,6 +87,7 @@ export default function PrivateEquity() {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [expandedEntities, setExpandedEntities] = useState<Set<string>>(new Set(["all"]));
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [showImport, setShowImport] = useState(false);
   const [importParsing, setImportParsing] = useState(false);
   const [importData, setImportData] = useState<any>(null);
@@ -720,10 +722,61 @@ export default function PrivateEquity() {
             {s === "all" ? "All" : s}
           </Button>
         ))}
+        <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+          <button
+            className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+            onClick={() => setViewMode("chevron")}
+            data-testid="button-pe-view-chevron"
+          >
+            <List className="size-3.5" /> Sections
+          </button>
+          <button
+            className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+            onClick={() => setViewMode("flat")}
+            data-testid="button-pe-view-flat"
+          >
+            <LayoutGrid className="size-3.5" /> Detailed
+          </button>
+        </div>
       </div>
 
-      {/* Funds by Entity */}
-      {filteredFunds.length === 0 ? (
+      {/* Funds — Chevron (default) or Detailed by Entity */}
+      {filteredFunds.length > 0 && viewMode === "chevron" ? (
+        <Card>
+          <CardContent className="p-0">
+            <ChevronHoldingsTable
+              testIdPrefix="pe"
+              rows={filteredFunds.map((fund: any): ChevronRow => {
+                const entity = entities?.find((e: any) => e.id === fund.entityId);
+                const purchase = fund.calledCapital;
+                const current = fund.nav;
+                const gv = current != null && purchase != null ? current - purchase : null;
+                const gp = purchase != null && purchase !== 0 && current != null
+                  ? ((current - purchase) / purchase) * 100
+                  : null;
+                return {
+                  id: fund.id,
+                  name: fund.fundName,
+                  subLabel: entity ? entity.name : null,
+                  groupId: fund.strategy || fund.fundManager || "Other",
+                  groupLabel: fund.strategy || fund.fundManager || "Other",
+                  irr: fund.irr ?? null,
+                  quantity: null,
+                  avgCost: null,
+                  marketPrice: null,
+                  priceDate: null,
+                  purchaseValue: purchase ?? null,
+                  currentValue: current ?? null,
+                  gainValue: gv,
+                  gainPct: gp,
+                  currency: fund.currency || "INR",
+                  onClick: () => openEdit(fund),
+                };
+              })}
+            />
+          </CardContent>
+        </Card>
+      ) : filteredFunds.length === 0 ? (
         <Card>
           <CardContent className="py-16 text-center">
             <Landmark className="size-12 mx-auto text-muted-foreground/40 mb-4" />

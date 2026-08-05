@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X } from "lucide-react";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 
 interface FixedIncomeHolding {
   id: string;
@@ -84,6 +85,7 @@ export default function FixedIncome() {
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   const globalEntityFilter = useEntityFilter();
   const { data: allFiHoldings = [], isLoading } = useQuery<FixedIncomeHolding[]>({
@@ -245,6 +247,40 @@ export default function FixedIncome() {
   for (const h of holdings) {
     (typeGroups[h.instrumentType] ||= []).push(h);
   }
+
+  const chevronRows: ChevronRow[] = holdings.map((h): ChevronRow => {
+    const typeLabel = INSTRUMENT_TYPES.find(t => t.value === h.instrumentType)?.label || (h.instrumentType || "Other").replace(/_/g, " ");
+    // "Purchase Price" is a single free-entry field: some rows hold a total
+    // invested amount, others a per-unit price. Pick the interpretation whose
+    // magnitude is closer to the (total) current value.
+    let purchaseValue: number | null = h.purchasePrice ?? null;
+    if (purchaseValue != null && h.quantity > 1 && h.currentValue) {
+      const perUnitTotal = purchaseValue * h.quantity;
+      const distTotal = Math.abs(Math.log(perUnitTotal / h.currentValue));
+      const distAsIs = Math.abs(Math.log(purchaseValue / h.currentValue));
+      if (distTotal < distAsIs) purchaseValue = perUnitTotal;
+    }
+    const gainValue = purchaseValue != null && h.currentValue != null ? h.currentValue - purchaseValue : null;
+    const gainPctVal = purchaseValue != null && purchaseValue !== 0 && h.currentValue != null ? ((h.currentValue - purchaseValue) / purchaseValue) * 100 : null;
+    return {
+      id: h.id,
+      name: h.instrumentName,
+      subLabel: (h as any).entityId ? (entityMap.get((h as any).entityId) ?? null) : null,
+      groupId: h.instrumentType || "OTHER",
+      groupLabel: typeLabel,
+      irr: null,
+      quantity: h.quantity ?? null,
+      avgCost: null,
+      marketPrice: null,
+      priceDate: null,
+      purchaseValue,
+      currentValue: h.currentValue ?? null,
+      gainValue,
+      gainPct: gainPctVal,
+      currency: "INR",
+      onClick: () => startEdit(h),
+    };
+  });
 
   function handleSubmit() {
     const payload = {
@@ -469,6 +505,33 @@ export default function FixedIncome() {
         </Card>
       ) : (
         <div className="space-y-4">
+          <div className="flex">
+            <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+              <button
+                className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                onClick={() => setViewMode("chevron")}
+                data-testid="button-fi-view-chevron"
+              >
+                <List className="size-3.5" /> Sections
+              </button>
+              <button
+                className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                onClick={() => setViewMode("flat")}
+                data-testid="button-fi-view-flat"
+              >
+                <LayoutGrid className="size-3.5" /> Detailed
+              </button>
+            </div>
+          </div>
+
+          {viewMode === "chevron" ? (
+            <Card>
+              <CardContent className="p-0">
+                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} />
+              </CardContent>
+            </Card>
+          ) : (
+          <>
           {Object.entries(typeGroups).map(([type, items]) => {
             const typeLabel = INSTRUMENT_TYPES.find(t => t.value === type)?.label || type.replace(/_/g, " ");
             const groupTotal = items.reduce((s, h) => s + h.currentValue, 0);
@@ -577,6 +640,8 @@ export default function FixedIncome() {
                 </div>
               </CardContent>
             </Card>
+          )}
+          </>
           )}
         </div>
       )}

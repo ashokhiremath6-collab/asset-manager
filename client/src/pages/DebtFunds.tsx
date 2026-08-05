@@ -15,12 +15,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
-  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2, Trash2
+  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2, Trash2,
+  List, LayoutGrid
 } from "lucide-react";
 
 function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
@@ -115,6 +117,7 @@ export default function DebtFunds() {
   const [showDialog, setShowDialog] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -451,6 +454,32 @@ export default function DebtFunds() {
     categoryGroups[cat].push(f);
   });
 
+  const chevronRows: ChevronRow[] = funds.map((f: any): ChevronRow => {
+    const cat = f.category || "Other";
+    const invested = f.investedAmount ?? null;
+    const gainValue = invested != null && f.currentValue != null ? f.currentValue - invested : null;
+    const gainPctVal = invested != null && invested !== 0 && f.currentValue != null ? ((f.currentValue - invested) / invested) * 100 : null;
+    const irr = computeAnnualizedIRR(f.investedAmount, f.currentValue, f.purchaseDate);
+    return {
+      id: f.id,
+      name: f.fundName,
+      subLabel: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
+      groupId: cat,
+      groupLabel: cat,
+      irr,
+      quantity: f.units ?? null,
+      avgCost: null,
+      marketPrice: f.nav ?? null,
+      priceDate: null,
+      purchaseValue: invested,
+      currentValue: f.currentValue ?? null,
+      gainValue,
+      gainPct: gainPctVal,
+      currency: "INR",
+      onClick: () => openEdit(f),
+    };
+  });
+
   const rateChange = parseFloat(rateChangeInput) || 0;
 
   const handleFetchAllBorrowers = useCallback(async () => {
@@ -689,6 +718,32 @@ export default function DebtFunds() {
               </CardContent>
             </Card>
           ) : (
+            <div className="space-y-4">
+              <div className="flex">
+                <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+                  <button
+                    className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                    onClick={() => setViewMode("chevron")}
+                    data-testid="button-df-view-chevron"
+                  >
+                    <List className="size-3.5" /> Sections
+                  </button>
+                  <button
+                    className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+                    onClick={() => setViewMode("flat")}
+                    data-testid="button-df-view-flat"
+                  >
+                    <LayoutGrid className="size-3.5" /> Detailed
+                  </button>
+                </div>
+              </div>
+              {viewMode === "chevron" ? (
+                <Card>
+                  <CardContent className="p-0">
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} />
+                  </CardContent>
+                </Card>
+              ) : (
             <Card>
               <CardContent className="p-0 overflow-auto max-h-[calc(100vh-280px)]">
                 <Table data-testid="table-debt-funds">
@@ -876,6 +931,8 @@ export default function DebtFunds() {
                 </Table>
               </CardContent>
             </Card>
+              )}
+            </div>
           )}
         </TabsContent>
 

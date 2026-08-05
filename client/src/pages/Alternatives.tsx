@@ -15,10 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Layers, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, Pencil,
-  Loader2, Upload, FileSpreadsheet,
+  Loader2, Upload, FileSpreadsheet, List, LayoutGrid,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
@@ -63,6 +64,9 @@ export default function Alternatives() {
   // Sort
   const [sortKey, setSortKey] = useState<SortKey>("entityName");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // View mode: chevron (grouped sections) is default; flat is the classic table
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -446,6 +450,24 @@ export default function Alternatives() {
               >×</button>
             )}
           </div>
+
+          {/* View toggle */}
+          <div className="flex rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("chevron")}
+              data-testid="button-alt-view-chevron"
+            >
+              <List className="size-3.5" /> Sections
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("flat")}
+              data-testid="button-alt-view-flat"
+            >
+              <LayoutGrid className="size-3.5" /> Detailed
+            </button>
+          </div>
         </div>
       )}
 
@@ -480,6 +502,32 @@ export default function Alternatives() {
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground text-sm">
             No investments match the current filters.
+          </CardContent>
+        </Card>
+      ) : viewMode === "chevron" ? (
+        <Card>
+          <CardContent className="p-0">
+            <ChevronHoldingsTable
+              testIdPrefix="alt"
+              rows={filtered.map((alt): ChevronRow => ({
+                id: alt.id,
+                name: alt.name,
+                subLabel: alt.entityName || null,
+                groupId: alt.category || "Other",
+                groupLabel: alt.category || "Other",
+                irr: alt.irr ?? null,
+                quantity: null,
+                avgCost: null,
+                marketPrice: null,
+                priceDate: alt.asOfDate || null,
+                purchaseValue: null,
+                currentValue: alt.latestValue ?? null,
+                gainValue: null,
+                gainPct: null,
+                currency: alt.currency,
+                onClick: () => { window.location.href = `/pms/${alt.id}`; },
+              }))}
+            />
           </CardContent>
         </Card>
       ) : (

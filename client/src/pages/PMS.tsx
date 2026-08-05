@@ -15,10 +15,11 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
-  FileSpreadsheet, Loader2, Upload,
+  FileSpreadsheet, Loader2, Upload, List, LayoutGrid,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -60,6 +61,9 @@ export default function PMS() {
   // Sort
   const [sortKey, setSortKey] = useState<SortKey>("entityName");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  // View mode: chevron (grouped sections) is default; flat is the classic table
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   // Delete confirm
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -435,6 +439,24 @@ export default function PMS() {
               >×</button>
             )}
           </div>
+
+          {/* View toggle */}
+          <div className="flex rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("chevron")}
+              data-testid="button-pms-view-chevron"
+            >
+              <List className="size-3.5" /> Sections
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("flat")}
+              data-testid="button-pms-view-flat"
+            >
+              <LayoutGrid className="size-3.5" /> Detailed
+            </button>
+          </div>
         </div>
       )}
 
@@ -474,6 +496,32 @@ export default function PMS() {
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground text-sm">
             No portfolios match the current filters.
+          </CardContent>
+        </Card>
+      ) : viewMode === "chevron" ? (
+        <Card>
+          <CardContent className="p-0">
+            <ChevronHoldingsTable
+              testIdPrefix="pms"
+              rows={filtered.map((pms): ChevronRow => ({
+                id: pms.id,
+                name: pms.name,
+                subLabel: pms.entityName || null,
+                groupId: pms.entityName || "Unassigned",
+                groupLabel: pms.entityName || "Unassigned",
+                irr: pms.irr ?? null,
+                quantity: null,
+                avgCost: null,
+                marketPrice: null,
+                priceDate: pms.asOfDate || null,
+                purchaseValue: null,
+                currentValue: pms.latestValue ?? null,
+                gainValue: null,
+                gainPct: null,
+                currency: pms.currency,
+                onClick: () => { window.location.href = `/pms/${pms.id}`; },
+              }))}
+            />
           </CardContent>
         </Card>
       ) : (

@@ -1,0 +1,242 @@
+import { Fragment, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+
+/**
+ * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
+ * asset-section pages so fonts, columns and behavior stay uniform.
+ *
+ * Rows are pre-filtered by the caller; this component groups them, renders
+ * collapsible section rows with value-weighted IRR / allocation / subtotals,
+ * holding rows with the entity in small letters under the name, and a
+ * grand-total footer.
+ */
+export interface ChevronRow {
+  id: string;
+  /** Main description of the investment. */
+  name: string;
+  /** Small letters below the name (typically the entity). */
+  subLabel?: string | null;
+  groupId: string;
+  groupLabel: string;
+  irr?: number | null;
+  quantity?: number | null;
+  avgCost?: number | null;
+  marketPrice?: number | null;
+  /** Shown in small text under the market price (e.g. valuation date). */
+  priceDate?: string | null;
+  purchaseValue?: number | null;
+  currentValue?: number | null;
+  gainValue?: number | null;
+  gainPct?: number | null;
+  currency?: string | null;
+  onClick?: () => void;
+}
+
+function fmtMoney(val: number, cur?: string | null) {
+  const c = (cur || "INR").toUpperCase();
+  if (c === "INR") {
+    if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${Math.round(val).toLocaleString("en-IN")}`;
+  }
+  const sym = c === "GBP" ? "£" : c === "EUR" ? "€" : c === "SGD" ? "S$" : c === "USD" ? "$" : `${c} `;
+  if (Math.abs(val) >= 1e6) return `${sym}${(val / 1e6).toFixed(2)}M`;
+  if (Math.abs(val) >= 1e3) return `${sym}${(val / 1e3).toFixed(1)}K`;
+  return `${sym}${val.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+
+const posNeg = (v: number) =>
+  v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
+
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron" }: {
+  rows: ChevronRow[];
+  testIdPrefix?: string;
+}) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  const { groups, grand, singleCurrency } = useMemo(() => {
+    // Totals are aggregated per currency — never summed across currencies.
+    const addTo = (m: Record<string, number>, cur: string, v: number) => { m[cur] = (m[cur] || 0) + v; };
+    const curOf = (h: ChevronRow) => (h.currency || "INR").toUpperCase();
+    const byGroup = new Map<string, any>();
+    for (const h of rows) {
+      let g = byGroup.get(h.groupId);
+      if (!g) {
+        g = { id: h.groupId, label: h.groupLabel || "Unassigned", rows: [] as ChevronRow[], invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, irrW: 0, irrA: 0 };
+        byGroup.set(h.groupId, g);
+      }
+      g.rows.push(h);
+      const cur = curOf(h);
+      addTo(g.invested, cur, h.purchaseValue || 0);
+      addTo(g.current, cur, h.currentValue || 0);
+      addTo(g.gain, cur, h.gainValue ?? ((h.currentValue || 0) - (h.purchaseValue || 0)));
+      if (typeof h.irr === "number" && (h.currentValue || 0) > 0) {
+        g.irrA += h.irr * (h.currentValue as number); g.irrW += h.currentValue as number;
+      }
+    }
+    const currencies = new Set(rows.map(curOf));
+    const singleCurrency = currencies.size <= 1 ? (currencies.values().next().value || "INR") : null;
+    const sumAll = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
+    const groups = Array.from(byGroup.values());
+    const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, currentRaw: 0 };
+    for (const g of groups) {
+      g.rows.sort((a: ChevronRow, b: ChevronRow) => (b.currentValue || 0) - (a.currentValue || 0));
+      g.irr = g.irrW > 0 ? g.irrA / g.irrW : null;
+      const inv = sumAll(g.invested);
+      // Gain % only meaningful within a single currency.
+      g.gainPct = singleCurrency && inv > 0 ? (sumAll(g.gain) / inv) * 100 : null;
+      g.currentRaw = sumAll(g.current);
+      g.investedRaw = inv;
+      for (const [c, v] of Object.entries(g.invested)) addTo(grand.invested, c, v as number);
+      for (const [c, v] of Object.entries(g.current)) addTo(grand.current, c, v as number);
+      for (const [c, v] of Object.entries(g.gain)) addTo(grand.gain, c, v as number);
+    }
+    groups.sort((a, b) => b.currentRaw - a.currentRaw);
+    grand.currentRaw = sumAll(grand.current);
+    // Allocation % is a ratio, valid only when everything shares one currency.
+    for (const g of groups) g.allocationPct = singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
+    return { groups, grand, singleCurrency };
+  }, [rows]);
+
+  const fmtTotals = (m: Record<string, number>) => {
+    const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
+    if (parts.length === 0) return "—";
+    return parts.map(([c, v]) => fmtMoney(v, c)).join(" + ");
+  };
+  const sumAllOf = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
+
+  const toggle = (id: string) =>
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  if (rows.length === 0) {
+    return <div className="text-center py-12 text-muted-foreground text-sm">No holdings match this filter.</div>;
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border/60">
+            {["", "IRR %", "Allocation %", "Quantity", "Average Cost", "Market Price", "Purchase Value", "Current Value", "Un-realized Gain/Loss", "Gain/Loss %"].map((label, i) => (
+              <th key={i} className={`px-3 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap ${i === 0 ? "text-left" : "text-right"}`}>
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g: any) => {
+            const isCollapsed = collapsed.has(g.id);
+            return (
+              <Fragment key={g.id}>
+                <tr
+                  className="border-b border-border/40 bg-muted/30 hover:bg-muted/50 transition-colors cursor-pointer"
+                  onClick={() => toggle(g.id)}
+                  data-testid={`row-${testIdPrefix}-group-${g.id}`}
+                >
+                  <td className="px-3 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      {isCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                      {g.label}
+                      <span className="text-xs font-normal text-muted-foreground ml-1">({g.rows.length})</span>
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums">
+                    {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
+                  </td>
+                  <td /><td /><td />
+                  <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
+                    {g.investedRaw > 0 ? fmtTotals(g.invested) : "—"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
+                    {fmtTotals(g.current)}
+                  </td>
+                  <td className={`px-3 py-2.5 text-right font-mono text-xs font-semibold whitespace-nowrap ${posNeg(sumAllOf(g.gain))}`} data-private>
+                    {g.investedRaw > 0 ? fmtTotals(g.gain) : "—"}
+                  </td>
+                  <td className={`px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums ${posNeg(g.gainPct ?? 0)}`}>
+                    {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
+                  </td>
+                </tr>
+                {!isCollapsed && g.rows.map((h: ChevronRow) => (
+                  <tr
+                    key={h.id}
+                    className={`border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors ${h.onClick ? "cursor-pointer" : ""}`}
+                    data-testid={`row-${testIdPrefix}-holding-${h.id}`}
+                    onClick={h.onClick}
+                  >
+                    <td className="px-3 py-2 pl-9">
+                      <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
+                      {h.subLabel && (
+                        <div className="text-[11px] text-muted-foreground lowercase mt-0.5">{h.subLabel.toLowerCase()}</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      {h.irr != null ? (
+                        <span className={`font-mono text-xs tabular-nums ${posNeg(h.irr)}`}>{h.irr.toFixed(2)}%</span>
+                      ) : <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                      {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                      {h.quantity != null ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap" data-private>
+                      {h.avgCost != null ? h.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <div className="font-mono text-xs tabular-nums" data-private>
+                        {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
+                      </div>
+                      {h.priceDate && <div className="text-[10px] text-muted-foreground">({h.priceDate})</div>}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
+                      {h.purchaseValue != null ? fmtMoney(h.purchaseValue, h.currency) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
+                      {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                    </td>
+                    <td className={`px-3 py-2 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>
+                      {h.gainValue != null ? fmtMoney(h.gainValue, h.currency) : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      {h.gainPct != null ? (
+                        <span className={`font-mono text-xs tabular-nums ${posNeg(h.gainPct)}`}>{h.gainPct.toFixed(2)}%</span>
+                      ) : <span className="text-muted-foreground">—</span>}
+                    </td>
+                  </tr>
+                ))}
+              </Fragment>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="border-t-2 border-border/60 bg-muted/40">
+            <td className="px-3 py-2.5 font-bold text-xs uppercase tracking-wider">Total</td>
+            <td /><td /><td /><td /><td />
+            <td className="px-3 py-2.5 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
+              {sumAllOf(grand.invested) > 0 ? fmtTotals(grand.invested) : "—"}
+            </td>
+            <td className="px-3 py-2.5 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
+              {fmtTotals(grand.current)}
+            </td>
+            <td className={`px-3 py-2.5 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(sumAllOf(grand.gain))}`} data-private>
+              {sumAllOf(grand.invested) > 0 ? fmtTotals(grand.gain) : "—"}
+            </td>
+            <td className={`px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums ${posNeg(grand.currentRaw - sumAllOf(grand.invested))}`}>
+              {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}

@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Shield, Plus, Trash2, Edit2, Loader2, IndianRupee } from "lucide-react";
+import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { Shield, Plus, Trash2, Edit2, Loader2, IndianRupee, List, LayoutGrid } from "lucide-react";
 import type { InsurancePolicy } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -23,6 +24,7 @@ export default function InsurancePolicies() {
   const queryClient = useQueryClient();
   const [editingPolicy, setEditingPolicy] = useState<InsurancePolicy | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
 
   const { data: allPolicies = [], isLoading } = useQuery<InsurancePolicy[]>({
     queryKey: ["/api/insurance-policies"],
@@ -107,6 +109,27 @@ export default function InsurancePolicies() {
         </Card>
       </div>
 
+      {policies.length > 0 && (
+        <div className="flex items-center">
+          <div className="ml-auto flex rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("chevron")}
+              data-testid="button-ins-view-chevron"
+            >
+              <List className="size-3.5" /> Sections
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("flat")}
+              data-testid="button-ins-view-flat"
+            >
+              <LayoutGrid className="size-3.5" /> Detailed
+            </button>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -117,6 +140,31 @@ export default function InsurancePolicies() {
             <Shield className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
             <p className="text-muted-foreground">No insurance policies yet.</p>
             <p className="text-sm text-muted-foreground mt-1">Add policies manually or import from CAS statement.</p>
+          </CardContent>
+        </Card>
+      ) : viewMode === "chevron" ? (
+        <Card>
+          <CardContent className="p-0">
+            <ChevronHoldingsTable
+              testIdPrefix="ins"
+              rows={policies.map((policy): ChevronRow => ({
+                id: policy.id,
+                name: policy.policyName,
+                subLabel: (policy as any).entityId ? entityMap.get((policy as any).entityId) || null : null,
+                groupId: policy.insurer || "Other",
+                groupLabel: policy.insurer || "Other",
+                irr: null,
+                quantity: null,
+                avgCost: null,
+                marketPrice: null,
+                priceDate: null,
+                purchaseValue: null,
+                currentValue: policy.currentValue ?? null,
+                gainValue: null,
+                gainPct: null,
+                currency: "INR",
+              }))}
+            />
           </CardContent>
         </Card>
       ) : (
