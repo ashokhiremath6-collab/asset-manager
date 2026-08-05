@@ -252,6 +252,36 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     .filter((h: any) => globalEntityFilter.matchesName(h.entityName))
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
+  // The server classification covers the whole snapshot. When the sidebar
+  // master entity filter is active, re-scope each classification row's value
+  // to only the filtered holdings (joined by ticker/company name) and drop
+  // rows that have no value in scope, recomputing percentages.
+  const scopedClassification = (() => {
+    if (!classification || !globalEntityFilter.isActive) return classification;
+    const byTicker = new Map<string, any>();
+    const byName = new Map<string, any>();
+    const values = new Map<any, number>();
+    for (const row of classification) {
+      if (row.ticker) byTicker.set(String(row.ticker).toUpperCase(), row);
+      if (row.companyName) byName.set(String(row.companyName).toUpperCase(), row);
+      values.set(row, 0);
+    }
+    for (const h of holdings || []) {
+      if (!globalEntityFilter.matchesName(h.entityName)) continue;
+      const row =
+        (h.ticker && byTicker.get(String(h.ticker).toUpperCase())) ||
+        (h.companyName && byName.get(String(h.companyName).toUpperCase()));
+      if (row) values.set(row, (values.get(row) || 0) + (h.currentValue || 0));
+    }
+    const kept = classification.filter((row: any) => (values.get(row) || 0) > 0);
+    const total = kept.reduce((s: number, row: any) => s + (values.get(row) || 0), 0);
+    return kept.map((row: any) => ({
+      ...row,
+      value: values.get(row) || 0,
+      portfolioPct: total > 0 ? ((values.get(row) || 0) / total) * 100 : 0,
+    }));
+  })();
+
   useEffect(() => {
     if (classification && activeSnapshotId) {
       queryClient.invalidateQueries({ queryKey: ["holdings", activeSnapshotId] });
@@ -630,12 +660,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Skeleton className="h-[300px] w-full rounded-lg" />
                 <Skeleton className="h-[400px] w-full rounded-lg" />
               </div>
-            ) : classification && classification.length > 0 ? (
-              <ClassificationView data={classification} currency={portfolioCurrency} />
+            ) : scopedClassification && scopedClassification.length > 0 ? (
+              <ClassificationView data={scopedClassification} currency={portfolioCurrency} />
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  No classification data available.
+                  {globalEntityFilter.isActive && classification && classification.length > 0
+                    ? `No classified holdings for ${globalEntityFilter.label}.`
+                    : "No classification data available."}
                 </CardContent>
               </Card>
             )}
@@ -647,12 +679,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Skeleton className="h-[300px] w-full rounded-lg" />
                 <Skeleton className="h-[400px] w-full rounded-lg" />
               </div>
-            ) : classification && classification.length > 0 ? (
-              <IndustryView data={classification} currency={portfolioCurrency} />
+            ) : scopedClassification && scopedClassification.length > 0 ? (
+              <IndustryView data={scopedClassification} currency={portfolioCurrency} />
             ) : (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  No industry classification data available.
+                  {globalEntityFilter.isActive && classification && classification.length > 0
+                    ? `No industry data for ${globalEntityFilter.label}.`
+                    : "No industry classification data available."}
                 </CardContent>
               </Card>
             )}
