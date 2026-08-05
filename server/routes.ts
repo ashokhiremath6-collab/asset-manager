@@ -1610,7 +1610,15 @@ export async function registerRoutes(
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unknown";
           entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
-          allHoldings.push({ ...h, entityName, portfolioName: p.name });
+          // Backfill stated IRR from the raw statement row for rows imported
+          // before the parser captured the "IRR %" column.
+          let irr: number | null = typeof h.irr === "number" ? h.irr : null;
+          if (irr === null && h.rawRowJson) {
+            for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {
+              if (/^\s*x?irr\b/i.test(k)) { const n = parseLenientNumber(v); if (n !== null) { irr = n; break; } }
+            }
+          }
+          allHoldings.push({ ...h, irr, entityName, portfolioName: p.name, portfolioId: p.id });
         }
       }
 

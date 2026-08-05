@@ -1,5 +1,5 @@
-import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState, useRef } from "react";
+import { useEntityFilter, resolveEntitySelection } from "@/contexts/EntityFilterContext";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Layers } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Layers, ArrowUpDown, ArrowUp, ArrowDown, List, LayoutGrid } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 export default function MutualFunds() {
@@ -61,10 +61,70 @@ export default function MutualFunds() {
     }, {})
   );
 
+  // ── List view state (mirrors the LRS page) ─────────────────────────
+  const [localScope, setLocalScope] = useState<string>("all");
+  const [viewMode, setViewMode] = useState<"list" | "cards">("list");
+  type MfSortKey = "companyName" | "portfolioName" | "entityName" | "purchaseValue" | "currentValue" | "gainPct" | "irr";
+  const [sortKey, setSortKey] = useState<MfSortKey>("currentValue");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const { data: fg } = useQuery<{ groups: any[]; members: any[] }>({
+    queryKey: ["/api/family-groups"],
+    queryFn: async () => {
+      const r = await fetch("/api/family-groups", { credentials: "include" });
+      if (!r.ok) return { groups: [], members: [] };
+      return r.json();
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+  const fgGroups = useMemo(() => (fg?.groups || []).slice().sort((a: any, b: any) => a.displayOrder - b.displayOrder), [fg]);
+
+  const { data: mfConsolidated, isLoading: holdingsLoading } = useQuery({
+    queryKey: ["mf-consolidated"],
+    queryFn: () => api.getMfConsolidated(),
+    staleTime: 60000,
+  });
+
+  const localFilter = useMemo(
+    () => resolveEntitySelection(localScope, entities || [], fgGroups, fg?.members || []),
+    [localScope, entities, fgGroups, fg],
+  );
+
+  const filteredHoldings = useMemo(() => {
+    const rows = (mfConsolidated?.holdings || []).filter((h: any) =>
+      (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
+      (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...rows].sort((a: any, b: any) => {
+      const av = a[sortKey]; const bv = b[sortKey];
+      if (typeof av === "string" || typeof bv === "string")
+        return dir * String(av || "").localeCompare(String(bv || ""));
+      return dir * ((av ?? -Infinity) - (bv ?? -Infinity));
+    });
+  }, [mfConsolidated, globalEntityFilter, localFilter, sortKey, sortDir]);
+
+  const listTotals = useMemo(() => {
+    let invested = 0, current = 0;
+    for (const h of filteredHoldings) { invested += h.purchaseValue || 0; current += h.currentValue || 0; }
+    return { invested, current };
+  }, [filteredHoldings]);
+
+  const toggleSort = (k: MfSortKey) => {
+    if (sortKey === k) setSortDir(d => d === "asc" ? "desc" : "asc");
+    else { setSortKey(k); setSortDir(k === "companyName" || k === "portfolioName" || k === "entityName" ? "asc" : "desc"); }
+  };
+
+  const fmtInr = (val: number) => {
+    if (Math.abs(val) >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
+    if (Math.abs(val) >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
+    return `₹${Math.round(val).toLocaleString("en-IN")}`;
+  };
+
   const createMutation = useMutation({
     mutationFn: (data: any) => api.createPortfolio({ ...data, type: "MUTUAL_FUND" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] });
       setShowCreate(false);
       setNewFund({ name: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
       toast({ title: "Mutual fund portfolio created" });
@@ -76,6 +136,7 @@ export default function MutualFunds() {
     mutationFn: (id: string) => api.deletePortfolio(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] });
       toast({ title: "Mutual fund portfolio deleted" });
     },
   });
@@ -150,6 +211,7 @@ export default function MutualFunds() {
         sourceName: importSource,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["mf-consolidated"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast({
         title: "Import successful",
@@ -383,6 +445,44 @@ export default function MutualFunds() {
         </div>
       </div>
 
+      {mfPortfolios.length > 0 && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Users className="size-4 text-muted-foreground" />
+            <Select value={localScope} onValueChange={setLocalScope}>
+              <SelectTrigger className="w-[240px]" data-testid="select-mf-scope">
+                <SelectValue placeholder="View as..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Whole family — everything</SelectItem>
+                {fgGroups.map((g: any) => (
+                  <SelectItem key={g.id} value={`group:${g.id}`}>{g.name}</SelectItem>
+                ))}
+                {(entities || []).map((e: any) => (
+                  <SelectItem key={e.id} value={`entity:${e.id}`}>{e.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="ml-auto flex items-center rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("list")}
+              data-testid="button-mf-view-list"
+            >
+              <List className="size-3.5" /> List
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "cards" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("cards")}
+              data-testid="button-mf-view-cards"
+            >
+              <LayoutGrid className="size-3.5" /> Portfolios
+            </button>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
       ) : mfPortfolios.length === 0 ? (
@@ -407,7 +507,7 @@ export default function MutualFunds() {
             </div>
           </CardContent>
         </Card>
-      ) : (
+      ) : viewMode === "cards" ? (
         <>
           {mfPortfolios.length > 1 && (
             <ConsolidatedMFCard />
@@ -418,6 +518,99 @@ export default function MutualFunds() {
             ))}
           </div>
         </>
+      ) : (
+        <Card>
+          <CardContent className="p-0">
+            {holdingsLoading ? (
+              <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
+            ) : filteredHoldings.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground text-sm">No holdings match this filter.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border/60">
+                      <MfSortTh label="Scheme" k="companyName" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <MfSortTh label="Portfolio" k="portfolioName" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <MfSortTh label="Entity" k="entityName" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                      <MfSortTh label="Invested" k="purchaseValue" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                      <MfSortTh label="Current Value" k="currentValue" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                      <MfSortTh label="Gain %" k="gainPct" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                      <MfSortTh label="IRR" k="irr" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} right />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredHoldings.map((h: any) => (
+                      <tr
+                        key={h.id}
+                        className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
+                        data-testid={`row-mf-holding-${h.id}`}
+                        onClick={() => { if (h.portfolioId) window.location.href = `/mutual-funds/${h.portfolioId}`; }}
+                      >
+                        <td className="px-4 py-2.5">
+                          <div className="font-medium truncate max-w-[320px]">{h.companyName}</div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant="secondary" className="text-xs font-normal whitespace-nowrap truncate max-w-[180px]">{h.portfolioName}</Badge>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {h.entityName && h.entityName !== "Unknown"
+                            ? <Badge variant="outline" className="text-xs font-normal whitespace-nowrap">{h.entityName}</Badge>
+                            : <span className="text-muted-foreground/50 text-xs">—</span>}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono text-xs text-muted-foreground whitespace-nowrap" data-private>
+                          {h.purchaseValue != null ? fmtInr(h.purchaseValue) : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap" data-private data-testid={`text-mf-value-${h.id}`}>
+                          {h.currentValue != null ? fmtInr(h.currentValue) : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {h.gainPct != null ? (
+                            <span className={`font-mono text-sm tabular-nums ${h.gainPct >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              {h.gainPct.toFixed(1)}%
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {h.irr != null ? (
+                            <span className={`font-mono text-sm tabular-nums ${h.irr >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-testid={`text-mf-irr-${h.id}`}>
+                              {h.irr.toFixed(1)}%
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-border/60 bg-muted/30">
+                      <td className="px-4 py-2.5 font-semibold text-xs uppercase tracking-wider text-muted-foreground" colSpan={3}>
+                        {filteredHoldings.length} scheme{filteredHoldings.length !== 1 ? "s" : ""}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
+                        {fmtInr(listTotals.invested)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold whitespace-nowrap" data-private data-testid="text-mf-list-total">
+                        {fmtInr(listTotals.current)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {listTotals.invested > 0 && (
+                          <span className={`font-mono text-sm tabular-nums ${listTotals.current >= listTotals.invested ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                            {(((listTotals.current - listTotals.invested) / listTotals.invested) * 100).toFixed(1)}%
+                          </span>
+                        )}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       <ConfirmDialog
@@ -745,6 +938,27 @@ export default function MutualFunds() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function MfSortTh({ label, k, sortKey, sortDir, onSort, right }: {
+  label: string; k: string; sortKey: string; sortDir: "asc" | "desc";
+  onSort: (k: any) => void; right?: boolean;
+}) {
+  const active = sortKey === k;
+  return (
+    <th
+      className={`px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer select-none hover:text-foreground transition-colors ${right ? "text-right" : "text-left"}`}
+      onClick={() => onSort(k)}
+      data-testid={`th-mf-${k}`}
+    >
+      <span className={`inline-flex items-center gap-1 ${right ? "flex-row-reverse" : ""}`}>
+        {label}
+        {active
+          ? (sortDir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)
+          : <ArrowUpDown className="size-3 opacity-40" />}
+      </span>
+    </th>
   );
 }
 
