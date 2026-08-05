@@ -217,9 +217,9 @@ function ComparisonView({ funds, onClose, onRemove }: { funds: PeIndustryFund[];
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="border-b">
-              <th className="text-left p-3 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
+              <th className="text-left p-2 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
               {funds.map((f, i) => (
-                <th key={f.id} className="p-3 min-w-[180px] text-center">
+                <th key={f.id} className="p-2 min-w-[180px] text-center">
                   <div className="flex flex-col items-center gap-1">
                     <div className="flex items-center gap-1">
                       <span className="font-semibold text-sm">{f.fundName}</span>
@@ -246,7 +246,7 @@ function ComparisonView({ funds, onClose, onRemove }: { funds: PeIndustryFund[];
                   const bestIdx = getBestIdx(funds, metric.key, metric.higherIsBetter);
                   return (
                     <tr key={metric.key} className="border-b border-border/50 hover:bg-muted/20">
-                      <td className="p-3 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">{metric.label}</td>
+                      <td className="p-2 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">{metric.label}</td>
                       {funds.map((f, i) => {
                         const isBest = bestIdx === i && bestIdx >= 0;
                         return (
@@ -766,7 +766,7 @@ export default function PeLeagueTable() {
                         </tr>
                         {isExpanded && (
                           <tr className="bg-muted/20 border-b">
-                            <td colSpan={15} className="p-4">
+                            <td colSpan={15} className="p-2">
                               <ExpandedDetail fund={f} />
                             </td>
                           </tr>

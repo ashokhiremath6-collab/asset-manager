@@ -312,9 +312,9 @@ function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; 
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="border-b">
-              <th className="text-left p-3 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
+              <th className="text-left p-2 min-w-[180px] bg-muted/30 sticky left-0 z-10"></th>
               {schemes.map((s, i) => (
-                <th key={s.id} className="p-3 min-w-[180px] text-center">
+                <th key={s.id} className="p-2 min-w-[180px] text-center">
                   <div className="flex flex-col items-center gap-1">
                     <div className="flex items-center gap-1">
                       <span className="font-semibold text-sm">{s.strategyName}</span>
@@ -348,7 +348,7 @@ function ComparisonView({ schemes, onClose, onRemove }: { schemes: PmsScheme[]; 
                   const bestIdx = getBestIdx(schemes, metric);
                   return (
                     <tr key={metric.key} className="border-b border-border/50 hover:bg-muted/20">
-                      <td className="p-3 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">
+                      <td className="p-2 text-xs text-muted-foreground font-medium bg-muted/10 sticky left-0 z-10">
                         {metric.label}
                       </td>
                       {schemes.map((s, i) => {
