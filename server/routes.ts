@@ -4704,6 +4704,10 @@ export async function registerRoutes(
     }
     const livePrices = liveSymbols.length > 0 ? await getLiveQuotePrices(liveSymbols) : {};
 
+    // One consolidated dashboard line per Alternatives subcategory (e.g. all
+    // jewellery items roll up into "Alternatives — Jewellery").
+    const altBreakdownByCategory = new Map<string, { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }>();
+
     // Phase 2: total each portfolio. Listed equity holdings use quantity ×
     // live price when available; anything unpriced falls back to the stored
     // snapshot value so a feed outage never zeroes out the total.
@@ -4732,16 +4736,31 @@ export async function registerRoutes(
 
       const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
       const displayName = entityName ? `${portfolio.name} — ${entityName}` : portfolio.name;
-      portfolioBreakdown.push({
-        name: displayName,
-        type: portfolio.type,
-        value: pValue,
-        valueInr,
-        snapshotDate: latest.asOfDate || null,
-        currency: portfolio.currency || "INR",
-        market: portfolio.market || "India",
-        fxRate,
-      });
+      if (portfolio.type === "ALTERNATIVES") {
+        // Alternatives (jewellery, commodities, …) are itemized as one portfolio
+        // per item; the dashboard list shows one consolidated line per
+        // subcategory instead of every individual item.
+        const catLabel = (portfolio.category || "").trim() || "Uncategorized";
+        let agg = altBreakdownByCategory.get(catLabel);
+        if (!agg) {
+          agg = { name: `Alternatives — ${catLabel}`, type: "ALTERNATIVES", value: 0, valueInr: 0, snapshotDate: latest.asOfDate || null, currency: portfolio.currency || "INR", market: portfolio.market || "India", fxRate };
+          altBreakdownByCategory.set(catLabel, agg);
+        }
+        agg.value += pValue;
+        agg.valueInr += valueInr;
+        if (!agg.snapshotDate && latest.asOfDate) agg.snapshotDate = latest.asOfDate;
+      } else {
+        portfolioBreakdown.push({
+          name: displayName,
+          type: portfolio.type,
+          value: pValue,
+          valueInr,
+          snapshotDate: latest.asOfDate || null,
+          currency: portfolio.currency || "INR",
+          market: portfolio.market || "India",
+          fxRate,
+        });
+      }
 
       const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"
         : portfolio.type === "PMS" ? "PMS"
@@ -4759,6 +4778,10 @@ export async function registerRoutes(
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
 
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
+    }
+
+    for (const agg of Array.from(altBreakdownByCategory.values())) {
+      portfolioBreakdown.push(agg);
     }
 
     let entityBreakdown: Record<string, number> = {};
