@@ -38,6 +38,7 @@ import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
+import { buildMfLiveNavOverlay, computeMfLiveDelta, parseAmfiDate } from "./mfLiveNav";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
@@ -1620,41 +1621,9 @@ export async function registerRoutes(
       // Live AMFI NAV repricing: match holdings by ISIN (preferred) or stored
       // scheme code, then reprice currentValue = units × latest NAV. Falls back
       // to statement values when the fund can't be matched or AMFI is down.
-      let amfiNavMap: Map<string, any> = new Map();
-      const isinIndex = new Map<string, { nav: number; date: string }>();
-      try {
-        amfiNavMap = await fetchAmfiCurrentNavs();
-        amfiNavMap.forEach((entry) => {
-          if (entry.isinGrowth) isinIndex.set(entry.isinGrowth, { nav: entry.nav, date: entry.date });
-          if (entry.isinDiv) isinIndex.set(entry.isinDiv, { nav: entry.nav, date: entry.date });
-        });
-      } catch { /* fall back to statement values */ }
-      let schemeCodeByName: Map<string, string> | null = null;
-      if (amfiNavMap.size > 0) {
-        try {
-          const [allCompanies, allMfData] = await Promise.all([
-            storage.getCompanies(),
-            storage.getAllMutualFundData(),
-          ]);
-          const codeByCompanyId = new Map<string, string>();
-          for (const d of allMfData) {
-            if (d.schemeCode && /^\d+$/.test(d.schemeCode)) codeByCompanyId.set(d.companyId, d.schemeCode);
-          }
-          schemeCodeByName = new Map();
-          for (const c of allCompanies) {
-            const code = codeByCompanyId.get(c.id);
-            if (code) schemeCodeByName.set(c.name.toLowerCase().trim(), code);
-          }
-        } catch { schemeCodeByName = null; }
-      }
-      // AMFI dates are "DD-Mon-YYYY" — never compare lexically
-      const parseAmfiDate = (s: string): number => {
-        const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(s.trim());
-        if (!m) return 0;
-        const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-        const mo = months[m[2].toLowerCase()];
-        return mo === undefined ? 0 : Date.UTC(+m[3], mo, +m[1]);
-      };
+      // Shared overlay logic — same repricing used by /api/dashboard and
+      // /api/family-groups/summary (server/mfLiveNav.ts).
+      const liveNavOverlay = await buildMfLiveNavOverlay();
       let pricedLive = 0;
       let liveNavDate: string | null = null;
 
@@ -1677,24 +1646,10 @@ export async function registerRoutes(
             }
           }
 
-          // ── Live NAV overlay ──
-          let liveNav: { nav: number; date: string } | null = null;
-          const units = typeof h.quantity === "number" && h.quantity > 0 ? h.quantity : null;
-          if (units && amfiNavMap.size > 0) {
-            const isin: string | undefined = (h.rawRowJson as any)?.isin || h.ticker || undefined;
-            if (isin && /^INF/i.test(isin)) {
-              liveNav = isinIndex.get(isin.toUpperCase()) ?? null;
-            }
-            if (!liveNav && schemeCodeByName) {
-              const code = schemeCodeByName.get(h.companyName.toLowerCase().trim());
-              if (code) {
-                const entry = amfiNavMap.get(code);
-                if (entry) liveNav = { nav: entry.nav, date: entry.date };
-              }
-            }
-          }
+          // ── Live NAV overlay (shared with dashboard / family summary) ──
+          const liveNav = liveNavOverlay.lookup(h);
 
-          const currentValue = liveNav && units ? units * liveNav.nav : (h.currentValue ?? null);
+          const currentValue = liveNav ? h.quantity * liveNav.nav : (h.currentValue ?? null);
           const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
           if (liveNav) {
             pricedLive++;
@@ -4829,6 +4784,11 @@ export async function registerRoutes(
     }
     const liveQuoteMap = liveSymbols.length > 0 ? await getLiveQuotes(liveSymbols) : {};
 
+    // Live AMFI NAV overlay for mutual fund portfolios — same repricing as
+    // /api/portfolios/mf-consolidated so Dashboard MF totals stay in sync.
+    const hasMfPortfolios = portfolioEntries.some(e => e.portfolio.type === "MUTUAL_FUND");
+    const mfOverlay = hasMfPortfolios ? await buildMfLiveNavOverlay() : null;
+
     // One consolidated dashboard line per Alternatives subcategory (e.g. all
     // jewellery items roll up into "Alternatives — Jewellery").
     const altBreakdownByCategory = new Map<string, { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }>();
@@ -4848,6 +4808,15 @@ export async function registerRoutes(
           if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
           return sum + (liveValue ?? (h.currentValue || 0));
         }, 0);
+      } else if (portfolio.type === "MUTUAL_FUND" && mfOverlay?.active) {
+        // Snapshot base + live AMFI NAV delta; unmatched holdings keep
+        // statement values. Mutates matched holdings' currentValue so the
+        // entity breakdown below stays consistent with the repriced total.
+        const base = isPartial
+          ? holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0)
+          : (latest.totalValue || 0);
+        const { delta } = computeMfLiveDelta(mfOverlay, holdings, { mutateHoldings: true });
+        pValue = base + delta;
       } else if (isPartial) {
         // Entity filter kept only some holdings: total those, never the full snapshot.
         pValue = holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
@@ -13355,11 +13324,23 @@ Respond with ONLY valid JSON:
       // represent the gap between the Dashboard total and Family Summary total.
       const unassignedPortfolios: Array<{ id: string; name: string; type: string; typeLabel: string; currentValue: number; snapshotDate: string | null; entityName: string | null }> = [];
 
+      // Live AMFI NAV overlay for MF portfolios — same repricing as the
+      // Mutual Funds page and Dashboard so family totals stay in sync.
+      const mfOverlay = allPortfolios.some((p) => p.type === "MUTUAL_FUND")
+        ? await buildMfLiveNavOverlay()
+        : null;
+
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         if (!snaps.length) continue;
         const latest = snaps[0];
-        const value = latest.totalValue ?? 0;
+        let value = latest.totalValue ?? 0;
+        // Snapshot base + live NAV delta; unmatched holdings keep statement values.
+        let mfHoldings: any[] | null = null;
+        if (p.type === "MUTUAL_FUND" && mfOverlay?.active) {
+          mfHoldings = await storage.getHoldingsBySnapshot(latest.id);
+          value += computeMfLiveDelta(mfOverlay, mfHoldings, { mutateHoldings: true }).delta;
+        }
         if (!value) continue;
 
         let targetGroupId: string | null = p.familyGroupId ?? null;
@@ -13513,7 +13494,7 @@ Respond with ONLY valid JSON:
         //    it gives multi-year cumulative P&L which looks like a massively inflated
         //    annual return (e.g. 42% total over 3 yrs != 42% p.a.).
         if (portfolioIrr == null && SNAPSHOT_IRR_TYPES.has(p.type)) {
-          const hlds = await storage.getHoldingsBySnapshot(latest.id);
+          const hlds = mfHoldings ?? await storage.getHoldingsBySnapshot(latest.id);
           const holdingIrr = weightedIrr(hlds.map((h) => ({ irr: h.irr, value: h.currentValue })));
           if (holdingIrr != null) {
             portfolioIrr = holdingIrr;
