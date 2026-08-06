@@ -334,6 +334,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <Badge variant="outline" className="font-mono text-xs" data-private>
                     {formatCurrencyPlain(totalCurrentValue, portfolioCurrency)}{globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
+                  {(() => {
+                    const live = (holdings || []).filter((h: any) => h.livePriced).length;
+                    return live > 0 ? (
+                      <Badge variant="secondary" className="text-xs" data-testid="badge-live-prices">
+                        Live prices · {live}/{(holdings || []).length}
+                      </Badge>
+                    ) : null;
+                  })()}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" className="h-8 w-8" data-testid="button-snapshot-menu">

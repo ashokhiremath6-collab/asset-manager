@@ -312,15 +312,15 @@ async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
 // Lightweight batch live-quote fetch with a short in-memory cache. Used to
 // re-price listed equity holdings at dashboard-read time (quantity × live
 // price). Failures return no price and callers fall back to stored values.
-const liveQuoteCache = new Map<string, { price: number; ts: number }>();
+const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 const LIVE_QUOTE_TTL = 24 * 60 * 60 * 1000;
-async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, number>> {
-  const prices: Record<string, number> = {};
+async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price: number; currency: string | null }>> {
+  const prices: Record<string, { price: number; currency: string | null }> = {};
   const missing: string[] = [];
   const now = Date.now();
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
-    if (cached && now - cached.ts < LIVE_QUOTE_TTL) prices[s] = cached.price;
+    if (cached && now - cached.ts < LIVE_QUOTE_TTL) prices[s] = { price: cached.price, currency: cached.currency };
     else missing.push(s);
   }
   if (missing.length > 0) {
@@ -334,8 +334,9 @@ async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, num
       for (const q of list) {
         const price = q?.regularMarketPrice;
         if (q?.symbol && price && price > 0) {
-          prices[q.symbol] = price;
-          liveQuoteCache.set(q.symbol, { price, ts: now });
+          const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
+          prices[q.symbol] = { price, currency };
+          liveQuoteCache.set(q.symbol, { price, currency, ts: now });
         }
       }
     } catch (err: any) {
@@ -343,6 +344,18 @@ async function getLiveQuotePrices(symbols: string[]): Promise<Record<string, num
     }
   }
   return prices;
+}
+// Quote is only safe to apply when its currency matches the portfolio's
+// display currency (unknown quote currency is rejected for non-INR portfolios;
+// Indian NSE/BSE quotes are INR so a missing currency field defaults to INR).
+function usableQuotePrice(
+  q: { price: number; currency: string | null } | undefined,
+  portfolioCurrency: string | null | undefined,
+): number | undefined {
+  if (!q) return undefined;
+  const pc = (portfolioCurrency || "INR").toUpperCase();
+  const qc = q.currency || "INR";
+  return qc === pc ? q.price : undefined;
 }
 
 // Parses snapshot as-of dates like "01-Jul-2026" into epoch ms (0 if unparseable).
@@ -3022,6 +3035,15 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const holdings = await storage.getHoldingsBySnapshot(snapId);
+    // Live repricing for listed equities: same Yahoo batch-quote overlay the
+    // dashboard uses (24h cache). Unpriced holdings keep stored statement values.
+    let liveQuotes: Record<string, { price: number; currency: string | null }> = {};
+    if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
+      const symbols = holdings
+        .filter((h: any) => h.ticker && !h.ticker.toUpperCase().includes("-UNLISTED") && (h.quantity || 0) > 0)
+        .map((h: any) => h.ticker);
+      if (symbols.length > 0) liveQuotes = await getLiveQuotes(symbols);
+    }
     const allCompanies = await storage.getCompanies();
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
@@ -3046,7 +3068,23 @@ export async function registerRoutes(
           }
         }
       }
-      return { ...h, irr, sector: match?.sector || null, entityName: h.entityId ? (entityMap[h.entityId] || null) : null };
+      // Overlay live price when available; fall back to stored values.
+      const livePrice = h.ticker ? usableQuotePrice(liveQuotes[h.ticker], portfolio?.currency) : undefined;
+      const currentValue = livePrice && (h.quantity || 0) > 0
+        ? Math.round(livePrice * h.quantity * 100) / 100
+        : h.currentValue;
+      return {
+        ...h,
+        irr,
+        marketPrice: livePrice ?? h.marketPrice,
+        currentValue,
+        gainValue: livePrice && currentValue != null && h.purchaseValue != null
+          ? currentValue - h.purchaseValue
+          : h.gainValue,
+        livePriced: !!livePrice,
+        sector: match?.sector || null,
+        entityName: h.entityId ? (entityMap[h.entityId] || null) : null,
+      };
     });
     res.json(enriched);
   });
@@ -4753,7 +4791,7 @@ export async function registerRoutes(
     // equity holdings can be batch re-priced with live quotes before totalling.
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
     const isPriceableHolding = (h: any) =>
-      h.ticker && !h.ticker.includes("-UNLISTED") && (h.quantity || 0) > 0;
+      h.ticker && !h.ticker.toUpperCase().includes("-UNLISTED") && (h.quantity || 0) > 0;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
@@ -4789,7 +4827,7 @@ export async function registerRoutes(
         }
       }
     }
-    const livePrices = liveSymbols.length > 0 ? await getLiveQuotePrices(liveSymbols) : {};
+    const liveQuoteMap = liveSymbols.length > 0 ? await getLiveQuotes(liveSymbols) : {};
 
     // One consolidated dashboard line per Alternatives subcategory (e.g. all
     // jewellery items roll up into "Alternatives — Jewellery").
@@ -4805,7 +4843,7 @@ export async function registerRoutes(
       const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
       if (usesLivePricing) {
         pValue = holdings.reduce((sum, h) => {
-          const livePrice = isPriceableHolding(h) ? livePrices[h.ticker] : undefined;
+          const livePrice = isPriceableHolding(h) ? usableQuotePrice(liveQuoteMap[h.ticker], portfolio.currency) : undefined;
           const liveValue = livePrice ? livePrice * h.quantity : null;
           if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
           return sum + (liveValue ?? (h.currentValue || 0));
