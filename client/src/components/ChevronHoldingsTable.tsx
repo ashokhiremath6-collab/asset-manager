@@ -253,16 +253,28 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           data-testid={`input-${testIdPrefix}-purchase-date-${h.id}`}
                         />
                       ) : editablePurchaseDate ? (
-                        <button
-                          type="button"
-                          onClick={() => startEdit(h)}
-                          className="group inline-flex items-center gap-1 hover:text-foreground"
-                          title="Click to set purchase date"
-                          data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
-                        >
-                          {h.purchaseDate || "—"}
-                          <Pencil className="size-3 opacity-40 group-hover:opacity-100 transition-opacity" />
-                        </button>
+                        h.purchaseDate ? (
+                          <button
+                            type="button"
+                            onClick={() => startEdit(h)}
+                            className="group inline-flex items-center gap-1 hover:text-foreground"
+                            title="Click to edit purchase date"
+                            data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
+                          >
+                            {h.purchaseDate}
+                            <Pencil className="size-3 opacity-0 group-hover:opacity-70 transition-opacity" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startEdit(h)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-dashed border-border text-[10px] font-sans text-muted-foreground/70 hover:text-foreground hover:border-foreground/40 transition-colors"
+                            title="Set purchase date"
+                            data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
+                          >
+                            <Pencil className="size-2.5" /> Add date
+                          </button>
+                        )
                       ) : (
                         h.purchaseDate || "—"
                       )}
