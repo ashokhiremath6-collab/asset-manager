@@ -35,6 +35,9 @@ interface PmsItem {
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
+  investedValue: number | null;
+  gainValue: number | null;
+  gainPct: number | null;
   purchaseDate: string | null;
 }
 
@@ -516,10 +519,10 @@ export default function PMS() {
                 avgCost: null,
                 marketPrice: null,
                 priceDate: pms.asOfDate || null,
-                purchaseValue: null,
+                purchaseValue: pms.investedValue ?? null,
                 currentValue: pms.latestValue ?? null,
-                gainValue: null,
-                gainPct: null,
+                gainValue: pms.gainValue ?? null,
+                gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
                 onClick: () => { window.location.href = `/pms/${pms.id}`; },
               }))}

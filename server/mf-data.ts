@@ -1719,6 +1719,18 @@ export interface AmfiScheme {
   isinGrowth: string | null;
 }
 
+// Optional DB persistence so a fresh process (cold start after deploy or
+// autoscale wake-up) can serve last-known NAVs instantly instead of falling
+// back to statement values while the AMFI feed downloads.
+type AmfiNavPersistence = {
+  load: () => Promise<Record<string, AmfiNavEntry> | null | undefined>;
+  save: (data: Record<string, AmfiNavEntry>) => Promise<void>;
+};
+let amfiNavPersistence: AmfiNavPersistence | null = null;
+export function setAmfiNavPersistence(p: AmfiNavPersistence): void {
+  amfiNavPersistence = p;
+}
+
 let amfiNavCache: { data: Map<string, AmfiNavEntry>; ts: number } | null = null;
 let amfiNavFetchPromise: Promise<Map<string, AmfiNavEntry>> | null = null;
 let amfiMasterCache: { data: Map<string, AmfiScheme>; ts: number } | null = null;
@@ -1766,12 +1778,31 @@ export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>>
       }
       amfiNavCache = { data: navMap, ts: Date.now() };
       console.log(`[amfi] Loaded ${navMap.size} current NAVs from AMFI`);
+      if (navMap.size > 0 && amfiNavPersistence) {
+        const obj: Record<string, AmfiNavEntry> = {};
+        navMap.forEach((v, k) => { obj[k] = v; });
+        amfiNavPersistence.save(obj).catch((e: any) =>
+          console.warn("[amfi] Failed to persist NAV cache:", e?.message || e));
+      }
       return navMap;
     } catch (err: any) {
       if (err.name === "AbortError") {
         console.warn("[amfi] NAVAll.txt fetch timed out");
       } else {
         console.warn("[amfi] Failed to fetch NAVAll.txt:", err.message);
+      }
+      // Cold start with a failed fetch: fall back to the last persisted NAVs
+      // (stale ts so the next call retries the live feed).
+      if (!amfiNavCache && amfiNavPersistence) {
+        try {
+          const saved = await amfiNavPersistence.load();
+          if (saved && Object.keys(saved).length > 0) {
+            const m = new Map(Object.entries(saved));
+            amfiNavCache = { data: m, ts: 0 };
+            console.log(`[amfi] Serving ${m.size} NAVs from DB fallback`);
+            return m;
+          }
+        } catch { /* fall through */ }
       }
       return amfiNavCache?.data ?? new Map();
     } finally {

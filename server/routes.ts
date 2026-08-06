@@ -1432,11 +1432,16 @@ export async function registerRoutes(
         let holdingsCount = 0;
         let asOfDate: string | null = null;
         let irr: number | null = null;
+        let investedValue: number | null = null;
         if (latest) {
           latestValue = latest.totalValue || 0;
           const holdings = await storage.getHoldingsBySnapshot(latest.id);
           holdingsCount = holdings.length;
           asOfDate = latest.asOfDate || null;
+          // Invested amount = sum of holding purchase values (WR/statement
+          // imports store one summary row per mandate with purchaseValue).
+          const investedSum = holdings.reduce((s: number, h: any) => s + (typeof h.purchaseValue === "number" ? h.purchaseValue : 0), 0);
+          if (investedSum > 0) investedValue = investedSum;
           // Value-weighted stated IRR from holdings; fall back to snapshot-level SI return
           let irrW = 0, irrA = 0;
           for (const h of holdings) {
@@ -1458,6 +1463,9 @@ export async function registerRoutes(
           holdingsCount,
           asOfDate,
           irr,
+          investedValue,
+          gainValue: investedValue != null ? latestValue - investedValue : null,
+          gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
           purchaseDate: pms.purchaseDate || null,
         };
       }));

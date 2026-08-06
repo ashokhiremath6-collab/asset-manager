@@ -12,3 +12,5 @@ MF holding values are statement snapshots by default; the mf-consolidated endpoi
 - Aggregate totals must stay snapshot-based and be adjusted by the live delta per repriced holding, so partial matches / AMFI outages keep snapshot residuals and stay consistent with dashboard/family-summary totals.
 - Response exposes `pricedLive` count and `livePriced` per holding; client shows a "Live NAV" badge.
 - Other MF consumers (buildMfFundInputs, dashboards) still read stored snapshot values — extend the same overlay pattern if those need live pricing too.
+
+**Cold starts:** deploys/autoscale wake-ups begin with an empty AMFI cache — routes silently fall back to statement values until the feed loads (~1-2 min), which users read as "live prices reverted". Fix: startup warmup with retries (server/index.ts) + DB persistence of the last-good NAV map (`app_settings.amfi_nav_all_cache`; column is `value_json`) served as fallback when the feed fetch fails on a fresh process.
