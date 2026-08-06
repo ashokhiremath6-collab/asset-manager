@@ -154,6 +154,7 @@ export default function InsurancePolicies() {
                 groupId: policy.insurer || "Other",
                 groupLabel: policy.insurer || "Other",
                 irr: null,
+                purchaseDate: policy.startDate || null,
                 quantity: null,
                 avgCost: null,
                 marketPrice: null,
@@ -164,6 +165,7 @@ export default function InsurancePolicies() {
                 gainPct: null,
                 currency: "INR",
               }))}
+              purchaseDateEndpoint={(id) => `/api/insurance-policies/${id}`}
             />
           </CardContent>
         </Card>

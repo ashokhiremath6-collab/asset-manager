@@ -761,6 +761,7 @@ export default function PrivateEquity() {
                   groupId: fund.strategy || fund.fundManager || "Other",
                   groupLabel: fund.strategy || fund.fundManager || "Other",
                   irr: fund.irr ?? null,
+                  purchaseDate: fund.investmentDate || null,
                   quantity: null,
                   avgCost: null,
                   marketPrice: null,
@@ -773,6 +774,7 @@ export default function PrivateEquity() {
                   onClick: () => openEdit(fund),
                 };
               })}
+              purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
             />
           </CardContent>
         </Card>

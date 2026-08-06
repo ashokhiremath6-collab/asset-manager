@@ -35,6 +35,7 @@ interface PmsItem {
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
+  purchaseDate: string | null;
 }
 
 type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "irr" | "asOfDate";
@@ -510,6 +511,7 @@ export default function PMS() {
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
                 irr: pms.irr ?? null,
+                purchaseDate: pms.purchaseDate || null,
                 quantity: null,
                 avgCost: null,
                 marketPrice: null,
@@ -521,6 +523,7 @@ export default function PMS() {
                 currency: pms.currency,
                 onClick: () => { window.location.href = `/pms/${pms.id}`; },
               }))}
+              purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
             />
           </CardContent>
         </Card>

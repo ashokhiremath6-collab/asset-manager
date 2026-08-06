@@ -755,6 +755,7 @@ export default function PrivateInvestments() {
                   groupId: inv.sector || "Other",
                   groupLabel: inv.sector || "Other",
                   irr: inv.irr ?? null,
+                  purchaseDate: inv.investmentDate || null,
                   quantity: null,
                   avgCost: null,
                   marketPrice: null,
@@ -767,6 +768,7 @@ export default function PrivateInvestments() {
                   onClick: () => openEdit(inv),
                 };
               })}
+              purchaseDateEndpoint={(id) => `/api/private-investments/${id}`}
             />
           </CardContent>
         </Card>

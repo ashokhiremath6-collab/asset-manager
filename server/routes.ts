@@ -1444,6 +1444,7 @@ export async function registerRoutes(
           holdingsCount,
           asOfDate,
           irr,
+          purchaseDate: pms.purchaseDate || null,
         };
       }));
       res.json(results);
@@ -6971,6 +6972,8 @@ export async function registerRoutes(
       if (body.stage !== undefined) data.stage = body.stage || null;
       if (body.instrumentType !== undefined) data.instrumentType = body.instrumentType;
       if (body.investmentDate !== undefined) data.investmentDate = body.investmentDate || null;
+      // Shared chevron table edits send `purchaseDate`; map it to investmentDate.
+      if (body.purchaseDate !== undefined) data.investmentDate = body.purchaseDate || null;
       if (body.amountInvested !== undefined) data.amountInvested = body.amountInvested != null ? Number(body.amountInvested) : null;
       if (body.currentValuation !== undefined) data.currentValuation = body.currentValuation != null ? Number(body.currentValuation) : null;
       if (body.stakePct !== undefined) data.stakePct = body.stakePct != null ? Number(body.stakePct) : null;
@@ -7328,6 +7331,12 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { tenantId: _t, ...data } = req.body;
+      // Shared chevron table edits send `purchaseDate`; this table stores it
+      // as `investmentDate`.
+      if ("purchaseDate" in data) {
+        data.investmentDate = data.purchaseDate ? String(data.purchaseDate) : null;
+        delete data.purchaseDate;
+      }
       const existing = await storage.getPrivateEquityFund(param(req, "id"));
       if (!existing) return res.status(404).json({ message: "Fund not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
@@ -9448,6 +9457,29 @@ Respond with ONLY valid JSON:
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { tenantId: _t, ...body } = req.body;
+      const policy = await storage.updateInsurancePolicy(id, body);
+      if (!policy) return res.status(404).json({ message: "Not found" });
+      res.json(policy);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message });
+    }
+  });
+
+  // Partial update used by the shared chevron table's inline purchase-date
+  // editing. `purchaseDate` maps to the policy's startDate (policy start).
+  app.patch("/api/insurance-policies/:id", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getInsurancePolicy(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const { tenantId: _t, ...body } = req.body;
+      if ("purchaseDate" in body) {
+        body.startDate = body.purchaseDate ? String(body.purchaseDate) : null;
+        delete body.purchaseDate;
+      }
       const policy = await storage.updateInsurancePolicy(id, body);
       if (!policy) return res.status(404).json({ message: "Not found" });
       res.json(policy);
