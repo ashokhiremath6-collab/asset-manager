@@ -1604,6 +1604,47 @@ export async function registerRoutes(
       const entityBreakdown: Record<string, number> = {};
       let latestDate: string | null = null;
 
+      // Live AMFI NAV repricing: match holdings by ISIN (preferred) or stored
+      // scheme code, then reprice currentValue = units × latest NAV. Falls back
+      // to statement values when the fund can't be matched or AMFI is down.
+      let amfiNavMap: Map<string, any> = new Map();
+      const isinIndex = new Map<string, { nav: number; date: string }>();
+      try {
+        amfiNavMap = await fetchAmfiCurrentNavs();
+        amfiNavMap.forEach((entry) => {
+          if (entry.isinGrowth) isinIndex.set(entry.isinGrowth, { nav: entry.nav, date: entry.date });
+          if (entry.isinDiv) isinIndex.set(entry.isinDiv, { nav: entry.nav, date: entry.date });
+        });
+      } catch { /* fall back to statement values */ }
+      let schemeCodeByName: Map<string, string> | null = null;
+      if (amfiNavMap.size > 0) {
+        try {
+          const [allCompanies, allMfData] = await Promise.all([
+            storage.getCompanies(),
+            storage.getAllMutualFundData(),
+          ]);
+          const codeByCompanyId = new Map<string, string>();
+          for (const d of allMfData) {
+            if (d.schemeCode && /^\d+$/.test(d.schemeCode)) codeByCompanyId.set(d.companyId, d.schemeCode);
+          }
+          schemeCodeByName = new Map();
+          for (const c of allCompanies) {
+            const code = codeByCompanyId.get(c.id);
+            if (code) schemeCodeByName.set(c.name.toLowerCase().trim(), code);
+          }
+        } catch { schemeCodeByName = null; }
+      }
+      // AMFI dates are "DD-Mon-YYYY" — never compare lexically
+      const parseAmfiDate = (s: string): number => {
+        const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(s.trim());
+        if (!m) return 0;
+        const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+        const mo = months[m[2].toLowerCase()];
+        return mo === undefined ? 0 : Date.UTC(+m[3], mo, +m[1]);
+      };
+      let pricedLive = 0;
+      let liveNavDate: string | null = null;
+
       for (const p of mfPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         const latest = snaps[0];
@@ -1614,7 +1655,6 @@ export async function registerRoutes(
         for (const h of holdings) {
           const entity = allEntities.find(e => e.id === h.entityId);
           const entityName = entity?.name || "Unknown";
-          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (h.currentValue || 0);
           // Backfill stated IRR from the raw statement row for rows imported
           // before the parser captured the "IRR %" column.
           let irr: number | null = typeof h.irr === "number" ? h.irr : null;
@@ -1623,14 +1663,45 @@ export async function registerRoutes(
               if (/^\s*x?irr\b/i.test(k)) { const n = parseLenientNumber(v); if (n !== null) { irr = n; break; } }
             }
           }
+
+          // ── Live NAV overlay ──
+          let liveNav: { nav: number; date: string } | null = null;
+          const units = typeof h.quantity === "number" && h.quantity > 0 ? h.quantity : null;
+          if (units && amfiNavMap.size > 0) {
+            const isin: string | undefined = (h.rawRowJson as any)?.isin || h.ticker || undefined;
+            if (isin && /^INF/i.test(isin)) {
+              liveNav = isinIndex.get(isin.toUpperCase()) ?? null;
+            }
+            if (!liveNav && schemeCodeByName) {
+              const code = schemeCodeByName.get(h.companyName.toLowerCase().trim());
+              if (code) {
+                const entry = amfiNavMap.get(code);
+                if (entry) liveNav = { nav: entry.nav, date: entry.date };
+              }
+            }
+          }
+
+          const currentValue = liveNav && units ? units * liveNav.nav : (h.currentValue ?? null);
+          const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
+          if (liveNav) {
+            pricedLive++;
+            if (!liveNavDate || parseAmfiDate(liveNav.date) > parseAmfiDate(liveNavDate)) liveNavDate = liveNav.date;
+            // Adjust the snapshot-based total by the live repricing delta so
+            // partially-matched portfolios keep snapshot-level residuals.
+            totalValue += (currentValue || 0) - (h.currentValue || 0);
+          }
+          entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + (currentValue || 0);
           allHoldings.push({
             ...h,
             irr,
+            currentValue,
+            marketPrice,
             entityName,
             portfolioName: p.name,
             portfolioId: p.id,
-            gainValue: h.gainValue ?? ((h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null),
-            asOfDate: latest.asOfDate || null,
+            gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
+            asOfDate: liveNav ? liveNav.date : (latest.asOfDate || null),
+            livePriced: !!liveNav,
           });
         }
       }
@@ -1641,7 +1712,8 @@ export async function registerRoutes(
         totalSchemes: allHoldings.length,
         entityBreakdown,
         portfolioCount: mfPortfolios.length,
-        asOfDate: latestDate,
+        asOfDate: liveNavDate || latestDate,
+        pricedLive,
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

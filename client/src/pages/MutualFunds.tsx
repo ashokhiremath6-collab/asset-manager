@@ -986,6 +986,11 @@ function ConsolidatedMFCard() {
               <h3 className="font-semibold text-base">All Mutual Funds — Consolidated</h3>
               <p className="text-xs text-muted-foreground">
                 {consolidated.portfolioCount} portfolios · {consolidated.totalSchemes} schemes · as of {consolidated.asOfDate}
+                {(consolidated as any).pricedLive > 0 && (
+                  <Badge variant="secondary" className="ml-2 text-[10px]" data-testid="badge-live-nav">
+                    Live NAV · {(consolidated as any).pricedLive}/{consolidated.totalSchemes}
+                  </Badge>
+                )}
               </p>
             </div>
           </div>
