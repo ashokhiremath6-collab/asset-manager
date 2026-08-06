@@ -1492,6 +1492,7 @@ export async function registerRoutes(
         return {
           id: alt.id,
           name: alt.name,
+          purchaseDate: alt.purchaseDate || null,
           category: alt.category || null,
           manager: alt.manager || null,
           description: alt.description || null,
@@ -9940,6 +9941,30 @@ Respond with ONLY valid JSON:
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { tenantId: _t, ...body } = req.body;
       const updated = await storage.updateFixedIncomeHolding(id, body);
+      if (!updated) return res.status(404).json({ message: "Not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Invalid data" });
+    }
+  });
+
+  app.patch("/api/fixed-income/:id", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const existing = await storage.getFixedIncomeHolding(id);
+      if (!existing) return res.status(404).json({ message: "Not found" });
+      if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      const update: Record<string, any> = {};
+      if ("purchaseDate" in req.body) {
+        const pd = req.body.purchaseDate;
+        if (pd != null && typeof pd !== "string") return res.status(400).json({ message: "purchaseDate must be a string or null" });
+        const trimmed = typeof pd === "string" ? pd.trim() : null;
+        if (trimmed && trimmed.length > 40) return res.status(400).json({ message: "purchaseDate too long" });
+        update.purchaseDate = trimmed || null;
+      }
+      const updated = await storage.updateFixedIncomeHolding(id, update);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
     } catch (err: any) {

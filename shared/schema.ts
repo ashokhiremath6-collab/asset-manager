@@ -116,6 +116,8 @@ export const portfolios = pgTable("portfolios", {
   category: text("category"),
   market: text("market"),
   currency: text("currency"),
+  /** Free-text investment/purchase date shown & editable in the chevron tables. */
+  purchaseDate: text("purchase_date"),
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -1087,6 +1089,7 @@ export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
   quantity: real("quantity").notNull(),
   faceValuePerUnit: real("face_value_per_unit"),
   purchasePrice: real("purchase_price"),
+  purchaseDate: text("purchase_date"),
   currentValue: real("current_value").notNull(),
   couponRate: text("coupon_rate"),
   maturityDate: text("maturity_date"),

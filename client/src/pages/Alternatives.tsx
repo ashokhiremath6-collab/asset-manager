@@ -36,6 +36,7 @@ interface AltItem {
   holdingsCount: number;
   asOfDate: string | null;
   irr: number | null;
+  purchaseDate: string | null;
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
@@ -509,12 +510,14 @@ export default function Alternatives() {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="alt"
+              purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
                 name: alt.name,
                 subLabel: alt.entityName || null,
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
+                purchaseDate: alt.purchaseDate ?? null,
                 irr: alt.irr ?? null,
                 quantity: null,
                 avgCost: null,

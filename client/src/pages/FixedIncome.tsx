@@ -290,6 +290,7 @@ export default function FixedIncome() {
       groupId: bucket.id,
       groupLabel: bucket.label,
       irr: null,
+      purchaseDate: (h as any).purchaseDate ?? null,
       quantity: h.quantity ?? null,
       avgCost: null,
       marketPrice: null,
@@ -548,7 +549,7 @@ export default function FixedIncome() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} />
+                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} purchaseDateEndpoint={(id) => `/api/fixed-income/${id}`} />
               </CardContent>
             </Card>
           ) : (
