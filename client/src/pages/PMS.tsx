@@ -527,6 +527,7 @@ export default function PMS() {
                 onClick: () => { window.location.href = `/pms/${pms.id}`; },
               }))}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
+              hideColumns={["quantity", "avgCost", "marketPrice"]}
             />
           </CardContent>
         </Card>

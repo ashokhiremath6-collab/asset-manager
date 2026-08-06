@@ -53,7 +53,7 @@ function fmtMoney(val: number, cur?: string | null) {
 const posNeg = (v: number) =>
   v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /**
@@ -62,7 +62,11 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
    * backing table's ids, e.g. `/api/holdings/:id` or `/api/iifl-investments/:id`).
    */
   purchaseDateEndpoint?: (id: string) => string;
+  /** Columns that don't apply to this page (e.g. PMS mandates have no quantity/price). */
+  hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
 }) {
+  const hide = new Set(hideColumns || []);
+  const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -170,7 +174,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       <table className="w-full text-sm">
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
-            {["", "IRR %", "Purchase Date", "Quantity", "Average Cost", "Market Price", "Purchase Value", "Current Value", "Un-realized Gain/Loss", "Gain/Loss %", "Alloc %"].map((label, i) => (
+            {([
+              ["", null], ["IRR %", null], ["Purchase Date", null],
+              ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
+              ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
+            ] as Array<[string, string | null]>)
+              .filter(([, key]) => !key || !hide.has(key as any))
+              .map(([label], i) => (
               <th key={i} className={`px-1.5 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground leading-tight ${i === 0 ? "text-left" : "text-right"}`}>
                 {label}
               </th>
@@ -197,7 +207,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums">
                     {g.irr != null ? `${g.irr.toFixed(2)}%` : "—"}
                   </td>
-                  <td /><td /><td /><td />
+                  {Array.from({ length: 1 + midColsVisible }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
                     {g.investedRaw > 0 ? fmtTotals(g.invested) : "—"}
                   </td>
@@ -279,18 +289,24 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         h.purchaseDate || "—"
                       )}
                     </td>
+                    {!hide.has("quantity") && (
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
                       {h.quantity != null ? Math.round(h.quantity).toLocaleString("en-IN") : "—"}
                     </td>
+                    )}
+                    {!hide.has("avgCost") && (
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap" data-private>
                       {h.avgCost != null ? h.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                     </td>
+                    )}
+                    {!hide.has("marketPrice") && (
                     <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
                       <div className="font-mono text-xs tabular-nums" data-private>
                         {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                       </div>
                       {h.priceDate && <div className="text-[10px] text-muted-foreground">({h.priceDate})</div>}
                     </td>
+                    )}
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
                       {h.purchaseValue != null ? fmtMoney(h.purchaseValue, h.currency) : "—"}
                     </td>
@@ -317,7 +333,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <tfoot>
           <tr className="border-t-2 border-border/60 bg-muted/40">
             <td className="px-1.5 py-2 font-bold text-xs uppercase tracking-wider">Total</td>
-            <td /><td /><td /><td /><td />
+            {Array.from({ length: 2 + midColsVisible }, (_, i) => <td key={i} />)}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
               {sumAllOf(grand.invested) > 0 ? fmtTotals(grand.invested) : "—"}
             </td>
