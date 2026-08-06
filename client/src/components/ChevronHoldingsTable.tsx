@@ -261,7 +261,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
                         >
                           {h.purchaseDate || "—"}
-                          <Pencil className="size-3 opacity-0 group-hover:opacity-60 transition-opacity" />
+                          <Pencil className="size-3 opacity-40 group-hover:opacity-100 transition-opacity" />
                         </button>
                       ) : (
                         h.purchaseDate || "—"
