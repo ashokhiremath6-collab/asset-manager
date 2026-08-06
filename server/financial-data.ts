@@ -100,7 +100,7 @@ export function detectMarket(ticker: string, market?: string | null): string {
   return "US";
 }
 
-function toYahooTicker(ticker: string, market?: string | null): string {
+export function toYahooTicker(ticker: string, market?: string | null): string {
   if (!ticker) return ticker;
   const t = ticker.trim().toUpperCase();
   if (t.endsWith(".NS") || t.endsWith(".BO") || t.endsWith(".L")) return t;

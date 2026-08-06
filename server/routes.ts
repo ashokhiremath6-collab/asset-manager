@@ -33,7 +33,7 @@ import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
-import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding } from "./financial-data";
+import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -346,6 +346,41 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price:
   }
   return prices;
 }
+// Most register-imported equity holdings carry no ticker; the companies
+// reference table (filled by the classification pipeline) usually has one.
+// Build a normalized-name → ticker map so live pricing can fall back to it.
+// Collision-safe: if two different companies collapse to the same key with
+// different tickers, that key is dropped — a wrong-company live price is far
+// worse than falling back to the stored statement value.
+function buildCompanyTickerMap(companies: any[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  const ambiguous = new Set<string>();
+  const add = (key: string, ticker: string) => {
+    if (ambiguous.has(key)) return;
+    if (map[key] && map[key] !== ticker) { delete map[key]; ambiguous.add(key); return; }
+    map[key] = ticker;
+  };
+  for (const c of companies) {
+    if (!c?.ticker || !c?.name) continue;
+    add(c.name.toLowerCase(), c.ticker);
+    const norm = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
+    if (norm !== c.name.toLowerCase()) add(norm, c.ticker);
+  }
+  return map;
+}
+// Resolves the Yahoo quote symbol for a holding: own ticker first, then the
+// companies-table ticker; bare Indian tickers get the .NS suffix. Returns
+// undefined for unlisted/unresolvable holdings.
+function resolveQuoteSymbol(h: any, companyTickers: Record<string, string>, portfolioMarket?: string | null): string | undefined {
+  let raw: string | null = h.ticker || null;
+  if (!raw && h.companyName) {
+    raw = companyTickers[h.companyName.toLowerCase()] ||
+      companyTickers[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()] || null;
+  }
+  if (!raw || raw.toUpperCase().includes("-UNLISTED")) return undefined;
+  return toYahooTicker(raw, h.market || portfolioMarket || null);
+}
+
 // Quote is only safe to apply when its currency matches the portfolio's
 // display currency (unknown quote currency is rejected for non-INR portfolios;
 // Indian NSE/BSE quotes are INR so a missing currency field defaults to INR).
@@ -2998,16 +3033,22 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const holdings = await storage.getHoldingsBySnapshot(snapId);
+    const allCompanies = await storage.getCompanies();
     // Live repricing for listed equities: same Yahoo batch-quote overlay the
-    // dashboard uses (24h cache). Unpriced holdings keep stored statement values.
+    // dashboard uses (24h cache). Holdings without their own ticker fall back
+    // to the companies-table ticker. Unpriced holdings keep stored values.
+    const companyTickers = buildCompanyTickerMap(allCompanies);
     let liveQuotes: Record<string, { price: number; currency: string | null }> = {};
+    const holdingSymbol = new Map<string, string>();
     if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
-      const symbols = holdings
-        .filter((h: any) => h.ticker && !h.ticker.toUpperCase().includes("-UNLISTED") && (h.quantity || 0) > 0)
-        .map((h: any) => h.ticker);
+      for (const h of holdings as any[]) {
+        if ((h.quantity || 0) <= 0) continue;
+        const sym = resolveQuoteSymbol(h, companyTickers, portfolio.market);
+        if (sym) holdingSymbol.set(h.id, sym);
+      }
+      const symbols = Array.from(new Set(holdingSymbol.values()));
       if (symbols.length > 0) liveQuotes = await getLiveQuotes(symbols);
     }
-    const allCompanies = await storage.getCompanies();
     const allEntities = portfolio?.tenantId ? await storage.getEntities(undefined, portfolio.tenantId) : [];
     const entityMap: Record<string, string> = {};
     for (const e of allEntities) entityMap[e.id] = e.name;
@@ -3032,7 +3073,8 @@ export async function registerRoutes(
         }
       }
       // Overlay live price when available; fall back to stored values.
-      const livePrice = h.ticker ? usableQuotePrice(liveQuotes[h.ticker], portfolio?.currency) : undefined;
+      const sym = holdingSymbol.get(h.id);
+      const livePrice = sym ? usableQuotePrice(liveQuotes[sym], portfolio?.currency) : undefined;
       const currentValue = livePrice && (h.quantity || 0) > 0
         ? Math.round(livePrice * h.quantity * 100) / 100
         : h.currentValue;
@@ -4753,8 +4795,9 @@ export async function registerRoutes(
     // Phase 1: gather latest snapshot + holdings for every portfolio so listed
     // equity holdings can be batch re-priced with live quotes before totalling.
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
-    const isPriceableHolding = (h: any) =>
-      h.ticker && !h.ticker.toUpperCase().includes("-UNLISTED") && (h.quantity || 0) > 0;
+    const dashCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+    const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
+      (h.quantity || 0) > 0 ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market) : undefined;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
@@ -4786,7 +4829,8 @@ export async function registerRoutes(
     for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
         for (const h of holdings) {
-          if (isPriceableHolding(h)) liveSymbols.push(h.ticker);
+          const sym = holdingQuoteSymbol(h, portfolio);
+          if (sym) liveSymbols.push(sym);
         }
       }
     }
@@ -4811,7 +4855,8 @@ export async function registerRoutes(
       const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
       if (usesLivePricing) {
         pValue = holdings.reduce((sum, h) => {
-          const livePrice = isPriceableHolding(h) ? usableQuotePrice(liveQuoteMap[h.ticker], portfolio.currency) : undefined;
+          const sym = holdingQuoteSymbol(h, portfolio);
+          const livePrice = sym ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined;
           const liveValue = livePrice ? livePrice * h.quantity : null;
           if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
           return sum + (liveValue ?? (h.currentValue || 0));
