@@ -25,3 +25,4 @@
 - [Live quote overlay](live-quote-overlay.md) — Yahoo repricing must currency-match the portfolio (native-currency quotes otherwise misvalue); stored values are the fallback.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
+- [yahoo-finance2 v3 instance](yahoo-finance2-v3-instance.md) — bare default.quote() works in dev but throws in the bundled prod build; always reuse a module-level instance.

@@ -280,7 +280,7 @@ async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
   if (inFlight) return inFlight;
   const run = (async () => {
     const rows = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
-    const yf = (await import("yahoo-finance2")).default;
+    const yf = yahooFinanceRoutes;
     await Promise.all(rows.map(async (h) => {
       if (!h.quantity || h.quantity <= 0) return;
       try {
@@ -326,7 +326,9 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price:
   }
   if (missing.length > 0) {
     try {
-      const yf = (await import("yahoo-finance2")).default;
+      // v3 requires an instance — bare `default.quote()` throws
+      // "Call `const yahooFinance = new YahooFinance()` first" in the bundled build.
+      const yf = yahooFinanceRoutes;
       const quotes: any = await Promise.race([
         yf.quote(missing, {}, { validateResult: false }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
@@ -3175,7 +3177,7 @@ export async function registerRoutes(
           const ticker = h.ticker as string | null;
           if (ticker) {
             try {
-              const yf = (await import("yahoo-finance2")).default;
+              const yf = yahooFinanceRoutes;
               const withT = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
                 Promise.race([p, new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]) as any;
 
@@ -9101,7 +9103,7 @@ RULES:
         return;
       }
 
-      const yahooFinance = (await import("yahoo-finance2")).default;
+      const yahooFinance = yahooFinanceRoutes;
       const priceData: Map<string, number[]> = new Map();
       const endDate = new Date();
       const startDate = new Date();
