@@ -1194,6 +1194,41 @@ export const insertManualTransactionSchema = createInsertSchema(manualTransactio
 export type ManualTransaction = typeof manualTransactions.$inferSelect;
 export type InsertManualTransaction = z.infer<typeof insertManualTransactionSchema>;
 
+// ─── Trade Transactions (permanent ledger for manual buys/sells) ─────
+// Every manual BUY/SELL against a statement-backed portfolio (direct equity,
+// mutual funds, LRS) is recorded here. Realised gain is captured at sell time
+// (sale price − avg cost of the units sold) and survives even after the
+// holding is fully sold. Distinct from the legacy `manual_transactions`
+// table, which belongs to the separate manual-portfolio subsystem.
+export const tradeTransactions = pgTable("trade_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  portfolioId: varchar("portfolio_id").references(() => portfolios.id, { onDelete: "set null" }),
+  portfolioName: text("portfolio_name"),
+  portfolioType: text("portfolio_type"),
+  entityId: varchar("entity_id").references(() => entities.id),
+  entityName: text("entity_name"),
+  action: text("action").notNull(), // BUY | SELL
+  name: text("name").notNull(),
+  ticker: text("ticker"),
+  assetType: text("asset_type"), // equity | mutual_fund | foreign_stock
+  quantity: real("quantity").notNull(),
+  price: real("price"),
+  amount: real("amount"), // quantity × price when price known
+  avgCostAtSale: real("avg_cost_at_sale"), // SELL only
+  realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity
+  currency: text("currency").default("INR"),
+  tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_trade_transactions_tenant_id").on(t.tenantId),
+  index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
+]);
+
+export const insertTradeTransactionSchema = createInsertSchema(tradeTransactions).omit({ id: true, createdAt: true });
+export type TradeTransaction = typeof tradeTransactions.$inferSelect;
+export type InsertTradeTransaction = z.infer<typeof insertTradeTransactionSchema>;
+
 // ─── System Cache (survives server restarts) ────────────
 // Server-side cache — no tenant_id
 export const systemCache = pgTable("system_cache", {

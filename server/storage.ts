@@ -1,4 +1,7 @@
 import { db } from "./db";
+// Union of the global pool and a drizzle transaction handle. Methods that
+// accept an optional tx can participate in withTenantDbContext transactions.
+export type DbClient = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { eq, desc, and, or, ilike, sql, isNull, inArray } from "drizzle-orm";
 import {
   users, type User, type InsertUser,
@@ -49,6 +52,7 @@ import {
   appSettings,
   manualPortfolios, type ManualPortfolio, type InsertManualPortfolio,
   manualTransactions, type ManualTransaction, type InsertManualTransaction,
+  tradeTransactions, type TradeTransaction, type InsertTradeTransaction,
   systemCache,
   tenants, type Tenant, type InsertTenant,
   profiles, type Profile, type InsertProfile,
@@ -110,22 +114,22 @@ export interface IStorage {
   getSnapshots(): Promise<Snapshot[]>;
   getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]>;
   getSnapshotsByTenantId(tenantId: string): Promise<Snapshot[]>;
-  getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]>;
+  getSnapshotsByPortfolio(portfolioId: string, tx?: DbClient): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
-  createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot>;
+  createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot>;
   updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void>;
   deleteSnapshot(id: string): Promise<void>;
   saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void>;
   getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null>;
   hasStatementAttachment(snapshotId: string): Promise<boolean>;
   getHolding(id: string): Promise<EquityHolding | undefined>;
-  getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]>;
+  getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]>;
   getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]>;
-  createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
+  createHolding(holding: InsertEquityHolding, tx?: DbClient): Promise<EquityHolding>;
   createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
-  updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined>;
-  deleteHolding(id: string): Promise<void>;
-  updateSnapshotTotalValue(id: string, totalValue: number): Promise<void>;
+  updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined>;
+  deleteHolding(id: string, tx?: DbClient): Promise<void>;
+  updateSnapshotTotalValue(id: string, totalValue: number, tx?: DbClient): Promise<void>;
   getCompanies(): Promise<Company[]>;
   getCompany(id: string): Promise<Company | undefined>;
   searchCompanies(query: string): Promise<Company[]>;
@@ -304,6 +308,10 @@ export interface IStorage {
   createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction>;
   deleteManualTransaction(id: string): Promise<void>;
   deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
+  getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]>;
+  getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined>;
+  createTradeTransaction(data: InsertTradeTransaction, tx?: DbClient): Promise<TradeTransaction>;
+  deleteTradeTransaction(id: string, tx?: DbClient): Promise<void>;
   migrateNullUserIds(userId: string): Promise<void>;
   getSystemCache(key: string): Promise<{ value: string; updatedAt: Date } | undefined>;
   setSystemCache(key: string, value: string): Promise<void>;
@@ -678,15 +686,15 @@ export class DatabaseStorage implements IStorage {
   async getSnapshots(): Promise<Snapshot[]> {
     return db.select().from(snapshots).orderBy(desc(snapshots.createdAt));
   }
-  async getSnapshotsByPortfolio(portfolioId: string): Promise<Snapshot[]> {
-    return db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt));
+  async getSnapshotsByPortfolio(portfolioId: string, tx?: DbClient): Promise<Snapshot[]> {
+    return (tx ?? db).select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)).orderBy(desc(snapshots.createdAt));
   }
   async getSnapshot(id: string): Promise<Snapshot | undefined> {
     const [snap] = await db.select().from(snapshots).where(eq(snapshots.id, id));
     return snap;
   }
-  async createSnapshot(snapshot: InsertSnapshot): Promise<Snapshot> {
-    const [created] = await db.insert(snapshots).values(snapshot).returning();
+  async createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot> {
+    const [created] = await (tx ?? db).insert(snapshots).values(snapshot).returning();
     return created;
   }
   async updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void> {
@@ -757,8 +765,8 @@ export class DatabaseStorage implements IStorage {
     return holding;
   }
 
-  async getHoldingsBySnapshot(snapshotId: string): Promise<EquityHolding[]> {
-    return db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+  async getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]> {
+    return (tx ?? db).select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
   }
 
   async getHoldingsByCompanyName(companyName: string): Promise<EquityHolding[]> {
@@ -783,23 +791,23 @@ export class DatabaseStorage implements IStorage {
     }
     return results;
   }
-  async createHolding(holding: InsertEquityHolding): Promise<EquityHolding> {
-    const [created] = await db.insert(equityHoldings).values(holding).returning();
+  async createHolding(holding: InsertEquityHolding, tx?: DbClient): Promise<EquityHolding> {
+    const [created] = await (tx ?? db).insert(equityHoldings).values(holding).returning();
     return created;
   }
   async createHoldings(holdingsData: InsertEquityHolding[]): Promise<EquityHolding[]> {
     if (holdingsData.length === 0) return [];
     return db.insert(equityHoldings).values(holdingsData).returning();
   }
-  async updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined> {
-    const [updated] = await db.update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
+  async updateHolding(id: string, data: Partial<InsertEquityHolding>, tx?: DbClient): Promise<EquityHolding | undefined> {
+    const [updated] = await (tx ?? db).update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
     return updated;
   }
-  async deleteHolding(id: string): Promise<void> {
-    await db.delete(equityHoldings).where(eq(equityHoldings.id, id));
+  async deleteHolding(id: string, tx?: DbClient): Promise<void> {
+    await (tx ?? db).delete(equityHoldings).where(eq(equityHoldings.id, id));
   }
-  async updateSnapshotTotalValue(id: string, totalValue: number): Promise<void> {
-    await db.update(snapshots).set({ totalValue }).where(eq(snapshots.id, id));
+  async updateSnapshotTotalValue(id: string, totalValue: number, tx?: DbClient): Promise<void> {
+    await (tx ?? db).update(snapshots).set({ totalValue }).where(eq(snapshots.id, id));
   }
 
   // ─── Companies ──────────────────────────────────────
@@ -1684,6 +1692,27 @@ export class DatabaseStorage implements IStorage {
         or(eq(manualTransactions.ticker, positionKey), eq(manualTransactions.name, positionKey))
       )
     );
+  }
+
+  // ─── Trade Transactions (permanent buy/sell ledger) ──────
+  // All methods accept an optional tx so callers can run them inside a
+  // tenant-context transaction (withTenantDbContext) — required for RLS,
+  // which reads app.active_tenant_id set via SET LOCAL on that transaction.
+  async getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]> {
+    return (tx ?? db).select().from(tradeTransactions)
+      .where(eq(tradeTransactions.tenantId, tenantId))
+      .orderBy(desc(tradeTransactions.tradeDate), desc(tradeTransactions.createdAt));
+  }
+  async getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined> {
+    const [row] = await (tx ?? db).select().from(tradeTransactions).where(eq(tradeTransactions.id, id));
+    return row;
+  }
+  async createTradeTransaction(data: InsertTradeTransaction, tx?: DbClient): Promise<TradeTransaction> {
+    const [row] = await (tx ?? db).insert(tradeTransactions).values(data).returning();
+    return row;
+  }
+  async deleteTradeTransaction(id: string, tx?: DbClient): Promise<void> {
+    await (tx ?? db).delete(tradeTransactions).where(eq(tradeTransactions.id, id));
   }
 
   async migrateNullUserIds(userId: string): Promise<void> {

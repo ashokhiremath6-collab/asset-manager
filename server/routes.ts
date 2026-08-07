@@ -3421,15 +3421,35 @@ export async function registerRoutes(
     if (!isFinite(qty) || qty <= 0) { res.status(400).json({ message: "quantity must be a positive number" }); return; }
     if (px != null && (!isFinite(px) || px < 0)) { res.status(400).json({ message: "price must be a non-negative number" }); return; }
 
+    const todayStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
+    // Trade date in Indian time (IST), not UTC — FY grouping (Apr–Mar) depends on it.
+    const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const ledgerAssetType = portfolio!.type === "MUTUAL_FUND" ? "mutual_fund"
+      : portfolio!.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
+    const ledgerCurrency = portfolio!.currency || "INR";
+    const resolveEntityName = async (eid: string | null | undefined): Promise<string | null> => {
+      if (!eid) return null;
+      const tenantEntities = await storage.getEntities(undefined, tenantId);
+      return tenantEntities.find(e => e.id === eid)?.name || null;
+    };
+    // Permanent ledger row — written after the holding mutation succeeds.
+    let ledgerRow: Omit<Parameters<typeof storage.createTradeTransaction>[0], "tenantId"> | null = null;
+
+    // Snapshot selection/creation, holding mutation, snapshot total, and
+    // ledger insert all run in ONE tenant-context transaction: any failure
+    // rolls back the whole trade (no orphan snapshots, no missing ledger
+    // rows), and SET LOCAL app.active_tenant_id satisfies the
+    // trade_transactions RLS policies on the same connection.
+    const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+
     // Latest snapshot by createdAt (asOfDate is free text — never sort it).
-    const snaps = await storage.getSnapshotsByPortfolio(portfolio!.id);
+    const snaps = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
     let snapshot = snaps.slice().sort((a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime())[0];
     if (!snapshot) {
-      const asOf = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
-      snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 });
+      const asOf = todayStr;
+      snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 }, tx);
     }
-    const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
-    const todayStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
+    const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
 
     if (action === "BUY") {
       const nm = typeof name === "string" ? name.trim() : "";
@@ -3437,9 +3457,9 @@ export async function registerRoutes(
       const existing = holdingId
         ? holdings.find(h => h.id === holdingId)
         : holdings.find(h => (nm && h.companyName?.toLowerCase() === nm.toLowerCase()) || (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase()));
-      if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return; }
+      if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return null; }
       // A brand-new line with no price would be valued at zero forever — reject.
-      if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return; }
+      if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return null; }
       if (existing) {
         const newQty = (existing.quantity || 0) + qty;
         const unitPx = px ?? existing.marketPrice ?? existing.avgCost ?? 0;
@@ -3453,11 +3473,20 @@ export async function registerRoutes(
           gainValue: newCurrent - newPurchase,
           gainPct: newPurchase > 0 ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
           ...(existing.purchaseDate ? {} : { purchaseDate: todayStr }),
-        });
+        }, tx);
+        ledgerRow = {
+          portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
+          entityId: existing.entityId || portfolio!.entityId || null,
+          entityName: await resolveEntityName(existing.entityId || portfolio!.entityId),
+          action: "BUY", name: existing.companyName, ticker: existing.ticker || null,
+          assetType: ledgerAssetType, quantity: qty, price: px ?? existing.avgCost ?? null,
+          amount: px != null ? qty * px : (existing.avgCost != null ? qty * existing.avgCost : null),
+          currency: ledgerCurrency, tradeDate: todayIso,
+        };
       } else {
         if (entityId) {
           const tenantEntities = await storage.getEntities(undefined, tenantId);
-          if (!tenantEntities.some(e => e.id === entityId)) { res.status(400).json({ message: "Invalid entity for this workspace" }); return; }
+          if (!tenantEntities.some(e => e.id === entityId)) { res.status(400).json({ message: "Invalid entity for this workspace" }); return null; }
         }
         const value = px != null ? qty * px : null;
         await storage.createHolding({
@@ -3470,15 +3499,38 @@ export async function registerRoutes(
           entityId: entityId || portfolio!.entityId || null,
           purchaseDate: todayStr,
           needsReview: false,
-        });
+        }, tx);
+        ledgerRow = {
+          portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
+          entityId: entityId || portfolio!.entityId || null,
+          entityName: await resolveEntityName(entityId || portfolio!.entityId),
+          action: "BUY", name: nm, ticker: ticker || null,
+          assetType: ledgerAssetType, quantity: qty, price: px,
+          amount: px != null ? qty * px : null,
+          currency: ledgerCurrency, tradeDate: todayIso,
+        };
       }
     } else {
       const existing = holdings.find(h => h.id === holdingId);
-      if (!existing) { res.status(404).json({ message: "Holding to sell not found in the latest snapshot" }); return; }
-      if (qty > (existing.quantity || 0)) { res.status(400).json({ message: `Cannot sell ${qty}: only ${existing.quantity} held` }); return; }
+      if (!existing) { res.status(404).json({ message: "Holding to sell not found in the latest snapshot" }); return null; }
+      if (qty > (existing.quantity || 0)) { res.status(400).json({ message: `Cannot sell ${qty}: only ${existing.quantity} held` }); return null; }
+      // Capture cost basis BEFORE mutating/deleting the holding.
+      const avgCostAtSale = existing.avgCost ?? (existing.purchaseValue != null && existing.quantity ? existing.purchaseValue / existing.quantity : null);
+      const sellPx = px ?? existing.marketPrice ?? null;
+      ledgerRow = {
+        portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
+        entityId: existing.entityId || portfolio!.entityId || null,
+        entityName: await resolveEntityName(existing.entityId || portfolio!.entityId),
+        action: "SELL", name: existing.companyName, ticker: existing.ticker || null,
+        assetType: ledgerAssetType, quantity: qty, price: sellPx,
+        amount: sellPx != null ? qty * sellPx : null,
+        avgCostAtSale,
+        realizedGain: sellPx != null && avgCostAtSale != null ? (sellPx - avgCostAtSale) * qty : null,
+        currency: ledgerCurrency, tradeDate: todayIso,
+      };
       const newQty = (existing.quantity || 0) - qty;
       if (newQty <= 0) {
-        await storage.deleteHolding(existing.id);
+        await storage.deleteHolding(existing.id, tx);
       } else {
         const ratio = newQty / (existing.quantity || 1);
         const newPurchase = existing.purchaseValue != null ? existing.purchaseValue * ratio : null;
@@ -3489,15 +3541,105 @@ export async function registerRoutes(
           currentValue: newCurrent,
           gainValue: newCurrent != null && newPurchase != null ? newCurrent - newPurchase : null,
           gainPct: newPurchase && newCurrent != null ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
-        });
+        }, tx);
       }
     }
 
     // Recompute snapshot total from its holdings.
-    const after = await storage.getHoldingsBySnapshot(snapshot.id);
+    const after = await storage.getHoldingsBySnapshot(snapshot.id, tx);
     const total = after.reduce((s, h) => s + (h.currentValue || 0), 0);
-    await storage.updateSnapshotTotalValue(snapshot.id, total);
-    res.json({ ok: true, snapshotId: snapshot.id, totalValue: total, holdings: after.length });
+    await storage.updateSnapshotTotalValue(snapshot.id, total, tx);
+    if (ledgerRow) await storage.createTradeTransaction({ ...ledgerRow, tenantId }, tx);
+    return { snapshotId: snapshot.id, total, count: after.length };
+    }); // end withTenantDbContext transaction
+
+    if (!result) return; // a validation error response was already sent (transaction rolled back)
+    res.json({ ok: true, snapshotId: result.snapshotId, totalValue: result.total, holdings: result.count });
+  });
+
+  // ─── Trade Transactions (permanent buy/sell ledger) ────────────────
+  app.get("/api/trade-transactions", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const data = await withTenantDbContext(getUserId(req), tenantId, async () =>
+      storage.getTradeTransactions(tenantId));
+    res.json(data);
+  });
+
+  // Record-only delete for a mistaken entry — does NOT reverse the holding change.
+  app.delete("/api/trade-transactions/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    await withTenantDbContext(getUserId(req), tenantId, async () => {
+      const row = await storage.getTradeTransaction(param(req, "id"));
+      if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
+      if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
+      await storage.deleteTradeTransaction(row.id);
+      res.json({ ok: true });
+    });
+  });
+
+  // Realised (from the ledger) + unrealised (from latest snapshots) summary.
+  app.get("/api/trade-transactions/gains-summary", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const txns = await withTenantDbContext(getUserId(req), tenantId, async () =>
+      storage.getTradeTransactions(tenantId));
+    const sells = txns.filter(t => t.action === "SELL" && t.realizedGain != null);
+
+    // Indian financial year: Apr 1 – Mar 31. "2026-08-07" → "FY2026-27".
+    const fyOf = (iso: string) => {
+      const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
+      const start = m >= 4 ? y : y - 1;
+      return `FY${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+    };
+    const byFy: Record<string, Record<string, number>> = {};
+    const byHolding: Record<string, { name: string; currency: string; realizedGain: number; sellCount: number }> = {};
+    const totals: Record<string, number> = {};
+    for (const t of sells) {
+      const cur = t.currency || "INR";
+      const fy = fyOf(t.tradeDate);
+      byFy[fy] = byFy[fy] || {};
+      byFy[fy][cur] = (byFy[fy][cur] || 0) + (t.realizedGain || 0);
+      const key = `${t.name.toLowerCase()}::${cur}`;
+      byHolding[key] = byHolding[key] || { name: t.name, currency: cur, realizedGain: 0, sellCount: 0 };
+      byHolding[key].realizedGain += t.realizedGain || 0;
+      byHolding[key].sellCount += 1;
+      totals[cur] = (totals[cur] || 0) + (t.realizedGain || 0);
+    }
+
+    // Unrealised: sum gainValue across latest snapshots of manual-trade-capable portfolios.
+    const [ports, snaps] = await Promise.all([
+      storage.getPortfolios(undefined, tenantId),
+      storage.getSnapshotsByTenantId(tenantId),
+    ]);
+    const eligible = ports.filter(p => ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
+    const latestByPortfolio = new Map<string, typeof snaps[number]>();
+    for (const s of snaps) {
+      if (!s.portfolioId) continue;
+      const prev = latestByPortfolio.get(s.portfolioId);
+      if (!prev || new Date(s.createdAt as any).getTime() > new Date(prev.createdAt as any).getTime()) {
+        latestByPortfolio.set(s.portfolioId, s);
+      }
+    }
+    const unrealized: Record<string, { gain: number; cost: number; value: number }> = {};
+    for (const p of eligible) {
+      const snap = latestByPortfolio.get(p.id);
+      if (!snap) continue;
+      const hs = await storage.getHoldingsBySnapshot(snap.id);
+      const cur = p.currency || "INR";
+      for (const h of hs) {
+        const u = unrealized[cur] = unrealized[cur] || { gain: 0, cost: 0, value: 0 };
+        u.gain += h.gainValue || 0;
+        u.cost += h.purchaseValue || 0;
+        u.value += h.currentValue || 0;
+      }
+    }
+
+    res.json({
+      realized: { totals, byFinancialYear: byFy, byHolding: Object.values(byHolding).sort((a, b) => b.realizedGain - a.realizedGain) },
+      unrealized,
+      transactionCount: txns.length,
+      sellCount: sells.length,
+    });
   });
 
   // ─── Companies ──────────────────────────────────────

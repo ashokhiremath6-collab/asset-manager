@@ -249,6 +249,36 @@ async function apply() {
         USING (tenant_id = current_app_tenant_id())
     `);
     await client.query(`ALTER TABLE catalysts ENABLE ROW LEVEL SECURITY`);
+
+    // ── trade_transactions (manual buy/sell ledger) ──────────────────────────
+    await client.query(`DROP POLICY IF EXISTS trade_transactions_select_policy ON trade_transactions`);
+    await client.query(`DROP POLICY IF EXISTS trade_transactions_insert_policy ON trade_transactions`);
+    await client.query(`DROP POLICY IF EXISTS trade_transactions_update_policy ON trade_transactions`);
+    await client.query(`DROP POLICY IF EXISTS trade_transactions_delete_policy ON trade_transactions`);
+
+    await client.query(`
+      CREATE POLICY trade_transactions_select_policy ON trade_transactions
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY trade_transactions_insert_policy ON trade_transactions
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY trade_transactions_update_policy ON trade_transactions
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY trade_transactions_delete_policy ON trade_transactions
+        FOR DELETE
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE trade_transactions ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] trade_transactions: 4 policies applied, RLS enabled");
     console.log("[rls] catalysts: 4 policies applied, RLS enabled");
 
     await client.query("COMMIT");

@@ -33,6 +33,7 @@ import EarningsCalendar from "@/pages/EarningsCalendar";
 import TaxCenter from "@/pages/TaxCenter";
 import Goals from "@/pages/Goals";
 import AuditTrail from "@/pages/AuditTrail";
+import Transactions from "@/pages/Transactions";
 import Rebalancing from "@/pages/Rebalancing";
 import CorrelationMatrix from "@/pages/CorrelationMatrix";
 import StressTest from "@/pages/StressTest";
@@ -120,6 +121,7 @@ function Router() {
         <Route path="/insider-activity" component={InsiderActivity} />
         <Route path="/reports" component={Reports} />
         <Route path="/audit-trail" component={AuditTrail} />
+        <Route path="/transactions" component={Transactions} />
         <Route path="/ai-insights" component={AiInsights} />
         <Route path="/debt-funds" component={DebtFunds} />
         <Route path="/fixed-income" component={FixedIncome} />

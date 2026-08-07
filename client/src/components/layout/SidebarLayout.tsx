@@ -125,6 +125,7 @@ const OTHER_NAV_ITEMS = [
   { label: "Stock Forecasting", icon: Zap, href: "/forecast" },
   { label: "Stress Testing", icon: AlertTriangle, href: "/stress-test" },
   { label: "Tax Center", icon: Calculator, href: "/tax-center" },
+  { label: "Transactions & Gains", icon: History, href: "/transactions" },
   { label: "Watchlist", icon: List, href: "/watchlist" },
 ];
 
