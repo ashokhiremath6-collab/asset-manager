@@ -124,6 +124,8 @@ export interface IStorage {
   createHolding(holding: InsertEquityHolding): Promise<EquityHolding>;
   createHoldings(holdings: InsertEquityHolding[]): Promise<EquityHolding[]>;
   updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined>;
+  deleteHolding(id: string): Promise<void>;
+  updateSnapshotTotalValue(id: string, totalValue: number): Promise<void>;
   getCompanies(): Promise<Company[]>;
   getCompany(id: string): Promise<Company | undefined>;
   searchCompanies(query: string): Promise<Company[]>;
@@ -792,6 +794,12 @@ export class DatabaseStorage implements IStorage {
   async updateHolding(id: string, data: Partial<InsertEquityHolding>): Promise<EquityHolding | undefined> {
     const [updated] = await db.update(equityHoldings).set(data).where(eq(equityHoldings.id, id)).returning();
     return updated;
+  }
+  async deleteHolding(id: string): Promise<void> {
+    await db.delete(equityHoldings).where(eq(equityHoldings.id, id));
+  }
+  async updateSnapshotTotalValue(id: string, totalValue: number): Promise<void> {
+    await db.update(snapshots).set({ totalValue }).where(eq(snapshots.id, id));
   }
 
   // ─── Companies ──────────────────────────────────────

@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Layers, List, LayoutGrid } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 
 export default function MutualFunds() {
   const { toast } = useToast();
@@ -349,6 +350,13 @@ export default function MutualFunds() {
               </>
             )}
           </Button>
+          <ManualTradeDialog
+            portfolios={(mfPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name }))}
+            unitLabel="Units"
+            priceLabel="NAV"
+            nameLabel="Fund name"
+            testIdPrefix="mf-trade"
+          />
           <Dialog open={showCreate} onOpenChange={setShowCreate}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-mf">

@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { ArrowLeftRight } from "lucide-react";
+
+/**
+ * Record a manual buy or sell against a statement-backed portfolio
+ * (direct equity, mutual funds, LRS). The trade is applied to the
+ * portfolio's latest snapshot server-side.
+ */
+export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLabel = "Price per unit", nameLabel = "Name", testIdPrefix = "trade" }: {
+  portfolios: Array<{ id: string; name: string }>;
+  unitLabel?: string;
+  priceLabel?: string;
+  nameLabel?: string;
+  testIdPrefix?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [action, setAction] = useState<"BUY" | "SELL">("BUY");
+  const [portfolioId, setPortfolioId] = useState<string>(portfolios.length === 1 ? portfolios[0].id : "");
+  const [holdingId, setHoldingId] = useState<string>("");
+  const [name, setName] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [price, setPrice] = useState("");
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  const effectivePortfolioId = portfolioId || (portfolios.length === 1 ? portfolios[0].id : "");
+
+  // Latest snapshot's holdings, for the SELL picker and BUY add-to-existing.
+  const { data: snapshots } = useQuery<any[]>({
+    queryKey: ["manual-trade-snapshots", effectivePortfolioId],
+    queryFn: () => api.getPortfolioSnapshots(effectivePortfolioId),
+    enabled: open && !!effectivePortfolioId,
+  });
+  const latestSnap = (snapshots || []).slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+  const { data: holdings } = useQuery<any[]>({
+    queryKey: ["manual-trade-holdings", latestSnap?.id],
+    queryFn: () => api.getSnapshotHoldings(latestSnap.id),
+    enabled: open && !!latestSnap?.id,
+  });
+
+  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); };
+
+  const mut = useMutation({
+    mutationFn: () => api.manualTransaction(effectivePortfolioId, {
+      action,
+      holdingId: holdingId || undefined,
+      name: name.trim() || undefined,
+      quantity: Number(quantity),
+      price: price.trim() === "" ? null : Number(price),
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+      toast({ title: action === "BUY" ? "Purchase recorded" : "Sale recorded" });
+      setOpen(false);
+      reset();
+    },
+    onError: (e: any) => toast({ title: "Could not record transaction", description: e?.message, variant: "destructive" }),
+  });
+
+  const qtyNum = Number(quantity);
+  const selectedHolding = (holdings || []).find(h => h.id === holdingId);
+  const isNewHolding = action === "BUY" && !holdingId;
+  const canSubmit = !!effectivePortfolioId && isFinite(qtyNum) && qtyNum > 0 &&
+    (action === "BUY" ? (!!name.trim() || !!holdingId) : !!holdingId) &&
+    (!isNewHolding || price.trim() !== "") && !mut.isPending;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
+      <DialogTrigger asChild>
+        <Button variant="outline" data-testid={`button-${testIdPrefix}-open`}>
+          <ArrowLeftRight className="w-4 h-4 mr-2" /> Record Buy / Sell
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Record a Buy or Sell</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant={action === "BUY" ? "default" : "outline"} className="flex-1" onClick={() => { setAction("BUY"); }} data-testid={`button-${testIdPrefix}-buy`}>Buy / Add</Button>
+            <Button type="button" size="sm" variant={action === "SELL" ? "default" : "outline"} className="flex-1" onClick={() => { setAction("SELL"); setName(""); }} data-testid={`button-${testIdPrefix}-sell`}>Sell / Reduce</Button>
+          </div>
+          {portfolios.length > 1 && (
+            <div>
+              <Label>Portfolio</Label>
+              <Select value={portfolioId} onValueChange={(v) => { setPortfolioId(v); setHoldingId(""); }}>
+                <SelectTrigger data-testid={`select-${testIdPrefix}-portfolio`}><SelectValue placeholder="Choose portfolio" /></SelectTrigger>
+                <SelectContent>
+                  {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {action === "SELL" || (action === "BUY" && (holdings || []).length > 0) ? (
+            <div>
+              <Label>{action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}</Label>
+              <Select value={holdingId || "__new__"} onValueChange={(v) => { setHoldingId(v === "__new__" ? "" : v); if (v !== "__new__") setName(""); }}>
+                <SelectTrigger data-testid={`select-${testIdPrefix}-holding`}><SelectValue placeholder="Choose holding" /></SelectTrigger>
+                <SelectContent>
+                  {action === "BUY" && <SelectItem value="__new__">New holding…</SelectItem>}
+                  {(holdings || []).slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
+                    <SelectItem key={h.id} value={h.id}>{h.companyName}{h.quantity ? ` (${h.quantity})` : ""}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+          {action === "BUY" && !holdingId && (
+            <div>
+              <Label>{nameLabel}</Label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. HDFC Bank" data-testid={`input-${testIdPrefix}-name`} />
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>{unitLabel}</Label>
+              <Input type="number" min="0" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} data-testid={`input-${testIdPrefix}-quantity`} />
+              {action === "SELL" && selectedHolding?.quantity != null && (
+                <p className="text-xs text-muted-foreground mt-1">Held: {selectedHolding.quantity}</p>
+              )}
+            </div>
+            <div>
+              <Label>{priceLabel} {isNewHolding ? null : <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
+              <Input type="number" min="0" step="any" value={price} onChange={(e) => setPrice(e.target.value)} data-testid={`input-${testIdPrefix}-price`} />
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} data-testid={`button-${testIdPrefix}-cancel`}>Cancel</Button>
+          <Button onClick={() => mut.mutate()} disabled={!canSubmit} data-testid={`button-${testIdPrefix}-save`}>
+            {mut.isPending ? "Saving…" : action === "BUY" ? "Record Purchase" : "Record Sale"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

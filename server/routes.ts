@@ -3404,6 +3404,99 @@ export async function registerRoutes(
     res.json(updated);
   });
 
+  // Manual buy/sell entry for statement-backed portfolios (direct equity, MFs, LRS).
+  // Applies the trade to the portfolio's LATEST snapshot so imported data and
+  // manual entries live in one place; snapshot totalValue is recomputed.
+  app.post("/api/portfolios/:id/manual-transaction", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+    const { action, holdingId, name, ticker, quantity, price, entityId, currency } = req.body || {};
+    if (action !== "BUY" && action !== "SELL") { res.status(400).json({ message: "action must be BUY or SELL" }); return; }
+    const qty = Number(quantity);
+    const px = price != null && price !== "" ? Number(price) : null;
+    if (!isFinite(qty) || qty <= 0) { res.status(400).json({ message: "quantity must be a positive number" }); return; }
+    if (px != null && (!isFinite(px) || px < 0)) { res.status(400).json({ message: "price must be a non-negative number" }); return; }
+
+    // Latest snapshot by createdAt (asOfDate is free text — never sort it).
+    const snaps = await storage.getSnapshotsByPortfolio(portfolio!.id);
+    let snapshot = snaps.slice().sort((a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime())[0];
+    if (!snapshot) {
+      const asOf = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
+      snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 });
+    }
+    const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
+
+    if (action === "BUY") {
+      const nm = typeof name === "string" ? name.trim() : "";
+      // Match an existing line by id, or by name/ticker (case-insensitive).
+      const existing = holdingId
+        ? holdings.find(h => h.id === holdingId)
+        : holdings.find(h => (nm && h.companyName?.toLowerCase() === nm.toLowerCase()) || (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase()));
+      if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return; }
+      // A brand-new line with no price would be valued at zero forever — reject.
+      if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return; }
+      if (existing) {
+        const newQty = (existing.quantity || 0) + qty;
+        const unitPx = px ?? existing.marketPrice ?? existing.avgCost ?? 0;
+        const newPurchase = (existing.purchaseValue || 0) + qty * (px ?? existing.avgCost ?? unitPx);
+        const newAvg = newQty > 0 ? newPurchase / newQty : null;
+        const mkt = existing.marketPrice ?? px;
+        const newCurrent = mkt != null ? newQty * mkt : (existing.currentValue || 0) + qty * unitPx;
+        await storage.updateHolding(existing.id, {
+          quantity: newQty, purchaseValue: newPurchase, avgCost: newAvg,
+          currentValue: newCurrent,
+          gainValue: newCurrent - newPurchase,
+          gainPct: newPurchase > 0 ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
+        });
+      } else {
+        if (entityId) {
+          const tenantEntities = await storage.getEntities(undefined, tenantId);
+          if (!tenantEntities.some(e => e.id === entityId)) { res.status(400).json({ message: "Invalid entity for this workspace" }); return; }
+        }
+        const value = px != null ? qty * px : null;
+        await storage.createHolding({
+          snapshotId: snapshot.id, companyName: nm, ticker: ticker || null,
+          quantity: qty, avgCost: px, marketPrice: px,
+          purchaseValue: value, currentValue: value, gainValue: value != null ? 0 : null, gainPct: value != null ? 0 : null,
+          // Always inherit the portfolio currency — mixed currencies would corrupt snapshot totals.
+          currency: portfolio!.currency || currency || "INR",
+          market: portfolio!.market || null,
+          entityId: entityId || portfolio!.entityId || null,
+          needsReview: false,
+        });
+      }
+    } else {
+      const existing = holdings.find(h => h.id === holdingId);
+      if (!existing) { res.status(404).json({ message: "Holding to sell not found in the latest snapshot" }); return; }
+      if (qty > (existing.quantity || 0)) { res.status(400).json({ message: `Cannot sell ${qty}: only ${existing.quantity} held` }); return; }
+      const newQty = (existing.quantity || 0) - qty;
+      if (newQty <= 0) {
+        await storage.deleteHolding(existing.id);
+      } else {
+        const ratio = newQty / (existing.quantity || 1);
+        const newPurchase = existing.purchaseValue != null ? existing.purchaseValue * ratio : null;
+        const mkt = px ?? existing.marketPrice;
+        const newCurrent = mkt != null ? newQty * mkt : (existing.currentValue != null ? existing.currentValue * ratio : null);
+        await storage.updateHolding(existing.id, {
+          quantity: newQty, purchaseValue: newPurchase,
+          currentValue: newCurrent,
+          gainValue: newCurrent != null && newPurchase != null ? newCurrent - newPurchase : null,
+          gainPct: newPurchase && newCurrent != null ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
+        });
+      }
+    }
+
+    // Recompute snapshot total from its holdings.
+    const after = await storage.getHoldingsBySnapshot(snapshot.id);
+    const total = after.reduce((s, h) => s + (h.currentValue || 0), 0);
+    await storage.updateSnapshotTotalValue(snapshot.id, total);
+    res.json({ ok: true, snapshotId: snapshot.id, totalValue: total, holdings: after.length });
+  });
+
   // ─── Companies ──────────────────────────────────────
   app.get("/api/companies", async (req: Request, res: Response) => {
     const q = req.query.q as string;

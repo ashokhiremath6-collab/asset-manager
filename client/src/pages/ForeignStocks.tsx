@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogT
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Globe, ArrowRight, Trash2, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 
 export default function ForeignStocks() {
@@ -218,6 +219,11 @@ export default function ForeignStocks() {
           <Button variant="outline" data-testid="button-import-lrs" onClick={() => { resetWealthDialog(); setShowWealthImport(true); }}>
             <Upload className="size-4 mr-2" /> Import LRS
           </Button>
+          <ManualTradeDialog
+            portfolios={(foreignPortfolios as any[]).map((p: any) => ({ id: p.id, name: p.name }))}
+            nameLabel="Stock name"
+            testIdPrefix="lrs-trade"
+          />
           <Dialog open={showCreate} onOpenChange={setShowCreate}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-foreign">

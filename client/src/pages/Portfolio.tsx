@@ -19,6 +19,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
+import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -306,6 +307,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
         <div className="flex gap-2">
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
+          {portfolioId && !isPMS && (
+            <ManualTradeDialog
+              portfolios={[{ id: portfolioId, name: (portfolioMeta as any)?.name || "Direct Equity" }]}
+              nameLabel="Stock name"
+              testIdPrefix="de-trade"
+            />
+          )}
           <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
