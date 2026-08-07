@@ -3429,6 +3429,7 @@ export async function registerRoutes(
       snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 });
     }
     const holdings = await storage.getHoldingsBySnapshot(snapshot.id);
+    const todayStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
 
     if (action === "BUY") {
       const nm = typeof name === "string" ? name.trim() : "";
@@ -3451,6 +3452,7 @@ export async function registerRoutes(
           currentValue: newCurrent,
           gainValue: newCurrent - newPurchase,
           gainPct: newPurchase > 0 ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
+          ...(existing.purchaseDate ? {} : { purchaseDate: todayStr }),
         });
       } else {
         if (entityId) {
@@ -3466,6 +3468,7 @@ export async function registerRoutes(
           currency: portfolio!.currency || currency || "INR",
           market: portfolio!.market || null,
           entityId: entityId || portfolio!.entityId || null,
+          purchaseDate: todayStr,
           needsReview: false,
         });
       }

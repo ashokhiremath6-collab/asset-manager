@@ -6,8 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronsUpDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 /**
  * Record a manual buy or sell against a statement-backed portfolio
@@ -25,6 +28,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
   const [action, setAction] = useState<"BUY" | "SELL">("BUY");
   const [portfolioId, setPortfolioId] = useState<string>(portfolios.length === 1 ? portfolios[0].id : "");
   const [holdingId, setHoldingId] = useState<string>("");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
@@ -100,15 +104,38 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
           {action === "SELL" || (action === "BUY" && (holdings || []).length > 0) ? (
             <div>
               <Label>{action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}</Label>
-              <Select value={holdingId || "__new__"} onValueChange={(v) => { setHoldingId(v === "__new__" ? "" : v); if (v !== "__new__") setName(""); }}>
-                <SelectTrigger data-testid={`select-${testIdPrefix}-holding`}><SelectValue placeholder="Choose holding" /></SelectTrigger>
-                <SelectContent>
-                  {action === "BUY" && <SelectItem value="__new__">New holding…</SelectItem>}
-                  {(holdings || []).slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
-                    <SelectItem key={h.id} value={h.id}>{h.companyName}{h.quantity ? ` (${h.quantity})` : ""}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" role="combobox" className="w-full justify-between font-normal" data-testid={`select-${testIdPrefix}-holding`}>
+                    <span className="truncate">
+                      {selectedHolding ? `${selectedHolding.companyName}${selectedHolding.quantity ? ` (${selectedHolding.quantity})` : ""}` : (action === "BUY" ? "New holding…" : "Search holdings…")}
+                    </span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                  <Command>
+                    <CommandInput placeholder="Type to search…" data-testid={`input-${testIdPrefix}-holding-search`} />
+                    <CommandList>
+                      <CommandEmpty>No holding found.</CommandEmpty>
+                      <CommandGroup>
+                        {action === "BUY" && (
+                          <CommandItem value="__new__" onSelect={() => { setHoldingId(""); setPickerOpen(false); }}>
+                            <Check className={cn("mr-2 h-4 w-4", !holdingId ? "opacity-100" : "opacity-0")} />
+                            New holding…
+                          </CommandItem>
+                        )}
+                        {(holdings || []).slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
+                          <CommandItem key={h.id} value={`${h.companyName} ${h.id}`} onSelect={() => { setHoldingId(h.id); setName(""); setPickerOpen(false); }}>
+                            <Check className={cn("mr-2 h-4 w-4", holdingId === h.id ? "opacity-100" : "opacity-0")} />
+                            <span className="truncate">{h.companyName}{h.quantity ? ` (${h.quantity})` : ""}</span>
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
             </div>
           ) : null}
           {action === "BUY" && !holdingId && (
