@@ -22,6 +22,7 @@ import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
+import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
 import { generateAiForecast, type AiForecastContext, type ForensicSummary } from "./ai-forecast";
 import { fetchExchangePdf } from "./exchange-pdf";
@@ -431,6 +432,31 @@ function dedupePortfolioEntries<T extends { portfolio: any; latest: any }>(entri
 // Registers a full CRUD + import/parse route set for one equity bucket. The
 // bucket is fixed server-side (never trusted from the client), satisfying the
 // multi-tenant rules for tenant-owned data.
+/**
+ * Decrypt any password-protected PDF uploads in place (req.file / req.files),
+ * trying the explicit `password` field first, then stored entity PANs.
+ * Returns false (after sending a 400) when the PDF could not be unlocked.
+ */
+async function unlockReqPdfs(req: Request, res: Response, tenantId: string): Promise<boolean> {
+  const list: Express.Multer.File[] = [
+    ...(req.file ? [req.file] : []),
+    ...(Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : []),
+  ];
+  for (const f of list) {
+    if (!isPdfUpload(f.originalname, f.mimetype)) continue;
+    try {
+      f.buffer = await unlockPdfIfNeeded(f.buffer, tenantId, typeof req.body?.password === "string" ? req.body.password : undefined);
+    } catch (err: any) {
+      if (err?.code === "PASSWORD_REQUIRED") {
+        res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
+        return false;
+      }
+      throw err;
+    }
+  }
+  return true;
+}
+
 function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH" | "STF") {
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -545,6 +571,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const rows = await parseEquityBucketFile(file.buffer, file.originalname || "", file.mimetype || "", bucket);
       res.json({ rows });
     } catch (err: any) {
@@ -1916,8 +1943,32 @@ export async function registerRoutes(
       seen.add(key);
       return true;
     });
-    const safe = deduped.map(({ panNumber, ...rest }) => rest);
+    const safe = deduped.map(({ panNumber, ...rest }) => ({
+      ...rest,
+      hasPan: !!panNumber,
+      panMasked: panNumber ? `${panNumber.slice(0, 2)}••••••${panNumber.slice(-2)}` : null,
+    }));
     res.json(safe);
+  });
+
+  // Set / update / clear an entity's PAN (used as the password for protected statement PDFs)
+  app.patch("/api/entities/:id/pan", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const all = await storage.getEntities(undefined, tenantId);
+    const entity = all.find(e => e.id === param(req, "id"));
+    if (!entity) { res.status(404).json({ message: "Entity not found" }); return; }
+    const raw = typeof req.body?.panNumber === "string" ? req.body.panNumber.trim().toUpperCase() : "";
+    if (raw && !/^[A-Z0-9]{6,20}$/.test(raw)) {
+      res.status(400).json({ message: "PAN should be 6-20 letters/digits (e.g. AACTC5455D)" });
+      return;
+    }
+    const updated = await storage.updateEntityPan(entity.id, raw || null);
+    res.json({
+      id: entity.id,
+      hasPan: !!updated?.panNumber,
+      panMasked: updated?.panNumber ? `${updated.panNumber.slice(0, 2)}••••••${updated.panNumber.slice(-2)}` : null,
+    });
   });
 
   app.post("/api/entities", async (req: Request, res: Response) => {
@@ -1965,6 +2016,7 @@ export async function registerRoutes(
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const isImageFile = (f: Express.Multer.File) =>
         f.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(f.originalname || "");
@@ -2001,40 +2053,11 @@ export async function registerRoutes(
 
       if (isPdf) {
         try {
-          const pdfPassword = req.body?.password || undefined;
-          let pdfResult;
-          if (pdfPassword) {
-            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
-          } else {
-            try {
-              pdfResult = await convertPdfToExcelBuffer(file.buffer);
-            } catch (firstErr: any) {
-              if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(undefined, tenantId);
-                const panNumbers = allEntities
-                  .map(e => e.panNumber)
-                  .filter((p): p is string => !!p);
-                let unlocked = false;
-                for (const pan of panNumbers) {
-                  try {
-                    pdfResult = await convertPdfToExcelBuffer(file.buffer, pan);
-                    unlocked = true;
-                    break;
-                  } catch (retryErr: any) {
-                    continue;
-                  }
-                }
-                if (!unlocked) {
-                  throw firstErr;
-                }
-              } else {
-                throw firstErr;
-              }
-            }
-          }
-          excelBuffer = pdfResult!.excelBuffer;
-          pdfEntityName = pdfResult!.entityName;
-          pdfAccountId = pdfResult!.accountId;
+          // Buffer was already decrypted by unlockReqPdfs — parse without a password.
+          const pdfResult = await convertPdfToExcelBuffer(file.buffer);
+          excelBuffer = pdfResult.excelBuffer;
+          pdfEntityName = pdfResult.entityName;
+          pdfAccountId = pdfResult.accountId;
         } catch (pdfErr: any) {
           res.status(400).json({
             message: pdfErr.message || "Failed to extract data from PDF",
@@ -2492,6 +2515,7 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parsePmsStatement } = await import("./screenshot-parser");
       const expectedFundName = typeof req.body?.expectedFundName === "string" ? req.body.expectedFundName : undefined;
       const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname, expectedFundName);
@@ -2510,6 +2534,7 @@ export async function registerRoutes(
       if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
       if (portfolio.type !== "PMS" && portfolio.type !== "ALTERNATIVES") { res.status(400).json({ message: "Statements can only be added to PMS or Alternatives portfolios" }); return; }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const toNumOrNull = (v: any): number | null => {
         if (v == null || v === "") return null;
@@ -2742,6 +2767,7 @@ export async function registerRoutes(
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const file = files[0];
       let excelBuffer = file.buffer;
@@ -2749,32 +2775,9 @@ export async function registerRoutes(
 
       if (isPdf) {
         try {
-          const pdfPassword = req.body?.password || undefined;
-          let pdfResult;
-          if (pdfPassword) {
-            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
-          } else {
-            try {
-              pdfResult = await convertPdfToExcelBuffer(file.buffer);
-            } catch (firstErr: any) {
-              if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(undefined, tenantId);
-                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
-                let unlocked = false;
-                for (const pan of panNumbers) {
-                  try {
-                    pdfResult = await convertPdfToExcelBuffer(file.buffer, pan);
-                    unlocked = true;
-                    break;
-                  } catch { continue; }
-                }
-                if (!unlocked) throw firstErr;
-              } else {
-                throw firstErr;
-              }
-            }
-          }
-          excelBuffer = pdfResult!.excelBuffer;
+          // Buffer was already decrypted by unlockReqPdfs — parse without a password.
+          const pdfResult = await convertPdfToExcelBuffer(file.buffer);
+          excelBuffer = pdfResult.excelBuffer;
         } catch (pdfErr: any) {
           res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
           return;
@@ -6725,11 +6728,13 @@ export async function registerRoutes(
   // ─── Private Investments ────────────────────────────
   app.post("/api/private-investments/import-excel", upload.array("file", 1), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = files[0];
       let buffer = file.buffer;
       if (file.originalname.toLowerCase().endsWith(".pdf")) {
@@ -7175,11 +7180,13 @@ export async function registerRoutes(
 
   app.post("/api/private-equity/import", upload.array("file", 5), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) {
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = files[0];
       const isImage = file.mimetype?.startsWith("image/") || /\.(png|jpg|jpeg|webp|gif|bmp)$/i.test(file.originalname || "");
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
@@ -9310,32 +9317,16 @@ RULES:
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = files[0];
       let excelBuffer = file.buffer;
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
 
       if (isPdf) {
         try {
-          const pdfPassword = req.body?.password || undefined;
-          let pdfResult;
-          if (pdfPassword) {
-            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
-          } else {
-            try {
-              pdfResult = await convertPdfToExcelBuffer(file.buffer);
-            } catch (firstErr: any) {
-              if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(undefined, tenantId);
-                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
-                let unlocked = false;
-                for (const pan of panNumbers) {
-                  try { pdfResult = await convertPdfToExcelBuffer(file.buffer, pan); unlocked = true; break; } catch { continue; }
-                }
-                if (!unlocked) throw firstErr;
-              } else { throw firstErr; }
-            }
-          }
-          excelBuffer = pdfResult!.excelBuffer;
+          // Buffer was already decrypted by unlockReqPdfs — parse without a password.
+          const pdfResult = await convertPdfToExcelBuffer(file.buffer);
+          excelBuffer = pdfResult.excelBuffer;
         } catch (pdfErr: any) {
           res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
           return;
@@ -9763,6 +9754,7 @@ Respond with ONLY valid JSON:
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const rows = await parseRealEstateFile(file.buffer, file.originalname || "", file.mimetype || "");
       res.json({ rows });
     } catch (err: any) {
@@ -9783,6 +9775,7 @@ Respond with ONLY valid JSON:
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const { parseIiflStatement } = await import("./screenshot-parser");
       const result = await parseIiflStatement(file.buffer, file.mimetype || "", file.originalname || "");
       res.json(result);
@@ -9880,31 +9873,15 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const files = req.files as Express.Multer.File[] | undefined;
       if (!files || files.length === 0) { res.status(400).json({ message: "No file uploaded" }); return; }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
       const file = files[0];
       let excelBuffer = file.buffer;
       const isPdf = file.originalname?.toLowerCase().endsWith(".pdf") || file.mimetype === "application/pdf";
       if (isPdf) {
         try {
-          const pdfPassword = req.body?.password || undefined;
-          let pdfResult;
-          if (pdfPassword) {
-            pdfResult = await convertPdfToExcelBuffer(file.buffer, pdfPassword);
-          } else {
-            try {
-              pdfResult = await convertPdfToExcelBuffer(file.buffer);
-            } catch (firstErr: any) {
-              if (firstErr.code === "PASSWORD_REQUIRED") {
-                const allEntities = await storage.getEntities(undefined, tenantId);
-                const panNumbers = allEntities.map(e => e.panNumber).filter((p): p is string => !!p);
-                let unlocked = false;
-                for (const pan of panNumbers) {
-                  try { pdfResult = await convertPdfToExcelBuffer(file.buffer, pan); unlocked = true; break; } catch { continue; }
-                }
-                if (!unlocked) throw firstErr;
-              } else { throw firstErr; }
-            }
-          }
-          excelBuffer = pdfResult!.excelBuffer;
+          // Buffer was already decrypted by unlockReqPdfs — parse without a password.
+          const pdfResult = await convertPdfToExcelBuffer(file.buffer);
+          excelBuffer = pdfResult.excelBuffer;
         } catch (pdfErr: any) {
           res.status(400).json({ message: pdfErr.message || "Failed to extract data from PDF", code: pdfErr.code });
           return;
@@ -10931,20 +10908,19 @@ Respond with ONLY valid JSON:
 
   app.post("/api/cas/parse", upload.single("file"), async (req: Request, res: Response) => {
     try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const file = req.file;
       if (!file) {
         res.status(400).json({ message: "No file uploaded" });
         return;
       }
 
-      const password = req.body?.password;
-      if (!password) {
-        res.status(400).json({ message: "Password is required for CAS PDF", code: "PASSWORD_REQUIRED" });
-        return;
-      }
+      // Decrypt in place — tries the provided password, then stored entity PANs.
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
 
       const { parseNsdlCas } = await import("./cas-parser");
-      const result = await parseNsdlCas(file.buffer, password);
+      // Buffer is already decrypted by unlockReqPdfs — no password needed.
+      const result = await parseNsdlCas(file.buffer, "");
 
       console.log(`[cas-parse] Parsed: ${result.dpAccounts.length} DP accounts, ${result.mutualFunds.folios.length} MF folios, ${result.fixedIncomeHoldings.length} fixed income, errors: ${result.errors.length}`);
       if (result.mutualFunds.folios.length > 0) {

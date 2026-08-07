@@ -106,6 +106,22 @@ export default function Settings() {
     queryFn: api.getEntities,
   });
 
+  const [panEditId, setPanEditId] = useState<string | null>(null);
+  const [panDraft, setPanDraft] = useState("");
+  const savePanMut = useMutation({
+    mutationFn: ({ id, panNumber }: { id: string; panNumber: string }) => api.updateEntityPan(id, panNumber),
+    onSuccess: (_d, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["entities"] });
+      setPanEditId(null);
+      setPanDraft("");
+      toast({
+        title: vars.panNumber ? "PAN saved" : "PAN removed",
+        description: vars.panNumber ? "Protected statement PDFs will now be unlocked automatically with this PAN." : undefined,
+      });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e?.message || "Failed to save PAN", variant: "destructive" }),
+  });
+
   const { data: aliases } = useQuery({
     queryKey: ["entity-aliases"],
     queryFn: api.getEntityAliases,
@@ -177,14 +193,54 @@ export default function Settings() {
             <Users className="size-5 text-muted-foreground" />
             <CardTitle className="text-base">Canonical Entities</CardTitle>
           </div>
-          <CardDescription>These are the authoritative entity names used to map holdings from your register.</CardDescription>
+          <CardDescription>
+            Authoritative entity names used to map holdings from your register. Add each entity's PAN — password-protected
+            statement PDFs (CAS, PMS, broker statements) will be unlocked automatically using these PANs.
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-wrap gap-2">
+          <div className="space-y-2">
             {(entities || []).map((e: any) => (
-              <Badge key={e.id} variant="secondary" className="text-sm py-1.5 px-3" data-testid={`badge-entity-${e.id}`}>
-                {e.name}
-              </Badge>
+              <div key={e.id} className="flex flex-wrap items-center gap-3 border rounded-md px-3 py-2" data-testid={`row-entity-${e.id}`}>
+                <span className="text-sm font-medium min-w-[180px]">{e.name}</span>
+                {panEditId === e.id ? (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={panDraft}
+                      onChange={(ev) => setPanDraft(ev.target.value.toUpperCase())}
+                      placeholder="PAN e.g. AACTC5455D"
+                      className="h-8 w-48 font-mono text-sm"
+                      data-testid={`input-pan-${e.id}`}
+                    />
+                    <Button size="sm" className="h-8" disabled={savePanMut.isPending}
+                      onClick={() => savePanMut.mutate({ id: e.id, panNumber: panDraft.trim() })}
+                      data-testid={`button-save-pan-${e.id}`}>
+                      Save
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-8" onClick={() => setPanEditId(null)}>Cancel</Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    {e.hasPan ? (
+                      <Badge variant="outline" className="font-mono text-xs">{e.panMasked}</Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">No PAN saved</span>
+                    )}
+                    <Button size="sm" variant="ghost" className="h-8 text-xs"
+                      onClick={() => { setPanEditId(e.id); setPanDraft(""); }}
+                      data-testid={`button-edit-pan-${e.id}`}>
+                      {e.hasPan ? "Change PAN" : "Add PAN"}
+                    </Button>
+                    {e.hasPan && (
+                      <Button size="sm" variant="ghost" className="h-8 text-xs text-destructive"
+                        onClick={() => savePanMut.mutate({ id: e.id, panNumber: "" })}
+                        data-testid={`button-clear-pan-${e.id}`}>
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         </CardContent>

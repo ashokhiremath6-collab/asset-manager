@@ -61,6 +61,8 @@ export const api = {
 
   // Entities
   getEntities: () => fetchAPI("/entities"),
+  updateEntityPan: (id: string, panNumber: string) =>
+    fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getEntityAliases: () => fetchAPI("/entity-aliases"),
   createEntityAlias: (data: { entityId: string; alias: string }) =>
     fetchAPI("/entity-aliases", { method: "POST", body: JSON.stringify(data) }),

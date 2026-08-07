@@ -97,6 +97,7 @@ export interface IStorage {
   deduplicateEntities(): Promise<number>;
   backfillEntityTenantIds(): Promise<number>;
   createEntity(entity: InsertEntity): Promise<Entity>;
+  updateEntityPan(id: string, panNumber: string | null): Promise<Entity | undefined>;
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
@@ -615,6 +616,10 @@ export class DatabaseStorage implements IStorage {
   async createEntity(entity: InsertEntity): Promise<Entity> {
     const [created] = await db.insert(entities).values(entity).returning();
     return created;
+  }
+  async updateEntityPan(id: string, panNumber: string | null): Promise<Entity | undefined> {
+    const [updated] = await db.update(entities).set({ panNumber }).where(eq(entities.id, id)).returning();
+    return updated;
   }
   async getEntityAliases(): Promise<EntityAlias[]> {
     return db.select().from(entityAliases);

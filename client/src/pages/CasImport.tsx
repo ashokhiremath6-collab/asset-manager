@@ -134,7 +134,7 @@ export default function CasImport() {
   }, []);
 
   const handleParseAndImport = useCallback(async () => {
-    if (!file || !password) return;
+    if (!file) return;
 
     setParsing(true);
     setParseStep("parsing");
@@ -338,11 +338,11 @@ export default function CasImport() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="cas-password">PDF Password (PAN Number)</Label>
+              <Label htmlFor="cas-password">PDF Password (optional if entity PANs are saved in Settings)</Label>
               <Input
                 id="cas-password"
                 type="text"
-                placeholder="e.g. AOYPM3829B"
+                placeholder="Leave blank to use stored entity PANs"
                 value={password}
                 onChange={(e) => setPassword(e.target.value.toUpperCase())}
                 data-testid="input-cas-password"
@@ -352,7 +352,7 @@ export default function CasImport() {
           <div className="flex justify-end">
             <Button
               onClick={handleParseAndImport}
-              disabled={!file || !password || parsing}
+              disabled={!file || parsing}
               data-testid="button-parse-cas"
             >
               {parsing ? (
