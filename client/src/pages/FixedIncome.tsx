@@ -50,16 +50,25 @@ const INSTRUMENT_TYPES = [
 
 // Section (sub-heading) buckets for the chevron view. Every instrument type
 // rolls up into one of five headings; unknown/other types land in Alternatives.
-function fiBucket(type: string | null | undefined): { id: string; label: string } {
+function fiBucket(type: string | null | undefined, name?: string | null): { id: string; label: string } {
   switch (type) {
-    case "FIXED_DEPOSIT": return { id: "FIXED_DEPOSITS", label: "Fixed Deposits" };
+    case "FIXED_DEPOSIT": return { id: "FIXED_DEPOSITS", label: "FDs" };
     case "LOAN": return { id: "LOANS", label: "Loans" };
     case "PROVIDENT_FUND": return { id: "PROVIDENT_FUND", label: "Provident Fund" };
     case "ALTERNATIVE":
     case "OTHER":
     case null:
-    case undefined:
+    case undefined: {
+      // Untyped rows: classify by instrument name keywords so imported holdings
+      // split into Loans / FDs / Alternatives instead of one flat bucket.
+      const n = (name || "").toLowerCase();
+      if (/\bloan\b/.test(n)) return { id: "LOANS", label: "Loans" };
+      if (/fixed deposit|term deposit|\bfd\b/.test(n)) return { id: "FIXED_DEPOSITS", label: "FDs" };
+      // Bare bank names (e.g. "ICICI Bank-", "Axis Bank (Cuffe Parade)") are FDs,
+      // but bank-issued bonds/NCDs must not be — require no bond-like keyword.
+      if (/\bbank\b/.test(n) && !/\bbond|ncd|debenture|perpetual|\btier\b/.test(n)) return { id: "FIXED_DEPOSITS", label: "FDs" };
       return { id: "ALTERNATIVES", label: "Alternatives" };
+    }
     default: return { id: "BONDS_DEBENTURES", label: "Bonds & Debentures" };
   }
 }
@@ -270,7 +279,7 @@ export default function FixedIncome() {
 
   const chevronRows: ChevronRow[] = holdings.map((h): ChevronRow => {
     const typeLabel = INSTRUMENT_TYPES.find(t => t.value === h.instrumentType)?.label || (h.instrumentType || "Other").replace(/_/g, " ");
-    const bucket = fiBucket(h.instrumentType);
+    const bucket = fiBucket(h.instrumentType, h.instrumentName);
     // "Purchase Price" is a single free-entry field: some rows hold a total
     // invested amount, others a per-unit price. Pick the interpretation whose
     // magnitude is closer to the (total) current value.
