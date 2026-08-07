@@ -30,16 +30,40 @@ export function isPdfUpload(originalname?: string, mimetype?: string): boolean {
   return !!(originalname?.toLowerCase().endsWith(".pdf") || mimetype === "application/pdf");
 }
 
-/** Candidate passwords for a tenant: stored entity PANs in both cases, deduped. */
+/**
+ * Candidate passwords for a tenant, deduped:
+ * - entity PANs (upper/lower case)
+ * - entity dates of birth in the common statement-password formats
+ *   (DDMMYYYY, DD-MM-YYYY, DD/MM/YYYY, YYYYMMDD, DDMMYY)
+ * - PAN+DOB combos some issuers use (e.g. first 4 of PAN + DDMMYYYY)
+ */
 export async function getTenantPanPasswords(tenantId: string): Promise<string[]> {
   const entities = await storage.getEntities(undefined, tenantId);
   const out = new Set<string>();
   for (const e of entities) {
     const pan = (e.panNumber || "").trim();
-    if (!pan) continue;
-    out.add(pan.toUpperCase());
-    out.add(pan.toLowerCase());
-    out.add(pan);
+    if (pan) {
+      out.add(pan.toUpperCase());
+      out.add(pan.toLowerCase());
+      out.add(pan);
+    }
+    const dob = ((e as any).dateOfBirth || "").trim(); // stored as YYYY-MM-DD
+    const m = dob.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      const [, yyyy, mm, dd] = m;
+      const variants = [
+        `${dd}${mm}${yyyy}`,
+        `${dd}-${mm}-${yyyy}`,
+        `${dd}/${mm}/${yyyy}`,
+        `${yyyy}${mm}${dd}`,
+        `${dd}${mm}${yyyy.slice(-2)}`,
+      ];
+      for (const v of variants) out.add(v);
+      if (pan) {
+        out.add(`${pan.toUpperCase().slice(0, 4)}${dd}${mm}${yyyy}`); // e.g. CAMS/KFintech style
+        out.add(`${pan.toUpperCase()}${dd}${mm}${yyyy}`);
+      }
+    }
   }
   return Array.from(out);
 }

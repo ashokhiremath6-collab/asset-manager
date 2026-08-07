@@ -108,6 +108,14 @@ export default function Settings() {
 
   const [panEditId, setPanEditId] = useState<string | null>(null);
   const [panDraft, setPanDraft] = useState("");
+  const saveDobMut = useMutation({
+    mutationFn: ({ id, dateOfBirth }: { id: string; dateOfBirth: string }) => api.updateEntityDob(id, dateOfBirth),
+    onSuccess: (_d, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["entities"] });
+      toast({ title: vars.dateOfBirth ? "Date of birth saved" : "Date of birth removed" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e?.message || "Failed to save date of birth", variant: "destructive" }),
+  });
   const savePanMut = useMutation({
     mutationFn: ({ id, panNumber }: { id: string; panNumber: string }) => api.updateEntityPan(id, panNumber),
     onSuccess: (_d, vars) => {
@@ -194,8 +202,9 @@ export default function Settings() {
             <CardTitle className="text-base">Canonical Entities</CardTitle>
           </div>
           <CardDescription>
-            Authoritative entity names used to map holdings from your register. Add each entity's PAN — password-protected
-            statement PDFs (CAS, PMS, broker statements) will be unlocked automatically using these PANs.
+            Authoritative entity names used to map holdings from your register. Add each entity's PAN and date of birth —
+            password-protected statement PDFs (CAS, PMS, broker statements) will be unlocked automatically using these
+            (PAN, DOB formats like DDMMYYYY, and PAN+DOB combinations).
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -240,6 +249,19 @@ export default function Settings() {
                     )}
                   </div>
                 )}
+                <div className="flex items-center gap-2 ml-auto">
+                  <span className="text-xs text-muted-foreground">DOB</span>
+                  <Input
+                    type="date"
+                    defaultValue={e.dateOfBirth || ""}
+                    className="h-8 w-40 text-sm"
+                    onBlur={(ev) => {
+                      const v = ev.target.value;
+                      if (v !== (e.dateOfBirth || "")) saveDobMut.mutate({ id: e.id, dateOfBirth: v });
+                    }}
+                    data-testid={`input-dob-${e.id}`}
+                  />
+                </div>
               </div>
             ))}
           </div>

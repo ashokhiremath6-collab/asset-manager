@@ -97,7 +97,7 @@ export interface IStorage {
   deduplicateEntities(): Promise<number>;
   backfillEntityTenantIds(): Promise<number>;
   createEntity(entity: InsertEntity): Promise<Entity>;
-  updateEntityPan(id: string, panNumber: string | null): Promise<Entity | undefined>;
+  updateEntitySecureFields(id: string, fields: { panNumber?: string | null; dateOfBirth?: string | null }): Promise<Entity | undefined>;
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
@@ -617,8 +617,15 @@ export class DatabaseStorage implements IStorage {
     const [created] = await db.insert(entities).values(entity).returning();
     return created;
   }
-  async updateEntityPan(id: string, panNumber: string | null): Promise<Entity | undefined> {
-    const [updated] = await db.update(entities).set({ panNumber }).where(eq(entities.id, id)).returning();
+  async updateEntitySecureFields(id: string, fields: { panNumber?: string | null; dateOfBirth?: string | null }): Promise<Entity | undefined> {
+    const set: Record<string, string | null> = {};
+    if (fields.panNumber !== undefined) set.panNumber = fields.panNumber;
+    if (fields.dateOfBirth !== undefined) set.dateOfBirth = fields.dateOfBirth;
+    if (Object.keys(set).length === 0) {
+      const all = await db.select().from(entities).where(eq(entities.id, id));
+      return all[0];
+    }
+    const [updated] = await db.update(entities).set(set).where(eq(entities.id, id)).returning();
     return updated;
   }
   async getEntityAliases(): Promise<EntityAlias[]> {

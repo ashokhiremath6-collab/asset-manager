@@ -83,6 +83,7 @@ export const entities = pgTable("entities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   panNumber: text("pan_number"),
+  dateOfBirth: text("date_of_birth"), // YYYY-MM-DD; used for DOB-based statement PDF passwords (e.g. DDMMYYYY)
   userId: varchar("user_id"),
   tenantId: varchar("tenant_id").references(() => tenants.id),
 }, (t) => [

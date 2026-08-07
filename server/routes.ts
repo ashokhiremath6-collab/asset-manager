@@ -1951,6 +1951,22 @@ export async function registerRoutes(
     res.json(safe);
   });
 
+  // Set / update / clear an entity's date of birth (used for DOB-based statement PDF passwords)
+  app.patch("/api/entities/:id/dob", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const all = await storage.getEntities(undefined, tenantId);
+    const entity = all.find(e => e.id === param(req, "id"));
+    if (!entity) { res.status(404).json({ message: "Entity not found" }); return; }
+    const raw = typeof req.body?.dateOfBirth === "string" ? req.body.dateOfBirth.trim() : "";
+    if (raw && (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || isNaN(Date.parse(raw)))) {
+      res.status(400).json({ message: "Date of birth must be a valid YYYY-MM-DD date" });
+      return;
+    }
+    const updated = await storage.updateEntitySecureFields(entity.id, { dateOfBirth: raw || null });
+    res.json({ id: entity.id, dateOfBirth: updated?.dateOfBirth ?? null });
+  });
+
   // Set / update / clear an entity's PAN (used as the password for protected statement PDFs)
   app.patch("/api/entities/:id/pan", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -1963,7 +1979,7 @@ export async function registerRoutes(
       res.status(400).json({ message: "PAN should be 6-20 letters/digits (e.g. AACTC5455D)" });
       return;
     }
-    const updated = await storage.updateEntityPan(entity.id, raw || null);
+    const updated = await storage.updateEntitySecureFields(entity.id, { panNumber: raw || null });
     res.json({
       id: entity.id,
       hasPan: !!updated?.panNumber,
