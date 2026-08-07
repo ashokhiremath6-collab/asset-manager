@@ -53,7 +53,7 @@ function fmtMoney(val: number, cur?: string | null) {
 const posNeg = (v: number) =>
   v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns, rowSort = "value" }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /**
@@ -64,6 +64,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   purchaseDateEndpoint?: (id: string) => string;
   /** Columns that don't apply to this page (e.g. PMS mandates have no quantity/price). */
   hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
+  /** Row order within each section: descending current value (default) or alphabetical by name. */
+  rowSort?: "value" | "name";
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -133,7 +135,10 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     const groups = Array.from(byGroup.values());
     const grand = { invested: {} as Record<string, number>, current: {} as Record<string, number>, gain: {} as Record<string, number>, currentRaw: 0 };
     for (const g of groups) {
-      g.rows.sort((a: ChevronRow, b: ChevronRow) => (b.currentValue || 0) - (a.currentValue || 0));
+      g.rows.sort((a: ChevronRow, b: ChevronRow) =>
+        rowSort === "name"
+          ? (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
+          : (b.currentValue || 0) - (a.currentValue || 0));
       g.irr = g.irrW > 0 ? g.irrA / g.irrW : null;
       const inv = sumAll(g.invested);
       // Gain % only meaningful within a single currency.
@@ -149,7 +154,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     // Allocation % is a ratio, valid only when everything shares one currency.
     for (const g of groups) g.allocationPct = singleCurrency && grand.currentRaw > 0 ? (g.currentRaw / grand.currentRaw) * 100 : null;
     return { groups, grand, singleCurrency };
-  }, [rows]);
+  }, [rows, rowSort]);
 
   const fmtTotals = (m: Record<string, number>) => {
     const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
