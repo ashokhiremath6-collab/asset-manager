@@ -3414,16 +3414,31 @@ export async function registerRoutes(
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
-    const { action, holdingId, name, ticker, quantity, price, entityId, currency } = req.body || {};
+    const { action, holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = req.body || {};
     if (action !== "BUY" && action !== "SELL") { res.status(400).json({ message: "action must be BUY or SELL" }); return; }
     const qty = Number(quantity);
     const px = price != null && price !== "" ? Number(price) : null;
     if (!isFinite(qty) || qty <= 0) { res.status(400).json({ message: "quantity must be a positive number" }); return; }
     if (px != null && (!isFinite(px) || px < 0)) { res.status(400).json({ message: "price must be a non-negative number" }); return; }
 
-    const todayStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }).replace(/ /g, "-");
     // Trade date in Indian time (IST), not UTC — FY grouping (Apr–Mar) depends on it.
-    const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    // An optional backdated tradeDate (YYYY-MM-DD) is accepted; it must not be in the future.
+    const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    let todayIso = todayIsoIst;
+    if (tradeDate != null && tradeDate !== "") {
+      if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+        res.status(400).json({ message: "tradeDate must be in YYYY-MM-DD format" }); return;
+      }
+      const [y, m, d] = tradeDate.split("-").map(Number);
+      const parsed = new Date(Date.UTC(y, m - 1, d));
+      if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
+        res.status(400).json({ message: "tradeDate is not a valid calendar date" }); return;
+      }
+      if (tradeDate > todayIsoIst) { res.status(400).json({ message: "tradeDate cannot be in the future" }); return; }
+      todayIso = tradeDate;
+    }
+    // Display-format date (dd-MMM-yyyy) matching the effective trade date.
+    const todayStr = new Date(`${todayIso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).replace(/ /g, "-");
     const ledgerAssetType = portfolio!.type === "MUTUAL_FUND" ? "mutual_fund"
       : portfolio!.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
     const ledgerCurrency = portfolio!.currency || "INR";

@@ -32,6 +32,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
+  const [tradeDate, setTradeDate] = useState("");
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -50,7 +51,10 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
     enabled: open && !!latestSnap?.id,
   });
 
-  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); };
+  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); };
+
+  // Today in IST — trade dates follow Indian market time.
+  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
   const mut = useMutation({
     mutationFn: () => api.manualTransaction(effectivePortfolioId, {
@@ -59,6 +63,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
       name: name.trim() || undefined,
       quantity: Number(quantity),
       price: price.trim() === "" ? null : Number(price),
+      tradeDate: tradeDate || undefined,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries();
@@ -74,7 +79,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
   const isNewHolding = action === "BUY" && !holdingId;
   const canSubmit = !!effectivePortfolioId && isFinite(qtyNum) && qtyNum > 0 &&
     (action === "BUY" ? (!!name.trim() || !!holdingId) : !!holdingId) &&
-    (!isNewHolding || price.trim() !== "") && !mut.isPending;
+    (!isNewHolding || price.trim() !== "") && (!tradeDate || tradeDate <= todayIst) && !mut.isPending;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -156,6 +161,13 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
               <Label>{priceLabel} {isNewHolding ? null : <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
               <Input type="number" min="0" step="any" value={price} onChange={(e) => setPrice(e.target.value)} data-testid={`input-${testIdPrefix}-price`} />
             </div>
+          </div>
+          <div>
+            <Label>Trade date <span className="text-muted-foreground font-normal">(optional, defaults to today)</span></Label>
+            <Input type="date" max={todayIst} value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} data-testid={`input-${testIdPrefix}-trade-date`} />
+            {tradeDate && tradeDate > todayIst && (
+              <p className="text-xs text-destructive mt-1">Trade date cannot be in the future</p>
+            )}
           </div>
         </div>
         <DialogFooter>
