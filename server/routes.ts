@@ -890,6 +890,40 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
   return { entityId: newEntity.id, needsReview: false };
 }
 
+// Build a map of user-entered purchase dates from a portfolio's latest snapshot,
+// keyed by ISIN (from rawRowJson) and by lowercased company/scheme name.
+// Used by CAS re-imports so new snapshots don't erase dates the user typed in.
+async function buildPriorPurchaseDateMap(portfolioId: string): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const snaps = await storage.getSnapshotsByPortfolio(portfolioId);
+  const latest = snaps[0];
+  if (!latest) return map;
+  const holdings = await storage.getHoldingsBySnapshot(latest.id);
+  for (const h of holdings) {
+    if (!h.purchaseDate) continue;
+    const isin = (h.rawRowJson as any)?.isin;
+    if (isin) map.set(`isin:${String(isin).toUpperCase()}`, h.purchaseDate);
+    if (h.companyName) map.set(`name:${h.companyName.trim().toLowerCase()}`, h.purchaseDate);
+  }
+  return map;
+}
+
+function lookupPriorPurchaseDate(
+  map: Map<string, string>,
+  isin: string | null | undefined,
+  name: string | null | undefined,
+): string | null {
+  if (isin) {
+    const byIsin = map.get(`isin:${String(isin).toUpperCase()}`);
+    if (byIsin) return byIsin;
+  }
+  if (name) {
+    const byName = map.get(`name:${name.trim().toLowerCase()}`);
+    if (byName) return byName;
+  }
+  return null;
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -2976,6 +3010,10 @@ export async function registerRoutes(
           if (cv) totalValue += cv;
         }
 
+        // Carry forward user-entered purchase dates from the previous snapshot
+        // so re-imports don't erase them (match by ISIN, else scheme name).
+        const prevDateMap = await buildPriorPurchaseDateMap(portfolio.id);
+
         const snapshot = await storage.createSnapshot({
           asOfDate: asOfDate || new Date().toISOString().split("T")[0],
           sourceName: reqSourceName || `MF Import`,
@@ -3008,6 +3046,11 @@ export async function registerRoutes(
             needsReview: false,
             rawHoldingText: h.companyName || "",
             rawRowJson: h.rawRowJson || null,
+            purchaseDate: lookupPriorPurchaseDate(
+              prevDateMap,
+              h.rawRowJson?.isin || h.isin,
+              String(h.companyName).trim(),
+            ),
           });
         }
 
@@ -11271,6 +11314,14 @@ Respond with ONLY valid JSON:
           });
         }
 
+        // Carry forward user-entered purchase dates from the previous snapshot
+        // so re-imports don't erase them (match by ISIN, else scheme/company name).
+        // Tenant-gated: legacy portfolios with a null tenantId are skipped so we
+        // never copy data across the tenant boundary.
+        const prevDateMap = portfolio.tenantId === tenantId
+          ? await buildPriorPurchaseDateMap(portfolio.id)
+          : new Map<string, string>();
+
         const snapshot = await storage.createSnapshot({
           asOfDate: asOfDate || new Date().toISOString().split("T")[0],
           sourceName: `CAS Import - ${dp.dpName}`,
@@ -11299,6 +11350,7 @@ Respond with ONLY valid JSON:
           needsReview: false,
           rawHoldingText: `ISIN: ${h.isin}`,
           rawRowJson: { isin: h.isin, faceValue: h.faceValue },
+          purchaseDate: lookupPriorPurchaseDate(prevDateMap, h.isin, h.companyName),
         }));
 
         const createdHoldings = await storage.createHoldings(holdingsToInsert);
@@ -11363,6 +11415,10 @@ Respond with ONLY valid JSON:
             });
           }
 
+          // Carry forward user-entered purchase dates from the previous snapshot
+          // so re-imports don't erase them (match by ISIN, else scheme name).
+          const mfPrevDateMap = await buildPriorPurchaseDateMap(mfPortfolio.id);
+
           const mfSnapshot = await storage.createSnapshot({
             asOfDate: asOfDate || new Date().toISOString().split("T")[0],
             sourceName: "CAS Import - Equity MF",
@@ -11391,6 +11447,7 @@ Respond with ONLY valid JSON:
             needsReview: false,
             rawHoldingText: `ISIN: ${mf.isin}${mf.folioNo ? `, Folio: ${mf.folioNo}` : ""}`,
             rawRowJson: { isin: mf.isin, folioNo: mf.folioNo },
+            purchaseDate: lookupPriorPurchaseDate(mfPrevDateMap, mf.isin, mf.schemeName || mf.companyName),
           }));
 
           const created = await storage.createHoldings(mfHoldings);
