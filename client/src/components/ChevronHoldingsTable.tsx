@@ -73,7 +73,7 @@ function fmtMoneyFull(val: number, cur?: string | null) {
 }
 
 /** Detail dialog: everything we know about one holding + its recorded trades. */
-function HoldingDetailDialog({ row, onClose }: { row: ChevronRow | null; onClose: () => void }) {
+function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date" }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string }) {
   const { data: allTrades = [], isLoading: tradesLoading } = useQuery<any[]>({
     queryKey: ["trade-transactions"],
     queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
@@ -100,7 +100,7 @@ function HoldingDetailDialog({ row, onClose }: { row: ChevronRow | null; onClose
     ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
     ["Average Cost", row.avgCost != null ? row.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"],
     ["Market Price", row.marketPrice != null ? `${row.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${row.priceDate ? ` (${row.priceDate})` : ""}` : "—"],
-    ["Purchase Date", row.purchaseDate || "—"],
+    [purchaseDateLabel, row.purchaseDate || "—"],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
     ["Current Value", row.currentValue != null ? fmtMoneyFull(row.currentValue, cur) : "—"],
     ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
@@ -196,9 +196,11 @@ function HoldingDetailDialog({ row, onClose }: { row: ChevronRow | null; onClose
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns, rowSort = "value" }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
+  /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
+  purchaseDateLabel?: string;
   /**
    * When provided, the Purchase Date cell becomes editable inline. Given a row
    * id, returns the URL to PATCH with `{ purchaseDate }` (row ids must be the
@@ -324,7 +326,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {([
-              ["", null], ["IRR %", null], ["Purchase Date", null],
+              ["", null], ["IRR %", null], [purchaseDateLabel, null],
               ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
             ] as Array<[string, string | null]>)
@@ -499,7 +501,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           </tr>
         </tfoot>
       </table>
-      <HoldingDetailDialog row={detailRow} onClose={() => setDetailRow(null)} />
+      <HoldingDetailDialog row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
     </div>
   );
 }

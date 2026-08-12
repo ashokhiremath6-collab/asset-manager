@@ -528,6 +528,7 @@ export default function PMS() {
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
+              purchaseDateLabel="Date of Inception"
               hideColumns={["quantity", "avgCost", "marketPrice"]}
             />
           </CardContent>
