@@ -97,20 +97,13 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   const cur = row.currency || "INR";
   const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
   const fields: Array<[string, React.ReactNode]> = [
-    ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
-    ["Average Cost", row.avgCost != null ? row.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"],
-    ["Market Price", row.marketPrice != null ? `${row.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${row.priceDate ? ` (${row.priceDate})` : ""}` : "—"],
     [purchaseDateLabel, row.purchaseDate || "—"],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
     ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${row.priceDate})` : ""}` : "—"],
+    ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
     ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
       ? <span className={posNeg(gain)}>{fmtMoneyFull(gain, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span> : "—"],
-    ["IRR", row.irr != null ? <span className={posNeg(row.irr)}>{row.irr.toFixed(2)}%</span> : "—"],
-    ...(row.isin ? [["ISIN / Code", row.isin] as [string, React.ReactNode]] : []),
-    ["Currency", cur.toUpperCase()],
   ];
-  // Only scalar values render meaningfully; nested objects/arrays are skipped.
-  const extras = Object.entries(row.extraFields || {}).filter(([, v]) => v != null && v !== "" && typeof v !== "object");
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-holding-detail">
@@ -122,29 +115,14 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+        <div className="divide-y divide-border text-sm">
           {fields.map(([label, value]) => (
-            <div key={label}>
-              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-              <div className="font-mono text-xs mt-0.5" data-private>{value}</div>
+            <div key={label} className="flex items-baseline justify-between gap-4 py-2">
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground shrink-0">{label}</div>
+              <div className="font-mono text-xs text-right" data-private>{value}</div>
             </div>
           ))}
         </div>
-        {extras.length > 0 && (
-          <div className="mt-2">
-            <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">From imported statement</div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-2 text-sm">
-              {extras.map(([label, value]) => (
-                <div key={label}>
-                  <div className="text-[11px] text-muted-foreground">{label.replace(/\n/g, " ")}</div>
-                  <div className="font-mono text-xs mt-0.5" data-private>
-                    {typeof value === "number" ? value.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : String(value)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
         <div className="mt-2">
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
           {tradesLoading ? (
