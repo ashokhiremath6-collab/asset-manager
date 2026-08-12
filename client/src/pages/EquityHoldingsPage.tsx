@@ -244,6 +244,9 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 gainValue: (h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null,
                 gainPct: gainPct(h.purchaseValue, h.currentValue),
                 currency: "INR",
+                entityName: h.entityName || null,
+                isin: (h as any).isin ?? (h as any).ticker ?? null,
+                extraFields: (h as any).rawRowJson && typeof (h as any).rawRowJson === "object" ? (h as any).rawRowJson : undefined,
               }))}
             />
           </CardContent>

@@ -498,7 +498,16 @@ export default function DebtFunds() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
-      onClick: () => openEdit(f),
+      entityName: f.entityId ? (entityMap.get(f.entityId) ?? null) : null,
+      isin: f.schemeCode ?? null,
+      extraFields: {
+        "Fund House": f.fundHouse, Category: f.category, "Sub-category": f.subCategory,
+        YTM: f.ytm, "Expense Ratio": f.expenseRatio, "Exit Load": f.exitLoad, Notes: f.notes,
+      },
+      detailActions: [
+        { label: "Edit", onClick: () => openEdit(f) },
+        { label: "Redeem", onClick: () => setRedeemFund(f) },
+      ],
     };
   });
 

@@ -309,7 +309,15 @@ export default function FixedIncome() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
-      onClick: () => startEdit(h),
+      isin: (h as any).isin ?? null,
+      extraFields: {
+        Type: typeLabel,
+        "Face Value / Unit": (h as any).faceValuePerUnit,
+        "Interest Rate %": (h as any).interestRate,
+        "Maturity Date": (h as any).maturityDate,
+        Notes: (h as any).notes,
+      },
+      detailActions: [{ label: "Edit", onClick: () => startEdit(h) }],
     };
   });
 

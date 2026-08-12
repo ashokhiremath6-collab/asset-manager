@@ -114,7 +114,10 @@ export default function MutualFunds() {
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,
       currency: h.currency ?? null,
-      onClick: h.portfolioId ? () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } : undefined,
+      entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
+      isin: h.rawRowJson?.ISIN ?? h.rawRowJson?.["ISIN / CUSIP / Symbol"] ?? null,
+      extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
+      detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
   }, [filteredHoldings]);
 

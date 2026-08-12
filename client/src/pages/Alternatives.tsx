@@ -528,7 +528,8 @@ export default function Alternatives() {
                 gainValue: null,
                 gainPct: null,
                 currency: alt.currency,
-                onClick: () => { window.location.href = `/pms/${alt.id}`; },
+                entityName: alt.entityName || null,
+                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } }],
               }))}
             />
           </CardContent>

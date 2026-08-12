@@ -771,7 +771,8 @@ export default function PrivateEquity() {
                   gainValue: gv,
                   gainPct: gp,
                   currency: fund.currency || "INR",
-                  onClick: () => openEdit(fund),
+                  entityName: entity ? entity.name : null,
+                  detailActions: [{ label: "Edit", onClick: () => openEdit(fund) }],
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}

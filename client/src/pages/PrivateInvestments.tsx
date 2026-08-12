@@ -765,7 +765,8 @@ export default function PrivateInvestments() {
                   gainValue: gv,
                   gainPct: gp,
                   currency: inv.currency || "INR",
-                  onClick: () => openEdit(inv),
+                  entityName: inv.entityId ? entityMap[inv.entityId] || null : null,
+                  detailActions: [{ label: "Edit", onClick: () => openEdit(inv) }],
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-investments/${id}`}

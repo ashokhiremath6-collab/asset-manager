@@ -524,7 +524,8 @@ export default function PMS() {
                 gainValue: pms.gainValue ?? null,
                 gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
-                onClick: () => { window.location.href = `/pms/${pms.id}`; },
+                entityName: pms.entityName || null,
+                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
               hideColumns={["quantity", "avgCost", "marketPrice"]}

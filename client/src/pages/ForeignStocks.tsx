@@ -114,7 +114,10 @@ export default function ForeignStocks() {
       gainValue: h.gainValue ?? null,
       gainPct: h.gainPct ?? null,
       currency: h.currency ?? null,
-      onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; },
+      entityName: h.entityName ?? null,
+      isin: h.rawRowJson?.ISIN ?? h.ticker ?? null,
+      extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
+      detailActions: [{ label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } }],
     }));
   }, [filteredHoldings]);
 

@@ -1,8 +1,10 @@
 import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Pencil } from "lucide-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -34,7 +36,16 @@ export interface ChevronRow {
   gainValue?: number | null;
   gainPct?: number | null;
   currency?: string | null;
+  /** Overrides the default row click (which opens the detail dialog). */
   onClick?: () => void;
+  /** ISIN / scheme code shown in the detail dialog when known. */
+  isin?: string | null;
+  /** Entity that owns this holding — used to narrow trade-history matching. */
+  entityName?: string | null;
+  /** Extra label→value pairs shown in the detail dialog (e.g. raw imported columns). */
+  extraFields?: Record<string, string | number | null | undefined>;
+  /** Action buttons rendered in the detail dialog footer (e.g. "Open portfolio", "Edit"). */
+  detailActions?: Array<{ label: string; onClick: () => void }>;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -52,6 +63,138 @@ function fmtMoney(val: number, cur?: string | null) {
 
 const posNeg = (v: number) =>
   v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
+
+/** Full (unabbreviated) money for the detail dialog, e.g. ₹1,12,16,712.82 */
+function fmtMoneyFull(val: number, cur?: string | null) {
+  const c = (cur || "INR").toUpperCase();
+  const sym = c === "INR" ? "₹" : c === "GBP" ? "£" : c === "EUR" ? "€" : c === "SGD" ? "S$" : c === "USD" ? "$" : `${c} `;
+  const locale = c === "INR" ? "en-IN" : "en-US";
+  return `${sym}${val.toLocaleString(locale, { maximumFractionDigits: 2 })}`;
+}
+
+/** Detail dialog: everything we know about one holding + its recorded trades. */
+function HoldingDetailDialog({ row, onClose }: { row: ChevronRow | null; onClose: () => void }) {
+  const { data: allTrades = [], isLoading: tradesLoading } = useQuery<any[]>({
+    queryKey: ["trade-transactions"],
+    queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
+    enabled: !!row,
+  });
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  // Exact normalized-name match only (no substring matching — holdings often
+  // share name prefixes), further narrowed by entity when both sides know it.
+  const trades = useMemo(() => {
+    if (!row) return [];
+    const target = norm(row.name);
+    const rowEntity = row.entityName ? norm(row.entityName) : null;
+    return allTrades.filter((t: any) => {
+      if (norm(t.name || "") !== target) return false;
+      if (rowEntity && t.entityName && norm(t.entityName) !== rowEntity) return false;
+      return true;
+    });
+  }, [allTrades, row]);
+
+  if (!row) return null;
+  const cur = row.currency || "INR";
+  const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
+  const fields: Array<[string, React.ReactNode]> = [
+    ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
+    ["Average Cost", row.avgCost != null ? row.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"],
+    ["Market Price", row.marketPrice != null ? `${row.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${row.priceDate ? ` (${row.priceDate})` : ""}` : "—"],
+    ["Purchase Date", row.purchaseDate || "—"],
+    ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
+    ["Current Value", row.currentValue != null ? fmtMoneyFull(row.currentValue, cur) : "—"],
+    ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
+      ? <span className={posNeg(gain)}>{fmtMoneyFull(gain, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span> : "—"],
+    ["IRR", row.irr != null ? <span className={posNeg(row.irr)}>{row.irr.toFixed(2)}%</span> : "—"],
+    ...(row.isin ? [["ISIN / Code", row.isin] as [string, React.ReactNode]] : []),
+    ["Currency", cur.toUpperCase()],
+  ];
+  // Only scalar values render meaningfully; nested objects/arrays are skipped.
+  const extras = Object.entries(row.extraFields || {}).filter(([, v]) => v != null && v !== "" && typeof v !== "object");
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="dialog-holding-detail">
+        <DialogHeader>
+          <DialogTitle className="pr-6 leading-snug">{row.name}</DialogTitle>
+          {(row.subLabel || row.groupLabel) && (
+            <div className="text-xs text-muted-foreground">
+              {[row.subLabel, row.groupLabel].filter(Boolean).join(" · ")}
+            </div>
+          )}
+        </DialogHeader>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+          {fields.map(([label, value]) => (
+            <div key={label}>
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
+              <div className="font-mono text-xs mt-0.5" data-private>{value}</div>
+            </div>
+          ))}
+        </div>
+        {extras.length > 0 && (
+          <div className="mt-2">
+            <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">From imported statement</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-2 text-sm">
+              {extras.map(([label, value]) => (
+                <div key={label}>
+                  <div className="text-[11px] text-muted-foreground">{label.replace(/\n/g, " ")}</div>
+                  <div className="font-mono text-xs mt-0.5" data-private>
+                    {typeof value === "number" ? value.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : String(value)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="mt-2">
+          <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
+          {tradesLoading ? (
+            <div className="text-xs text-muted-foreground py-2">Loading…</div>
+          ) : trades.length === 0 ? (
+            <div className="text-xs text-muted-foreground py-2">
+              No buy/sell entries recorded here yet. Trades made before this app (or in imported statements) aren't listed individually.
+            </div>
+          ) : (
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border/60 text-muted-foreground">
+                  <th className="text-left py-1 pr-2 font-medium">Date</th>
+                  <th className="text-left py-1 pr-2 font-medium">Type</th>
+                  <th className="text-right py-1 pr-2 font-medium">Units</th>
+                  <th className="text-right py-1 pr-2 font-medium">Price</th>
+                  <th className="text-right py-1 pr-2 font-medium">Amount</th>
+                  <th className="text-right py-1 font-medium">Realized Gain</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trades.map((t: any) => (
+                  <tr key={t.id} className="border-b border-border/20 last:border-0">
+                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{t.tradeDate}</td>
+                    <td className="py-1 pr-2">{t.action === "BUY" ? "Purchase" : "Redemption / Sale"}</td>
+                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.quantity != null ? Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</td>
+                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.price != null ? Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</td>
+                    <td className="py-1 pr-2 text-right font-mono" data-private>{t.amount != null ? fmtMoneyFull(t.amount, t.currency) : "—"}</td>
+                    <td className={`py-1 text-right font-mono ${t.realizedGain != null ? posNeg(t.realizedGain) : ""}`} data-private>
+                      {t.realizedGain != null ? fmtMoneyFull(t.realizedGain, t.currency) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {(row.detailActions?.length || 0) > 0 && (
+          <div className="flex justify-end gap-2 mt-2">
+            {row.detailActions!.map((a) => (
+              <Button key={a.label} variant="outline" size="sm" onClick={() => { onClose(); a.onClick(); }} data-testid={`button-detail-action-${a.label.toLowerCase().replace(/\s+/g, "-")}`}>
+                {a.label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns, rowSort = "value" }: {
   rows: ChevronRow[];
@@ -71,6 +214,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState("");
   const originalDateRef = useRef<string>("");
@@ -232,9 +376,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                 {!isCollapsed && g.rows.map((h: ChevronRow) => (
                   <tr
                     key={h.id}
-                    className={`border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors ${h.onClick ? "cursor-pointer" : ""}`}
+                    className="border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
                     data-testid={`row-${testIdPrefix}-holding-${h.id}`}
-                    onClick={h.onClick}
+                    onClick={h.onClick || (() => setDetailRow(h))}
                   >
                     <td className="px-1.5 py-1.5 pl-9">
                       <div className="font-medium leading-tight max-w-[340px]">{h.name}</div>
@@ -355,6 +499,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           </tr>
         </tfoot>
       </table>
+      <HoldingDetailDialog row={detailRow} onClose={() => setDetailRow(null)} />
     </div>
   );
 }
