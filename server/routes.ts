@@ -10585,6 +10585,150 @@ Respond with ONLY valid JSON:
     res.json({ ok: true });
   });
 
+  // Redeem (sell) some or all units of a debt/liquid fund. Debt funds live in
+  // the standalone debt_funds table (no snapshots/holdings), so the regular
+  // Record Buy/Sell flow can't touch them. This updates the fund row and writes
+  // a permanent trade_transactions ledger row in ONE tenant-context transaction.
+  app.post("/api/debt-funds/:id/redeem", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id");
+      const { units, amount, nav, tradeDate, full } = req.body || {};
+
+      const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      let effDate = todayIsoIst;
+      if (tradeDate != null && tradeDate !== "") {
+        if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+          res.status(400).json({ message: "tradeDate must be in YYYY-MM-DD format" }); return;
+        }
+        const [y, m, d] = tradeDate.split("-").map(Number);
+        const parsed = new Date(Date.UTC(y, m - 1, d));
+        if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
+          res.status(400).json({ message: "tradeDate is not a valid calendar date" }); return;
+        }
+        if (tradeDate > todayIsoIst) { res.status(400).json({ message: "tradeDate cannot be in the future" }); return; }
+        effDate = tradeDate;
+      }
+
+      const num = (v: any): number | null => {
+        if (v == null || v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      const unitsIn = num(units);
+      const amountIn = num(amount);
+      const navIn = num(nav);
+      // Exactly one redemption mode: full (no units/amount), units-based, or amount-based.
+      if (full && (unitsIn != null || amountIn != null)) {
+        res.status(400).json({ message: "full=true cannot be combined with units or amount" }); return;
+      }
+      if (!full && unitsIn == null && amountIn == null) {
+        res.status(400).json({ message: "Provide units or amount to redeem, or full=true" }); return;
+      }
+      if (!full && unitsIn != null && amountIn != null) {
+        res.status(400).json({ message: "Provide either units or amount, not both" }); return;
+      }
+      if ((unitsIn != null && unitsIn <= 0) || (amountIn != null && amountIn <= 0) || (navIn != null && navIn <= 0)) {
+        res.status(400).json({ message: "units, amount and nav must be positive numbers" }); return;
+      }
+
+      const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        // Lock the fund row for the duration of the transaction so two
+        // concurrent redemptions can't both read the same position and
+        // oversell it (second request waits, then sees the reduced row).
+        const { debtFunds: debtFundsTable } = await import("@shared/schema");
+        const { eq: eqOp } = await import("drizzle-orm");
+        const [fund] = await (tx as any).select().from(debtFundsTable).where(eqOp(debtFundsTable.id, id)).for("update");
+        if (!fund) { res.status(404).json({ message: "Fund not found" }); return null; }
+        if (!assertRecordBelongsToTenant(fund, tenantId, res)) return null;
+
+        const fundUnits = fund.units != null && fund.units > 0 ? fund.units : null;
+        const effNav = navIn ?? fund.nav ?? (fundUnits && fund.currentValue ? fund.currentValue / fundUnits : null);
+
+        // One authoritative mode (already validated as mutually exclusive):
+        //  - full:   redeem the whole position; proceeds = units×NAV or currentValue
+        //  - units:  proceeds derived from units × NAV (NAV required)
+        //  - amount: proceeds = amount; fraction derived from amount ÷ current value
+        let redeemUnits: number | null = null;
+        let proceeds: number | null = null;
+        let fraction: number;
+        if (full) {
+          redeemUnits = fundUnits;
+          proceeds = redeemUnits != null && effNav ? redeemUnits * effNav : fund.currentValue;
+          fraction = 1;
+        } else if (unitsIn != null) {
+          if (fundUnits == null) { res.status(400).json({ message: "This fund has no units on record — redeem by amount instead" }); return null; }
+          if (!effNav) { res.status(400).json({ message: "Provide a NAV to redeem by units" }); return null; }
+          if (unitsIn > fundUnits * 1.000001) {
+            res.status(400).json({ message: `Cannot redeem more than held (${fundUnits} units)` }); return null;
+          }
+          redeemUnits = Math.min(unitsIn, fundUnits);
+          proceeds = redeemUnits * effNav;
+          fraction = redeemUnits / fundUnits;
+        } else {
+          // amount-based
+          if (!(fund.currentValue > 0)) { res.status(400).json({ message: "Fund has no current value to redeem against" }); return null; }
+          if (amountIn! > fund.currentValue * 1.000001) {
+            res.status(400).json({ message: `Cannot redeem more than held (₹${fund.currentValue})` }); return null;
+          }
+          proceeds = Math.min(amountIn!, fund.currentValue);
+          fraction = proceeds / fund.currentValue;
+          redeemUnits = fundUnits != null ? fundUnits * fraction : null;
+        }
+        fraction = Math.min(fraction, 1);
+
+        const costOfRedeemed = fund.investedAmount * fraction;
+        const avgCostPerUnit = fundUnits ? fund.investedAmount / fundUnits : null;
+        const realizedGain = proceeds - costOfRedeemed;
+
+        let entityName: string | null = null;
+        if (fund.entityId) {
+          const tenantEntities = await storage.getEntities(undefined, tenantId);
+          entityName = tenantEntities.find(e => e.id === fund.entityId)?.name || null;
+        }
+
+        const fullyRedeemed = fraction >= 0.999999;
+        if (fullyRedeemed) {
+          await storage.deleteDebtFund(fund.id, tx);
+        } else {
+          await storage.updateDebtFund(fund.id, {
+            units: fundUnits != null && redeemUnits != null ? fundUnits - redeemUnits : fund.units,
+            investedAmount: fund.investedAmount - costOfRedeemed,
+            currentValue: Math.max(fund.currentValue - proceeds, 0),
+            ...(navIn != null ? { nav: navIn } : {}),
+          }, tx);
+        }
+
+        await storage.createTradeTransaction({
+          tenantId,
+          portfolioId: null,
+          portfolioName: "Debt Funds",
+          portfolioType: "DEBT_FUND",
+          entityId: fund.entityId || null,
+          entityName,
+          action: "SELL",
+          name: fund.fundName,
+          ticker: null,
+          assetType: "debt_fund",
+          quantity: redeemUnits ?? fraction,
+          price: effNav,
+          amount: proceeds,
+          avgCostAtSale: avgCostPerUnit,
+          realizedGain,
+          currency: "INR",
+          tradeDate: effDate,
+        }, tx);
+
+        return { fullyRedeemed, proceeds, realizedGain };
+      });
+      if (!result) return;
+      res.json({ ok: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to record redemption" });
+    }
+  });
+
   app.delete("/api/debt-funds", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

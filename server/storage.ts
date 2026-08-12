@@ -248,10 +248,10 @@ export interface IStorage {
   getAuditEvents(limit?: number, userId?: UserIdFilter, tenantId?: string): Promise<AuditEvent[]>;
   createAuditEvent(data: InsertAuditEvent): Promise<AuditEvent>;
   getDebtFunds(userId?: UserIdFilter, tenantId?: string): Promise<DebtFund[]>;
-  getDebtFund(id: string): Promise<DebtFund | undefined>;
+  getDebtFund(id: string, tx?: DbClient): Promise<DebtFund | undefined>;
   createDebtFund(data: InsertDebtFund): Promise<DebtFund>;
-  updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined>;
-  deleteDebtFund(id: string): Promise<void>;
+  updateDebtFund(id: string, data: Partial<InsertDebtFund>, tx?: DbClient): Promise<DebtFund | undefined>;
+  deleteDebtFund(id: string, tx?: DbClient): Promise<void>;
   deleteAllDebtFunds(tenantId: string): Promise<number>;
   getMfPerformanceTrackers(userId?: UserIdFilter, tenantId?: string): Promise<MfPerformanceTracker[]>;
   getMfPerformanceTracker(id: string): Promise<MfPerformanceTracker | undefined>;
@@ -1473,20 +1473,20 @@ export class DatabaseStorage implements IStorage {
     if (w) return db.select().from(debtFunds).where(w).orderBy(desc(debtFunds.currentValue));
     return db.select().from(debtFunds).orderBy(desc(debtFunds.currentValue));
   }
-  async getDebtFund(id: string): Promise<DebtFund | undefined> {
-    const [row] = await db.select().from(debtFunds).where(eq(debtFunds.id, id));
+  async getDebtFund(id: string, tx?: DbClient): Promise<DebtFund | undefined> {
+    const [row] = await (tx ?? db).select().from(debtFunds).where(eq(debtFunds.id, id));
     return row;
   }
   async createDebtFund(data: InsertDebtFund): Promise<DebtFund> {
     const [row] = await db.insert(debtFunds).values(data).returning();
     return row;
   }
-  async updateDebtFund(id: string, data: Partial<InsertDebtFund>): Promise<DebtFund | undefined> {
-    const [row] = await db.update(debtFunds).set({ ...data, updatedAt: new Date() }).where(eq(debtFunds.id, id)).returning();
+  async updateDebtFund(id: string, data: Partial<InsertDebtFund>, tx?: DbClient): Promise<DebtFund | undefined> {
+    const [row] = await (tx ?? db).update(debtFunds).set({ ...data, updatedAt: new Date() }).where(eq(debtFunds.id, id)).returning();
     return row;
   }
-  async deleteDebtFund(id: string): Promise<void> {
-    await db.delete(debtFunds).where(eq(debtFunds.id, id));
+  async deleteDebtFund(id: string, tx?: DbClient): Promise<void> {
+    await (tx ?? db).delete(debtFunds).where(eq(debtFunds.id, id));
   }
   async deleteAllDebtFunds(tenantId: string): Promise<number> {
     const rows = await db.delete(debtFunds).where(eq(debtFunds.tenantId, tenantId)).returning({ id: debtFunds.id });

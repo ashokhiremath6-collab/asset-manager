@@ -209,6 +209,27 @@ export default function DebtFunds() {
     onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
+  const redeemMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const r = await fetch(`/api/debt-funds/${id}/redeem`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      if (!r.ok) { const e = await r.json().catch(() => ({ message: "Error" })); throw new Error(e.message); }
+      return r.json();
+    },
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
+      queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
+      setRedeemFund(null);
+      setRedeemForm({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false });
+      toast({
+        title: res.fullyRedeemed ? "Fund fully redeemed" : "Redemption recorded",
+        description: `Proceeds ₹${Number(res.proceeds).toLocaleString("en-IN")} — recorded in Transactions & Gains`,
+      });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+  const [redeemFund, setRedeemFund] = useState<any | null>(null);
+  const [redeemForm, setRedeemForm] = useState<{ mode: "amount" | "units"; units: string; amount: string; nav: string; tradeDate: string; full: boolean }>({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false });
+
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => { const r = await fetch(`/api/debt-funds/${id}`, { method: "DELETE" }); if (!r.ok) throw new Error("Delete failed"); return r.json(); },
     onSuccess: () => {
@@ -820,6 +841,11 @@ export default function DebtFunds() {
                                   onClick={() => openEdit(f)}
                                   data-testid={`button-edit-${f.id}`}>
                                   <Pencil className="h-3 w-3" />
+                                </Button>
+                                <Button size="sm" variant="outline" className="h-7 px-2 text-xs"
+                                  onClick={() => setRedeemFund(f)}
+                                  data-testid={`button-redeem-${f.id}`}>
+                                  Redeem
                                 </Button>
                                 <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive"
                                   onClick={() => setDeleteId(f.id)}
@@ -1548,11 +1574,95 @@ export default function DebtFunds() {
             </div>
           </div>
           <DialogFooter>
+            {editId && (
+              <Button variant="secondary" className="mr-auto"
+                onClick={() => {
+                  const f = funds.find((x: any) => x.id === editId);
+                  setShowDialog(false); setEditId(null); setForm(EMPTY_FORM);
+                  if (f) setRedeemFund(f);
+                }}
+                data-testid="button-open-redeem">
+                Redeem…
+              </Button>
+            )}
             <Button variant="outline" onClick={() => { setShowDialog(false); setEditId(null); setForm(EMPTY_FORM); }} data-testid="button-cancel">Cancel</Button>
             <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || createMutation.isPending || updateMutation.isPending}
               data-testid="button-submit-fund">
               {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
               {editId ? "Update" : "Add Fund"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!redeemFund} onOpenChange={(open) => { if (!open) { setRedeemFund(null); setRedeemForm({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false }); } }}>
+        <DialogContent className="max-w-md" data-testid="dialog-redeem">
+          <DialogHeader>
+            <DialogTitle>Redeem {redeemFund?.fundName}</DialogTitle>
+          </DialogHeader>
+          {redeemFund && (
+            <div className="space-y-4">
+              <div className="text-sm text-muted-foreground">
+                Held: {redeemFund.units != null ? `${redeemFund.units.toLocaleString("en-IN")} units` : "units unknown"} · Current value ₹{Number(redeemFund.currentValue || 0).toLocaleString("en-IN")}
+              </div>
+              <div className="flex items-center gap-2">
+                <input type="checkbox" id="redeem-full" checked={redeemForm.full}
+                  onChange={e => setRedeemForm(s => ({ ...s, full: e.target.checked }))}
+                  data-testid="checkbox-redeem-full" />
+                <Label htmlFor="redeem-full">Redeem entire holding</Label>
+              </div>
+              {!redeemForm.full && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label>Amount (₹)</Label>
+                    <Input type="number" min="0" placeholder="e.g. 500000" value={redeemForm.amount}
+                      onChange={e => setRedeemForm(s => ({ ...s, amount: e.target.value, units: "" }))}
+                      data-testid="input-redeem-amount" />
+                  </div>
+                  <div>
+                    <Label>or Units</Label>
+                    <Input type="number" min="0" placeholder="e.g. 1200.5" value={redeemForm.units}
+                      onChange={e => setRedeemForm(s => ({ ...s, units: e.target.value, amount: "" }))}
+                      data-testid="input-redeem-units" />
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>NAV (optional)</Label>
+                  <Input type="number" min="0" placeholder={redeemFund.nav != null ? String(redeemFund.nav) : "latest NAV"} value={redeemForm.nav}
+                    onChange={e => setRedeemForm(s => ({ ...s, nav: e.target.value }))}
+                    data-testid="input-redeem-nav" />
+                </div>
+                <div>
+                  <Label>Date (optional)</Label>
+                  <Input type="date" value={redeemForm.tradeDate}
+                    onChange={e => setRedeemForm(s => ({ ...s, tradeDate: e.target.value }))}
+                    data-testid="input-redeem-date" />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                The redemption is recorded in Transactions &amp; Gains with the realised gain, and the fund's remaining value is reduced. A full redemption removes the fund from this list.
+              </p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setRedeemFund(null); setRedeemForm({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false }); }} data-testid="button-redeem-cancel">Cancel</Button>
+            <Button
+              disabled={redeemMutation.isPending || (!redeemForm.full && !redeemForm.amount && !redeemForm.units)}
+              onClick={() => redeemFund && redeemMutation.mutate({
+                id: redeemFund.id,
+                data: {
+                  full: redeemForm.full || undefined,
+                  units: redeemForm.full ? undefined : (redeemForm.units || undefined),
+                  amount: redeemForm.full ? undefined : (redeemForm.amount || undefined),
+                  nav: redeemForm.nav || undefined,
+                  tradeDate: redeemForm.tradeDate || undefined,
+                },
+              })}
+              data-testid="button-redeem-confirm">
+              {redeemMutation.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+              Record Redemption
             </Button>
           </DialogFooter>
         </DialogContent>
