@@ -10,3 +10,5 @@ Every statement import (CAS import DP-equity + equity-MF paths, and the MF bulk-
 **Why:** user-typed dates live only on the current snapshot's row, not on any portfolio/company-level field, so a new snapshot loses them unless copied forward.
 
 **How to apply:** gate the carry-forward on `portfolio.tenantId === tenantId` (skip legacy null-tenant portfolios) so dates are never copied across the tenant boundary. Only recovers from the immediately previous snapshot — dates already lost to a past re-import are gone.
+
+**Folio numbers:** stored in `equity_holdings.accountId` (importers already map "Folio" there); user-editable via PATCH /api/holdings/:id. Carry-forward across re-imports is stricter than dates: folio copies only on an unambiguous ISIN match, or a unique name match when neither side has an ISIN — never name-fallback when ISINs mismatch (renamed scheme must not inherit another holding's folio), and folio-only rows must not erase saved purchase dates.

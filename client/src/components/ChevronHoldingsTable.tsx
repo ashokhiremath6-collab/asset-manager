@@ -5,6 +5,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -44,6 +45,10 @@ export interface ChevronRow {
   entityName?: string | null;
   /** Extra label→value pairs shown in the detail dialog (e.g. raw imported columns). */
   extraFields?: Record<string, string | number | null | undefined>;
+  /** Folio / account number shown in the detail dialog. */
+  folio?: string | null;
+  /** When true, the folio can be edited in the dialog (row id must be an equity_holdings id — PATCHes /api/holdings/:id). */
+  folioEditable?: boolean;
   /** Action buttons rendered in the detail dialog footer (e.g. "Open portfolio", "Edit"). */
   detailActions?: Array<{ label: string; onClick: () => void }>;
 }
@@ -74,6 +79,22 @@ function fmtMoneyFull(val: number, cur?: string | null) {
 
 /** Detail dialog: everything we know about one holding + its recorded trades. */
 function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date" }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [editingFolio, setEditingFolio] = useState(false);
+  const [folioDraft, setFolioDraft] = useState("");
+  const [savedFolio, setSavedFolio] = useState<string | null>(null);
+  const folioMutation = useMutation({
+    mutationFn: async (folio: string) =>
+      (await apiRequest("PATCH", `/api/holdings/${row!.id}`, { accountId: folio || null })).json(),
+    onSuccess: (_data, folio) => {
+      toast({ title: "Folio number saved" });
+      setSavedFolio(folio || null);
+      setEditingFolio(false);
+      queryClient.invalidateQueries();
+    },
+    onError: (e: any) => toast({ title: "Could not save folio number", description: String(e?.message || e), variant: "destructive" }),
+  });
   const { data: allTrades = [], isLoading: tradesLoading } = useQuery<any[]>({
     queryKey: ["trade-transactions"],
     queryFn: async () => (await apiRequest("GET", "/api/trade-transactions")).json(),
@@ -122,6 +143,43 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
               <div className="font-mono text-xs text-right" data-private>{value}</div>
             </div>
           ))}
+          {(row.folio != null || row.folioEditable) && (
+            <div className="flex items-center justify-between gap-4 py-2">
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground shrink-0">Folio Number</div>
+              {editingFolio ? (
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={folioDraft}
+                    onChange={(e) => setFolioDraft(e.target.value)}
+                    className="h-7 w-44 text-xs font-mono"
+                    placeholder="e.g. 12345678/90"
+                    maxLength={60}
+                    autoFocus
+                    data-testid="input-folio"
+                  />
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={folioMutation.isPending} onClick={() => folioMutation.mutate(folioDraft.trim())} data-testid="button-save-folio">
+                    {folioMutation.isPending ? "Saving…" : "Save"}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditingFolio(false)}>Cancel</Button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-xs" data-private>{savedFolio ?? row.folio ?? "—"}</span>
+                  {row.folioEditable && (
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground"
+                      onClick={() => { setFolioDraft(savedFolio ?? row.folio ?? ""); setEditingFolio(true); }}
+                      title="Edit folio number"
+                      data-testid="button-edit-folio"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="mt-2">
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1.5">Transactions recorded in this app</div>
@@ -484,7 +542,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           </tr>
         </tfoot>
       </table>
-      <HoldingDetailDialog row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
+      <HoldingDetailDialog key={detailRow?.id ?? "none"} row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
     </div>
   );
 }

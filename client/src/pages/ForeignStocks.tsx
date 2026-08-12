@@ -116,6 +116,8 @@ export default function ForeignStocks() {
       currency: h.currency ?? null,
       entityName: h.entityName ?? null,
       isin: h.rawRowJson?.ISIN ?? h.ticker ?? null,
+      folio: h.accountId ?? null,
+      folioEditable: true,
       extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
       detailActions: [{ label: "Open portfolio", onClick: () => { window.location.href = `/foreign-stocks/${h.portfolioId}`; } }],
     }));

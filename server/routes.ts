@@ -893,33 +893,92 @@ async function resolveEntityId(entityName: string, userId?: string, tenantId?: s
 // Build a map of user-entered purchase dates from a portfolio's latest snapshot,
 // keyed by ISIN (from rawRowJson) and by lowercased company/scheme name.
 // Used by CAS re-imports so new snapshots don't erase dates the user typed in.
-async function buildPriorPurchaseDateMap(portfolioId: string): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
+const AMBIGUOUS = Symbol("ambiguous");
+type PriorHoldingCarry = {
+  // Purchase dates: keep the original permissive semantics — keyed by ISIN and
+  // by name, only rows that HAVE a date are indexed (a folio-only row can
+  // never erase a saved date), last write wins as before.
+  dates: Map<string, string>;
+  // Folios: identity-safe. ISIN → folio only when that ISIN is unambiguous;
+  // name → folio only when the name is unique among prior rows AND that row
+  // had no ISIN (used only for incoming rows that also lack an ISIN).
+  foliosByIsin: Map<string, string | typeof AMBIGUOUS>;
+  foliosByName: Map<string, { folio: string; hadIsin: boolean } | typeof AMBIGUOUS>;
+};
+
+function emptyPriorCarry(): PriorHoldingCarry {
+  return { dates: new Map(), foliosByIsin: new Map(), foliosByName: new Map() };
+}
+
+async function buildPriorPurchaseDateMap(portfolioId: string): Promise<PriorHoldingCarry> {
+  const carry = emptyPriorCarry();
   const snaps = await storage.getSnapshotsByPortfolio(portfolioId);
   const latest = snaps[0];
-  if (!latest) return map;
+  if (!latest) return carry;
   const holdings = await storage.getHoldingsBySnapshot(latest.id);
   for (const h of holdings) {
-    if (!h.purchaseDate) continue;
     const isin = (h.rawRowJson as any)?.isin;
-    if (isin) map.set(`isin:${String(isin).toUpperCase()}`, h.purchaseDate);
-    if (h.companyName) map.set(`name:${h.companyName.trim().toLowerCase()}`, h.purchaseDate);
+    const isinKey = isin ? String(isin).toUpperCase() : null;
+    const nameKey = h.companyName ? h.companyName.trim().toLowerCase() : null;
+    if (h.purchaseDate) {
+      if (isinKey) carry.dates.set(`isin:${isinKey}`, h.purchaseDate);
+      if (nameKey) carry.dates.set(`name:${nameKey}`, h.purchaseDate);
+    }
+    if (h.accountId) {
+      if (isinKey) {
+        const prev = carry.foliosByIsin.get(isinKey);
+        if (prev !== undefined && prev !== h.accountId) carry.foliosByIsin.set(isinKey, AMBIGUOUS);
+        else carry.foliosByIsin.set(isinKey, h.accountId);
+      }
+      if (nameKey) {
+        const prev = carry.foliosByName.get(nameKey);
+        if (prev !== undefined && (prev === AMBIGUOUS || prev.folio !== h.accountId)) {
+          carry.foliosByName.set(nameKey, AMBIGUOUS);
+        } else {
+          carry.foliosByName.set(nameKey, { folio: h.accountId, hadIsin: !!isinKey });
+        }
+      }
+    } else if (nameKey && carry.foliosByName.has(nameKey)) {
+      // A same-name row without a folio makes the name match ambiguous.
+      carry.foliosByName.set(nameKey, AMBIGUOUS);
+    }
   }
-  return map;
+  return carry;
 }
 
 function lookupPriorPurchaseDate(
-  map: Map<string, string>,
+  carry: PriorHoldingCarry,
   isin: string | null | undefined,
   name: string | null | undefined,
 ): string | null {
   if (isin) {
-    const byIsin = map.get(`isin:${String(isin).toUpperCase()}`);
+    const byIsin = carry.dates.get(`isin:${String(isin).toUpperCase()}`);
     if (byIsin) return byIsin;
   }
   if (name) {
-    const byName = map.get(`name:${name.trim().toLowerCase()}`);
+    const byName = carry.dates.get(`name:${name.trim().toLowerCase()}`);
     if (byName) return byName;
+  }
+  return null;
+}
+
+// Folio carry-forward is stricter than dates: an incoming row WITH an ISIN only
+// inherits a folio when that exact ISIN matched unambiguously (never by name —
+// a renamed/reissued scheme must not steal another holding's folio). An
+// incoming row WITHOUT an ISIN may fall back to a unique name match only when
+// the prior row also had no ISIN.
+function lookupPriorFolio(
+  carry: PriorHoldingCarry,
+  isin: string | null | undefined,
+  name: string | null | undefined,
+): string | null {
+  if (isin) {
+    const byIsin = carry.foliosByIsin.get(String(isin).toUpperCase());
+    return typeof byIsin === "string" ? byIsin : null;
+  }
+  if (name) {
+    const byName = carry.foliosByName.get(name.trim().toLowerCase());
+    if (byName && byName !== AMBIGUOUS && !byName.hadIsin) return byName.folio;
   }
   return null;
 }
@@ -1484,6 +1543,7 @@ export async function registerRoutes(
             currentValue: h.currentValue ?? null,
             gainValue: h.gainValue ?? ((h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null),
             gainPct: h.gainPct ?? null,
+            accountId: h.accountId || null,
             irr: typeof h.irr === "number" ? h.irr
               : (h.rawRowJson ? (() => {
                   for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {
@@ -3033,7 +3093,7 @@ export async function registerRoutes(
             exchange: null,
             market: (h.currency && h.currency !== "INR") ? (h.currency === "USD" ? "US" : "Global") : "India",
             currency: h.currency || "INR",
-            accountId: h.accountId || null,
+            accountId: h.accountId || lookupPriorFolio(prevDateMap, h.rawRowJson?.isin || h.isin, String(h.companyName).trim()) || null,
             quantity: qty,
             lotSize: null,
             avgCost: safeNum(h.avgCost),
@@ -3442,6 +3502,19 @@ export async function registerRoutes(
         return;
       }
       update.purchaseDate = trimmed || null;
+    }
+    if ("accountId" in req.body) {
+      const fol = req.body.accountId;
+      if (fol != null && typeof fol !== "string") {
+        res.status(400).json({ message: "accountId must be a string or null" });
+        return;
+      }
+      const trimmedFol = typeof fol === "string" ? fol.trim() : null;
+      if (trimmedFol && trimmedFol.length > 60) {
+        res.status(400).json({ message: "folio number too long" });
+        return;
+      }
+      update.accountId = trimmedFol || null;
     }
     const updated = await storage.updateHolding(id, update);
     res.json(updated);
@@ -11464,7 +11537,7 @@ Respond with ONLY valid JSON:
         // never copy data across the tenant boundary.
         const prevDateMap = portfolio.tenantId === tenantId
           ? await buildPriorPurchaseDateMap(portfolio.id)
-          : new Map<string, string>();
+          : emptyPriorCarry();
 
         const snapshot = await storage.createSnapshot({
           asOfDate: asOfDate || new Date().toISOString().split("T")[0],
@@ -11578,7 +11651,7 @@ Respond with ONLY valid JSON:
             exchange: null,
             market: "India",
             currency: "INR",
-            accountId: mf.folioNo || null,
+            accountId: mf.folioNo || lookupPriorFolio(mfPrevDateMap, mf.isin, mf.schemeName || mf.companyName) || null,
             quantity: mf.units || 0,
             lotSize: null,
             avgCost: mf.avgCost || null,

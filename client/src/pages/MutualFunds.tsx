@@ -116,6 +116,8 @@ export default function MutualFunds() {
       currency: h.currency ?? null,
       entityName: h.entityName && h.entityName !== "Unknown" ? h.entityName : null,
       isin: h.rawRowJson?.ISIN ?? h.rawRowJson?.["ISIN / CUSIP / Symbol"] ?? null,
+      folio: h.accountId ?? null,
+      folioEditable: true,
       extraFields: h.rawRowJson && typeof h.rawRowJson === "object" ? h.rawRowJson : undefined,
       detailActions: h.portfolioId ? [{ label: "Open portfolio", onClick: () => { window.location.href = `/mutual-funds/${h.portfolioId}`; } }] : undefined,
     }));
