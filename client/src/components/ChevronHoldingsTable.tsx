@@ -102,7 +102,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     ["Market Price", row.marketPrice != null ? `${row.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${row.priceDate ? ` (${row.priceDate})` : ""}` : "—"],
     [purchaseDateLabel, row.purchaseDate || "—"],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
-    ["Current Value", row.currentValue != null ? fmtMoneyFull(row.currentValue, cur) : "—"],
+    ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${row.priceDate})` : ""}` : "—"],
     ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
       ? <span className={posNeg(gain)}>{fmtMoneyFull(gain, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span> : "—"],
     ["IRR", row.irr != null ? <span className={posNeg(row.irr)}>{row.irr.toFixed(2)}%</span> : "—"],
@@ -461,8 +461,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
                       {h.purchaseValue != null ? fmtMoney(h.purchaseValue, h.currency) : "—"}
                     </td>
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
-                      {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                    <td className="px-1.5 py-1.5 text-right whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
+                      <div className="font-mono text-xs font-semibold">
+                        {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                      </div>
+                      {h.priceDate && h.currentValue != null && (
+                        <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {h.priceDate}</div>
+                      )}
                     </td>
                     <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>
                       {h.gainValue != null ? fmtMoney(h.gainValue, h.currency) : "—"}

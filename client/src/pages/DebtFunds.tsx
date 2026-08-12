@@ -491,7 +491,7 @@ export default function DebtFunds() {
       quantity: f.units ?? null,
       avgCost: null,
       marketPrice: f.nav ?? null,
-      priceDate: null,
+      priceDate: f.updatedAt ? new Date(f.updatedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null,
       purchaseDate: f.purchaseDate ?? null,
       purchaseValue: invested,
       currentValue: f.currentValue ?? null,
