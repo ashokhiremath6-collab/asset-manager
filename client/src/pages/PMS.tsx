@@ -159,9 +159,11 @@ export default function PMS() {
 
   // Unique entities for filter pills
   const entityOptions = useMemo(() => {
-    const names = [...new Set((pmsList || []).map(p => p.entityName).filter(Boolean))] as string[];
+    // Only offer entities visible under the sidebar (master) filter — offering
+    // an excluded entity's chip just yields a confusing empty result list.
+    const names = [...new Set(globalBase.map(p => p.entityName).filter(Boolean))] as string[];
     return names.sort();
-  }, [pmsList]);
+  }, [pmsList, globalEntityFilter]);
 
   // Unique fund/manager names for fund filter
   const fundOptions = useMemo(() => {
