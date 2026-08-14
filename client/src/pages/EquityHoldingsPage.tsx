@@ -512,6 +512,88 @@ type ContractNoteParse = {
   alreadyImported: boolean;
 };
 
+type RecentContractNote = {
+  id: string;
+  broker: string | null;
+  noteNumber: string;
+  tradeDate: string;
+  bucket: string;
+  entityName: string | null;
+  tradesCount: number;
+  createdAt: string;
+};
+
+// Recent contract-note imports for this bucket, each with a one-click Undo
+// that reverses the holding mutations and removes the ledger rows + fingerprint.
+function RecentContractNotes({ config }: { config: BucketConfig }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const recentKey = `/api/contract-notes/recent?bucket=${config.bucket}`;
+  const { data: recent = [] } = useQuery<RecentContractNote[]>({
+    queryKey: [recentKey],
+    queryFn: () => fetch(recentKey, { credentials: "include" }).then((r) => r.json()),
+  });
+  const [undoingId, setUndoingId] = useState<string | null>(null);
+
+  const undoMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await fetch(`/api/contract-notes/${id}/undo`, { method: "POST", credentials: "include" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Undo failed");
+      return data;
+    },
+    onSuccess: (data) => {
+      toast({ title: "Import undone", description: `Reversed ${data.reversed} trade${data.reversed === 1 ? "" : "s"} — holdings and ledger restored.` });
+      queryClient.invalidateQueries({ queryKey: [recentKey] });
+      queryClient.invalidateQueries({ queryKey: [config.queryKey] });
+      queryClient.invalidateQueries({ queryKey: ["/api/trade-transactions"] });
+    },
+    onError: (err: any) => {
+      toast({ title: "Cannot undo", description: err.message, variant: "destructive" });
+    },
+    onSettled: () => setUndoingId(null),
+  });
+
+  if (recent.length === 0) return null;
+  return (
+    <div className="space-y-2" data-testid="section-recent-contract-notes">
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">Recent imports</p>
+      <div className="border rounded-md divide-y max-h-48 overflow-auto">
+        {recent.map((n) => (
+          <div key={n.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs" data-testid={`row-recent-note-${n.id}`}>
+            <div className="min-w-0">
+              <div className="font-medium truncate">
+                Note {n.noteNumber} · {n.tradeDate}
+                {n.broker && <span className="text-muted-foreground font-normal"> — {n.broker}</span>}
+              </div>
+              <div className="text-muted-foreground">
+                {n.tradesCount} trade{n.tradesCount === 1 ? "" : "s"}
+                {n.entityName ? ` · ${n.entityName}` : ""}
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="shrink-0 h-7 text-xs"
+              disabled={undoMutation.isPending}
+              onClick={() => {
+                if (confirm(`Undo contract note ${n.noteNumber} (${n.tradeDate})? This reverses its holding changes and removes its ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"}.`)) {
+                  setUndoingId(n.id);
+                  undoMutation.mutate(n.id);
+                }
+              }}
+              data-testid={`button-undo-note-${n.id}`}
+            >
+              {undoMutation.isPending && undoingId === n.id ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
+              Undo
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ContractNotePanel({ config, onDone }: { config: BucketConfig; onDone: () => void }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -681,6 +763,8 @@ function ContractNotePanel({ config, onDone }: { config: BucketConfig; onDone: (
           </Button>
         </div>
       )}
+
+      <RecentContractNotes config={config} />
     </div>
   );
 }

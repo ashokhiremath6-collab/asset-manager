@@ -1219,9 +1219,13 @@ export const tradeTransactions = pgTable("trade_transactions", {
   realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity
   currency: text("currency").default("INR"),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  // Set when the row came from a contract-note import — links the ledger row
+  // to its contract_note_imports fingerprint so the whole note can be undone.
+  contractNoteImportId: varchar("contract_note_import_id").references(() => contractNoteImports.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_trade_transactions_tenant_id").on(t.tenantId),
+  index("idx_trade_transactions_note_import").on(t.contractNoteImportId),
   index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
 ]);
 
@@ -1239,7 +1243,15 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   noteNumber: text("note_number").notNull(),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
   bucket: text("bucket").notNull(), // equity bucket the trades were applied to
+  // Family member the trades were applied under (used for entity-aware undo).
+  entityName: text("entity_name"),
   tradesCount: integer("trades_count").notNull().default(0),
+  // Exact pre-import state of every holding this note touched, captured inside
+  // the import transaction: { prior: <full holding rows before mutation>,
+  // createdIds: <ids of holdings the import created> }. Undo restores `prior`
+  // verbatim (re-inserting deleted rows with their original ids) and deletes
+  // `createdIds` — a true reversal, not a recomputation.
+  undoState: jsonb("undo_state").$type<{ prior: any[]; createdIds: string[] } | null>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_contract_note_imports_tenant_id").on(t.tenantId),

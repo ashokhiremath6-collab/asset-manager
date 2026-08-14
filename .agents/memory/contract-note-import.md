@@ -8,6 +8,7 @@ description: Rules for the contract-note → trade ledger → equity_line_holdin
 - Holding matching must be entity-aware: same stock held by multiple family members must reject as ambiguous unless an entityName is supplied; never mutate another member's position.
 - Contract notes only apply to direct-equity buckets (PROMOTER/IIFL) — both the request schema and the UI button are gated; CASH/STF would misclassify as DIRECT_EQUITY.
 - Trade dates need calendar round-trip validation, regex alone lets 2026-99-99 through (and compares lexically).
+- Undo must be a true reversal from pre-images captured at import time (recomputing from ledger rows loses non-recomputed fields like purchase date/source/IRR on fully-exited holdings), must be blocked when later trades exist on a stock in the note, and must serialize with imports via a per-tenant+bucket advisory lock (row locks can't cover holdings that don't exist yet).
 </content>
 </invoke>
 <invoke name="Edit">

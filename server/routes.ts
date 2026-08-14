@@ -4072,157 +4072,59 @@ export async function registerRoutes(
       if (tradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
 
       const userId = getUserId(req);
-      const outcome = await withTenantDbContext(userId, tenantId, async (tx) => {
-        const { contractNoteImports, equityLineHoldings } = await import("@shared/schema");
-        const { and: andOp, eq: eqOp } = await import("drizzle-orm");
-
-        // Fingerprint first — unique index makes concurrent double-imports fail too.
-        try {
-          await (tx as any).insert(contractNoteImports).values({
-            tenantId, broker: broker || null, noteNumber, tradeDate, bucket, tradesCount: trades.length,
-          });
-        } catch (e: any) {
-          if (String(e?.code) === "23505" || /duplicate key/i.test(String(e?.message))) {
-            throw Object.assign(new Error("This contract note has already been imported."), { statusCode: 409 });
-          }
-          throw e;
-        }
-
-        // Lock the bucket's holdings for the duration of the import.
-        const held = await (tx as any).select().from(equityLineHoldings)
-          .where(andOp(eqOp(equityLineHoldings.tenantId, tenantId), eqOp(equityLineHoldings.bucket, bucket)))
-          .for("update");
-
-        const norm = (s: string) => s.toLowerCase().replace(/\b(ltd|limited|pvt|private)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
-        const entNorm = (s: string | null | undefined) => (s || "").trim().toLowerCase();
-        // Entity-aware match: never mutate another family member's position.
-        const findHolding = (t: { name: string; symbol?: string | null }) => {
-          const nameMatches = held.filter((h: any) => {
-            if (t.symbol && h.name && h.name.toUpperCase() === t.symbol.toUpperCase()) return true;
-            return norm(h.name || "") === norm(t.name);
-          });
-          if (nameMatches.length === 0) return undefined;
-          let candidates = nameMatches;
-          if (entityName) {
-            const exact = nameMatches.filter((h: any) => entNorm(h.entityName) === entNorm(entityName));
-            candidates = exact.length > 0 ? exact : nameMatches.filter((h: any) => !entNorm(h.entityName));
-          }
-          if (candidates.length === 0) return undefined;
-          if (candidates.length > 1) {
-            const owners = Array.from(new Set(candidates.map((h: any) => h.entityName || "Unassigned")));
-            if (owners.length > 1) {
-              throw Object.assign(new Error(`"${t.name}" is held by multiple family members (${owners.join(", ")}). Select the family member above so the right holding is updated.`), { statusCode: 400 });
-            }
-          }
-          return candidates[0];
-        };
-
-        const bucketLabels: Record<string, string> = { PROMOTER: "Promoter Stocks", IIFL: "IIFL Stocks", CASH: "Bank & Cash", STF: "Short Term Funds" };
-        const results: any[] = [];
-        for (const t of trades) {
-          const existing = findHolding(t);
-          let avgCostAtSale: number | null = null;
-          let realizedGain: number | null = null;
-          if (t.action === "BUY") {
-            if (existing) {
-              const oldQty = existing.quantity || 0;
-              const oldCostTotal = existing.purchaseValue ?? ((existing.avgCost || 0) * oldQty);
-              const newQty = oldQty + t.quantity;
-              const newCostTotal = oldCostTotal + t.netAmount;
-              const newAvg = newQty > 0 ? newCostTotal / newQty : null;
-              const marketPrice = existing.marketPrice || t.price;
-              const [updated] = await (tx as any).update(equityLineHoldings).set({
-                quantity: newQty,
-                avgCost: newAvg,
-                purchaseValue: newCostTotal,
-                marketPrice,
-                currentValue: marketPrice ? newQty * marketPrice : (existing.currentValue || 0) + t.netAmount,
-                updatedAt: new Date(),
-              }).where(eqOp(equityLineHoldings.id, existing.id)).returning();
-              existing.quantity = updated.quantity;
-              existing.purchaseValue = updated.purchaseValue;
-              existing.avgCost = updated.avgCost;
-              results.push({ name: t.name, action: "BUY", applied: "updated" });
-            } else {
-              const [created] = await (tx as any).insert(equityLineHoldings).values({
-                bucket,
-                name: t.name,
-                entityName: entityName || null,
-                quantity: t.quantity,
-                avgCost: t.netAmount / t.quantity,
-                marketPrice: t.price,
-                purchaseValue: t.netAmount,
-                currentValue: t.quantity * t.price,
-                purchaseDate: tradeDate,
-                source: `Contract note${broker ? ` — ${broker}` : ""}`,
-                userId,
-                tenantId,
-              }).returning();
-              held.push(created);
-              results.push({ name: t.name, action: "BUY", applied: "created" });
-            }
-          } else {
-            // SELL
-            if (!existing || !(existing.quantity > 0)) {
-              throw Object.assign(new Error(`Cannot sell "${t.name}" — no matching holding with quantity in this section. Deselect that row or add the holding first.`), { statusCode: 400 });
-            }
-            if (t.quantity > existing.quantity * 1.000001) {
-              throw Object.assign(new Error(`Cannot sell ${t.quantity} of "${t.name}" — only ${existing.quantity} held.`), { statusCode: 400 });
-            }
-            const sellQty = Math.min(t.quantity, existing.quantity);
-            const avgCost = existing.avgCost ?? (existing.purchaseValue && existing.quantity ? existing.purchaseValue / existing.quantity : 0);
-            const newQty = existing.quantity - sellQty;
-            const fullyExited = newQty <= existing.quantity * 0.000001;
-            if (fullyExited) {
-              await (tx as any).delete(equityLineHoldings).where(eqOp(equityLineHoldings.id, existing.id));
-              existing.quantity = 0;
-            } else {
-              const newCostTotal = avgCost * newQty;
-              const marketPrice = existing.marketPrice || t.price;
-              const [updated] = await (tx as any).update(equityLineHoldings).set({
-                quantity: newQty,
-                purchaseValue: newCostTotal,
-                marketPrice,
-                currentValue: marketPrice ? newQty * marketPrice : existing.currentValue,
-                updatedAt: new Date(),
-              }).where(eqOp(equityLineHoldings.id, existing.id)).returning();
-              existing.quantity = updated.quantity;
-              existing.purchaseValue = updated.purchaseValue;
-            }
-            avgCostAtSale = avgCost;
-            realizedGain = t.netAmount - avgCost * sellQty;
-            results.push({ name: t.name, action: "SELL", applied: fullyExited ? "removed" : "reduced", realizedGain });
-          }
-
-          await storage.createTradeTransaction({
-            tenantId,
-            portfolioId: null,
-            portfolioName: bucketLabels[bucket] || bucket,
-            portfolioType: "DIRECT_EQUITY",
-            entityId: null,
-            entityName: entityName || null,
-            action: t.action,
-            name: t.name,
-            ticker: t.symbol || null,
-            assetType: "equity",
-            quantity: t.quantity,
-            price: t.price,
-            amount: t.netAmount,
-            avgCostAtSale,
-            realizedGain,
-            currency: "INR",
-            tradeDate,
-          }, tx);
-        }
-
-        return { results };
-      });
+      const { applyContractNoteImport } = await import("./contractNotes");
+      const outcome = await withTenantDbContext(userId, tenantId, (tx) =>
+        applyContractNoteImport(tx, { tenantId, userId, broker, noteNumber, tradeDate, bucket, entityName, trades }));
 
       res.json({ ok: true, imported: outcome.results.length, results: outcome.results });
     } catch (err: any) {
       if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
       console.error("[contract-note-import] Error:", err);
       res.status(500).json({ message: err.message || "Failed to import contract note" });
+    }
+  });
+
+  // Recent contract-note imports for a bucket (newest first) — powers the
+  // per-bucket "recent imports" list with an Undo action.
+  app.get("/api/contract-notes/recent", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const bucket = typeof req.query.bucket === "string" ? req.query.bucket : undefined;
+      const { contractNoteImports } = await import("@shared/schema");
+      const { and: andOp, eq: eqOp, desc: descOp } = await import("drizzle-orm");
+      const { db } = await import("./db");
+      const conds = [eqOp(contractNoteImports.tenantId, tenantId)];
+      if (bucket) conds.push(eqOp(contractNoteImports.bucket, bucket));
+      const rows = await db.select().from(contractNoteImports)
+        .where(andOp(...conds))
+        .orderBy(descOp(contractNoteImports.createdAt))
+        .limit(20);
+      res.json(rows);
+    } catch (err: any) {
+      console.error("[contract-note-recent] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to list contract-note imports" });
+    }
+  });
+
+  // Undo a contract-note import: reverses the BUY/SELL holding mutations,
+  // deletes the note's ledger rows and its fingerprint — one tenant transaction.
+  // Blocked when later trades on the same stock make reversal ambiguous.
+  app.post("/api/contract-notes/:id/undo", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const noteId = param(req, "id");
+      const userId = getUserId(req);
+
+      const { undoContractNoteImport } = await import("./contractNotes");
+      const outcome = await withTenantDbContext(userId, tenantId, (tx) =>
+        undoContractNoteImport(tx, { tenantId, noteId }));
+
+      res.json({ ok: true, reversed: outcome.reversed });
+    } catch (err: any) {
+      if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
+      console.error("[contract-note-undo] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to undo contract note import" });
     }
   });
 
