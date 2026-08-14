@@ -80,7 +80,7 @@ function fmtMoneyFull(val: number, cur?: string | null) {
 }
 
 /** Detail dialog: everything we know about one holding + its recorded trades. */
-function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date" }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string }) {
+function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date", onEdit, onDelete }: { row: ChevronRow | null; onClose: () => void; purchaseDateLabel?: string; onEdit?: (row: ChevronRow) => void; onDelete?: (row: ChevronRow) => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [editingFolio, setEditingFolio] = useState(false);
@@ -220,9 +220,19 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </table>
           )}
         </div>
-        {(row.detailActions?.length || 0) > 0 && (
+        {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
-            {row.detailActions!.map((a) => (
+            {onDelete && (
+              <Button variant="outline" size="sm" className="text-red-600 hover:text-red-600" onClick={() => { onClose(); onDelete(row); }} data-testid="button-detail-delete">
+                <Trash2 className="size-3.5 mr-1.5" /> Delete
+              </Button>
+            )}
+            {onEdit && (
+              <Button variant="outline" size="sm" onClick={() => { onClose(); onEdit(row); }} data-testid="button-detail-edit">
+                <Pencil className="size-3.5 mr-1.5" /> Edit
+              </Button>
+            )}
+            {(row.detailActions || []).map((a) => (
               <Button key={a.label} variant="outline" size="sm" onClick={() => { onClose(); a.onClick(); }} data-testid={`button-detail-action-${a.label.toLowerCase().replace(/\s+/g, "-")}`}>
                 {a.label}
               </Button>
@@ -725,7 +735,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           </tr>
         </tfoot>
       </table>
-      <HoldingDetailDialog key={detailRow?.id ?? "none"} row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
+      <HoldingDetailDialog
+        key={detailRow?.id ?? "none"}
+        row={detailRow}
+        onClose={() => setDetailRow(null)}
+        purchaseDateLabel={purchaseDateLabel}
+        onEdit={editable ? (r) => setEditRow(r) : undefined}
+        onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
+      />
       {editRow && editable && (
         <EditRowDialog
           key={editRow.id}
