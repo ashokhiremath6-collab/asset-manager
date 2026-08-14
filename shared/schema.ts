@@ -1229,6 +1229,25 @@ export const insertTradeTransactionSchema = createInsertSchema(tradeTransactions
 export type TradeTransaction = typeof tradeTransactions.$inferSelect;
 export type InsertTradeTransaction = z.infer<typeof insertTradeTransactionSchema>;
 
+// ─── Contract Note Imports (dedup fingerprints) ──────────
+// One row per imported broker contract note. The unique index on
+// (tenant_id, note_number, trade_date) blocks double-counting re-uploads.
+export const contractNoteImports = pgTable("contract_note_imports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  broker: text("broker"),
+  noteNumber: text("note_number").notNull(),
+  tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  bucket: text("bucket").notNull(), // equity bucket the trades were applied to
+  tradesCount: integer("trades_count").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_contract_note_imports_tenant_id").on(t.tenantId),
+  uniqueIndex("uq_contract_note_imports_fingerprint").on(t.tenantId, t.noteNumber, t.tradeDate),
+]);
+
+export type ContractNoteImport = typeof contractNoteImports.$inferSelect;
+
 // ─── System Cache (survives server restarts) ────────────
 // Server-side cache — no tenant_id
 export const systemCache = pgTable("system_cache", {
