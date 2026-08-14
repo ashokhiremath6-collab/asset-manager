@@ -1883,7 +1883,27 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(id);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const { tenantId: _t, ...body } = req.body;
+    // Allowlist: only benign descriptive fields may be edited here (never
+    // ownership/relationship fields like userId, tenantId or id).
+    const body: Record<string, any> = {};
+    for (const k of ["name", "description", "category", "currency", "market"]) {
+      if (k in req.body) body[k] = req.body[k];
+    }
+    if ("entityId" in req.body) {
+      const entityId = req.body.entityId || null;
+      if (entityId) {
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        if (!tenantEntities.some((e) => e.id === entityId)) {
+          res.status(400).json({ message: "Invalid entity for this workspace" });
+          return;
+        }
+      }
+      body.entityId = entityId;
+    }
+    if (typeof body.name === "string" && !body.name.trim()) {
+      res.status(400).json({ message: "name cannot be empty" });
+      return;
+    }
     const updated = await storage.updatePortfolio(id, body);
     res.json(updated);
   });
@@ -3661,6 +3681,36 @@ export async function registerRoutes(
         return;
       }
       update.accountId = trimmedFol || null;
+    }
+    // Row-edit dialog fields (shared chevron table "⋮ → Edit entry").
+    if ("companyName" in req.body) {
+      const nm = typeof req.body.companyName === "string" ? req.body.companyName.trim() : "";
+      if (!nm) { res.status(400).json({ message: "name cannot be empty" }); return; }
+      if (nm.length > 200) { res.status(400).json({ message: "name too long" }); return; }
+      update.companyName = nm;
+    }
+    for (const numKey of ["quantity", "purchaseValue", "currentValue", "irr"] as const) {
+      if (numKey in req.body) {
+        const v = req.body[numKey];
+        if (v == null || v === "") { update[numKey] = null; continue; }
+        const n = Number(v);
+        if (!isFinite(n)) { res.status(400).json({ message: `${numKey} must be a number` }); return; }
+        update[numKey] = n;
+      }
+    }
+    if ("currentValue" in update) {
+      // Keep the snapshot's stored total in sync with its rows, atomically.
+      const { db } = await import("./db");
+      const updated = await db.transaction(async (tx: any) => {
+        const row = await storage.updateHolding(id, update, tx);
+        const all = await storage.getHoldingsBySnapshot(snap.id, tx);
+        const newTotal = all.reduce((s, h) => s + (typeof h.currentValue === "number" ? h.currentValue : 0), 0);
+        await storage.updateSnapshotTotalValue(snap.id, newTotal, tx);
+        return row;
+      });
+      invalidateScorecardCache(tenantId);
+      res.json(updated);
+      return;
     }
     const updated = await storage.updateHolding(id, update);
     res.json(updated);
@@ -8030,12 +8080,21 @@ RULES:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const { tenantId: _t, ...data } = req.body;
+      // Allowlist: only fund fields may be edited (never ownership fields like
+      // id, userId or tenantId).
+      const PE_EDITABLE = ["fundName", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "dpi", "tvpi", "rvpi", "irr", "currency", "status", "investmentDate", "maturityDate", "notes", "entityId"] as const;
+      const data: Record<string, any> = {};
+      for (const k of PE_EDITABLE) if (k in req.body) data[k] = req.body[k];
       // Shared chevron table edits send `purchaseDate`; this table stores it
       // as `investmentDate`.
-      if ("purchaseDate" in data) {
-        data.investmentDate = data.purchaseDate ? String(data.purchaseDate) : null;
-        delete data.purchaseDate;
+      if ("purchaseDate" in req.body) {
+        data.investmentDate = req.body.purchaseDate ? String(req.body.purchaseDate) : null;
+      }
+      if ("entityId" in data && data.entityId) {
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        if (!tenantEntities.some((e) => e.id === data.entityId)) {
+          return res.status(400).json({ message: "Invalid entity for this workspace" });
+        }
       }
       const existing = await storage.getPrivateEquityFund(param(req, "id"));
       if (!existing) return res.status(404).json({ message: "Fund not found" });
@@ -10665,6 +10724,22 @@ Respond with ONLY valid JSON:
         const trimmed = typeof pd === "string" ? pd.trim() : null;
         if (trimmed && trimmed.length > 40) return res.status(400).json({ message: "purchaseDate too long" });
         update.purchaseDate = trimmed || null;
+      }
+      // Row-edit dialog fields (shared chevron table "⋮ → Edit entry").
+      if ("instrumentName" in req.body) {
+        const nm = typeof req.body.instrumentName === "string" ? req.body.instrumentName.trim() : "";
+        if (!nm) return res.status(400).json({ message: "name cannot be empty" });
+        if (nm.length > 200) return res.status(400).json({ message: "name too long" });
+        update.instrumentName = nm;
+      }
+      for (const numKey of ["quantity", "purchasePrice", "currentValue"] as const) {
+        if (numKey in req.body) {
+          const v = req.body[numKey];
+          if (v == null || v === "") { update[numKey] = null; continue; }
+          const n = Number(v);
+          if (!isFinite(n)) return res.status(400).json({ message: `${numKey} must be a number` });
+          update[numKey] = n;
+        }
       }
       const updated = await storage.updateFixedIncomeHolding(id, update);
       if (!updated) return res.status(404).json({ message: "Not found" });

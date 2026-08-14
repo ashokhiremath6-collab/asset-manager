@@ -244,7 +244,7 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} deleteEndpoint={(id) => `/api/real-estate/${id}`} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} deleteEndpoint={(id) => `/api/real-estate/${id}`} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="PUT" editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (

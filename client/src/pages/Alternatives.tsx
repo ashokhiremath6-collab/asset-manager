@@ -512,6 +512,8 @@ export default function Alternatives() {
               testIdPrefix="alt"
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
               deleteEndpoint={(id) => `/api/portfolios/${id}`}
+              editEndpoint={(id) => `/api/portfolios/${id}`}
+              editFields={[{ key: "name", apiKey: "name", label: "Portfolio Name" }]}
               deleteConfirmText="This permanently removes this portfolio and all its statements. This action cannot be undone."
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,

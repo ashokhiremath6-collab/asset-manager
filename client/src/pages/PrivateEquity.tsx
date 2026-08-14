@@ -777,6 +777,8 @@ export default function PrivateEquity() {
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
               deleteEndpoint={(id) => `/api/private-equity/${id}`}
+              editEndpoint={(id) => `/api/private-equity/${id}`}
+              editFields={[{ key: "name", apiKey: "fundName", label: "Fund Name" }, { key: "irr", apiKey: "irr" }]}
             />
           </CardContent>
         </Card>

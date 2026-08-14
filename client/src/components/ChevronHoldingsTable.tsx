@@ -234,7 +234,113 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
+/** One editable field in the row "⋮ → Edit entry" dialog. */
+export interface ChevronEditField {
+  /** Which ChevronRow value pre-fills the input. */
+  key: "name" | "purchaseDate" | "quantity" | "avgCost" | "marketPrice" | "purchaseValue" | "currentValue" | "irr";
+  /** Field name sent in the PATCH/PUT body (backing table's column, e.g. "companyName"). */
+  apiKey: string;
+  label?: string;
+}
+
+const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; numeric: boolean }> = {
+  name: { label: "Name", numeric: false },
+  purchaseDate: { label: "Purchase Date", numeric: false },
+  quantity: { label: "Quantity / Units", numeric: true },
+  avgCost: { label: "Average Cost", numeric: true },
+  marketPrice: { label: "Market Price", numeric: true },
+  purchaseValue: { label: "Purchase Value", numeric: true },
+  currentValue: { label: "Current Value", numeric: true },
+  irr: { label: "IRR %", numeric: true },
+};
+
+/** Generic edit dialog: pre-fills from the row, PATCHes only changed fields. */
+function EditRowDialog({ row, fields, endpoint, method, onClose }: {
+  row: ChevronRow;
+  fields: ChevronEditField[];
+  endpoint: (id: string) => string;
+  method: "PATCH" | "PUT";
+  onClose: () => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const initial = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const f of fields) {
+      const v = (row as any)[f.key];
+      m[f.key] = v == null ? "" : String(v);
+    }
+    return m;
+  }, [row, fields]);
+  const [draft, setDraft] = useState<Record<string, string>>(initial);
+  const saveMut = useMutation({
+    mutationFn: async (body: Record<string, any>) => (await apiRequest(method, endpoint(row.id), body)).json(),
+    onSuccess: () => {
+      toast({ title: "Changes saved" });
+      queryClient.invalidateQueries();
+      onClose();
+    },
+    onError: (e: any) => toast({ title: "Could not save changes", description: String(e?.message || e), variant: "destructive" }),
+  });
+  const save = () => {
+    const body: Record<string, any> = {};
+    for (const f of fields) {
+      const raw = (draft[f.key] ?? "").trim();
+      if (raw === (initial[f.key] ?? "").trim()) continue; // only send changes
+      const def = EDIT_FIELD_DEFAULTS[f.key];
+      if (def.numeric) {
+        if (raw === "") { body[f.apiKey] = null; continue; }
+        const n = Number(raw.replace(/,/g, ""));
+        if (!isFinite(n)) {
+          toast({ title: `${f.label || def.label} must be a number`, variant: "destructive" });
+          return;
+        }
+        body[f.apiKey] = n;
+      } else if (f.key === "name") {
+        if (!raw) { toast({ title: "Name cannot be empty", variant: "destructive" }); return; }
+        body[f.apiKey] = raw;
+      } else {
+        body[f.apiKey] = raw || null;
+      }
+    }
+    if (Object.keys(body).length === 0) { onClose(); return; }
+    saveMut.mutate(body);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-md" data-testid="dialog-edit-holding">
+        <DialogHeader>
+          <DialogTitle className="pr-6 leading-snug">Edit “{row.name}”</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          {fields.map((f) => {
+            const def = EDIT_FIELD_DEFAULTS[f.key];
+            return (
+              <div key={f.key}>
+                <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">{f.label || def.label}</div>
+                <Input
+                  value={draft[f.key] ?? ""}
+                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                  inputMode={def.numeric ? "decimal" : "text"}
+                  className="h-8 text-sm font-mono"
+                  data-testid={`input-edit-${f.key}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex justify-end gap-2 mt-2">
+          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+          <Button size="sm" disabled={saveMut.isPending} onClick={save} data-testid="button-save-edit">
+            {saveMut.isPending ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -253,6 +359,15 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   deleteEndpoint?: (id: string) => string;
   /** Confirm-dialog body shown before deleting (defaults to a generic warning). */
   deleteConfirmText?: string;
+  /**
+   * When provided (with editFields), each holding row's "⋮" menu gets an Edit
+   * action opening a dialog; changed fields are sent to this URL.
+   */
+  editEndpoint?: (id: string) => string;
+  /** Which row fields are editable and the backing table's field names. */
+  editFields?: ChevronEditField[];
+  /** HTTP method for saving edits (real estate uses PUT). */
+  editMethod?: "PATCH" | "PUT";
   /** Columns that don't apply to this page (e.g. PMS mandates have no quantity/price). */
   hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
   /** Row order within each section: descending current value (default) or alphabetical by name. */
@@ -262,9 +377,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const deletable = !!deleteEndpoint;
+  const editable = !!editEndpoint && (editFields?.length || 0) > 0;
+  const hasRowMenu = deletable || editable;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
+  const [editRow, setEditRow] = useState<ChevronRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState("");
   const originalDateRef = useRef<string>("");
@@ -392,7 +510,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               ["", null], ["IRR %", null], [purchaseDateLabel, null],
               ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
-              ...(deletable ? [["", null]] : []),
+              ...(hasRowMenu ? [["", null]] : []),
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
               .map(([label], i) => (
@@ -438,7 +556,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   <td className="px-1.5 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
                     {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
                   </td>
-                  {deletable && <td />}
+                  {hasRowMenu && <td />}
                 </tr>
                 {!isCollapsed && g.rows.map((h: ChevronRow) => (
                   <tr
@@ -545,7 +663,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
                       {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
-                    {deletable && (
+                    {hasRowMenu && (
                       <td className="px-1 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -559,13 +677,23 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              className="text-red-600 focus:text-red-600"
-                              onClick={() => setDeleteRow(h)}
-                              data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
-                            >
-                              <Trash2 className="size-3.5 mr-2" /> Delete entry
-                            </DropdownMenuItem>
+                            {editable && (
+                              <DropdownMenuItem
+                                onClick={() => setEditRow(h)}
+                                data-testid={`menuitem-${testIdPrefix}-edit-${h.id}`}
+                              >
+                                <Pencil className="size-3.5 mr-2" /> Edit entry
+                              </DropdownMenuItem>
+                            )}
+                            {deletable && (
+                              <DropdownMenuItem
+                                className="text-red-600 focus:text-red-600"
+                                onClick={() => setDeleteRow(h)}
+                                data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
+                              >
+                                <Trash2 className="size-3.5 mr-2" /> Delete entry
+                              </DropdownMenuItem>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </td>
@@ -593,11 +721,21 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
             </td>
             <td />
-            {deletable && <td />}
+            {hasRowMenu && <td />}
           </tr>
         </tfoot>
       </table>
       <HoldingDetailDialog key={detailRow?.id ?? "none"} row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
+      {editRow && editable && (
+        <EditRowDialog
+          key={editRow.id}
+          row={editRow}
+          fields={editFields!}
+          endpoint={editEndpoint!}
+          method={editMethod}
+          onClose={() => setEditRow(null)}
+        />
+      )}
       <ConfirmDialog
         open={!!deleteRow}
         onOpenChange={(open) => { if (!open) setDeleteRow(null); }}

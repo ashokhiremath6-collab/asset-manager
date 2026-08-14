@@ -436,6 +436,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     testIdPrefix="de"
                     purchaseDateEndpoint={(id) => `/api/holdings/${id}`}
                     deleteEndpoint={(id) => `/api/holdings/${id}`}
+                    editEndpoint={(id) => `/api/holdings/${id}`}
+                    editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irr" }]}
                     rows={filteredHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,

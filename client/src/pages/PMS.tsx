@@ -555,6 +555,8 @@ export default function PMS() {
               }))}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
               deleteEndpoint={(id) => `/api/portfolios/${id}`}
+              editEndpoint={(id) => `/api/portfolios/${id}`}
+              editFields={[{ key: "name", apiKey: "name", label: "Portfolio Name" }]}
               deleteConfirmText="This permanently removes this PMS portfolio and all its statements. This action cannot be undone."
               purchaseDateLabel="Date of Inception"
               hideColumns={["quantity", "avgCost", "marketPrice"]}

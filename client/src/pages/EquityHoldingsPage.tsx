@@ -228,6 +228,8 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               testIdPrefix="eh"
               purchaseDateEndpoint={(id) => `${config.apiBase}/${id}`}
               deleteEndpoint={(id) => `${config.apiBase}/${id}`}
+              editEndpoint={(id) => `${config.apiBase}/${id}`}
+              editFields={[{ key: "name", apiKey: "name" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,

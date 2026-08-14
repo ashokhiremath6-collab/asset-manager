@@ -771,6 +771,8 @@ export default function PrivateInvestments() {
               })}
               purchaseDateEndpoint={(id) => `/api/private-investments/${id}`}
               deleteEndpoint={(id) => `/api/private-investments/${id}`}
+              editEndpoint={(id) => `/api/private-investments/${id}`}
+              editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }]}
             />
           </CardContent>
         </Card>

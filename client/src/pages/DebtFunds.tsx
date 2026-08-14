@@ -771,7 +771,7 @@ export default function DebtFunds() {
               {viewMode === "chevron" ? (
                 <Card>
                   <CardContent className="p-0">
-                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} deleteEndpoint={(id) => `/api/debt-funds/${id}`} />
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} deleteEndpoint={(id) => `/api/debt-funds/${id}`} editEndpoint={(id) => `/api/debt-funds/${id}`} editFields={[{ key: "name", apiKey: "fundName" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
                   </CardContent>
                 </Card>
               ) : (

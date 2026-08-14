@@ -167,6 +167,8 @@ export default function InsurancePolicies() {
               }))}
               purchaseDateEndpoint={(id) => `/api/insurance-policies/${id}`}
               deleteEndpoint={(id) => `/api/insurance-policies/${id}`}
+              editEndpoint={(id) => `/api/insurance-policies/${id}`}
+              editFields={[{ key: "name", apiKey: "policyName", label: "Policy Name" }, { key: "currentValue", apiKey: "currentValue" }]}
             />
           </CardContent>
         </Card>
