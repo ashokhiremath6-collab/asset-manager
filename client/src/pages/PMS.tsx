@@ -1,5 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
@@ -92,15 +92,33 @@ export default function PMS() {
   const [wrSelected, setWrSelected] = useState<Set<number>>(new Set());
   const [importingWr, setImportingWr] = useState(false);
 
+  // Statement-file import (asset-manager PDF/image, AI-extracted)
+  const [stmtImport, setStmtImport] = useState<{ parsed: any; file: File } | null>(null);
+
   const handleWrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-selecting the same file
     if (!file) return;
     setUploading(true);
+    const isStatementFile = file.type === "application/pdf" || file.type.startsWith("image/") || /\.(pdf|png|jpe?g|webp|gif|bmp)$/i.test(file.name);
     try {
-      const result = await api.uploadPmsWealthRegister(file);
-      setWrResult(result);
-      setWrSelected(new Set(result.mandates.map((_: any, i: number) => i)));
+      if (isStatementFile) {
+        // Asset-manager statement (PDF/screenshot) → AI extracts figures,
+        // user then picks which fund it belongs to (or creates a new one).
+        const parsed = await api.parsePmsStatementFile(file);
+        if (parsed.documentType === "non_pms") {
+          toast({ title: "Not a PMS statement", description: parsed.errors?.join(" ") || "This file doesn't look like a PMS statement.", variant: "destructive" });
+        } else {
+          if (parsed.errors?.length) {
+            toast({ title: "Review needed", description: parsed.errors.join(" "), variant: "destructive" });
+          }
+          setStmtImport({ parsed, file });
+        }
+      } else {
+        const result = await api.uploadPmsWealthRegister(file);
+        setWrResult(result);
+        setWrSelected(new Set(result.mandates.map((_: any, i: number) => i)));
+      }
     } catch (err: any) {
       toast({ title: "Could not read file", description: err.message || "Parse failed", variant: "destructive" });
     } finally {
@@ -164,6 +182,12 @@ export default function PMS() {
     const names = [...new Set(globalBase.map(p => p.entityName).filter(Boolean))] as string[];
     return names.sort();
   }, [pmsList, globalEntityFilter]);
+
+  // If the sidebar (master) filter changes and the locally selected entity is
+  // no longer offered, reset to "all" instead of showing an unexplained empty list.
+  useEffect(() => {
+    if (entityFilter !== "all" && !entityOptions.includes(entityFilter)) setEntityFilter("all");
+  }, [entityOptions, entityFilter]);
 
   // Unique fund/manager names for fund filter
   const fundOptions = useMemo(() => {
@@ -273,7 +297,7 @@ export default function PMS() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-        <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
+        <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
         </Button>
@@ -767,6 +791,14 @@ export default function PMS() {
         onClose={() => setStatementPms(null)}
       />
 
+      {/* Statement-file import (asset-manager PDF/screenshot from the top Import button) */}
+      <StatementFileImportDialog
+        data={stmtImport}
+        pmsList={pmsList || []}
+        entities={entities || []}
+        onClose={() => setStmtImport(null)}
+      />
+
       {/* Edit Entity Dialog */}
       <Dialog open={!!editEntityPms} onOpenChange={open => { if (!open) setEditEntityPms(null); }}>
         <DialogContent className="max-w-sm">
@@ -804,6 +836,198 @@ export default function PMS() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ─── Statement-file Import Dialog ─────────────────────────────────────────────
+// Opened when the top "Import Excel/PDF" button receives an asset-manager
+// statement PDF/screenshot. Figures are AI-extracted; the user picks which
+// PMS portfolio the statement belongs to (or creates a new one), reviews the
+// figures, and saves — creating a dated snapshot just like the per-fund flow.
+function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
+  data: { parsed: any; file: File } | null;
+  pmsList: PmsItem[];
+  entities: any[];
+  onClose: () => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  // Suggest an existing portfolio whose name/manager shares a meaningful word
+  // with the extracted fund name (e.g. "Wallfort Ameya Fund" → "Wallfort PMS").
+  const suggestedId = useMemo(() => {
+    const fundName = (data?.parsed?.fundName || data?.file.name || "").toLowerCase();
+    const stop = new Set(["pms", "fund", "the", "and", "ltd", "llp", "equity", "growth", "management", "advisors", "capital", "portfolio", "strategy", "multicap"]);
+    const tokens = fundName.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t: string) => t.length > 2 && !stop.has(t));
+    if (!tokens.length) return null;
+    // Prefer the portfolio with the newest data among name-token matches.
+    const matches = pmsList.filter(p => {
+      const hay = `${p.name} ${p.manager || ""}`.toLowerCase();
+      return tokens.some((t: string) => hay.includes(t));
+    });
+    if (!matches.length) return null;
+    return [...matches].sort((a, b) => (b.latestValue || 0) - (a.latestValue || 0))[0].id;
+  }, [data, pmsList]);
+
+  const [targetId, setTargetId] = useState<string>("");
+  const [newName, setNewName] = useState("");
+  const [newEntityId, setNewEntityId] = useState("");
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  const [saving, setSaving] = useState(false);
+  const userTouchedTarget = useRef(false);
+
+  // Initialize form whenever a new parse result arrives
+  useEffect(() => {
+    if (!data) return;
+    const p = data.parsed || {};
+    userTouchedTarget.current = false;
+    setTargetId(suggestedId || "__new__");
+    setNewName(p.fundName || "");
+    setNewEntityId("");
+    setForm({
+      asOfDate: p.asOfDate || "",
+      invested: p.invested != null ? String(p.invested) : "",
+      currentValue: p.currentValue != null ? String(p.currentValue) : "",
+      irrPct: p.irrPct != null ? String(p.irrPct) : "",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.file]);
+
+  // If the portfolio list finishes loading after the dialog opened, apply the
+  // suggested match — unless the user has already chosen a target themselves.
+  useEffect(() => {
+    if (data && suggestedId && !userTouchedTarget.current && targetId === "__new__") {
+      setTargetId(suggestedId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestedId]);
+
+  const handleSave = async () => {
+    if (!data) return;
+    setSaving(true);
+    try {
+      let pid = targetId;
+      let label = pmsList.find(p => p.id === targetId)?.name || "";
+      if (targetId === "__new__") {
+        const created = await api.createPortfolio({
+          name: newName.trim(),
+          type: "PMS",
+          market: "India",
+          currency: "INR",
+          entityId: newEntityId || undefined,
+        });
+        pid = created.id;
+        label = created.name;
+        // Retry-safety: if saving the statement below fails, keep the created
+        // portfolio selected so a retry doesn't create a duplicate.
+        userTouchedTarget.current = true;
+        setTargetId(pid);
+      }
+      await api.addPmsStatement(pid, {
+        asOfDate: form.asOfDate,
+        invested: form.invested === "" ? null : Number(form.invested),
+        currentValue: Number(form.currentValue),
+        irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+        rSI: data.parsed?.rSI ?? null,
+        file: data.file,
+      });
+      queryClient.invalidateQueries({ queryKey: ["pms-list"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: "Statement saved", description: `${label} updated as on ${form.asOfDate}.` });
+      onClose();
+    } catch (err: any) {
+      toast({ title: "Error saving statement", description: err.message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canSave =
+    form.currentValue !== "" && Number(form.currentValue) > 0 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(form.asOfDate) &&
+    (targetId !== "__new__" ? !!targetId : (newName.trim() !== "" && !!newEntityId));
+
+  return (
+    <Dialog open={!!data} onOpenChange={o => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Import PMS Statement</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Read from <span className="font-medium text-foreground">{data?.file.name}</span>
+            {data?.parsed?.fundName ? <> — looks like <span className="font-medium text-foreground">{data.parsed.fundName}</span></> : null}.
+            Review the figures and choose which fund this statement belongs to.
+          </p>
+
+          <div className="space-y-1">
+            <Label className="text-xs">Fund / portfolio</Label>
+            <Select value={targetId} onValueChange={v => { userTouchedTarget.current = true; setTargetId(v); }}>
+              <SelectTrigger data-testid="select-stmt-import-target">
+                <SelectValue placeholder="Choose fund…" />
+              </SelectTrigger>
+              <SelectContent>
+                {[...pmsList].sort((a, b) => a.name.localeCompare(b.name)).map(p => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name}{p.entityName ? ` — ${p.entityName}` : ""}
+                  </SelectItem>
+                ))}
+                <SelectItem value="__new__">+ Create new PMS portfolio…</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {targetId === "__new__" && (
+            <div className="grid grid-cols-1 gap-3 rounded-md border border-border/60 p-3">
+              <div className="space-y-1">
+                <Label className="text-xs">New portfolio name *</Label>
+                <Input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Wallfort Ameya Fund" data-testid="input-stmt-import-newname" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Investing entity *</Label>
+                <Select value={newEntityId} onValueChange={setNewEntityId}>
+                  <SelectTrigger data-testid="select-stmt-import-entity">
+                    <SelectValue placeholder="Select entity…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {entities.map((e: any) => (
+                      <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs">Statement date</Label>
+              <Input type="date" value={form.asOfDate} onChange={e => setForm({ ...form, asOfDate: e.target.value })} data-testid="input-stmt-import-asofdate" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Invested (₹)</Label>
+              <Input inputMode="decimal" placeholder="0" value={form.invested} onChange={e => setForm({ ...form, invested: e.target.value })} data-testid="input-stmt-import-invested" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Current value (₹)</Label>
+              <Input inputMode="decimal" placeholder="0" value={form.currentValue} onChange={e => setForm({ ...form, currentValue: e.target.value })} data-testid="input-stmt-import-current" />
+            </div>
+            <div className="space-y-1 col-span-2">
+              <Label className="text-xs">Stated IRR / CAGR (%)</Label>
+              <Input inputMode="decimal" placeholder="e.g. 13.14" value={form.irrPct} onChange={e => setForm({ ...form, irrPct: e.target.value })} data-testid="input-stmt-import-irr" />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={onClose} data-testid="button-cancel-stmt-import">Cancel</Button>
+            <Button size="sm" disabled={!canSave || saving} onClick={handleSave} data-testid="button-save-stmt-import">
+              {saving ? <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Saving…</> : "Save statement"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

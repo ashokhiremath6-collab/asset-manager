@@ -2614,6 +2614,25 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Parse a PMS statement without a target portfolio ──────────────────────
+  // Used by the top-level "Import Excel/PDF" button: asset-manager statement
+  // PDFs/images are parsed with AI and the client then picks (or creates) the
+  // fund the figures belong to. Registered before the :portfolioId routes.
+  app.post("/api/pms/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const file = req.file;
+      if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
+      const { parsePmsStatement } = await import("./screenshot-parser");
+      const result = await parsePmsStatement(file.buffer, file.mimetype || "", file.originalname);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to parse statement" });
+    }
+  });
+
   // ─── Add PMS Statement (AI-extracted, per fund) ─────────────────────────────
   // Step 1: upload a PMS statement (PDF/image) → AI extracts headline figures for review
   app.post("/api/pms/:portfolioId/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
