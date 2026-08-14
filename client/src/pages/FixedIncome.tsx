@@ -566,7 +566,7 @@ export default function FixedIncome() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} purchaseDateEndpoint={(id) => `/api/fixed-income/${id}`} />
+                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} purchaseDateEndpoint={(id) => `/api/fixed-income/${id}`} deleteEndpoint={(id) => `/api/fixed-income/${id}`} />
               </CardContent>
             </Card>
           ) : (

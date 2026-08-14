@@ -771,7 +771,7 @@ export default function DebtFunds() {
               {viewMode === "chevron" ? (
                 <Card>
                   <CardContent className="p-0">
-                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} />
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} deleteEndpoint={(id) => `/api/debt-funds/${id}`} />
                   </CardContent>
                 </Card>
               ) : (

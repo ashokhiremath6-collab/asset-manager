@@ -227,6 +227,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             <ChevronHoldingsTable
               testIdPrefix="eh"
               purchaseDateEndpoint={(id) => `${config.apiBase}/${id}`}
+              deleteEndpoint={(id) => `${config.apiBase}/${id}`}
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,

@@ -554,6 +554,8 @@ export default function PMS() {
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
+              deleteEndpoint={(id) => `/api/portfolios/${id}`}
+              deleteConfirmText="This permanently removes this PMS portfolio and all its statements. This action cannot be undone."
               purchaseDateLabel="Date of Inception"
               hideColumns={["quantity", "avgCost", "marketPrice"]}
             />

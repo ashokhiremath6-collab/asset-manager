@@ -1896,6 +1896,7 @@ export async function registerRoutes(
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deletePortfolio(id);
+    invalidateScorecardCache(tenantId);
     res.json({ ok: true });
   });
 
@@ -3663,6 +3664,34 @@ export async function registerRoutes(
     }
     const updated = await storage.updateHolding(id, update);
     res.json(updated);
+  });
+
+  // Delete a single holding row (used by the row "⋮ → Delete" menus to remove
+  // extra/duplicate imported entries). Keeps the snapshot's stored total in
+  // sync by subtracting the deleted row's current value.
+  app.delete("/api/holdings/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id");
+    const holding = await storage.getHolding(id);
+    if (!holding || !holding.snapshotId) { res.status(404).json({ message: "Holding not found" }); return; }
+    const snap = await storage.getSnapshot(holding.snapshotId);
+    if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    if (!snap.portfolioId) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    const portfolio = await storage.getPortfolio(snap.portfolioId);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    // Delete + total recompute in one transaction so the stored snapshot total
+    // always matches the remaining rows (concurrent deletes recompute from live data).
+    const { db } = await import("./db");
+    await db.transaction(async (tx: any) => {
+      await storage.deleteHolding(id, tx);
+      const remaining = await storage.getHoldingsBySnapshot(snap.id, tx);
+      const newTotal = remaining.reduce((s, h) => s + (typeof h.currentValue === "number" ? h.currentValue : 0), 0);
+      await storage.updateSnapshotTotalValue(snap.id, newTotal, tx);
+    });
+    invalidateScorecardCache(tenantId);
+    res.json({ ok: true });
   });
 
   // Manual buy/sell entry for statement-backed portfolios (direct equity, MFs, LRS).

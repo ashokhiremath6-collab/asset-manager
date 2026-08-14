@@ -561,7 +561,7 @@ export default function MutualFunds() {
               {holdingsLoading ? (
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} />
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} deleteEndpoint={(id) => `/api/holdings/${id}`} />
               )}
             </CardContent>
           </Card>

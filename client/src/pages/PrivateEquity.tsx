@@ -776,6 +776,7 @@ export default function PrivateEquity() {
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
+              deleteEndpoint={(id) => `/api/private-equity/${id}`}
             />
           </CardContent>
         </Card>

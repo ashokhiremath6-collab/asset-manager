@@ -511,6 +511,8 @@ export default function Alternatives() {
             <ChevronHoldingsTable
               testIdPrefix="alt"
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
+              deleteEndpoint={(id) => `/api/portfolios/${id}`}
+              deleteConfirmText="This permanently removes this portfolio and all its statements. This action cannot be undone."
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
                 name: alt.name,

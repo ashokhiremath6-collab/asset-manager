@@ -547,7 +547,7 @@ export default function ForeignStocks() {
             {holdingsLoading ? (
               <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
             ) : (
-              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} />
+              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} deleteEndpoint={(id) => `/api/holdings/${id}`} />
             )}
           </CardContent>
         </Card>

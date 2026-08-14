@@ -1,11 +1,13 @@
 import { Fragment, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Pencil } from "lucide-react";
+import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -232,7 +234,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -243,6 +245,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
    * backing table's ids, e.g. `/api/holdings/:id` or `/api/iifl-investments/:id`).
    */
   purchaseDateEndpoint?: (id: string) => string;
+  /**
+   * When provided, each holding row gets a "⋮" menu with a Delete action.
+   * Given a row id, returns the URL to DELETE (row ids must be the backing
+   * table's ids, e.g. `/api/holdings/:id` or `/api/portfolios/:id`).
+   */
+  deleteEndpoint?: (id: string) => string;
+  /** Confirm-dialog body shown before deleting (defaults to a generic warning). */
+  deleteConfirmText?: string;
   /** Columns that don't apply to this page (e.g. PMS mandates have no quantity/price). */
   hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
   /** Row order within each section: descending current value (default) or alphabetical by name. */
@@ -251,14 +261,31 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
   const editablePurchaseDate = !!purchaseDateEndpoint;
+  const deletable = !!deleteEndpoint;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
+  const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState("");
   const originalDateRef = useRef<string>("");
   const cancelEditRef = useRef(false);
   const queryClient = useQueryClient();
   const { toast } = useToast();
+
+  const deleteMut = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", deleteEndpoint!(id));
+      return id;
+    },
+    onSuccess: () => {
+      setDeleteRow(null);
+      queryClient.invalidateQueries();
+      toast({ title: "Entry deleted" });
+    },
+    onError: (err: any) => {
+      toast({ title: "Could not delete entry", description: err?.message, variant: "destructive" });
+    },
+  });
 
   const saveDateMut = useMutation({
     mutationFn: async ({ id, purchaseDate }: { id: string; purchaseDate: string | null }) => {
@@ -365,6 +392,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               ["", null], ["IRR %", null], [purchaseDateLabel, null],
               ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
+              ...(deletable ? [["", null]] : []),
             ] as Array<[string, string | null]>)
               .filter(([, key]) => !key || !hide.has(key as any))
               .map(([label], i) => (
@@ -410,6 +438,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   <td className="px-1.5 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
                     {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
                   </td>
+                  {deletable && <td />}
                 </tr>
                 {!isCollapsed && g.rows.map((h: ChevronRow) => (
                   <tr
@@ -516,6 +545,31 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
                       {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
+                    {deletable && (
+                      <td className="px-1 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                              title="More actions"
+                              data-testid={`button-${testIdPrefix}-row-menu-${h.id}`}
+                            >
+                              <MoreVertical className="size-3.5" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              className="text-red-600 focus:text-red-600"
+                              onClick={() => setDeleteRow(h)}
+                              data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
+                            >
+                              <Trash2 className="size-3.5 mr-2" /> Delete entry
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </Fragment>
@@ -539,10 +593,19 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
             </td>
             <td />
+            {deletable && <td />}
           </tr>
         </tfoot>
       </table>
       <HoldingDetailDialog key={detailRow?.id ?? "none"} row={detailRow} onClose={() => setDetailRow(null)} purchaseDateLabel={purchaseDateLabel} />
+      <ConfirmDialog
+        open={!!deleteRow}
+        onOpenChange={(open) => { if (!open) setDeleteRow(null); }}
+        title={deleteRow ? `Delete "${deleteRow.name}"?` : "Delete entry?"}
+        description={deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
+        confirmLabel={deleteMut.isPending ? "Deleting…" : "Delete"}
+        onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow.id); }}
+      />
     </div>
   );
 }

@@ -166,6 +166,7 @@ export default function InsurancePolicies() {
                 currency: "INR",
               }))}
               purchaseDateEndpoint={(id) => `/api/insurance-policies/${id}`}
+              deleteEndpoint={(id) => `/api/insurance-policies/${id}`}
             />
           </CardContent>
         </Card>

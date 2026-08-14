@@ -244,7 +244,7 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} deleteEndpoint={(id) => `/api/real-estate/${id}`} />
               </CardContent>
             </Card>
           ) : (
