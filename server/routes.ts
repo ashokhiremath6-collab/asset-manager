@@ -14354,7 +14354,7 @@ Respond with ONLY valid JSON:
 
       // Portfolio types that carry per-holding entity assignments when the portfolio
       // itself has no entity_id. Value is distributed across groups by holding entity.
-      const HOLDING_ENTITY_TYPES = new Set(["DIRECT_EQUITY"]);
+      const HOLDING_ENTITY_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
 
       const TYPE_LABEL: Record<string, string> = {
         DIRECT_EQUITY: "Direct Equity", MUTUAL_FUND: "Equity MF", PMS: "PMS",
