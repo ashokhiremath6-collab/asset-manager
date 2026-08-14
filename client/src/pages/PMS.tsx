@@ -906,31 +906,27 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
     if (!data) return;
     setSaving(true);
     try {
-      let pid = targetId;
-      let label = pmsList.find(p => p.id === targetId)?.name || "";
-      if (targetId === "__new__") {
-        const created = await api.createPortfolio({
-          name: newName.trim(),
-          type: "PMS",
-          market: "India",
-          currency: "INR",
-          entityId: newEntityId || undefined,
-        });
-        pid = created.id;
-        label = created.name;
-        // Retry-safety: if saving the statement below fails, keep the created
-        // portfolio selected so a retry doesn't create a duplicate.
-        userTouchedTarget.current = true;
-        setTargetId(pid);
-      }
-      await api.addPmsStatement(pid, {
+      const figures = {
         asOfDate: form.asOfDate,
         invested: form.invested === "" ? null : Number(form.invested),
         currentValue: Number(form.currentValue),
         irrPct: form.irrPct === "" ? null : Number(form.irrPct),
         rSI: data.parsed?.rSI ?? null,
         file: data.file,
-      });
+      };
+      let label = pmsList.find(p => p.id === targetId)?.name || "";
+      if (targetId === "__new__") {
+        // Atomic server-side create: portfolio + first statement in one
+        // transaction, so a failure never leaves an empty portfolio behind.
+        const created = await api.importNewPmsStatement({
+          name: newName.trim(),
+          entityId: newEntityId || undefined,
+          ...figures,
+        });
+        label = created.portfolioName || newName.trim();
+      } else {
+        await api.addPmsStatement(targetId, figures);
+      }
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });

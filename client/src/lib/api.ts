@@ -154,6 +154,26 @@ export const api = {
     return res.json();
   },
 
+  // Atomic create-new-PMS + first statement (single transaction server-side;
+  // a failure leaves no empty portfolio behind).
+  importNewPmsStatement: async (data: { name: string; entityId?: string | null; asOfDate: string; invested: number | null; currentValue: number; irrPct: number | null; rSI?: number | null; file?: File | null }) => {
+    const fd = new FormData();
+    fd.append("name", data.name);
+    if (data.entityId) fd.append("entityId", data.entityId);
+    fd.append("asOfDate", data.asOfDate);
+    if (data.invested != null) fd.append("invested", String(data.invested));
+    fd.append("currentValue", String(data.currentValue));
+    if (data.irrPct != null) fd.append("irrPct", String(data.irrPct));
+    if (data.rSI != null) fd.append("rSI", String(data.rSI));
+    if (data.file) fd.append("file", data.file);
+    const res = await fetch(`${API_BASE}/pms/statement/import-new`, { method: "POST", body: fd });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || err.error || "Failed to import statement");
+    }
+    return res.json();
+  },
+
   getPmsStatements: (portfolioId: string) =>
     fetchAPI(`/pms/${portfolioId}/statements`),
 

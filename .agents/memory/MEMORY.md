@@ -28,3 +28,4 @@
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
 - [Trade ledger design](trade-ledger-design.md) — trade_transactions rules: IST trade dates for FY grouping, record-only deletes, RLS block required for new tenant tables; curl auth tests need https dev domain.
 - [yahoo-finance2 v3 instance](yahoo-finance2-v3-instance.md) — bare default.quote() works in dev but throws in the bundled prod build; always reuse a module-level instance.
+- [PMS import atomicity](pms-import-atomicity.md) — new-portfolio + first-statement must be one transaction (/api/pms/statement/import-new pattern); never let personal statement PDFs get committed.

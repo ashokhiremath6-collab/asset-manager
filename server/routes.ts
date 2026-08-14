@@ -2633,6 +2633,132 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Atomic create-new-PMS + first statement ────────────────────────────────
+  // Used by the statement-file import dialog's "Create new PMS portfolio" path.
+  // Creates the portfolio, its first statement snapshot, the summary holding,
+  // and the file attachment in ONE transaction — a failure at any step rolls
+  // everything back, so no empty portfolio row can ever be left behind.
+  app.post("/api/pms/statement/import-new", upload.single("file"), async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const userId = (req.user as any)?.id as string;
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
+
+      const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+      if (!name) { res.status(400).json({ message: "Portfolio name is required" }); return; }
+      const entityId = typeof req.body?.entityId === "string" && req.body.entityId.trim() ? req.body.entityId.trim() : null;
+      if (entityId) {
+        const entities = await storage.getEntities(undefined, tenantId);
+        if (!entities.some((e: any) => e.id === entityId)) {
+          res.status(404).json({ message: "Entity not found" }); return;
+        }
+      }
+      const manager = typeof req.body?.manager === "string" && req.body.manager.trim() ? req.body.manager.trim() : null;
+      const market = typeof req.body?.market === "string" && req.body.market.trim() ? req.body.market.trim() : "India";
+      const currency = typeof req.body?.currency === "string" && req.body.currency.trim() ? req.body.currency.trim() : "INR";
+
+      const toNumOrNull = (v: any): number | null => {
+        if (v == null || v === "") return null;
+        const n = typeof v === "number" ? v : parseFloat(String(v).replace(/[^0-9.\-]/g, ""));
+        return isFinite(n) ? n : null;
+      };
+      const invested = toNumOrNull(req.body?.invested);
+      const currentValue = toNumOrNull(req.body?.currentValue);
+      const irrPct = toNumOrNull(req.body?.irrPct);
+      const rawDate = typeof req.body?.asOfDate === "string" ? req.body.asOfDate.trim() : "";
+      const asOfDate = rawDate || new Date().toISOString().split("T")[0];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfDate) || isNaN(Date.parse(asOfDate))) {
+        res.status(400).json({ message: "Statement date must be a valid YYYY-MM-DD date" }); return;
+      }
+      if (currentValue == null) {
+        res.status(400).json({ message: "Current value is required" }); return;
+      }
+      const gainValue = invested != null ? currentValue - invested : null;
+      const gainPct = invested != null && invested > 0 ? ((currentValue - invested) / invested) * 100 : null;
+      const r1m = toNumOrNull(req.body?.r1m);
+      const r3m = toNumOrNull(req.body?.r3m);
+      const r1y = toNumOrNull(req.body?.r1y);
+      const r3y = toNumOrNull(req.body?.r3y);
+      const r5y = toNumOrNull(req.body?.r5y);
+      const rSI = toNumOrNull(req.body?.rSI);
+
+      const schema = await import("@shared/schema");
+      const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const [portfolio] = await tx.insert(schema.portfolios).values({
+          name,
+          type: "PMS",
+          market,
+          currency,
+          manager,
+          entityId,
+          userId,
+          tenantId,
+        }).returning();
+
+        const [snapshot] = await tx.insert(schema.snapshots).values({
+          asOfDate,
+          sourceName: "PMS Statement",
+          totalValue: currentValue,
+          portfolioId: portfolio.id,
+          r1m: r1m ?? undefined,
+          r3m: r3m ?? undefined,
+          r1y: r1y ?? undefined,
+          r3y: r3y ?? undefined,
+          r5y: r5y ?? undefined,
+          rSI: rSI ?? undefined,
+        }).returning();
+
+        await tx.insert(schema.equityHoldings).values({
+          snapshotId: snapshot.id,
+          entityId,
+          companyName: name,
+          ticker: null,
+          exchange: null,
+          market,
+          currency,
+          accountId: null,
+          quantity: 1,
+          lotSize: null,
+          avgCost: invested,
+          allocationPct: null,
+          purchaseValue: invested,
+          marketPrice: currentValue,
+          currentValue,
+          gainValue,
+          gainPct,
+          irr: irrPct,
+          purchaseDate: null,
+          needsReview: false,
+          rawHoldingText: name,
+          rawRowJson: { irr: irrPct, asOfDate, source: "pms-statement", isPmsMandate: true },
+        });
+
+        if (req.file) {
+          await tx.insert(schema.statementAttachments).values({
+            snapshotId: snapshot.id,
+            fileName: req.file.originalname || `statement-${asOfDate}`,
+            mimeType: req.file.mimetype || "application/octet-stream",
+            fileData: req.file.buffer,
+          });
+        }
+
+        return { portfolio, snapshot };
+      });
+
+      invalidateScorecardCache(tenantId);
+      res.json({
+        ok: true,
+        portfolioId: result.portfolio.id,
+        portfolioName: result.portfolio.name,
+        snapshotId: result.snapshot.id,
+        asOfDate, currentValue, invested, irrPct,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to import statement" });
+    }
+  });
+
   // ─── Add PMS Statement (AI-extracted, per fund) ─────────────────────────────
   // Step 1: upload a PMS statement (PDF/image) → AI extracts headline figures for review
   app.post("/api/pms/:portfolioId/statement/parse", upload.single("file"), async (req: Request, res: Response) => {
