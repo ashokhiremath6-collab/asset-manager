@@ -141,6 +141,97 @@ test("bucketRowsByGroup surfaces (not hides) value when a resolver regresses", (
   assert.equal(sumBucketedValues(byGroup, (r) => r.currentValue), 1);
 });
 
+// ── Live quote overlay regression tests ───────────────────────────────────────
+// These guard the live-pricing path added to the family summary route. The
+// actual overlay calls getLiveQuotes and usableQuotePrice inside routes.ts;
+// the pure-function logic is replicated here so it can be verified in
+// isolation without mocking Express or storage.
+
+/** Mirrors usableQuotePrice from routes.ts — currency-matched live price or stored value. */
+function applyLiveQuote(
+  quote: { price: number; currency: string | null } | undefined,
+  portfolioCurrency: string,
+  quantity: number,
+  storedValue: number,
+): number {
+  if (!quote || !quantity) return storedValue;
+  const pc = portfolioCurrency.toUpperCase();
+  const qc = (quote.currency || "INR").toUpperCase(); // NSE/BSE default INR
+  if (qc !== pc) return storedValue; // currency mismatch → keep stored
+  const live = Math.round(quote.price * quantity * 100) / 100;
+  return live > 0 ? live : storedValue;
+}
+
+test("live quote applies when currency matches and keeps stored value on mismatch", () => {
+  // Currency match → live value used
+  assert.equal(applyLiveQuote({ price: 600, currency: "INR" }, "INR", 100, 5000), 60000);
+  // Currency mismatch → stored value kept
+  assert.equal(applyLiveQuote({ price: 600, currency: "USD" }, "INR", 100, 5000), 5000);
+  // No quote → stored value kept (Yahoo outage fallback)
+  assert.equal(applyLiveQuote(undefined, "INR", 100, 5000), 5000);
+  // Null currency on quote defaults to INR (NSE/BSE convention)
+  assert.equal(applyLiveQuote({ price: 600, currency: null }, "INR", 100, 5000), 60000);
+  // Zero-snapshot scenario: stored currentValue was 0, but live price is positive
+  assert.equal(applyLiveQuote({ price: 600, currency: "INR" }, "INR", 100, 0), 60000,
+    "holding with zero stored value must get the live price, not stay at 0");
+  // Zero quantity → no repricing (short-sell / scrip-dividend edge case)
+  assert.equal(applyLiveQuote({ price: 600, currency: "INR" }, "INR", 0, 5000), 5000);
+});
+
+test("live-repriced holdings with zero stored snapshot are bucketed correctly", () => {
+  // Simulates: a DIRECT_EQUITY snapshot had totalValue=0 (import bug / first
+  // import), but after the live quote overlay each holding's currentValue is
+  // set to quantity × livePrice. The bucketing must include these rows so the
+  // family summary matches the Dashboard, which derives value from holdings.
+  const rows = [
+    // Two holdings whose currentValue was 0 at import but are now live-priced:
+    { entityId: "ent-1", currentValue: applyLiveQuote({ price: 500, currency: "INR" }, "INR", 100, 0) },
+    { entityId: "ent-2", currentValue: applyLiveQuote({ price: 200, currency: "INR" }, "INR", 50, 0) },
+  ];
+  assert.equal(rows[0].currentValue, 50000, "holding 1 repriced to 50000");
+  assert.equal(rows[1].currentValue, 10000, "holding 2 repriced to 10000");
+
+  const rawTotal = rows.reduce((s, r) => s + r.currentValue, 0); // 60000
+
+  const { byGroup, droppedValue } = bucketRowsByGroup(
+    rows,
+    (r) => resolveGroupForEntity(r.entityId, PRIMARY_GROUP),
+    (r) => r.currentValue ?? 0,
+    groupData,
+  );
+
+  assert.equal(droppedValue, 0, "no value dropped after live repricing");
+  assert.equal(sumBucketedValues(byGroup, (r) => r.currentValue ?? 0), rawTotal);
+  const primaryTotal = (byGroup.get(PRIMARY_GROUP) ?? []).reduce((s, r) => s + r.currentValue, 0);
+  assert.equal(primaryTotal, 50000, "Ashok's holding included");
+  const otherTotal = (byGroup.get(OTHER_GROUP) ?? []).reduce((s, r) => s + r.currentValue, 0);
+  assert.equal(otherTotal, 10000, "Varun's holding included");
+});
+
+test("currency-mismatched live quotes fall back to stored values and still bucket correctly", () => {
+  // LRS (FOREIGN_STOCKS) portfolio denominated in USD — a Yahoo quote that
+  // comes back in GBP (wrong portfolio currency) must be ignored and the
+  // stored snapshot value used instead, so totals are not corrupted.
+  const rows = [
+    { entityId: "ent-1", currentValue: applyLiveQuote({ price: 300, currency: "GBP" }, "USD", 50, 8000) },
+    { entityId: "ent-2", currentValue: applyLiveQuote({ price: 150, currency: "USD" }, "USD", 20, 2500) },
+  ];
+  // Row 1: GBP ≠ USD → keeps stored 8000
+  assert.equal(rows[0].currentValue, 8000, "currency mismatch falls back to stored value");
+  // Row 2: USD = USD → repriced to 3000
+  assert.equal(rows[1].currentValue, 3000);
+
+  const { byGroup, droppedValue } = bucketRowsByGroup(
+    rows,
+    (r) => resolveGroupForEntity(r.entityId, PRIMARY_GROUP),
+    (r) => r.currentValue ?? 0,
+    groupData,
+  );
+  assert.equal(droppedValue, 0);
+  assert.equal((byGroup.get(PRIMARY_GROUP) ?? []).reduce((s, r) => s + r.currentValue, 0), 8000);
+  assert.equal((byGroup.get(OTHER_GROUP) ?? []).reduce((s, r) => s + r.currentValue, 0), 3000);
+});
+
 test("makeFreeTextNameMatcher applies the summary fallback rule to dashboard filters", () => {
   const selected = new Set(["ASTEC CROP CARE PVT LTD", "ASHOK HIREMATH"].map(normalizeEntityName));
   const known = new Set(["Astec Crop Care Pvt Ltd", "Ashok Hiremath", "Supriya Hiremath"].map(normalizeEntityName));

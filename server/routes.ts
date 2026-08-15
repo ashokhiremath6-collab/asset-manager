@@ -14349,6 +14349,33 @@ Respond with ONLY valid JSON:
         ? await buildMfLiveNavOverlay()
         : null;
 
+      // ── Live quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
+      // Pre-fetch all quote symbols across every live-priced portfolio in one
+      // batch so the 10-min liveQuoteCache is warmed before the per-portfolio
+      // loop runs. The same getLiveQuotes cache shared with the Dashboard means
+      // a page already loaded recently won't trigger a second Yahoo round-trip.
+      const familySummaryCompanyTickers = allPortfolios.some((p) => HOLDING_ENTITY_TYPES.has(p.type))
+        ? buildCompanyTickerMap(await storage.getCompanies())
+        : {} as Record<string, string>;
+      {
+        const familyLiveSymbolSet = new Set<string>();
+        for (const p of allPortfolios) {
+          if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
+          const snaps = await storage.getSnapshotsByPortfolio(p.id);
+          if (!snaps.length) continue;
+          const hlds = await storage.getHoldingsBySnapshot(snaps[0].id);
+          for (const h of hlds) {
+            if ((h.quantity || 0) <= 0) continue;
+            const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+            if (sym) familyLiveSymbolSet.add(sym);
+          }
+        }
+        if (familyLiveSymbolSet.size > 0) {
+          await getLiveQuotes(Array.from(familyLiveSymbolSet)).catch((err) =>
+            console.error("[family-summary] live-quote pre-fetch failed:", err?.message || err));
+        }
+      }
+
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         if (!snaps.length) continue;
@@ -14360,7 +14387,11 @@ Respond with ONLY valid JSON:
           mfHoldings = await storage.getHoldingsBySnapshot(latest.id);
           value += computeMfLiveDelta(mfOverlay, mfHoldings, { mutateHoldings: true }).delta;
         }
-        if (!value) continue;
+        // For live-priced types, don't skip on zero snapshot total — holdings
+        // may have quantity > 0 and the live overlay will compute a positive
+        // value from them (matching Dashboard behavior). Non-live-priced types
+        // with a zero snapshot have nothing to contribute, so skip them.
+        if (!value && !HOLDING_ENTITY_TYPES.has(p.type)) continue;
 
         let targetGroupId: string | null = p.familyGroupId ?? null;
         if (!targetGroupId && p.entityId) {
@@ -14376,6 +14407,33 @@ Respond with ONLY valid JSON:
         // assigned, which rolled every member's stocks into one branch.)
         if (HOLDING_ENTITY_TYPES.has(p.type)) {
           const hlds = await storage.getHoldingsBySnapshot(latest.id);
+          // ── Apply live quote overlay (same logic as Dashboard) ──
+          // Batch-resolve all quote symbols for this portfolio's holdings, then
+          // reprice quantity × live Yahoo price (currency-matched). The pre-fetch
+          // block above already warmed the cache, so this is a cache read — no
+          // extra Yahoo round-trip. Unresolvable / currency-mismatched holdings
+          // keep their stored snapshot value; a Yahoo outage never zeroes totals.
+          if (hlds.length > 0) {
+            const portSymbols = hlds
+              .filter((h) => (h.quantity || 0) > 0)
+              .map((h) => resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market))
+              .filter((s): s is string => !!s);
+            const portQuotes = portSymbols.length > 0
+              ? await getLiveQuotes(portSymbols).catch(() => ({} as Record<string, { price: number; currency: string | null }>))
+              : {};
+            for (const h of hlds) {
+              if ((h.quantity || 0) <= 0) continue;
+              const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+              const livePrice = sym ? usableQuotePrice(portQuotes[sym], p.currency) : undefined;
+              if (livePrice && livePrice > 0) {
+                h.currentValue = Math.round(livePrice * h.quantity * 100) / 100;
+              }
+            }
+            // Update value to the live-priced holdings sum so the residual
+            // calculation below reflects the repriced portfolio total.
+            const liveSum = hlds.reduce((s, h) => s + (h.currentValue ?? 0), 0);
+            if (liveSum > 0) value = liveSum;
+          }
           const anyTagged = hlds.some((h) => h.entityId);
           if (hlds.length > 0 && (anyTagged || !targetGroupId)) {
             const fallbackGid = (targetGroupId && groupData.has(targetGroupId)) ? targetGroupId : primaryGroupId;
