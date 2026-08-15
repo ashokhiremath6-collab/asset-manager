@@ -266,48 +266,62 @@ async function parseEquityBucketFile(
   })).filter((r) => r.name);
 }
 
-// Promoter holdings are listed stocks — re-price them from Yahoo Finance
+// Promoter/IIFL holdings are listed stocks — re-price them from Yahoo Finance
 // (quantity × live price) instead of relying on imported snapshot values.
-// Throttled per tenant with an in-flight lock; the TTL timestamp is only set
-// after a completed cycle so a total failure retries on the next request.
+// Throttled per tenant+bucket with an in-flight lock; the TTL timestamp is only
+// set after a completed cycle so a total failure retries on the next request.
 // Per-holding failures keep the stored value. Callers must gate on analyst+
 // role: viewers are read-only and must never trigger the DB write-back.
 const promoterRepriceAt = new Map<string, number>();
 const promoterRepriceInFlight = new Map<string, Promise<void>>();
-const PROMOTER_REPRICE_TTL = 24 * 60 * 60 * 1000;
-async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
-  if (Date.now() - (promoterRepriceAt.get(tenantId) || 0) < PROMOTER_REPRICE_TTL) return;
-  const inFlight = promoterRepriceInFlight.get(tenantId);
+const PROMOTER_REPRICE_TTL = 15 * 60 * 1000;
+async function refreshEquityBucketHoldingValues(tenantId: string, bucket: "PROMOTER" | "IIFL"): Promise<void> {
+  const key = `${tenantId}:${bucket}`;
+  if (Date.now() - (promoterRepriceAt.get(key) || 0) < PROMOTER_REPRICE_TTL) return;
+  const inFlight = promoterRepriceInFlight.get(key);
   if (inFlight) return inFlight;
   const run = (async () => {
-    const rows = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
-    const yf = yahooFinanceRoutes;
-    await Promise.all(rows.map(async (h) => {
-      if (!h.quantity || h.quantity <= 0) return;
+    const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
+    // Resolve tickers per holding, then fetch quotes in ONE shared batch
+    // (getLiveQuotes cache) instead of one Yahoo call per holding.
+    const symByRow = new Map<string, string>();
+    for (const h of rows) {
+      if (!h.quantity || h.quantity <= 0) continue;
       try {
         const symbol = await resolveYahooTicker(h.name, h.name, "India");
         if (!symbol) {
           console.warn(`[promoter-reprice] Could not resolve ticker for "${h.name}" — keeping imported value`);
-          return;
+          continue;
         }
-        const q: any = await yf.quote(symbol);
-        const price = q?.regularMarketPrice;
-        if (!price || price <= 0) return;
-        await storage.updateEquityLineHolding(h.id, {
-          marketPrice: price,
-          currentValue: price * h.quantity,
-        });
+        symByRow.set(h.id, symbol);
       } catch (err: any) {
         console.error(`[promoter-reprice] ${h.name}: ${err?.message || err}`);
       }
-    }));
-    promoterRepriceAt.set(tenantId, Date.now());
+    }
+    if (symByRow.size > 0) {
+      const quotes = await getLiveQuotes(Array.from(new Set(symByRow.values())));
+      await Promise.all(rows.map(async (h) => {
+        const sym = symByRow.get(h.id);
+        if (!sym || !h.quantity) return;
+        const price = usableQuotePrice(quotes[sym], "INR");
+        if (!price || price <= 0) return;
+        try {
+          await storage.updateEquityLineHolding(h.id, {
+            marketPrice: price,
+            currentValue: price * h.quantity,
+          });
+        } catch (err: any) {
+          console.error(`[promoter-reprice] ${h.name}: ${err?.message || err}`);
+        }
+      }));
+    }
+    promoterRepriceAt.set(key, Date.now());
   })();
-  promoterRepriceInFlight.set(tenantId, run);
+  promoterRepriceInFlight.set(key, run);
   try {
     await run;
   } finally {
-    promoterRepriceInFlight.delete(tenantId);
+    promoterRepriceInFlight.delete(key);
   }
 }
 
@@ -315,7 +329,7 @@ async function refreshPromoterHoldingValues(tenantId: string): Promise<void> {
 // re-price listed equity holdings at dashboard-read time (quantity × live
 // price). Failures return no price and callers fall back to stored values.
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
-const LIVE_QUOTE_TTL = 24 * 60 * 60 * 1000;
+const LIVE_QUOTE_TTL = 10 * 60 * 1000; // 10 min — keeps pages near-live without hammering Yahoo
 async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price: number; currency: string | null }>> {
   const prices: Record<string, { price: number; currency: string | null }> = {};
   const missing: string[] = [];
@@ -460,11 +474,11 @@ async function unlockReqPdfs(req: Request, res: Response, tenantId: string): Pro
 function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH" | "STF") {
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    if (bucket === "PROMOTER") {
+    if (bucket === "PROMOTER" || bucket === "IIFL") {
       // Only analyst+ may trigger the persisted re-price; viewers are read-only.
       const userId = (req.user as any)?.id as string | undefined;
       if (userId && await hasRole(userId, tenantId, "analyst")) {
-        await refreshPromoterHoldingValues(tenantId).catch((err) =>
+        await refreshEquityBucketHoldingValues(tenantId, bucket).catch((err) =>
           console.error("[promoter-reprice] refresh failed:", err?.message || err));
       }
     }
@@ -1469,22 +1483,49 @@ export async function registerRoutes(
         !fsIds || (entityId ? fsIds.has(entityId) : fsIncludeUnassigned);
       const foreignPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
+      const fsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+      // Gather every portfolio's latest holdings first, then fetch ALL live
+      // quotes in one batch — no per-portfolio Yahoo calls.
+      const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
+      for (const fp of foreignPortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(fp.id);
+        const latest = snaps[0];
+        if (!latest) continue;
+        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const symByHolding = new Map<string, string>();
+        for (const h of holdings as any[]) {
+          if ((h.quantity || 0) <= 0) continue;
+          // Strict currency semantics: the snapshot total is in the portfolio's
+          // display currency, so only holdings denominated in that same currency
+          // may contribute a live delta. Others keep stored values.
+          const hCur = (h.currency || fp.currency || "INR").toUpperCase();
+          if (hCur !== (fp.currency || "INR").toUpperCase()) continue;
+          const sym = resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
+          if (sym) symByHolding.set(h.id, sym);
+        }
+        fsData.push({ fp, total: latest.totalValue || 0, holdings, symByHolding });
+      }
+      const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
+      const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
       let totalValue = 0;
       let totalValueInr = 0;
       let totalStocks = 0;
       let portfolioCount = 0;
       const currencies = new Set<string>();
-      for (const fp of foreignPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(fp.id);
-        const latest = snaps[0];
-        if (!latest) continue;
-        const val = latest.totalValue || 0;
+      for (const { fp, total, holdings, symByHolding } of fsData) {
+        let val = total;
+        for (const h of holdings as any[]) {
+          const sym = symByHolding.get(h.id);
+          const livePrice = sym ? usableQuotePrice(fsQuotes[sym], fp.currency) : undefined;
+          if (livePrice && (h.quantity || 0) > 0 && h.currentValue != null) {
+            val += livePrice * h.quantity - h.currentValue;
+          }
+        }
         totalValue += val;
         const cur = (fp.currency || "USD").toUpperCase();
         currencies.add(cur);
         const fxRate = cur === "INR" ? 1 : await getExchangeRate(cur, "INR");
         totalValueInr += val * fxRate;
-        const holdings = await storage.getHoldingsBySnapshot(latest.id);
         totalStocks += holdings.length;
         portfolioCount++;
       }
@@ -1511,8 +1552,10 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
+      const lrsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
       const rows: any[] = [];
-      await Promise.all(lrsPortfolios.map(async (p: any) => {
+      // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
+      const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
           const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
@@ -1522,11 +1565,29 @@ export async function registerRoutes(
           return bc - ac;
         });
         const latest = sortedSnaps[0];
-        if (!latest) return;
+        if (!latest) return null;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const symByHolding = new Map<string, string>();
+        for (const h of holdings as any[]) {
+          if ((h.quantity || 0) <= 0) continue;
+          const sym = resolveQuoteSymbol(h, lrsCompanyTickers, p.market);
+          if (sym) symByHolding.set(h.id, sym);
+        }
+        return { p, latest, holdings, symByHolding };
+      }))).filter(Boolean) as Array<{ p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
+      // Phase 2: ONE batched Yahoo call for every symbol across all portfolios.
+      const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
+      const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
+      for (const { p, latest, holdings, symByHolding } of lrsData) {
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
+          const sym = symByHolding.get(h.id);
+          const livePrice = sym ? usableQuotePrice(quotes[sym], h.currency || p.currency) : undefined;
+          const liveValue = livePrice && (h.quantity || 0) > 0
+            ? Math.round(livePrice * h.quantity * 100) / 100
+            : null;
+          const currentValue = liveValue ?? h.currentValue ?? null;
           rows.push({
             id: h.id,
             name: h.companyName,
@@ -1538,11 +1599,14 @@ export async function registerRoutes(
             currency: h.currency || p.currency || "USD",
             quantity: h.quantity ?? null,
             avgCost: h.avgCost ?? null,
-            marketPrice: h.marketPrice ?? null,
+            marketPrice: livePrice ?? h.marketPrice ?? null,
             purchaseValue: h.purchaseValue ?? null,
-            currentValue: h.currentValue ?? null,
-            gainValue: h.gainValue ?? ((h.currentValue != null && h.purchaseValue != null) ? h.currentValue - h.purchaseValue : null),
-            gainPct: h.gainPct ?? null,
+            currentValue,
+            livePriced: !!livePrice,
+            gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
+            gainPct: (livePrice && currentValue != null && h.purchaseValue)
+              ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
+              : (h.gainPct ?? null),
             accountId: h.accountId || null,
             irr: typeof h.irr === "number" ? h.irr
               : (h.rawRowJson ? (() => {
@@ -1554,7 +1618,7 @@ export async function registerRoutes(
             asOfDate: latest.asOfDate || null,
           });
         }
-      }));
+      }
       res.json(rows);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -5859,7 +5923,8 @@ export async function registerRoutes(
       if (dashUserId) {
         try {
           if (await hasRole(dashUserId, tenantId, "analyst")) {
-            await refreshPromoterHoldingValues(tenantId);
+            await refreshEquityBucketHoldingValues(tenantId, "PROMOTER");
+            await refreshEquityBucketHoldingValues(tenantId, "IIFL");
           }
         } catch (err: any) {
           console.error("[promoter-reprice] dashboard refresh failed:", err?.message || err);
