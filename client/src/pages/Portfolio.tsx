@@ -23,10 +23,20 @@ import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
-  const t0 = new Date(purchaseDate).getTime();
+  // Dates arrive as "27-Jul-2026" display format or ISO; Safari's Date parser
+  // rejects the former, so normalize dd-MMM-yyyy explicitly.
+  let iso = purchaseDate;
+  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(purchaseDate.trim());
+  if (m) {
+    const months: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
+    const mm = months[m[2].toLowerCase()];
+    if (mm) iso = `${m[3]}-${mm}-${m[1].padStart(2, "0")}`;
+  }
+  const t0 = new Date(iso).getTime();
   if (isNaN(t0)) return null;
   const years = (Date.now() - t0) / (365.25 * 24 * 3600 * 1000);
-  if (years <= 0) return null;
+  // Under a day held → annualizing intraday moves is meaningless noise.
+  if (years < 1 / 365.25) return null;
   return (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
 }
 
@@ -444,7 +454,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       subLabel: h.entityName || null,
                       groupId: h.sector || "Other",
                       groupLabel: h.sector || "Other",
-                      irr: h.irr ?? null,
+                      irr: h.irr ?? computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
                       avgCost: h.avgCost ?? null,
                       marketPrice: h.marketPrice ?? null,

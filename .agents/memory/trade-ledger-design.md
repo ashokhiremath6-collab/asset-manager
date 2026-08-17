@@ -8,3 +8,4 @@ description: Decisions for the trade_transactions buy/sell ledger and realised g
 - **Why:** ledger must survive full exits; snapshots lose sold holdings entirely.
 - New tenant-owned tables need both an RLS policy block in the rls script AND their routes wrapped in the tenant DB context, or writes fail / reads go empty once RLS is enforced.
 - The whole manual trade (snapshot selection/creation, holding mutation, snapshot total, ledger insert) runs in one tenant-context transaction so any failure rolls back the entire trade.
+- Manual buy/sell must recompute the holding's `irr` (open-position XIRR via `computeOpenPositionIrr` in server/xirr.ts) — the imported statement IRR is stale once quantities change; null clears it so the client CAGR fallback applies. Same-day positions return null (annualized intraday is noise). Purchase dates are ISO or "dd-MMM-yyyy" — normalize explicitly, never `new Date(raw)` (Safari rejects dd-MMM-yyyy).

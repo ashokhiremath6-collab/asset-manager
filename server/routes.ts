@@ -3870,6 +3870,16 @@ export async function registerRoutes(
     }
     const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
 
+    // Recompute a holding's IRR after a manual trade. The imported statement
+    // IRR is stale the moment quantities change, so we replace it with an
+    // open-position XIRR (or null when it cannot be computed meaningfully,
+    // which clears the stale figure and lets the client fall back).
+    const { computeOpenPositionIrr } = await import("./xirr");
+    const computeManualIrr = (opts: {
+      oldPurchaseValue: number | null; purchaseDate: string | null;
+      tradeAmount: number | null; newCurrentValue: number | null;
+    }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
+
     if (action === "BUY") {
       const nm = typeof name === "string" ? name.trim() : "";
       // Match an existing line by id, or by name/ticker (case-insensitive).
@@ -3892,6 +3902,13 @@ export async function registerRoutes(
           gainValue: newCurrent - newPurchase,
           gainPct: newPurchase > 0 ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
           ...(existing.purchaseDate ? {} : { purchaseDate: todayStr }),
+          // The imported IRR no longer describes this position — replace it.
+          irr: computeManualIrr({
+            oldPurchaseValue: existing.purchaseValue ?? null,
+            purchaseDate: existing.purchaseDate ?? null,
+            tradeAmount: qty * (px ?? existing.avgCost ?? unitPx),
+            newCurrentValue: newCurrent,
+          }),
         }, tx);
         ledgerRow = {
           portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
@@ -3960,6 +3977,14 @@ export async function registerRoutes(
           currentValue: newCurrent,
           gainValue: newCurrent != null && newPurchase != null ? newCurrent - newPurchase : null,
           gainPct: newPurchase && newCurrent != null ? ((newCurrent - newPurchase) / newPurchase) * 100 : null,
+          // Remaining-position IRR on the reduced basis (sale proceeds excluded:
+          // basis was scaled down proportionally, so no positive flow is added).
+          irr: computeManualIrr({
+            oldPurchaseValue: newPurchase,
+            purchaseDate: existing.purchaseDate ?? null,
+            tradeAmount: null,
+            newCurrentValue: newCurrent,
+          }),
         }, tx);
       }
     }

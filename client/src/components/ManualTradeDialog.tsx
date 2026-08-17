@@ -33,6 +33,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
   const [tradeDate, setTradeDate] = useState("");
+  const [entityId, setEntityId] = useState<string>("");
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -51,7 +52,14 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
     enabled: open && !!latestSnap?.id,
   });
 
-  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); };
+  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); setEntityId(""); };
+
+  // Family entities, for attributing a NEW holding to its owner.
+  const { data: entities } = useQuery<any[]>({
+    queryKey: ["/entities"],
+    queryFn: () => api.getEntities(),
+    enabled: open,
+  });
 
   // Today in IST — trade dates follow Indian market time.
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -64,6 +72,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
       quantity: Number(quantity),
       price: price.trim() === "" ? null : Number(price),
       tradeDate: tradeDate || undefined,
+      entityId: (action === "BUY" && !holdingId && entityId) ? entityId : undefined,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries();
@@ -147,6 +156,20 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
             <div>
               <Label>{nameLabel}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. HDFC Bank" data-testid={`input-${testIdPrefix}-name`} />
+            </div>
+          )}
+          {action === "BUY" && !holdingId && (entities || []).length > 0 && (
+            <div>
+              <Label>Entity <span className="text-muted-foreground font-normal">(optional)</span></Label>
+              <Select value={entityId || "__none__"} onValueChange={(v) => setEntityId(v === "__none__" ? "" : v)}>
+                <SelectTrigger data-testid={`select-${testIdPrefix}-entity`}><SelectValue placeholder="Who owns this holding?" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">— No specific entity —</SelectItem>
+                  {(entities || []).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(e => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
