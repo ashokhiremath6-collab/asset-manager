@@ -36,6 +36,153 @@ export function parseAmfiDate(s: string): number {
   return mo === undefined ? 0 : Date.UTC(+m[3], mo, +m[1]);
 }
 
+// ---------------------------------------------------------------------------
+// Scheme-name matching. Statement fund names are abbreviated free text
+// ("SBI Large & Midcap Fund-Reg(G)", "Canara Rob Emerg Equities Fund-Reg(G)")
+// while AMFI publishes full names ("SBI LARGE & MIDCAP FUND- REGULAR PLAN
+// -Growth"). We normalize both sides to token sets and require EVERY
+// distinctive holding token to match a scheme token (exact or prefix, so
+// "emerg" → "emerging", "rob" → "robeco"), with strict plan/payout agreement
+// (direct vs regular, growth vs IDCW). Ambiguous matches are rejected —
+// a stale statement value beats a wrong fund's NAV.
+// ---------------------------------------------------------------------------
+
+/**
+ * Known fund RENAMES (units unchanged — safe to reprice under the new name)
+ * and statement abbreviations AMFI never uses. Do NOT add fund MERGERS here:
+ * a merger converts units, so old unit counts × new-fund NAV is wrong
+ * (e.g. Franklin India Equity Advantage → merged away; keep statement values).
+ */
+const MF_NAME_ALIASES: Array<{ pattern: RegExp; replacement: string }> = [
+  // Renamed to "Canara Robeco Large and Mid Cap Fund" (SEBI recategorization).
+  { pattern: /canara\s+rob(?:eco)?\s+emerg(?:ing)?\s+equit(?:ies|y)?/i, replacement: "Canara Robeco Large and Mid Cap Fund" },
+  // Statement shorthand for "UTI - Master Equity Plan Unit Scheme".
+  { pattern: /^uti\s*-?\s*mepus\b/i, replacement: "UTI Master Equity Plan Unit Scheme" },
+  // Renamed to "Bandhan ELSS Tax Saver Fund" (was Bandhan/IDFC Tax Advantage ELSS).
+  { pattern: /bandhan\s+tax\s+advt?\s*\(?\s*elss\s*\)?(\s+fund)?/i, replacement: "Bandhan ELSS Tax Saver Fund" },
+  // Statement shorthand — the ETF's full AMFI name includes "50".
+  { pattern: /nippon\s+india\s+etf\s+nifty\s+bees\b/i, replacement: "Nippon India ETF Nifty 50 BeES" },
+];
+
+function applyMfAliases(name: string): string {
+  for (const { pattern, replacement } of MF_NAME_ALIASES) {
+    if (pattern.test(name)) return name.replace(pattern, replacement + " ");
+  }
+  return name;
+}
+
+const MF_STOPWORDS = new Set(["fund", "plan", "scheme", "option", "opt", "the", "of", "an", "a", "and", "mutual", "cum", "payout", "reinvestment"]);
+
+const PLAN_PAYOUT_TOKENS = ["direct", "regular", "growth", "idcw"];
+
+export function normalizeMfName(raw: string): string[] {
+  let s = raw.toLowerCase();
+  // Expand statement shorthand before tokenizing.
+  s = s.replace(/\(g\)/g, " growth ")
+       .replace(/\(d\)/g, " idcw ")
+       .replace(/\(dp\)/g, " direct ")
+       .replace(/income distribution cum capital withdrawal/g, " idcw ")
+       .replace(/[^a-z0-9]+/g, " ");
+  const tokens: string[] = [];
+  for (let t of s.split(" ")) {
+    if (!t) continue;
+    if (t === "reg" || t === "regular") t = "regular";
+    else if (t === "dir") t = "direct";
+    else if (t === "gr" || t === "gro") t = "growth";
+    else if (t === "div" || t === "dividend") t = "idcw";
+    if (MF_STOPWORDS.has(t)) continue;
+    tokens.push(t);
+  }
+  // AMCs are inconsistent about "Flexi Cap" vs "Flexicap" — canonicalize the
+  // two-token form to one token on BOTH sides so either spelling matches.
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (tokens[i] === "flexi" && tokens[i + 1] === "cap") tokens.splice(i, 2, "flexicap");
+  }
+  return Array.from(new Set(tokens));
+}
+
+/** true when every holding token matches a scheme token exactly or as a prefix (len ≥ 3). */
+function tokensContained(holdingTokens: string[], schemeTokens: string[]): boolean {
+  for (const ht of holdingTokens) {
+    let ok = false;
+    for (const st of schemeTokens) {
+      if (st === ht || (ht.length >= 3 && st.startsWith(ht))) { ok = true; break; }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+interface SchemeIndexEntry {
+  code: string;
+  tokens: string[];
+  isDirect: boolean;
+  isIdcw: boolean;
+  nav: number;
+  date: string;
+}
+
+/** Strict plan/payout agreement between a holding's tokens and a scheme entry. */
+function planPayoutAgrees(hTokens: string[], e: { isDirect: boolean; isIdcw: boolean }): boolean {
+  const wantsDirect = hTokens.includes("direct");
+  const wantsRegular = hTokens.includes("regular");
+  const wantsIdcw = hTokens.includes("idcw");
+  const wantsGrowth = hTokens.includes("growth");
+  // An explicit Direct/Regular on the statement must match; a statement with
+  // neither is treated as Regular (Indian statements always say "Direct").
+  if (wantsDirect && !e.isDirect) return false;
+  if (!wantsDirect && e.isDirect) return false;
+  if (wantsRegular && e.isDirect) return false;
+  // Payout: growth vs IDCW must match; unspecified → growth only.
+  if (wantsIdcw !== e.isIdcw) return false;
+  if (wantsGrowth && e.isIdcw) return false;
+  return true;
+}
+
+function matchByName(holdingName: string, index: SchemeIndexEntry[]): SchemeIndexEntry | null {
+  const hTokens = normalizeMfName(applyMfAliases(holdingName));
+  if (hTokens.length === 0) return null;
+  // Plan/payout tokens are handled by dedicated flags; drop them from containment.
+  const distinctive = hTokens.filter((t) => !PLAN_PAYOUT_TOKENS.includes(t));
+  if (distinctive.length < 2) return null; // too generic to trust
+  const candidates: SchemeIndexEntry[] = [];
+  for (const e of index) {
+    if (!planPayoutAgrees(hTokens, e)) continue;
+    if (!tokensContained(distinctive, e.tokens)) continue;
+    candidates.push(e);
+  }
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  // Multiple candidates: prefer the most specific one — the scheme with the
+  // fewest tokens NOT accounted for by the holding name ("HDFC Mid Cap"
+  // must pick "HDFC Mid Cap Fund", not "HDFC Large and Mid Cap Fund").
+  // Only accept a UNIQUE minimum; a tie stays ambiguous.
+  const extraCount = (e: SchemeIndexEntry) =>
+    e.tokens.filter((st) => !hTokens.some((ht) => st === ht || (ht.length >= 3 && st.startsWith(ht)))).length;
+  let best: SchemeIndexEntry | null = null;
+  let bestExtras = Infinity;
+  let tie = false;
+  for (const e of candidates) {
+    const n = extraCount(e);
+    if (n < bestExtras) { best = e; bestExtras = n; tie = false; }
+    else if (n === bestExtras) tie = true;
+  }
+  return best && !tie ? best : null;
+}
+
+/** Test hook: run the name matcher against a miniature feed of [code, schemeName, nav]. */
+export function __testMatchSchemes(
+  holdingName: string,
+  feed: Array<[code: string, name: string, nav: number]>,
+): { code: string; nav: number } | null {
+  const index: SchemeIndexEntry[] = feed.map(([code, name, nav]) => {
+    const tokens = normalizeMfName(name);
+    return { code, tokens, isDirect: tokens.includes("direct"), isIdcw: tokens.includes("idcw"), nav, date: "14-Aug-2026" };
+  });
+  const hit = matchByName(holdingName, index);
+  return hit ? { code: hit.code, nav: hit.nav } : null;
+}
+
 /**
  * Build the overlay once per request and reuse it across portfolios.
  * Never throws — on AMFI failure returns an inactive overlay.
@@ -55,6 +202,22 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
   if (amfiNavMap.size === 0) {
     return { active: false, lookup: () => null };
   }
+
+  // Name-match index over the full AMFI feed.
+  const schemeIndex: SchemeIndexEntry[] = [];
+  amfiNavMap.forEach((entry: any, code: string) => {
+    const tokens = normalizeMfName(entry.schemeName || "");
+    if (tokens.length === 0) return;
+    schemeIndex.push({
+      code,
+      tokens,
+      isDirect: tokens.includes("direct"),
+      isIdcw: tokens.includes("idcw"),
+      nav: entry.nav,
+      date: entry.date,
+    });
+  });
+  const nameMatchCache = new Map<string, SchemeIndexEntry | null>();
 
   // Fallback match: company name → stored scheme code (populated by MF Research).
   let schemeCodeByName: Map<string, string> | null = null;
@@ -86,14 +249,40 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
         const hit = isinIndex.get(isin.toUpperCase());
         if (hit) return hit;
       }
-      if (schemeCodeByName && h.companyName) {
-        const code = schemeCodeByName.get(h.companyName.toLowerCase().trim());
-        if (code) {
-          const entry = amfiNavMap.get(code);
-          if (entry) return { nav: entry.nav, date: entry.date };
+      if (!h.companyName) return null;
+      const key = h.companyName.toLowerCase().trim();
+      let named: SchemeIndexEntry | null;
+      if (nameMatchCache.has(key)) named = nameMatchCache.get(key)!;
+      else {
+        named = matchByName(h.companyName, schemeIndex);
+        nameMatchCache.set(key, named);
+      }
+      const curatedCode = schemeCodeByName?.get(key);
+      if (curatedCode) {
+        const entry: any = amfiNavMap.get(curatedCode);
+        if (entry) {
+          // A curated code is only trusted when it survives the SAME strict
+          // rules as name matching — a wrong mapping (e.g. "Equity Advantage"
+          // code pointing at "Equity Savings", or Direct mapped to Regular)
+          // must NOT reprice: a stale value beats a wrong fund's NAV.
+          if (named && named.code === curatedCode) return { nav: entry.nav, date: entry.date };
+          const hTokens = normalizeMfName(applyMfAliases(h.companyName));
+          const distinctive = hTokens.filter((t) => !PLAN_PAYOUT_TOKENS.includes(t));
+          const sTokens = normalizeMfName(entry.schemeName || "");
+          const sEntry = { isDirect: sTokens.includes("direct"), isIdcw: sTokens.includes("idcw") };
+          const schemeExtras = sTokens.filter((st) =>
+            !PLAN_PAYOUT_TOKENS.includes(st) &&
+            !hTokens.some((ht) => st === ht || (ht.length >= 3 && st.startsWith(ht))));
+          if (distinctive.length > 0 &&
+              planPayoutAgrees(hTokens, sEntry) &&
+              tokensContained(distinctive, sTokens) &&
+              schemeExtras.length === 0) {
+            return { nav: entry.nav, date: entry.date };
+          }
         }
       }
-      return null;
+      // Unambiguous scheme-name match against the AMFI feed.
+      return named ? { nav: named.nav, date: named.date } : null;
     },
   };
 }

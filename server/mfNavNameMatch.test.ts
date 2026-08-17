@@ -1,0 +1,64 @@
+/**
+ * Regression tests for AMFI scheme-name matching in the live NAV overlay.
+ * Uses the exported test hook so no network/AMFI fetch is needed.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { normalizeMfName, __testMatchSchemes } from "./mfLiveNav";
+
+// Miniature AMFI feed covering the failure modes we guard against.
+const FEED: Array<[code: string, name: string, nav: number]> = [
+  ["118989", "HDFC Mid Cap Fund - Growth Option - Direct Plan", 236.372],
+  ["105758", "HDFC Mid Cap Fund - Growth Plan", 213.239],
+  ["118988", "HDFC Mid Cap Fund - IDCW Option - Direct Plan", 83.931],
+  ["130498", "HDFC Large and Mid Cap Fund - Growth Option - Direct Plan", 100],
+  ["130496", "HDFC Large and Mid Cap Fund - Growth Option", 90],
+  ["144461", "Franklin India Equity Savings Fund- Growth", 17.0825],
+  ["103024", "SBI LARGE & MIDCAP FUND- REGULAR PLAN -Growth", 659.3712],
+  ["119721", "SBI LARGE & MIDCAP FUND -DIRECT PLAN -Growth", 721.5855],
+  ["118632", "Nippon India Large Cap Fund - Direct Plan Growth Plan - Growth Option", 101.9903],
+  ["118633", "Nippon India Large Cap Fund - Direct Plan Growth Plan - Bonus Option", 101.9903],
+  ["102920", "CANARA ROBECO LARGE AND MID CAP FUND - REGULAR PLAN - GROWTH OPTION", 261.43],
+  ["112090", "Kotak Flexicap Fund - Growth", 86.422],
+  ["101834", "UTI - Master Equity Plan Unit Scheme", 226.1136],
+  ["111569", "BANDHAN ELSS Tax Saver Fund - Regular Plan - Growth", 156.711],
+];
+
+const match = (name: string) => __testMatchSchemes(name, FEED);
+
+test("abbreviated statement names match the right scheme", () => {
+  assert.equal(match("HDFC Mid Cap Fund-Growth Option-Direct Plan")?.code, "118989");
+  assert.equal(match("SBI Large & Midcap Fund-Reg(G)")?.code, "103024");
+  assert.equal(match("Kotak Flexi Cap Fund(G)")?.code, "112090"); // flexi cap ↔ flexicap
+});
+
+test("specificity tie-break picks the narrower fund, not a broader relative", () => {
+  // Must NOT match HDFC Large and Mid Cap.
+  assert.equal(match("HDFC Mid Cap Fund-Growth Option-Direct Plan")?.code, "118989");
+  // Bonus vs Growth option: unique minimal extras picks Growth.
+  assert.equal(match("Nippon India Large Cap Fund(G)-Direct Plan")?.code, "118632");
+});
+
+test("plan and payout must agree — Direct never matches Regular, Growth never IDCW", () => {
+  assert.equal(match("HDFC Mid Cap Fund-Reg(G)")?.code, "105758");
+  assert.equal(match("HDFC Mid Cap Fund(D)-Direct Plan")?.code, "118988");
+  assert.equal(match("SBI Large & Midcap Fund-Direct(G)")?.code, "119721");
+});
+
+test("wrong/merged funds stay unmatched — stale beats wrong", () => {
+  // Merged away; "Equity Savings" must not be treated as "Equity Advantage".
+  assert.equal(match("Franklin India Equity Advantage Fund(G)-Direct Plan"), null);
+  // Private holding not in AMFI.
+  assert.equal(match("Kotak Pre IPO Class A2 Direct"), null);
+});
+
+test("known renames and shorthands resolve via aliases", () => {
+  assert.equal(match("Canara Rob Emerg Equities Fund-Reg(G)")?.code, "102920");
+  assert.equal(match("UTI MEPUS")?.code, "101834");
+  assert.equal(match("Bandhan Tax Advt(ELSS) Fund-Reg(G)")?.code, "111569");
+});
+
+test("normalizeMfName expands shorthand and drops noise", () => {
+  assert.deepEqual(normalizeMfName("SBI Large & Midcap Fund-Reg(G)").sort(),
+    ["growth", "large", "midcap", "regular", "sbi"]);
+});
