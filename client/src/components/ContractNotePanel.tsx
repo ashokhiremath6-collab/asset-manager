@@ -60,12 +60,19 @@ type RecentContractNote = {
 
 export type ContractNoteBucket = "PROMOTER" | "IIFL";
 
-// Recent contract-note imports for this bucket, each with a one-click Undo
+/** Where the note's trades land: an equity-line bucket or a snapshot-based direct-equity portfolio. */
+export type ContractNoteTarget =
+  | { bucket: ContractNoteBucket }
+  | { portfolioId: string };
+
+// Recent contract-note imports for this target, each with a one-click Undo
 // that reverses the holding mutations and removes the ledger rows + fingerprint.
-export function RecentContractNotes({ bucket, invalidateKeys = [] }: { bucket: ContractNoteBucket; invalidateKeys?: string[] }) {
+export function RecentContractNotes({ target, invalidateKeys = [] }: { target: ContractNoteTarget; invalidateKeys?: string[] }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const recentKey = `/api/contract-notes/recent?bucket=${bucket}`;
+  const recentKey = "bucket" in target
+    ? `/api/contract-notes/recent?bucket=${target.bucket}`
+    : `/api/contract-notes/recent?portfolioId=${target.portfolioId}`;
   const { data: recent = [] } = useQuery<RecentContractNote[]>({
     queryKey: [recentKey],
     queryFn: () => fetch(recentKey, { credentials: "include" }).then((r) => r.json()),
@@ -133,8 +140,8 @@ export function RecentContractNotes({ bucket, invalidateKeys = [] }: { bucket: C
   );
 }
 
-export function ContractNotePanel({ bucket, invalidateKeys = [], onDone }: {
-  bucket: ContractNoteBucket;
+export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
+  target: ContractNoteTarget;
   invalidateKeys?: string[];
   onDone: () => void;
 }) {
@@ -200,7 +207,7 @@ export function ContractNotePanel({ bucket, invalidateKeys = [], onDone }: {
           broker: parsed.broker,
           noteNumber: noteNumber.trim(),
           tradeDate,
-          bucket,
+          ...("bucket" in target ? { bucket: target.bucket } : { portfolioId: target.portfolioId }),
           entityName: entityName || null,
           trades: chosen,
         }),
@@ -307,7 +314,7 @@ export function ContractNotePanel({ bucket, invalidateKeys = [], onDone }: {
         </div>
       )}
 
-      <RecentContractNotes bucket={bucket} invalidateKeys={invalidateKeys} />
+      <RecentContractNotes target={target} invalidateKeys={invalidateKeys} />
     </div>
   );
 }

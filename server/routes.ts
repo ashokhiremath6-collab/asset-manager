@@ -4208,7 +4208,8 @@ export async function registerRoutes(
         broker: sifZ.string().trim().max(200).nullish(),
         noteNumber: sifZ.string().trim().min(1).max(100),
         tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        bucket: sifZ.enum(["PROMOTER", "IIFL"]),
+        bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
+        portfolioId: sifZ.string().trim().min(1).max(100).optional(),
         entityName: sifZ.string().trim().max(200).nullish(),
         trades: sifZ.array(sifZ.object({
           name: sifZ.string().trim().min(1).max(300),
@@ -4223,7 +4224,9 @@ export async function registerRoutes(
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid import payload", errors: parsed.error.flatten() });
       }
-      const { broker, noteNumber, tradeDate, bucket, entityName, trades } = parsed.data;
+      const { broker, noteNumber, tradeDate, bucket, portfolioId, entityName, trades } = parsed.data;
+      if (!bucket && !portfolioId) return res.status(400).json({ message: "Either bucket or portfolioId is required" });
+      if (bucket && portfolioId) return res.status(400).json({ message: "Provide either bucket or portfolioId, not both" });
 
       const [ty, tm, td] = tradeDate.split("-").map(Number);
       const tdParsed = new Date(Date.UTC(ty, tm - 1, td));
@@ -4234,9 +4237,18 @@ export async function registerRoutes(
       if (tradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
 
       const userId = getUserId(req);
-      const { applyContractNoteImport } = await import("./contractNotes");
-      const outcome = await withTenantDbContext(userId, tenantId, (tx) =>
-        applyContractNoteImport(tx, { tenantId, userId, broker, noteNumber, tradeDate, bucket, entityName, trades }));
+      const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
+      let outcome;
+      if (portfolioId) {
+        const portfolio = await storage.getPortfolio(portfolioId);
+        if (!portfolio || portfolio.tenantId !== tenantId) return res.status(404).json({ message: "Portfolio not found" });
+        if (portfolio.type !== "DIRECT_EQUITY") return res.status(400).json({ message: "Contract notes can only be applied to direct equity portfolios" });
+        outcome = await withTenantDbContext(userId, tenantId, (tx) =>
+          applyContractNoteImportToPortfolio(tx, { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityName, trades }));
+      } else {
+        outcome = await withTenantDbContext(userId, tenantId, (tx) =>
+          applyContractNoteImport(tx, { tenantId, userId, broker, noteNumber, tradeDate, bucket: bucket!, entityName, trades }));
+      }
 
       res.json({ ok: true, imported: outcome.results.length, results: outcome.results });
     } catch (err: any) {
@@ -4252,11 +4264,13 @@ export async function registerRoutes(
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const bucket = typeof req.query.bucket === "string" ? req.query.bucket : undefined;
+      const portfolioId = typeof req.query.portfolioId === "string" ? req.query.portfolioId : undefined;
       const { contractNoteImports } = await import("@shared/schema");
       const { and: andOp, eq: eqOp, desc: descOp } = await import("drizzle-orm");
       const { db } = await import("./db");
       const conds = [eqOp(contractNoteImports.tenantId, tenantId)];
-      if (bucket) conds.push(eqOp(contractNoteImports.bucket, bucket));
+      if (portfolioId) conds.push(eqOp(contractNoteImports.portfolioId, portfolioId));
+      else if (bucket) conds.push(eqOp(contractNoteImports.bucket, bucket));
       const rows = await db.select().from(contractNoteImports)
         .where(andOp(...conds))
         .orderBy(descOp(contractNoteImports.createdAt))

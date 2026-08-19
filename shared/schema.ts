@@ -1242,7 +1242,10 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   broker: text("broker"),
   noteNumber: text("note_number").notNull(),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
-  bucket: text("bucket").notNull(), // equity bucket the trades were applied to
+  bucket: text("bucket").notNull(), // equity bucket the trades were applied to, or "PORTFOLIO"
+  // Set when the note was applied to a snapshot-based DIRECT_EQUITY portfolio
+  // instead of an equity-line bucket.
+  portfolioId: varchar("portfolio_id").references(() => portfolios.id, { onDelete: "set null" }),
   // Family member the trades were applied under (used for entity-aware undo).
   entityName: text("entity_name"),
   tradesCount: integer("trades_count").notNull().default(0),
@@ -1251,7 +1254,7 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   // createdIds: <ids of holdings the import created> }. Undo restores `prior`
   // verbatim (re-inserting deleted rows with their original ids) and deletes
   // `createdIds` — a true reversal, not a recomputation.
-  undoState: jsonb("undo_state").$type<{ prior: any[]; createdIds: string[] } | null>(),
+  undoState: jsonb("undo_state").$type<{ prior: any[]; createdIds: string[]; snapshot?: { id: string; priorTotalValue: number | null; created?: boolean } } | null>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_contract_note_imports_tenant_id").on(t.tenantId),

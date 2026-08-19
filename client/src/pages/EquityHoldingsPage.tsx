@@ -132,7 +132,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 </DialogDescription>
               </DialogHeader>
               <ContractNotePanel
-                bucket={config.bucket as "PROMOTER" | "IIFL"}
+                target={{ bucket: config.bucket as "PROMOTER" | "IIFL" }}
                 invalidateKeys={[config.queryKey]}
                 onDone={() => {
                   setShowContractNote(false);

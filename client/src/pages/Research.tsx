@@ -17,7 +17,7 @@ import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookO
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
-import { ContractNotePanel, type ContractNoteBucket } from "@/components/ContractNotePanel";
+import { ContractNotePanel, type ContractNoteTarget } from "@/components/ContractNotePanel";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -1497,7 +1497,8 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
   const [editTxn, setEditTxn] = useState<any | null>(null);
   const [confirmDeleteTxnId, setConfirmDeleteTxnId] = useState<string | null>(null);
   const [showContractNote, setShowContractNote] = useState(false);
-  const [contractNoteBucket, setContractNoteBucket] = useState<ContractNoteBucket>("PROMOTER");
+  // "PROMOTER" | "IIFL" | "pf:<portfolioId>"
+  const [contractNoteBook, setContractNoteBook] = useState<string>("PROMOTER");
   const deleteTxnMut = useMutation({
     mutationFn: (id: string) => api.deleteTradeTransaction(id),
     onSuccess: () => {
@@ -2286,16 +2287,21 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
           </DialogHeader>
           <div className="space-y-1.5">
             <Label>Holdings book</Label>
-            <Select value={contractNoteBucket} onValueChange={(v) => setContractNoteBucket(v as ContractNoteBucket)}>
-              <SelectTrigger className="w-[240px]" data-testid="select-contract-note-bucket"><SelectValue /></SelectTrigger>
+            <Select value={contractNoteBook} onValueChange={setContractNoteBook}>
+              <SelectTrigger className="w-[280px]" data-testid="select-contract-note-bucket"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="PROMOTER">Promoter Investments</SelectItem>
                 <SelectItem value="IIFL">IIFL</SelectItem>
+                {(allPortfolios || [])
+                  .filter((p: any) => p.type === "DIRECT_EQUITY")
+                  .map((p: any) => <SelectItem key={p.id} value={`pf:${p.id}`}>{p.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <ContractNotePanel
-            bucket={contractNoteBucket}
+            target={(contractNoteBook.startsWith("pf:")
+              ? { portfolioId: contractNoteBook.slice(3) }
+              : { bucket: contractNoteBook as "PROMOTER" | "IIFL" }) as ContractNoteTarget}
             onDone={() => {
               setShowContractNote(false);
               queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
