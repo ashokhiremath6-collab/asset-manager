@@ -17,6 +17,9 @@ import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookO
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+import { ContractNotePanel, type ContractNoteBucket } from "@/components/ContractNotePanel";
+import { DialogDescription } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
@@ -1493,6 +1496,8 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
 
   const [editTxn, setEditTxn] = useState<any | null>(null);
   const [confirmDeleteTxnId, setConfirmDeleteTxnId] = useState<string | null>(null);
+  const [showContractNote, setShowContractNote] = useState(false);
+  const [contractNoteBucket, setContractNoteBucket] = useState<ContractNoteBucket>("PROMOTER");
   const deleteTxnMut = useMutation({
     mutationFn: (id: string) => api.deleteTradeTransaction(id),
     onSuccess: () => {
@@ -2168,6 +2173,9 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                 {tradablePortfolios.length > 0 && (
                   <ManualTradeDialog portfolios={tradablePortfolios} nameLabel="Stock name" testIdPrefix="research-trade" />
                 )}
+                <Button variant="outline" size="sm" onClick={() => setShowContractNote(true)} data-testid="button-import-contract-note">
+                  <FileText className="size-3.5 mr-1.5" /> Import Contract Note
+                </Button>
                 <Button variant="outline" size="sm" onClick={() => navigate("/transactions")} data-testid="button-all-transactions">
                   View all transactions
                 </Button>
@@ -2267,6 +2275,35 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={showContractNote} onOpenChange={setShowContractNote}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Import Contract Note</DialogTitle>
+            <DialogDescription>
+              Upload a broker contract note PDF. Review the extracted trades — on confirm, they are added to the trade ledger and the matching holdings are updated automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label>Holdings book</Label>
+            <Select value={contractNoteBucket} onValueChange={(v) => setContractNoteBucket(v as ContractNoteBucket)}>
+              <SelectTrigger className="w-[240px]" data-testid="select-contract-note-bucket"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="PROMOTER">Promoter Investments</SelectItem>
+                <SelectItem value="IIFL">IIFL</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <ContractNotePanel
+            bucket={contractNoteBucket}
+            onDone={() => {
+              setShowContractNote(false);
+              queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
+              queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
+            }}
+          />
+        </DialogContent>
+      </Dialog>
 
       <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={(o) => { if (!o) setEditTxn(null); }} />
       <ConfirmDialog
