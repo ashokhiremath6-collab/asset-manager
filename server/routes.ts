@@ -997,6 +997,85 @@ function lookupPriorFolio(
   return null;
 }
 
+// ─── Equity snapshot purchase-date carry-forward ────────────────────────────
+// Direct-stock snapshots are re-imported wholesale from Excel, which erases
+// purchase dates the user typed in by hand. Build an entity-aware map of the
+// non-null purchase dates in the portfolio's IMMEDIATELY PRECEDING snapshot
+// only — a stock absent from the previous snapshot was sold, and its old date
+// must never be resurrected onto a later repurchase. Keys use resolved
+// entityId (tenant-scoped), never display names; any conflicting duplicate is
+// marked ambiguous and skipped rather than guessed.
+type EquityPriorDates = {
+  lookup: (entityId: string | null | undefined, name: string | null | undefined, ticker: string | null | undefined) => string | null;
+};
+
+async function buildEquityPriorDateMap(
+  portfolioId: string,
+  excludeSnapshotId?: string,
+  beforeCreatedAt?: Date | string | null,
+): Promise<EquityPriorDates> {
+  const nk = (s: string | null | undefined) => (s || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  const cutoff = beforeCreatedAt ? new Date(beforeCreatedAt).getTime() : null;
+  const prevSnap = (await storage.getSnapshotsByPortfolio(portfolioId))
+    .filter((s: any) => s.id !== excludeSnapshotId
+      && (cutoff == null || new Date(s.createdAt).getTime() < cutoff))
+    .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+
+  // exact: entityId+identity → date | AMBIGUOUS (duplicate lots with different
+  // dates). loose: identity-only, usable ONLY for entity-less incoming rows —
+  // tracks whether every contributing prior row was also entity-less.
+  const exact = new Map<string, string | typeof AMBIGUOUS>();
+  const loose = new Map<string, { date: string; allEntityless: boolean } | typeof AMBIGUOUS>();
+  if (prevSnap) {
+    const holdings = await storage.getHoldingsBySnapshot(prevSnap.id);
+    for (const h of holdings) {
+      if (!h.purchaseDate) continue;
+      const keys: string[] = [];
+      if (h.ticker) keys.push(`tkr:${h.ticker.toUpperCase()}`);
+      const nkey = nk(h.companyName);
+      if (nkey) keys.push(`name:${nkey}`);
+      for (const k of keys) {
+        if (h.entityId) {
+          const ek = `${h.entityId}|${k}`;
+          const prevE = exact.get(ek);
+          if (prevE === undefined) exact.set(ek, h.purchaseDate);
+          else if (prevE !== h.purchaseDate) exact.set(ek, AMBIGUOUS);
+        }
+        const prevL = loose.get(k);
+        if (prevL === undefined) loose.set(k, { date: h.purchaseDate, allEntityless: !h.entityId });
+        else if (prevL === AMBIGUOUS || prevL.date !== h.purchaseDate) loose.set(k, AMBIGUOUS);
+        else if (h.entityId) loose.set(k, { date: prevL.date, allEntityless: false });
+      }
+    }
+  }
+
+  return {
+    lookup: (entityId, name, ticker) => {
+      const keys: string[] = [];
+      if (ticker) keys.push(`tkr:${String(ticker).toUpperCase()}`);
+      const nkey = nk(name);
+      if (nkey) keys.push(`name:${nkey}`);
+      if (entityId) {
+        // A row with a resolved owner may ONLY inherit that same owner's
+        // date — never another family member's via the identity-only map.
+        for (const k of keys) {
+          const v = exact.get(`${entityId}|${k}`);
+          if (v && v !== AMBIGUOUS) return v;
+        }
+        return null;
+      }
+      // Entity-less incoming row: identity-only fallback, and only when every
+      // prior row for this stock was also entity-less and agreed on one date.
+      for (const k of keys) {
+        const v = loose.get(k);
+        if (v && v !== AMBIGUOUS && v.allEntityless) return v.date;
+      }
+      return null;
+    },
+  };
+}
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
@@ -2344,9 +2423,13 @@ export async function registerRoutes(
         portfolioId: resolvedPortfolioId,
       });
 
+      // Carry forward manually-entered purchase dates from the previous
+      // snapshot so a re-import doesn't erase them (incoming file value wins).
+      const priorDates = await buildEquityPriorDateMap(resolvedPortfolioId!, snapshot.id, snapshot.createdAt);
+
       const holdingsToInsert = [];
       for (const h of dedupedHoldings) {
-        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId);
+        const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId, tenantId);
         holdingsToInsert.push({
           snapshotId: snapshot.id,
           entityId,
@@ -2366,7 +2449,7 @@ export async function registerRoutes(
           gainValue: h.gainValue,
           gainPct: h.gainPct,
           irr: h.irr ?? null,
-          purchaseDate: h.purchaseDate || null,
+          purchaseDate: h.purchaseDate || priorDates.lookup(entityId, h.companyName, h.ticker),
           needsReview: h.needsReview || needsReview,
           rawHoldingText: h.rawHoldingText,
           rawRowJson: h.rawRowJson || null,
@@ -2380,6 +2463,45 @@ export async function registerRoutes(
       res.json({ snapshot, holdingsCount: createdHoldings.length });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to save snapshot" });
+    }
+  });
+
+  // Fill missing purchase dates in a snapshot from the portfolio's earlier
+  // snapshots (entity-aware, ticker/name matched). Recovers dates a re-import
+  // erased before carry-forward existed. Only NULL dates are touched.
+  app.post("/api/snapshots/:id/backfill-purchase-dates", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const snapshotId = param(req, "id");
+      const snapshot = await storage.getSnapshot(snapshotId);
+      if (!snapshot || !snapshot.portfolioId) return res.status(404).json({ message: "Snapshot not found" });
+      const portfolio = await storage.getPortfolio(snapshot.portfolioId);
+      // Strict tenant check: legacy tenant-null portfolios are NOT writable
+      // here — this is a write endpoint, not a read.
+      if (!portfolio || portfolio.tenantId !== tenantId) {
+        return res.status(404).json({ message: "Snapshot not found" });
+      }
+
+      // Source dates strictly from the snapshot that PRECEDES the target —
+      // a later snapshot (e.g. a repurchase) must never feed dates backwards.
+      const priorDates = await buildEquityPriorDateMap(portfolio.id, snapshotId, snapshot.createdAt);
+
+      const holdings = await storage.getHoldingsBySnapshot(snapshotId);
+      let filled = 0;
+      for (const h of holdings) {
+        if (h.purchaseDate) continue;
+        const date = priorDates.lookup(h.entityId, h.companyName, h.ticker);
+        if (date) {
+          await storage.updateHolding(h.id, { purchaseDate: date });
+          filled++;
+        }
+      }
+      const stillMissing = holdings.filter(h => !h.purchaseDate).length - filled;
+      res.json({ ok: true, filled, stillMissing });
+    } catch (err: any) {
+      console.error("[backfill-purchase-dates] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to restore dates" });
     }
   });
 

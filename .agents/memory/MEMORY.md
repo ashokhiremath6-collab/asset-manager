@@ -11,6 +11,7 @@
 - [Screener concalls scraping](screener-concalls.md) — BSE PDFs ARE server-fetchable with a browser UA (proxy to embed, X-Frame SAMEORIGIN); Screener AI Summary is login-gated.
 - [MF import stock guardrail](mf-import-stock-guardrail.md) — direct-equity rows must be classified+dropped server-side at bulk-confirm AND in MF preview UI; totals/counts recompute from non-excluded rows only.
 - [MF/CAS import date carry-forward](mf-import-date-carryforward.md) — re-imports snapshot anew; carry prior purchaseDate + folio (accountId); folio only on identity-safe match; gate on tenant.
+- [Equity snapshot date carry-forward](equity-date-carryforward.md) — Direct Stocks re-imports carry dates from the previous snapshot ONLY, keyed by entityId; backfill must source strictly older snapshots.
 - [Shared-group portfolio dedup](portfolio-dedup.md) — dedupe by type+name+entityId keeping newest snapshot date; name-only collapses legit multi-entity PMS, no dedup double-counts totals.
 - [Wealth Register equity buckets](wealth-register-equity-buckets.md) — Promoter/IIFL WR exports are collapsed (summary-row only); module-level route factory can't see registerRoutes-nested getUserId.
 - [Wealth Register importer scope](wealth-register-import.md) — section-aware; only LRS/"mutual fund"/"stock" groups import (others summary-only, skipped); group id = section::subcategory.

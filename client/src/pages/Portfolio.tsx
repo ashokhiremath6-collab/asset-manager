@@ -148,6 +148,24 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     },
   });
 
+  const backfillDatesMut = useMutation({
+    mutationFn: async () => {
+      const res = await fetch(`/api/snapshots/${activeSnapshotId}/backfill-purchase-dates`, {
+        method: "POST", credentials: "include",
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || "Failed to restore dates");
+      return res.json() as Promise<{ filled: number; stillMissing: number }>;
+    },
+    onSuccess: (r) => {
+      queryClient.invalidateQueries({ queryKey: ["holdings", activeSnapshotId] });
+      toast({
+        title: r.filled > 0 ? `Restored ${r.filled} purchase date${r.filled === 1 ? "" : "s"}` : "No dates to restore",
+        description: r.stillMissing > 0 ? `${r.stillMissing} holding${r.stillMissing === 1 ? "" : "s"} still need a date — no earlier record was found.` : undefined,
+      });
+    },
+    onError: (e: any) => toast({ title: "Could not restore dates", description: e.message, variant: "destructive" }),
+  });
+
   const deleteSnapshotMut = useMutation({
     mutationFn: api.deleteSnapshot,
     onSuccess: () => {
@@ -367,6 +385,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      {(holdings || []).some((h: any) => !h.purchaseDate) && (
+                        <DropdownMenuItem onClick={() => backfillDatesMut.mutate()} disabled={backfillDatesMut.isPending} data-testid="button-restore-dates">
+                          <CheckCircle className="h-4 w-4 mr-2" /> {backfillDatesMut.isPending ? "Restoring dates..." : "Restore missing dates"}
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
                         <Trash2 className="h-4 w-4 mr-2" /> Delete snapshot
                       </DropdownMenuItem>
