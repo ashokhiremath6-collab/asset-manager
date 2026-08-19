@@ -495,8 +495,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Entities ───────────────────────────────────────
-  async getEntities(userId?: UserIdFilter, tenantId?: string): Promise<Entity[]> {
-    if (tenantId) return db.select().from(entities).where(eq(entities.tenantId, tenantId));
+  async getEntities(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Entity[]> {
+    if (tenantId) return (tx ?? db).select().from(entities).where(eq(entities.tenantId, tenantId));
     const w = userIdWhere(entities.userId, userId);
     if (w) return db.select().from(entities).where(w);
     return db.select().from(entities);
@@ -1713,6 +1713,10 @@ export class DatabaseStorage implements IStorage {
   }
   async deleteTradeTransaction(id: string, tx?: DbClient): Promise<void> {
     await (tx ?? db).delete(tradeTransactions).where(eq(tradeTransactions.id, id));
+  }
+  async updateTradeTransaction(id: string, data: Partial<InsertTradeTransaction>, tx?: DbClient): Promise<TradeTransaction> {
+    const [row] = await (tx ?? db).update(tradeTransactions).set(data).where(eq(tradeTransactions.id, id)).returning();
+    return row;
   }
 
   async migrateNullUserIds(userId: string): Promise<void> {

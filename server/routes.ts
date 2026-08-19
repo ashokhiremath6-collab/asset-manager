@@ -4004,8 +4004,8 @@ export async function registerRoutes(
   // ─── Trade Transactions (permanent buy/sell ledger) ────────────────
   app.get("/api/trade-transactions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const data = await withTenantDbContext(getUserId(req), tenantId, async () =>
-      storage.getTradeTransactions(tenantId));
+    const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
+      storage.getTradeTransactions(tenantId, tx));
     res.json(data);
   });
 
@@ -4013,12 +4013,85 @@ export async function registerRoutes(
   app.delete("/api/trade-transactions/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    await withTenantDbContext(getUserId(req), tenantId, async () => {
-      const row = await storage.getTradeTransaction(param(req, "id"));
+    await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const row = await storage.getTradeTransaction(param(req, "id"), tx);
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
-      await storage.deleteTradeTransaction(row.id);
+      if (row.contractNoteImportId) {
+        res.status(400).json({ message: "This entry came from a contract note import. Undo the import instead — that reverses the trades and their ledger entries together." });
+        return;
+      }
+      await storage.deleteTradeTransaction(row.id, tx);
       res.json({ ok: true });
+    });
+  });
+
+  // Record-only edit for a ledger entry — fixes the record (date/qty/price/entity)
+  // but does NOT change the holding itself. Amount and realised gain (for sells,
+  // from the stored avg cost at sale) are recomputed from the corrected values.
+  app.patch("/api/trade-transactions/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const row = await storage.getTradeTransaction(param(req, "id"), tx);
+      if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
+      if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
+      if (row.contractNoteImportId) {
+        res.status(400).json({ message: "This entry came from a contract note import. Undo the import instead — that reverses the trades and their ledger entries together." });
+        return;
+      }
+
+      const { tradeDate, quantity, price, entityId } = req.body || {};
+      const patch: Record<string, any> = {};
+
+      if (tradeDate !== undefined) {
+        if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+          res.status(400).json({ message: "Trade date must be in YYYY-MM-DD format" }); return;
+        }
+        const [y, m, d] = tradeDate.split("-").map(Number);
+        const parsed = new Date(Date.UTC(y, m - 1, d));
+        if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
+          res.status(400).json({ message: "Trade date is not a valid calendar date" }); return;
+        }
+        const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        if (tradeDate > todayIst) { res.status(400).json({ message: "Trade date cannot be in the future" }); return; }
+        patch.tradeDate = tradeDate;
+      }
+      if (quantity !== undefined) {
+        const q = Number(quantity);
+        if (!isFinite(q) || q <= 0) { res.status(400).json({ message: "Quantity must be a positive number" }); return; }
+        patch.quantity = q;
+      }
+      if (price !== undefined) {
+        if (price === null || price === "") patch.price = null;
+        else {
+          const p = Number(price);
+          if (!isFinite(p) || p < 0) { res.status(400).json({ message: "Price must be a non-negative number" }); return; }
+          patch.price = p;
+        }
+      }
+      if (entityId !== undefined) {
+        if (entityId === null || entityId === "") { patch.entityId = null; patch.entityName = null; }
+        else {
+          const ents = await storage.getEntities(undefined, tenantId, tx);
+          const ent = ents.find(e => e.id === entityId);
+          if (!ent) { res.status(400).json({ message: "Unknown entity" }); return; }
+          patch.entityId = ent.id; patch.entityName = ent.name;
+        }
+      }
+      if (Object.keys(patch).length === 0) { res.status(400).json({ message: "Nothing to update" }); return; }
+
+      // Recompute derived fields from the corrected values.
+      const newQty = patch.quantity ?? row.quantity;
+      const newPrice = "price" in patch ? patch.price : row.price;
+      patch.amount = newPrice != null ? newQty * newPrice : null;
+      if (row.action === "SELL") {
+        patch.realizedGain = (newPrice != null && row.avgCostAtSale != null)
+          ? (newPrice - row.avgCostAtSale) * newQty : null;
+      }
+
+      const updated = await storage.updateTradeTransaction(row.id, patch, tx);
+      res.json(updated);
     });
   });
 

@@ -11,7 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Trash2, TrendingUp, TrendingDown, ArrowLeftRight } from "lucide-react";
+import { Search, Trash2, Pencil, TrendingUp, TrendingDown, ArrowLeftRight } from "lucide-react";
+import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 
 function fmtMoney(v: number | null | undefined, cur: string) {
@@ -44,6 +45,7 @@ export default function Transactions() {
   const [actionFilter, setActionFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editTxn, setEditTxn] = useState<any | null>(null);
 
   const { data: txns, isLoading } = useQuery<any[]>({
     queryKey: ["trade-transactions"],
@@ -256,9 +258,18 @@ export default function Transactions() {
                         {t.realizedGain != null ? fmtMoney(t.realizedGain, t.currency) : "—"}
                       </TableCell>
                       <TableCell>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteId(t.id)} data-testid={`button-delete-txn-${t.id}`}>
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                        {t.contractNoteImportId ? (
+                          <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="This entry came from a contract note import — undo the import to reverse it.">from import</span>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}>
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteId(t.id)} data-testid={`button-delete-txn-${t.id}`}>
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -269,6 +280,7 @@ export default function Transactions() {
         </CardContent>
       </Card>
 
+      <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={(o) => { if (!o) setEditTxn(null); }} />
       <ConfirmDialog
         open={!!confirmDeleteId}
         onOpenChange={(o) => { if (!o) setConfirmDeleteId(null); }}

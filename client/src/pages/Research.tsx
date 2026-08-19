@@ -13,7 +13,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History, Pencil, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
+import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
@@ -1488,6 +1491,27 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
   });
   const companyTxns = (allTxns || []).filter((t: any) => txnMatchesCompany(t, company));
 
+  const [editTxn, setEditTxn] = useState<any | null>(null);
+  const [confirmDeleteTxnId, setConfirmDeleteTxnId] = useState<string | null>(null);
+  const deleteTxnMut = useMutation({
+    mutationFn: (id: string) => api.deleteTradeTransaction(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
+      toast({ title: "Transaction record deleted", description: "The holding itself was not changed." });
+    },
+    onError: (e: any) => toast({ title: "Could not delete", description: e?.message, variant: "destructive" }),
+  });
+
+  // Portfolios that support manual buy/sell recording, for the Record Buy / Sell dialog.
+  const { data: allPortfolios } = useQuery<any[]>({
+    queryKey: ["/portfolios"],
+    queryFn: api.getPortfolios,
+  });
+  const tradablePortfolios = (allPortfolios || [])
+    .filter((p: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(p.type))
+    .map((p: any) => ({ id: p.id, name: p.name }));
+
   const { data: mfHoldings, isLoading: holdingsLoading } = useQuery({
     queryKey: ["mf-holdings-dossier", company.id],
     queryFn: () => api.getMfHoldings(company.id),
@@ -2140,9 +2164,14 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                 <CardTitle className="text-base flex items-center gap-2"><History className="size-4 text-primary" /> Transactions</CardTitle>
                 <CardDescription className="text-xs mt-1">Buys and sells recorded in this app for {company.name}</CardDescription>
               </div>
-              <Button variant="outline" size="sm" onClick={() => navigate("/transactions")} data-testid="button-all-transactions">
-                View all transactions
-              </Button>
+              <div className="flex items-center gap-2">
+                {tradablePortfolios.length > 0 && (
+                  <ManualTradeDialog portfolios={tradablePortfolios} nameLabel="Stock name" testIdPrefix="research-trade" />
+                )}
+                <Button variant="outline" size="sm" onClick={() => navigate("/transactions")} data-testid="button-all-transactions">
+                  View all transactions
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="p-0">
               {txnsLoading ? (
@@ -2163,6 +2192,7 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                         <TableHead className="text-right">Price</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
                         <TableHead className="text-right">Realised G/L</TableHead>
+                        <TableHead className="w-[80px]" />
                       </TableRow>
                     </TableHeader>
                     <TableBody data-private>
@@ -2180,6 +2210,20 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                           <TableCell className="text-right">{fmtTxnMoney(t.amount, t.currency)}</TableCell>
                           <TableCell className={`text-right font-medium ${t.realizedGain != null ? (t.realizedGain >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400") : ""}`}>
                             {t.realizedGain != null ? fmtTxnMoney(t.realizedGain, t.currency) : "—"}
+                          </TableCell>
+                          <TableCell>
+                            {t.contractNoteImportId ? (
+                              <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="This entry came from a contract note import — undo the import to reverse it.">from import</span>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1">
+                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}>
+                                  <Pencil className="size-3.5" />
+                                </Button>
+                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteTxnId(t.id)} data-testid={`button-delete-txn-${t.id}`}>
+                                  <Trash2 className="size-3.5" />
+                                </Button>
+                              </div>
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -2223,6 +2267,15 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
           </Card>
         </TabsContent>
       </Tabs>
+
+      <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={(o) => { if (!o) setEditTxn(null); }} />
+      <ConfirmDialog
+        open={!!confirmDeleteTxnId}
+        onOpenChange={(o) => { if (!o) setConfirmDeleteTxnId(null); }}
+        title="Delete this transaction record?"
+        description="This removes only the ledger record (and its realised gain, if any). It does NOT reverse the buy/sell itself — your holdings stay as they are."
+        onConfirm={() => { if (confirmDeleteTxnId) deleteTxnMut.mutate(confirmDeleteTxnId); setConfirmDeleteTxnId(null); }}
+      />
 
       <Dialog open={showDecisionForm} onOpenChange={setShowDecisionForm}>
         <DialogContent className="max-w-lg">

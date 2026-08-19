@@ -65,6 +65,8 @@ export const api = {
     fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getTradeTransactions: () => fetchAPI("/trade-transactions"),
   deleteTradeTransaction: (id: string) => fetchAPI(`/trade-transactions/${id}`, { method: "DELETE" }),
+  updateTradeTransaction: (id: string, body: { tradeDate?: string; quantity?: number; price?: number | null; entityId?: string | null }) =>
+    fetchAPI(`/trade-transactions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   getGainsSummary: () => fetchAPI("/trade-transactions/gains-summary"),
   manualTransaction: (portfolioId: string, body: { action: "BUY" | "SELL"; holdingId?: string; name?: string; ticker?: string; quantity: number; price?: number | null; entityId?: string | null; currency?: string | null; tradeDate?: string | null }) =>
     fetchAPI(`/portfolios/${portfolioId}/manual-transaction`, { method: "POST", body: JSON.stringify(body) }),
