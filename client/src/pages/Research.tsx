@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
@@ -1332,10 +1332,55 @@ function MetricRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function normalizeHoldingName(s: string): string {
+  return (s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\b(ltd|limited|pvt|private|india|co|company|corp|corporation|inc)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeTicker(s: string): string {
+  // Strip only known Indian exchange suffixes; keep everything else (share classes etc.) intact
+  return (s || "").toUpperCase().trim().replace(/\.(NS|BO|NSE|BSE)$/, "");
+}
+
+function txnMatchesCompany(t: any, company: any): boolean {
+  const cTicker = normalizeTicker(company.ticker);
+  const tTicker = normalizeTicker(t.ticker);
+  if (cTicker && tTicker) return cTicker === tTicker; // both present: ticker is the identity
+  // Name fallback only when a ticker is missing on either side: exact match after normalization
+  const cName = normalizeHoldingName(company.name);
+  const tName = normalizeHoldingName(t.name);
+  return !!cName && cName === tName;
+}
+
+function fmtTxnMoney(v: number | null | undefined, cur: string) {
+  if (v == null) return "—";
+  const sym = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : "₹";
+  const abs = Math.abs(v);
+  let s: string;
+  if (!cur || cur === "INR") {
+    if (abs >= 1e7) s = `${(abs / 1e7).toFixed(2)} Cr`;
+    else if (abs >= 1e5) s = `${(abs / 1e5).toFixed(2)} L`;
+    else s = abs.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  } else {
+    s = abs.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  }
+  return `${v < 0 ? "−" : ""}${sym}${s}`;
+}
+
+function fmtTxnDate(iso: string) {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
 function CompanyDossier({ company: initialCompany, onBack }: { company: any; onBack: () => void }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [company, setCompany] = useState(initialCompany);
+  const [, navigate] = useLocation();
   const [resolving, setResolving] = useState(false);
   const [manualTicker, setManualTicker] = useState("");
   const [savingTicker, setSavingTicker] = useState(false);
@@ -1436,6 +1481,12 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
   });
 
   const isFundLike = !company.ticker && /\b(fund|etf|fof|scheme|folio|trust)\b/i.test(company.name);
+
+  const { data: allTxns, isLoading: txnsLoading } = useQuery<any[]>({
+    queryKey: ["trade-transactions"],
+    queryFn: api.getTradeTransactions,
+  });
+  const companyTxns = (allTxns || []).filter((t: any) => txnMatchesCompany(t, company));
 
   const { data: mfHoldings, isLoading: holdingsLoading } = useQuery({
     queryKey: ["mf-holdings-dossier", company.id],
@@ -1594,11 +1645,12 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
       </div>
 
       <Tabs defaultValue={isFundLike ? "holdings" : "metrics"} className="w-full">
-        <TabsList className={`grid w-full ${isFundLike ? "grid-cols-7" : "grid-cols-6"}`}>
+        <TabsList className={`w-full overflow-x-auto justify-start md:grid ${isFundLike ? "md:grid-cols-8" : "md:grid-cols-7"}`}>
           {isFundLike && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
           <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
           <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
           <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
+          <TabsTrigger value="transactions" data-testid="tab-transactions"><History className="size-3.5 mr-1.5" />Transactions</TabsTrigger>
           <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
           <TabsTrigger value="journal"><BookOpen className="size-3.5 mr-1.5" />Journal</TabsTrigger>
@@ -2077,6 +2129,64 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                 ))}
                 {(triggersList || []).length === 0 && <p className="text-sm text-muted-foreground text-center py-4">No triggers added yet.</p>}
               </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="transactions" className="mt-4">
+          <Card>
+            <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2"><History className="size-4 text-primary" /> Transactions</CardTitle>
+                <CardDescription className="text-xs mt-1">Buys and sells recorded in this app for {company.name}</CardDescription>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => navigate("/transactions")} data-testid="button-all-transactions">
+                View all transactions
+              </Button>
+            </CardHeader>
+            <CardContent className="p-0">
+              {txnsLoading ? (
+                <div className="p-4"><Skeleton className="h-[160px] w-full rounded-lg" /></div>
+              ) : companyTxns.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-10">
+                  No transactions recorded for this holding yet. Use “Record Buy / Sell” on My Portfolio — trades will appear here.
+                </p>
+              ) : (
+                <div className="overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Action</TableHead>
+                        <TableHead>Entity</TableHead>
+                        <TableHead className="text-right">Qty</TableHead>
+                        <TableHead className="text-right">Price</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                        <TableHead className="text-right">Realised G/L</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody data-private>
+                      {companyTxns.map((t: any) => (
+                        <TableRow key={t.id} data-testid={`row-company-txn-${t.id}`}>
+                          <TableCell className="whitespace-nowrap text-sm">{fmtTxnDate(t.tradeDate)}</TableCell>
+                          <TableCell>
+                            <Badge variant={t.action === "BUY" ? "secondary" : "outline"} className={t.action === "SELL" ? "border-amber-500/50 text-amber-600 dark:text-amber-400" : ""}>
+                              {t.action === "BUY" ? "Buy" : "Sell"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">{t.entityName || "—"}</TableCell>
+                          <TableCell className="text-right">{t.quantity?.toLocaleString("en-IN")}</TableCell>
+                          <TableCell className="text-right">{t.price != null ? fmtPrice(t.price, (t.currency || "INR") as CurrencyCode) : "—"}</TableCell>
+                          <TableCell className="text-right">{fmtTxnMoney(t.amount, t.currency)}</TableCell>
+                          <TableCell className={`text-right font-medium ${t.realizedGain != null ? (t.realizedGain >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400") : ""}`}>
+                            {t.realizedGain != null ? fmtTxnMoney(t.realizedGain, t.currency) : "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
