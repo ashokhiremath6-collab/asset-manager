@@ -10,6 +10,8 @@ MF holding values are statement snapshots by default; the mf-consolidated endpoi
 
 **How to apply:**
 - Each AMFI NAVAll line is ONE scheme option — both ISIN columns on a line share that line's NAV; indexing either ISIN is safe (growth vs IDCW are separate lines/codes).
+- NAVAll has changed formats: legacy rows have 6 fields, while current rows have 8 with Plan and Option split out. Read NAV/date from the final two fields, not fixed indexes.
+- Current NAVAll leaves Plan/Option blank for many legacy codes. Enrich the searchable scheme identity from AMFI's scheme-master NAV Name by exact scheme code; never infer the plan from NAV or row order.
 - AMFI dates are "DD-Mon-YYYY" free text — parse before comparing, never lexically.
 - Aggregate totals must stay snapshot-based and be adjusted by the live delta per repriced holding, so partial matches / AMFI outages keep snapshot residuals and stay consistent with dashboard/family-summary totals.
 - Response exposes `pricedLive` count and `livePriced` per holding; client shows a "Live NAV" badge.

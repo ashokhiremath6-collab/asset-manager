@@ -1737,9 +1737,68 @@ let amfiMasterCache: { data: Map<string, AmfiScheme>; ts: number } | null = null
 let amfiMasterFetchPromise: Promise<Map<string, AmfiScheme>> | null = null;
 
 /**
+ * Parse AMFI's NAVAll.txt feed.
+ *
+ * AMFI historically published six fields:
+ *   Code;ISIN 1;ISIN 2;Scheme Name;NAV;Date
+ *
+ * It now publishes eight fields, with plan and option split out:
+ *   Code;ISIN 1;ISIN 2;Scheme Name;Plan;Option;NAV;Date
+ *
+ * NAV and date are therefore read from the end of each row, while all fields
+ * between the ISINs and NAV are retained in the searchable scheme name.
+ */
+export function parseAmfiNavAll(text: string): Map<string, AmfiNavEntry> {
+  const navMap = new Map<string, AmfiNavEntry>();
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(";").map((part) => part.trim());
+    if (parts.length < 6) continue;
+
+    const code = parts[0];
+    if (!/^\d+$/.test(code)) continue;
+
+    const nav = Number.parseFloat(parts.at(-2) || "");
+    if (!Number.isFinite(nav) || nav <= 0) continue;
+
+    const schemeName = parts.slice(3, -2).filter(Boolean).join(" - ");
+    if (!schemeName) continue;
+
+    const isinGrowth = parts[1] || null;
+    const isinDiv = parts[2] || null;
+    navMap.set(code, {
+      nav,
+      date: parts.at(-1) || "",
+      schemeName,
+      isinGrowth: isinGrowth === "-" ? null : isinGrowth,
+      isinDiv: isinDiv === "-" ? null : isinDiv,
+    });
+  }
+  return navMap;
+}
+
+/**
+ * The current NAV feed leaves plan/option blank for many legacy scheme codes.
+ * Restore the full NAV identity from AMFI's scheme master using the immutable
+ * scheme code, so Regular/Direct and Growth/IDCW matching stays strict.
+ */
+export function enrichAmfiNavSchemeMetadata(
+  navMap: Map<string, AmfiNavEntry>,
+  schemeMaster: Map<string, Pick<AmfiScheme, "navName" | "schemeName">>,
+): Map<string, AmfiNavEntry> {
+  for (const [code, entry] of navMap) {
+    const master = schemeMaster.get(code);
+    const fullName = master?.navName?.trim() || master?.schemeName?.trim();
+    if (fullName) entry.schemeName = fullName;
+  }
+  return navMap;
+}
+
+/**
  * Fetch current NAVs for all schemes from AMFI's NAVAll.txt.
  * Returns a Map<schemeCode, AmfiNavEntry>.  Cached for 5 minutes.
- * Format: Code;ISIN Div;ISIN Growth;Scheme Name;NAV;Date
+ * Supports both AMFI's legacy six-column and current eight-column formats.
  */
 export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>> {
   if (amfiNavCache && Date.now() - amfiNavCache.ts < AMFI_NAV_CACHE_TTL) {
@@ -1756,26 +1815,12 @@ export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>>
       if (!res.ok) throw new Error(`AMFI NAVAll HTTP ${res.status}`);
       const text = await res.text();
 
-      const navMap = new Map<string, AmfiNavEntry>();
-      for (const rawLine of text.split('\n')) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        const parts = line.split(';');
-        if (parts.length < 6) continue;
-        const code = parts[0].trim();
-        if (!/^\d+$/.test(code)) continue;
-        const nav = parseFloat(parts[4].trim());
-        if (!isFinite(nav) || nav <= 0) continue;
-        const isinGrowth = parts[1].trim() || null;
-        const isinDiv = parts[2].trim() || null;
-        navMap.set(code, {
-          nav,
-          date: parts[5].trim(),
-          schemeName: parts[3].trim(),
-          isinGrowth: isinGrowth === '-' ? null : isinGrowth,
-          isinDiv: isinDiv === '-' ? null : isinDiv,
-        });
-      }
+      const navMap = parseAmfiNavAll(text);
+      // AMFI's new eight-column NAV feed has blank plan/option fields on many
+      // legacy rows. The companion scheme master restores that metadata by
+      // exact scheme code; if it is unavailable, parsed feed names still work.
+      const schemeMaster = await fetchAmfiSchemeMaster().catch(() => new Map<string, AmfiScheme>());
+      enrichAmfiNavSchemeMetadata(navMap, schemeMaster);
       amfiNavCache = { data: navMap, ts: Date.now() };
       console.log(`[amfi] Loaded ${navMap.size} current NAVs from AMFI`);
       if (navMap.size > 0 && amfiNavPersistence) {
