@@ -162,7 +162,31 @@ function makeRowFingerprint(destinationKey: string, t: ContractNoteTrade, tradeD
 // (a note whose BUYs create new holdings), and the undo ambiguity check must
 // not read ledger rows while a concurrent import is mid-flight.
 async function acquireBucketLock(tx: any, tenantId: string, bucket: string): Promise<void> {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`contract-note:${tenantId}:${bucket}`}))`);
+  await tx.execute(sql`SELECT set_config('lock_timeout', '15s', true)`);
+  try {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`contract-note:${tenantId}:${bucket}`}))`);
+  } catch (error: any) {
+    if (String(error?.code) === "55P03" || /lock timeout/i.test(String(error?.message))) {
+      throw httpError("Another update to this investment book is still finishing. Please wait a few seconds and try again.", 409);
+    }
+    throw error;
+  }
+}
+
+async function acquireContractNotePortfolioLock(
+  tx: any,
+  tenantId: string,
+  portfolioId: string,
+): Promise<void> {
+  await tx.execute(sql`SELECT set_config('lock_timeout', '15s', true)`);
+  try {
+    await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+  } catch (error: any) {
+    if (String(error?.code) === "55P03" || /lock timeout/i.test(String(error?.message))) {
+      throw httpError("Another update to this portfolio is still finishing. Please wait a few seconds and try again.", 409);
+    }
+    throw error;
+  }
 }
 
 // ─── Conservative identity matching ─────────────────────────────────────────
@@ -433,6 +457,7 @@ export async function applyContractNoteImport(tx: any, args: {
   };
 
   const results: any[] = [];
+  const ledgerRows: any[] = [];
   for (const t of newTrades) {
     const rowFingerprint = makeRowFingerprint(destinationKey, t, fingerprintDate);
     const existing = findHolding(t);
@@ -531,7 +556,7 @@ export async function applyContractNoteImport(tx: any, args: {
       results.push({ name: t.name, action: "SELL", applied: fullyExited ? "removed" : "reduced", realizedGain });
     }
 
-    await storage.createTradeTransaction({
+    ledgerRows.push({
       tenantId,
       portfolioId: null,
       portfolioName: bucketLabels[bucket] || bucket,
@@ -566,7 +591,10 @@ export async function applyContractNoteImport(tx: any, args: {
       sourceFileHash: sourceMeta.sourceFileHash ?? null,
       parserVersion: sourceMeta.parserVersion ?? null,
       contractNoteImportId: noteImportId,
-    }, tx);
+    });
+  }
+  if (ledgerRows.length > 0) {
+    await tx.insert(tradeTransactions).values(ledgerRows);
   }
 
   // Created rows may have been mutated again by later trades in the same note
@@ -614,7 +642,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   const sourceMeta = args.sourceMeta ?? {};
   const fingerprintDate = sourceMeta.identityDate || tradeDate;
 
-  await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+  await acquireContractNotePortfolioLock(tx, tenantId, portfolio.id);
 
   const destinationKey = makeDestinationKey(tenantId, `PF:${portfolio.id}`);
   const importFingerprint = makeImportFingerprint({
@@ -679,15 +707,13 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     ? await storage.getHoldingsBySnapshot(latestSnapshot.id, tx)
     : [];
 
-  const clonedHoldings: any[] = [];
-  for (const srcHolding of priorHeldRows) {
+  const clonedHoldingValues = priorHeldRows.map((srcHolding) => {
     const { id: _srcId, snapshotId: _srcSnapshotId, ...holdingFields } = srcHolding;
-    const cloned = await storage.createHolding(
-      { ...holdingFields, snapshotId: snapshot.id },
-      tx,
-    );
-    clonedHoldings.push(cloned);
-  }
+    return { ...holdingFields, snapshotId: snapshot.id };
+  });
+  const clonedHoldings: any[] = clonedHoldingValues.length > 0
+    ? await tx.insert(equityHoldings).values(clonedHoldingValues).returning()
+    : [];
 
   // Work on the cloned holdings array.
   const held: any[] = [...clonedHoldings];
@@ -725,6 +751,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     h?.entityId || selectedEntity?.id || portfolio.entityId || null;
 
   const results: any[] = [];
+  const ledgerRows: any[] = [];
   const postHoldingIdByFingerprint = new Map<string, string | null>();
   for (const t of newTrades) {
     const rowFingerprint = makeRowFingerprint(destinationKey, t, fingerprintDate);
@@ -854,7 +881,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     }
     postHoldingIdByFingerprint.set(rowFingerprint, postHoldingId);
 
-    await storage.createTradeTransaction({
+    ledgerRows.push({
       tenantId,
       portfolioId: portfolio.id,
       portfolioName: portfolio.name,
@@ -889,7 +916,10 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       sourceFileHash: sourceMeta.sourceFileHash ?? null,
       parserVersion: sourceMeta.parserVersion ?? null,
       contractNoteImportId: noteImportId,
-    }, tx);
+    });
+  }
+  if (ledgerRows.length > 0) {
+    await tx.insert(tradeTransactions).values(ledgerRows);
   }
 
   // Sync the derived snapshot's total value.

@@ -38,3 +38,9 @@ Model extraction must never treat a token-limited response as complete.
 **Why:** Large contract-note chunks can produce valid-looking but incomplete trade arrays when the model reaches its output limit, silently hiding fills from review.
 
 **How to apply:** Keep chunks bounded, inspect completion reasons, and recursively split/retry truncated or incomplete JSON. Show extracted, reviewable, and selected counts separately in the review UI.
+
+Large imports must batch independent database writes and bound advisory-lock waits.
+
+**Why:** Sequential snapshot cloning and one-ledger-insert-per-fill can make large notes look stuck, while an unbounded advisory lock can leave the client waiting indefinitely.
+
+**How to apply:** Keep holding arithmetic sequential where fills depend on prior fills, but batch snapshot clones and ledger inserts inside the same transaction. Use a transaction-local lock timeout and preserve retry-safe deduplication.

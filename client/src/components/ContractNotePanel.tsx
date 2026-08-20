@@ -251,10 +251,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       return;
     }
     setImporting(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
     try {
       const res = await fetch("/api/contract-notes/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           parseSessionId: parsed.parseSessionId,
           noteNumber: noteNumber.trim(),
@@ -281,8 +284,16 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       });
       onDone();
     } catch (err: any) {
-      toast({ title: "Import failed", description: err.message, variant: "destructive" });
+      const timedOut = err?.name === "AbortError";
+      toast({
+        title: timedOut ? "Import is taking too long" : "Import failed",
+        description: timedOut
+          ? "The server did not respond within 45 seconds. Refresh Recent Imports before trying again, because the original request may still finish."
+          : err.message,
+        variant: "destructive",
+      });
     } finally {
+      window.clearTimeout(timeoutId);
       setImporting(false);
     }
   };

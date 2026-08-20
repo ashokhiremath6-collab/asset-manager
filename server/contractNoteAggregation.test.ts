@@ -132,6 +132,29 @@ test("multi-security note preserves every fill and produces correct final holdin
   assert.ok(ledger.every((r) => r.contractNoteImportId != null));
 });
 
+test("a high-volume note commits all fills without leaving the import pending", async () => {
+  await wipe();
+  const trades = Array.from({ length: 90 }, (_, index) => ({
+    name: `${TAG} Volume Stock ${index}`,
+    symbol: `VOL${index}`,
+    isin: `INE${String(index).padStart(9, "0")}`,
+    exchange: "NSE",
+    series: "EQ",
+    action: "BUY" as const,
+    quantity: index + 1,
+    price: 100 + index,
+    netAmount: (index + 1) * (100 + index),
+  }));
+
+  const { results } = await runImport(trades);
+  assert.equal(results.length, 90);
+  assert.equal((await holdingsByName()).size, 90);
+  assert.equal(
+    (await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId))).length,
+    90,
+  );
+});
+
 test("re-importing the same note is blocked — no double counting possible", async () => {
   await wipe();
   await seed({ name: `${TAG} Alpha Ltd`, ticker: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", quantity: 100, avgCost: 50, purchaseValue: 5000 });

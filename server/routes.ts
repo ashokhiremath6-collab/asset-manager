@@ -4505,6 +4505,7 @@ export async function registerRoutes(
   // ledger rows AND mutates the direct stock holdings (weighted avg cost on
   // buys, realized gain on sells). The note fingerprint blocks double imports.
   app.post("/api/contract-notes/import", async (req: Request, res: Response) => {
+    const importStartedAt = Date.now();
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -4527,6 +4528,9 @@ export async function registerRoutes(
         parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityName,
         selectedRowIds, reviewedRowIds,
       } = parsed.data;
+      console.info(
+        `[contract-note-import] started destination=${portfolioId ? "portfolio" : "bucket"} rows=${selectedRowIds.length}`,
+      );
       if (!bucket && !portfolioId) return res.status(400).json({ message: "Either bucket or portfolioId is required" });
       if (bucket && portfolioId) return res.status(400).json({ message: "Provide either bucket or portfolioId, not both" });
       if (new Set(selectedRowIds).size !== selectedRowIds.length) {
@@ -4647,6 +4651,9 @@ export async function registerRoutes(
           }));
       }
 
+      console.info(
+        `[contract-note-import] completed imported=${outcome.results.length} duplicates=${outcome.duplicatesSkipped || 0} durationMs=${Date.now() - importStartedAt}`,
+      );
       res.json({
         ok: true,
         imported: outcome.results.length,
@@ -4655,7 +4662,12 @@ export async function registerRoutes(
       });
     } catch (err: any) {
       if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
-      console.error("[contract-note-import] Error:", err);
+      if (String(err?.code) === "55P03" || /lock timeout/i.test(String(err?.message))) {
+        return res.status(409).json({
+          message: "Another update is still finishing. Please wait a few seconds and try again.",
+        });
+      }
+      console.error(`[contract-note-import] failed durationMs=${Date.now() - importStartedAt}:`, err);
       res.status(500).json({ message: err.message || "Failed to import contract note" });
     }
   });
