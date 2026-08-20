@@ -32,3 +32,9 @@ Inside tenant import transactions, error paths must throw with a status code rat
 **Why:** Returning commits fingerprints and partial writes.
 
 **How to apply:** Insert dedup records and holding/ledger changes in one tenant transaction; let thrown failures roll back all of it.
+
+Model extraction must never treat a token-limited response as complete.
+
+**Why:** Large contract-note chunks can produce valid-looking but incomplete trade arrays when the model reaches its output limit, silently hiding fills from review.
+
+**How to apply:** Keep chunks bounded, inspect completion reasons, and recursively split/retry truncated or incomplete JSON. Show extracted, reviewable, and selected counts separately in the review UI.

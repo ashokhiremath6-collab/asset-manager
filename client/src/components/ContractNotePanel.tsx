@@ -240,6 +240,9 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   }, [initialFile]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
+  const extractedCandidateRows = parsed && typeof parsed.sourceMetadata?.extractedCandidateRows === "number"
+    ? parsed.sourceMetadata.extractedCandidateRows
+    : parsed?.trades.length ?? 0;
 
   const handleImport = async () => {
     if (!parsed || chosen.length === 0) return;
@@ -352,6 +355,21 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           <div className="text-xs text-muted-foreground">
             {parsed.broker && <span className="mr-3">Broker: <span className="font-medium text-foreground">{parsed.broker}</span></span>}
             {parsed.clientName && <span>Client: <span className="font-medium text-foreground">{parsed.clientName}</span></span>}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+            <span>
+              <span className="font-semibold text-foreground">{parsed.trades.length}</span> reviewable trade{parsed.trades.length === 1 ? "" : "s"} shown
+              {extractedCandidateRows !== parsed.trades.length ? ` from ${extractedCandidateRows} extracted candidates` : ""}
+              {" · "}<span className="font-semibold text-foreground">{chosen.length}</span> selected
+            </span>
+            <span className="flex gap-2">
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelected(parsed.trades.map(() => true))}>
+                Select all
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setSelected(parsed.trades.map(() => false))}>
+                Clear
+              </Button>
+            </span>
           </div>
           <div className="border rounded-md max-h-64 overflow-auto">
             <table className="w-full text-xs">

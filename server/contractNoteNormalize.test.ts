@@ -6,7 +6,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeParsedTrades } from "./contract-note-parser";
+import { chunkPdfPages, normalizeParsedTrades } from "./contract-note-parser";
+
+test("large PDF text is split into bounded chunks", () => {
+  const pages = Array.from(
+    { length: 8 },
+    (_, index) => `PAGE ${index + 1}\n${"BUY RELIANCE 10 1000\n".repeat(500)}`,
+  );
+  const chunks = chunkPdfPages(pages);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every((chunk) => chunk.length <= 16_000));
+});
 
 test("same-stock fills remain separate with their own broker IDs and source rows", () => {
   const { trades, warnings } = normalizeParsedTrades([

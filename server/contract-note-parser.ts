@@ -57,7 +57,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.0.0";
+const PARSER_VERSION = "3.1.0";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -76,7 +76,8 @@ Extract and return strict JSON with the following top-level fields:
 - trades: array of trade objects (see below)
 
 WHAT TO INCLUDE IN trades:
-- Only direct cash equity trades (stocks traded on NSE/BSE in EQ/BE series).
+- Every direct cash equity fill and every plausible cash-equity candidate row.
+- A row with BUY/SELL plus quantity and price is a candidate even when its ISIN, symbol, exchange, series, or security name is missing or unclear.
 - Include one entry per fill row as found. Never aggregate fills.
 - For each trade object extract ALL of the following that are visible; use null when not found:
   - originalName: VERBATIM security/company name exactly as it appears in the source
@@ -104,14 +105,14 @@ WHAT TO SKIP (return nothing for these):
 - Corporate action rows (dividend, bonus, rights, split)
 - Total / sub-total / grand-total summary rows
 - Legal disclaimers, footer text, terms and conditions
-- Any row that cannot be clearly identified as an equity trade
+- Rows that are clearly not trades (no BUY/SELL side or no quantity/price)
 
 RULES:
 1. Numbers must be plain numbers — no commas or currency symbols.
 2. quantity and price are always positive; action carries direction.
 3. If documentType is not CONTRACT_NOTE or STATEMENT_OF_TRADES, set documentConfidence < 0.5.
 4. Preserve verbatim originals in originalName and rawSourceText even when name is cleaned.
-5. When uncertain about a row, include it with confidence < 0.5 rather than silently dropping it.
+5. Never silently drop a plausible trade row. When uncertain, include it with confidence < 0.5 so the user can review it.
 6. Spreadsheet rows may start with a [Sheet!ROW_N] marker. Preserve that marker in rawSourceText/rawIdentifiers.
 7. Never extract rows inside a block labelled CONTEXT ROWS ONLY.
 
@@ -209,9 +210,15 @@ function looksLikeDisclaimer(text: string): boolean {
 // normalizeParsedTrades — deterministic validation, one output per source fill
 // ---------------------------------------------------------------------------
 
-export function normalizeParsedTrades(rawTrades: unknown): { trades: ContractNoteTrade[]; warnings: string[] } {
+export function normalizeParsedTrades(rawTrades: unknown): {
+  trades: ContractNoteTrade[];
+  warnings: string[];
+  inputCount: number;
+  excludedCount: number;
+} {
   const warnings: string[] = [];
   const validated: ContractNoteTrade[] = [];
+  const inputCount = Array.isArray(rawTrades) ? rawTrades.length : 0;
 
   for (const t of Array.isArray(rawTrades) ? rawTrades : []) {
     const raw = t as Record<string, any>;
@@ -326,7 +333,12 @@ export function normalizeParsedTrades(rawTrades: unknown): { trades: ContractNot
   // Fills are intentionally not aggregated. Broker trade/order identifiers,
   // charges, and verbatim source rows are audit evidence and must remain
   // independently deduplicatable in the append-only ledger.
-  return { trades: validated, warnings };
+  return {
+    trades: validated,
+    warnings,
+    inputCount,
+    excludedCount: inputCount - validated.length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -380,7 +392,7 @@ async function extractPdfScreenshotsAsDataUrls(
 
 function xlsxBufferToMatrixChunks(
   buffer: Buffer,
-  maxRowsPerChunk = 150,
+  maxRowsPerChunk = 60,
 ): { chunks: string[]; sheetNames: string[]; totalRows: number } {
   const workbook = XLSX.read(buffer, { type: "buffer", cellDates: true });
   const chunks: string[] = [];
@@ -408,7 +420,7 @@ function xlsxBufferToMatrixChunks(
   return { chunks, sheetNames: workbook.SheetNames, totalRows };
 }
 
-function chunkPdfPages(pages: string[], maxChars = 50_000): string[] {
+export function chunkPdfPages(pages: string[], maxChars = 16_000): string[] {
   const chunks: string[] = [];
   let current = "";
   const flush = () => {
@@ -448,7 +460,12 @@ function textDigest(text: string): string {
 // Shared LLM call
 // ---------------------------------------------------------------------------
 
-async function callLlm(content: string, isVision: boolean, imageDataUrls?: string[]): Promise<string> {
+interface LlmCallResult {
+  text: string;
+  truncated: boolean;
+}
+
+async function callLlm(content: string, isVision: boolean, imageDataUrls?: string[]): Promise<LlmCallResult> {
   if (isVision && imageDataUrls && imageDataUrls.length > 0) {
     const imageMessages = imageDataUrls.map((url) => ({
       type: "image_url" as const,
@@ -468,7 +485,11 @@ async function callLlm(content: string, isVision: boolean, imageDataUrls?: strin
       ],
       max_tokens: 8192,
     });
-    return response.choices[0]?.message?.content || "";
+    const choice = response.choices[0];
+    return {
+      text: choice?.message?.content || "",
+      truncated: choice?.finish_reason === "length",
+    };
   }
 
   const response = await openai.chat.completions.create({
@@ -479,7 +500,11 @@ async function callLlm(content: string, isVision: boolean, imageDataUrls?: strin
     ],
     max_tokens: 8192,
   });
-  return response.choices[0]?.message?.content || "";
+  const choice = response.choices[0];
+  return {
+    text: choice?.message?.content || "",
+    truncated: choice?.finish_reason === "length",
+  };
 }
 
 function parseLlmJson(responseText: string): Record<string, unknown> {
@@ -488,6 +513,54 @@ function parseLlmJson(responseText: string): Record<string, unknown> {
     throw new Error("Could not parse the extraction response as JSON. No trades were imported.");
   }
   return JSON.parse(jsonMatch[0]);
+}
+
+function splitTextAtRowBoundary(content: string): [string, string] | null {
+  if (content.length < 2_000) return null;
+  const midpoint = Math.floor(content.length / 2);
+  const before = content.lastIndexOf("\n", midpoint);
+  const after = content.indexOf("\n", midpoint);
+  const splitAt = before > content.length * 0.3
+    ? before
+    : after > 0 && after < content.length * 0.7
+      ? after
+      : midpoint;
+  const left = content.slice(0, splitAt).trim();
+  const right = content.slice(splitAt).trim();
+  return left && right ? [left, right] : null;
+}
+
+async function parseTextChunkWithRetry(content: string, depth = 0): Promise<Record<string, unknown>[]> {
+  const response = await callLlm(content, false);
+  try {
+    if (response.truncated) throw new Error("MODEL_OUTPUT_TRUNCATED");
+    return [parseLlmJson(response.text)];
+  } catch (error) {
+    const split = depth < 6 ? splitTextAtRowBoundary(content) : null;
+    if (!split) throw error;
+    const [left, right] = split;
+    const [leftParsed, rightParsed] = await Promise.all([
+      parseTextChunkWithRetry(left, depth + 1),
+      parseTextChunkWithRetry(right, depth + 1),
+    ]);
+    return [...leftParsed, ...rightParsed];
+  }
+}
+
+async function parseVisionBatchWithRetry(imageDataUrls: string[]): Promise<Record<string, unknown>[]> {
+  const response = await callLlm("", true, imageDataUrls);
+  try {
+    if (response.truncated) throw new Error("MODEL_OUTPUT_TRUNCATED");
+    return [parseLlmJson(response.text)];
+  } catch (error) {
+    if (imageDataUrls.length <= 1) throw error;
+    const midpoint = Math.ceil(imageDataUrls.length / 2);
+    const [leftParsed, rightParsed] = await Promise.all([
+      parseVisionBatchWithRetry(imageDataUrls.slice(0, midpoint)),
+      parseVisionBatchWithRetry(imageDataUrls.slice(midpoint)),
+    ]);
+    return [...leftParsed, ...rightParsed];
+  }
 }
 
 function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Record<string, unknown> {
@@ -638,7 +711,7 @@ export async function parseContractNoteFile(
 
     const textChunks = chunkPdfPages(textPages.map((page) => page.text));
     for (const chunk of textChunks) {
-      parsedChunks.push(parseLlmJson(await callLlm(chunk, false)));
+      parsedChunks.push(...await parseTextChunkWithRetry(chunk));
     }
 
     for (let start = 0; start < imagePages.length; start += 3) {
@@ -648,7 +721,7 @@ export async function parseContractNoteFile(
         if (images.length !== pageBatch.length) {
           throw new Error(`rendered ${images.length} of ${pageBatch.length} requested pages`);
         }
-        parsedChunks.push(parseLlmJson(await callLlm("", true, images)));
+        parsedChunks.push(...await parseVisionBatchWithRetry(images));
       } catch (screenshotErr: any) {
         throw new Error(
           `Scanned/image PDF page extraction failed (${pageBatch.join(", ")}): ` +
@@ -668,7 +741,7 @@ export async function parseContractNoteFile(
       );
     }
     for (const chunk of matrix.chunks) {
-      parsedChunks.push(parseLlmJson(await callLlm(chunk, false)));
+      parsedChunks.push(...await parseTextChunkWithRetry(chunk));
     }
     rawTextDigest = fileHash.slice(0, 16);
     sourceMetadata.bytes = buffer.length;
@@ -682,10 +755,13 @@ export async function parseContractNoteFile(
     throw new Error("The document had no readable pages or rows. Nothing was imported.");
   }
   const parsed = mergeParsedChunks(parsedChunks);
-  const { trades, warnings } = normalizeParsedTrades(parsed.trades);
+  const { trades, warnings, inputCount, excludedCount } = normalizeParsedTrades(parsed.trades);
 
   if (rawTextDigest) sourceMetadata.rawTextDigest = rawTextDigest;
   sourceMetadata.chunkCount = parsedChunks.length;
+  sourceMetadata.extractedCandidateRows = inputCount;
+  sourceMetadata.reviewableTradeRows = trades.length;
+  sourceMetadata.excludedCandidateRows = excludedCount;
   sourceMetadata.extractionComplete = true;
   const result = buildResult(parsed, trades, warnings, fileHash, sourceFormat, rawTextDigest, sourceMetadata);
   result.trades = result.trades.map((trade, sourceRowOrdinal) => ({
