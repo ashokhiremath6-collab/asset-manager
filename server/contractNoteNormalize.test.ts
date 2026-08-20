@@ -1,8 +1,6 @@
-// Deterministic post-parse aggregation tests for contract-note trades. The
-// LLM prompt asks the model to collapse partial fills, but normalizeParsedTrades
-// must guarantee it: same security + same side → one row with total quantity,
-// summed net amount, and weighted-average price, regardless of what the model
-// returns.
+// Deterministic post-parse validation tests. Every source fill must remain a
+// separate row so broker IDs, charges, and verbatim source evidence stay
+// independently auditable and deduplicatable.
 //
 // Run with: npx tsx --test server/contractNoteNormalize.test.ts
 
@@ -10,45 +8,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeParsedTrades } from "./contract-note-parser";
 
-const near = (a: number, b: number, msg: string) =>
-  assert.ok(Math.abs(a - b) <= Math.max(0.001, Math.abs(b) * 1e-9), `${msg}: got ${a}, expected ~${b}`);
-
-test("same-stock same-side fills are aggregated into one row with total qty, WAP, summed netAmount", () => {
+test("same-stock fills remain separate with their own broker IDs and source rows", () => {
   const { trades, warnings } = normalizeParsedTrades([
-    // 3 BUY fills of Reliance (as raw un-aggregated rows from the model)
-    { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 100, price: 2850, netAmount: 285712.5 },
-    { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 150, price: 2852, netAmount: 428869.5 },
-    { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 50, price: 2855, netAmount: 143106.9 },
-    // 2 SELL fills of HDFC Bank
-    { name: "HDFC Bank Ltd", symbol: "HDFCBANK", action: "SELL", quantity: 80, price: 1640, netAmount: 130872 },
-    { name: "HDFC Bank Ltd", symbol: "HDFCBANK", action: "SELL", quantity: 120, price: 1642.5, netAmount: 196607.25 },
-    // distinct singles
-    { name: "Tata Motors Ltd", symbol: "TATAMOTORS", action: "BUY", quantity: 200, price: 975.5, netAmount: 195588.25 },
-    { name: "Infosys Ltd", symbol: "INFY", action: "BUY", quantity: 60, price: 1520, netAmount: 91428.3 },
-    { name: "ITC Ltd", symbol: "ITC", action: "SELL", quantity: 300, price: 445.25, netAmount: 133241.2 },
+    {
+      name: "Reliance Industries Ltd", symbol: "RELIANCE", isin: "INE002A01018",
+      action: "BUY", quantity: 100, price: 2850, netAmount: 285712.5,
+      tradeId: "T1", orderId: "O1", charges: 712.5, rawSourceText: "ROW 1",
+    },
+    {
+      name: "Reliance Industries Ltd", symbol: "RELIANCE", isin: "INE002A01018",
+      action: "BUY", quantity: 150, price: 2852, netAmount: 428869.5,
+      tradeId: "T2", orderId: "O2", charges: 1069.5, rawSourceText: "ROW 2",
+    },
   ]);
-
-  assert.equal(trades.length, 5, "one row per distinct security+side");
-
-  const rel = trades.find((t) => t.symbol === "RELIANCE")!;
-  assert.equal(rel.quantity, 300);
-  near(rel.price, (100 * 2850 + 150 * 2852 + 50 * 2855) / 300, "Reliance WAP");
-  near(rel.netAmount, 285712.5 + 428869.5 + 143106.9, "Reliance netAmount summed");
-  assert.equal(rel.action, "BUY");
-
-  const hdfc = trades.find((t) => t.symbol === "HDFCBANK")!;
-  assert.equal(hdfc.quantity, 200);
-  near(hdfc.price, (80 * 1640 + 120 * 1642.5) / 200, "HDFC WAP");
-  near(hdfc.netAmount, 130872 + 196607.25, "HDFC netAmount summed");
-  assert.equal(hdfc.action, "SELL");
-
-  // Singles pass through untouched.
-  const tm = trades.find((t) => t.symbol === "TATAMOTORS")!;
-  assert.equal(tm.quantity, 200);
-  near(tm.price, 975.5, "TataMotors price unchanged");
-
-  assert.ok(warnings.some((w) => /Combined 3 fills .*Reliance/i.test(w)), "warns about Reliance aggregation");
-  assert.ok(warnings.some((w) => /Combined 2 fills .*HDFC/i.test(w)), "warns about HDFC aggregation");
+  assert.equal(trades.length, 2);
+  assert.deepEqual(trades.map((trade) => trade.tradeId), ["T1", "T2"]);
+  assert.deepEqual(trades.map((trade) => trade.rawSourceText), ["ROW 1", "ROW 2"]);
+  assert.equal(warnings.some((warning) => /Combined/i.test(warning)), false);
 });
 
 test("BUY and SELL of the same stock stay separate rows", () => {
@@ -60,51 +36,39 @@ test("BUY and SELL of the same stock stay separate rows", () => {
   assert.deepEqual(trades.map((t) => t.action).sort(), ["BUY", "SELL"]);
 });
 
-test("fills without a symbol aggregate by normalized name (Ltd/Limited variants collapse)", () => {
+test("identifier-less fills are not merged by similar names", () => {
   const { trades } = normalizeParsedTrades([
     { name: "Tata Motors Ltd", symbol: null, action: "BUY", quantity: 100, price: 975, netAmount: 97700 },
     { name: "TATA MOTORS LIMITED", symbol: null, action: "BUY", quantity: 100, price: 976, netAmount: 97800 },
   ]);
-  assert.equal(trades.length, 1);
-  assert.equal(trades[0].quantity, 200);
+  assert.equal(trades.length, 2);
+  assert.ok(trades.every((trade) => trade.needsReview));
 });
 
-test("fills with symbol on some rows and null on others still aggregate into one trade", () => {
+test("mixed identifier quality never bridges fills", () => {
   const { trades } = normalizeParsedTrades([
     { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 100, price: 2850, netAmount: 285712.5 },
     { name: "Reliance Industries Limited", symbol: null, action: "BUY", quantity: 150, price: 2852, netAmount: 428869.5 },
     { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 50, price: 2855, netAmount: 143106.9 },
   ]);
-  assert.equal(trades.length, 1, "mixed symbol/null fills of one stock collapse to one row");
-  assert.equal(trades[0].quantity, 300);
-  assert.equal(trades[0].symbol, "RELIANCE");
-  near(trades[0].price, (100 * 2850 + 150 * 2852 + 50 * 2855) / 300, "WAP across mixed-identifier fills");
-  near(trades[0].netAmount, 285712.5 + 428869.5 + 143106.9, "netAmount summed");
+  assert.equal(trades.length, 3);
 });
 
-test("symbol-keyed fills with differently spelled names still aggregate via the symbol", () => {
+test("same symbol with different names still preserves both source fills", () => {
   const { trades } = normalizeParsedTrades([
     { name: "HDFC Bank Ltd", symbol: "HDFCBANK", action: "SELL", quantity: 80, price: 1640, netAmount: 130872 },
     { name: "H D F C BANK", symbol: "HDFCBANK", action: "SELL", quantity: 120, price: 1642.5, netAmount: 196607.25 },
   ]);
-  assert.equal(trades.length, 1);
-  assert.equal(trades[0].quantity, 200);
+  assert.equal(trades.length, 2);
 });
 
-test("a bridge fill merges two pre-existing groups into one totalled row", () => {
-  // Row 1 keys by name only; row 2 keys by a different name + symbol; row 3
-  // bridges them (name of row 1, symbol of row 2) — all three must collapse.
+test("a bridge-like row never unions otherwise distinct fills", () => {
   const { trades } = normalizeParsedTrades([
     { name: "Mahindra & Mahindra Ltd", symbol: null, action: "BUY", quantity: 100, price: 2900, netAmount: 290500 },
     { name: "M&M", symbol: "M&M", action: "BUY", quantity: 50, price: 2910, netAmount: 145750 },
     { name: "Mahindra & Mahindra Limited", symbol: "M&M", action: "BUY", quantity: 25, price: 2920, netAmount: 73100 },
   ]);
-  assert.equal(trades.length, 1, "bridge row must union both groups");
-  const t = trades[0];
-  assert.equal(t.quantity, 175);
-  near(t.price, (100 * 2900 + 50 * 2910 + 25 * 2920) / 175, "WAP across all three fills");
-  near(t.netAmount, 290500 + 145750 + 73100, "netAmount summed across all fills");
-  assert.equal(t.symbol, "M&M");
+  assert.equal(trades.length, 3);
 });
 
 test("invalid rows are skipped and missing netAmount falls back to qty × price", () => {
@@ -118,4 +82,149 @@ test("invalid rows are skipped and missing netAmount falls back to qty × price"
   assert.equal(trades[0].netAmount, 1000);
   assert.ok(warnings.some((w) => /missing quantity or price/.test(w)));
   assert.ok(warnings.some((w) => /No net amount/.test(w)));
+});
+
+test("same ISIN on multiple fills preserves each fill", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Reliance Industries Ltd", symbol: "RELIANCE", isin: "INE002A01018", action: "BUY", quantity: 100, price: 2850, netAmount: 285712.5 },
+    { name: "RELIANCE IND", symbol: null, isin: "INE002A01018", action: "BUY", quantity: 50, price: 2855, netAmount: 143106.9 },
+  ]);
+  assert.equal(trades.length, 2);
+  assert.ok(trades.every((trade) => trade.isin === "INE002A01018"));
+});
+
+test("ISIN alone validates identity but does not merge fills", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Infosys", symbol: null, isin: "INE009A01021", action: "BUY", quantity: 10, price: 1500, netAmount: 15010 },
+    { name: "Infosys Ltd", symbol: null, isin: "INE009A01021", action: "BUY", quantity: 5, price: 1510, netAmount: 7560 },
+  ]);
+  assert.equal(trades.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// New tests: conflicting ISIN must NOT merge by name/symbol
+// ---------------------------------------------------------------------------
+
+test("conflicting ISINs remain separate without parser-side grouping", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "ABC Company Ltd", symbol: "ABCCO", isin: "INE001A01011", action: "BUY", quantity: 100, price: 100, netAmount: 10100 },
+    { name: "ABC Company Ltd", symbol: "ABCCO", isin: "INE002A01018", action: "BUY", quantity: 50, price: 110, netAmount: 5550 },
+  ]);
+  assert.equal(trades.length, 2);
+});
+
+test("conflicting ISINs: rows with same symbol but different ISINs remain separate", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Alpha Corp", symbol: "ALPHA", isin: "INE100A01010", action: "SELL", quantity: 100, price: 200, netAmount: 19900 },
+    { name: "Alpha Corp Limited", symbol: "ALPHA", isin: "INE200B01020", action: "SELL", quantity: 50, price: 205, netAmount: 10200 },
+  ]);
+  assert.equal(trades.length, 2, "different ISINs via same symbol must NOT merge");
+});
+
+// ---------------------------------------------------------------------------
+// New tests: disclaimer/legal row filtering
+// ---------------------------------------------------------------------------
+
+test("disclaimer rows are skipped even if they have numeric-looking fields", () => {
+  const { trades, warnings } = normalizeParsedTrades([
+    { name: "Reliance Industries Ltd", symbol: "RELIANCE", action: "BUY", quantity: 100, price: 2850, netAmount: 285712.5 },
+    // Looks like a trade row structurally but rawSourceText contains disclaimer text
+    { name: "This is not a tax invoice under GST rules", rawSourceText: "This is not a tax invoice", action: "BUY", quantity: 1, price: 100, netAmount: 100 },
+    { name: "Terms and Conditions apply", rawSourceText: "Terms and conditions: subject to NSE rules", action: "SELL", quantity: 5, price: 50, netAmount: 250 },
+  ]);
+  // Only the real trade should survive
+  assert.equal(trades.length, 1, "disclaimer rows must be skipped");
+  assert.equal(trades[0].symbol, "RELIANCE");
+  assert.ok(warnings.some((w) => /disclaimer|legal/i.test(w)), "must warn about skipped disclaimer rows");
+});
+
+test("rows with 'SEBI registration' in name are treated as disclaimer", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "SEBI registration no: INZ000031633", action: "BUY", quantity: 1, price: 1, netAmount: 1 },
+    { name: "ITC Ltd", symbol: "ITC", action: "BUY", quantity: 100, price: 450, netAmount: 45100 },
+  ]);
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].symbol, "ITC");
+});
+
+// ---------------------------------------------------------------------------
+// New tests: review defaults
+// ---------------------------------------------------------------------------
+
+test("missing netAmount sets needsReview=true and adds reviewReasons", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Test Co", symbol: "TEST", action: "BUY", quantity: 10, price: 100 },
+  ]);
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].needsReview, true);
+  assert.ok(Array.isArray(trades[0].reviewReasons));
+  assert.ok(trades[0].reviewReasons!.some((r) => /netAmount|qty.price/i.test(r)));
+});
+
+test("low confidence row sets needsReview=true", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Uncertain Co Ltd", symbol: "UCO", action: "BUY", quantity: 5, price: 200, netAmount: 1010, confidence: 0.3 },
+  ]);
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].needsReview, true);
+  assert.ok(trades[0].reviewReasons!.some((r) => /confidence/i.test(r)));
+});
+
+test("row with no ISIN and no symbol sets needsReview=true", () => {
+  const { trades } = normalizeParsedTrades([
+    { name: "Mystery Security Ltd", symbol: null, isin: null, action: "BUY", quantity: 10, price: 500, netAmount: 5050 },
+  ]);
+  assert.equal(trades.length, 1);
+  assert.equal(trades[0].needsReview, true);
+  assert.ok(trades[0].reviewReasons!.some((r) => /identifier/i.test(r)));
+});
+
+test("valid ISIN is preserved; invalid ISIN format is cleared and sets needsReview", () => {
+  const { trades, warnings } = normalizeParsedTrades([
+    { name: "Valid Co", symbol: "VALID", isin: "INE002A01018", action: "BUY", quantity: 10, price: 100, netAmount: 1010, rawSourceText: "VALID ROW" },
+    { name: "Invalid ISIN Co", symbol: "INVAL", isin: "IN12345", action: "BUY", quantity: 5, price: 50, netAmount: 255, rawSourceText: "INVALID ROW" },
+    { name: "Wrong Country Co", symbol: "WRONG", isin: "US0378331005", action: "BUY", quantity: 5, price: 50, netAmount: 255, rawSourceText: "WRONG ROW" },
+  ]);
+  const valid = trades.find((t) => t.symbol === "VALID")!;
+  assert.equal(valid.isin, "INE002A01018", "valid ISIN is preserved");
+  assert.ok(!valid.needsReview, "valid trade should not needsReview");
+
+  const invalid = trades.find((t) => t.symbol === "INVAL")!;
+  assert.equal(invalid.isin, null, "invalid ISIN cleared");
+  assert.equal(invalid.needsReview, true);
+
+  const wrong = trades.find((t) => t.symbol === "WRONG")!;
+  assert.equal(wrong.isin, null, "non-IN ISIN cleared");
+  assert.equal(wrong.needsReview, true);
+
+  assert.ok(warnings.some((w) => /Invalid ISIN/i.test(w)));
+});
+
+test("known non-equity series is dropped rather than review-overridable", () => {
+  const { trades, warnings } = normalizeParsedTrades([
+    { name: "Futures Co", symbol: "FUTCO", isin: "INE999X01099", series: "FO", action: "BUY", quantity: 10, price: 100, netAmount: 1010, needsReview: false },
+  ]);
+  assert.equal(trades.length, 0);
+  assert.ok(warnings.some((warning) => /ineligible non-cash-equity/i.test(warning)));
+});
+
+test("high-quality rows with ISIN, symbol, valid netAmount have no needsReview", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Infosys Ltd",
+      symbol: "INFY",
+      isin: "INE009A01021",
+      exchange: "NSE",
+      series: "EQ",
+      action: "BUY",
+      quantity: 20,
+      price: 1500,
+      netAmount: 30200,
+      confidence: 0.95,
+      rawSourceText: "INFY\tBUY\t20\t1500\t30200",
+    },
+  ]);
+  assert.equal(trades.length, 1);
+  assert.ok(!trades[0].needsReview, "clean row must not be flagged for review");
+  assert.ok(!trades[0].reviewReasons || trades[0].reviewReasons.length === 0);
 });

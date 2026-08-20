@@ -20,6 +20,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+import { ContractNotePanel } from "@/components/ContractNotePanel";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -70,6 +71,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [showContractNote, setShowContractNote] = useState(false);
+  const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -195,6 +198,13 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       if (err.code === "PASSWORD_REQUIRED") {
         setPendingPdfFile(file);
         setShowPasswordDialog(true);
+      } else if (err.code === "CONTRACT_NOTE_DETECTED" && portfolioId && !isPMS) {
+        setPendingContractNoteFile(file);
+        setShowContractNote(true);
+        toast({
+          title: "Contract note detected",
+          description: "It was blocked from the holdings importer and moved to transaction review.",
+        });
       } else {
         toast({ title: "Upload failed", description: err.message || "Unknown error", variant: "destructive" });
       }
@@ -341,6 +351,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               nameLabel="Stock name"
               testIdPrefix="de-trade"
             />
+          )}
+          {portfolioId && !isPMS && (
+            <Button variant="outline" onClick={() => {
+              setPendingContractNoteFile(null);
+              setShowContractNote(true);
+            }} data-testid="button-import-contract-note">
+              Import Contract Note
+            </Button>
           )}
           <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
@@ -861,6 +879,35 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {portfolioId && !isPMS && (
+        <Dialog open={showContractNote} onOpenChange={(open) => {
+          setShowContractNote(open);
+          if (!open) setPendingContractNoteFile(null);
+        }}>
+          <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Import Contract Note</DialogTitle>
+            </DialogHeader>
+            <ContractNotePanel
+              target={{ portfolioId }}
+              initialFile={pendingContractNoteFile}
+              invalidateKeys={[
+                `/api/portfolios/${portfolioId}/snapshots`,
+                "/api/portfolios",
+                "/api/dashboard",
+              ]}
+              onDone={() => {
+                setShowContractNote(false);
+                setPendingContractNoteFile(null);
+                queryClient.invalidateQueries({ queryKey: ["portfolio-snapshots", portfolioId] });
+                queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
+                queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       <ConfirmDialog
         open={confirmDeleteSnapshot}

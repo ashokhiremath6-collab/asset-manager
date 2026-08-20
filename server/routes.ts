@@ -20,7 +20,7 @@ import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
-import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
+import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { convertPdfToExcelBuffer } from "./pdf-parser";
 import { unlockPdfIfNeeded, isPdfUpload } from "./pdf-unlock";
 import { fetchScreenerConcallSummary, isScreenerSummaryUrl, summarizeUploadedTranscript, extractPdfText } from "./concall-summary";
@@ -29,6 +29,7 @@ import { fetchExchangePdf } from "./exchange-pdf";
 import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
+import { acquirePortfolioWriteLock, getLatestPortfolioSnapshot } from "./portfolio-write-lock";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
@@ -50,6 +51,46 @@ const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceD
 const yahooFinanceRoutes = new YahooFinanceRoutes();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+type ContractNoteParseSession = {
+  tenantId: string;
+  userId: string;
+  destinationLabel: string;
+  expiresAt: number;
+  result: import("./contract-note-parser").ContractNoteParseResult;
+};
+
+const CONTRACT_NOTE_SESSION_TTL_MS = 30 * 60 * 1000;
+const CONTRACT_NOTE_SESSION_LIMIT = 200;
+const contractNoteParseSessions = new Map<string, ContractNoteParseSession>();
+
+function cacheContractNoteParseSession(session: Omit<ContractNoteParseSession, "expiresAt">): string {
+  const now = Date.now();
+  contractNoteParseSessions.forEach((cached, id) => {
+    if (cached.expiresAt <= now) contractNoteParseSessions.delete(id);
+  });
+  while (contractNoteParseSessions.size >= CONTRACT_NOTE_SESSION_LIMIT) {
+    const oldest = contractNoteParseSessions.keys().next().value;
+    if (!oldest) break;
+    contractNoteParseSessions.delete(oldest);
+  }
+  const id = crypto.randomUUID();
+  contractNoteParseSessions.set(id, {
+    ...session,
+    expiresAt: now + CONTRACT_NOTE_SESSION_TTL_MS,
+  });
+  return id;
+}
+
+function getContractNoteParseSession(id: string): ContractNoteParseSession | null {
+  const session = contractNoteParseSessions.get(id);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    contractNoteParseSessions.delete(id);
+    return null;
+  }
+  return session;
+}
 
 // Parse an uploaded Excel/CSV/PDF into candidate real-estate property rows.
 // Excel/CSV are mapped heuristically by header name; PDFs are extracted as text
@@ -2301,15 +2342,28 @@ export async function registerRoutes(
           const result = await parseMultipleScreenshots(
             imageFiles.map(f => ({ buffer: f.buffer, mimeType: f.mimetype || "image/png" }))
           );
+          const suspicious = result.holdings.filter((h: any) =>
+            isLikelyNonHoldingText(h.companyName || h.rawHoldingText || ""));
+          const safeHoldings = result.holdings.filter((h: any) =>
+            !isLikelyNonHoldingText(h.companyName || h.rawHoldingText || ""));
+          if (suspicious.length > 0 && safeHoldings.length === 0) {
+            res.status(409).json({
+              code: "CONTRACT_NOTE_DETECTED",
+              message: "This looks like transaction or legal document text, not a holdings snapshot. Import it as a contract note instead.",
+            });
+            return;
+          }
           if (result.errors.length > 0 && result.holdings.length === 0) {
             res.status(400).json({ message: result.errors.join(", "), errors: result.errors });
             return;
           }
           res.json({
-            preview: result.holdings,
+            preview: safeHoldings,
             asOfDate: result.asOfDate,
-            errors: result.errors,
-            totalHoldings: result.holdings.length,
+            errors: suspicious.length > 0
+              ? [...result.errors, `${suspicious.length} non-holding legal/footer row(s) were excluded.`]
+              : result.errors,
+            totalHoldings: safeHoldings.length,
           });
           return;
         } catch (imgErr: any) {
@@ -2326,6 +2380,29 @@ export async function registerRoutes(
       let pdfAccountId: string | undefined;
 
       if (isPdf) {
+        // Detect transaction documents before attempting holdings-table
+        // conversion. This is essential for scanned contract notes, which may
+        // have no extractable text/table but are supported by the vision path.
+        try {
+          const { parseContractNoteFile } = await import("./contract-note-parser");
+          const contractPreview = await parseContractNoteFile(file.buffer, file.originalname, file.mimetype);
+          if (
+            ["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(contractPreview.documentType || "") ||
+            contractPreview.trades.length > 0
+          ) {
+            res.status(409).json({
+              code: "CONTRACT_NOTE_DETECTED",
+              message: "This is a transaction document, not a holdings snapshot. Review it through Import Contract Note instead.",
+            });
+            return;
+          }
+        } catch (detectionError: any) {
+          console.warn("[snapshot-upload] Pre-conversion contract-note detection could not classify PDF:", detectionError?.message);
+          return res.status(422).json({
+            code: "PDF_CLASSIFICATION_FAILED",
+            message: "This PDF could not be classified safely before snapshot import. Use Import Contract Note for transaction documents, or try a clearer holdings statement.",
+          });
+        }
         try {
           // Buffer was already decrypted by unlockReqPdfs — parse without a password.
           const pdfResult = await convertPdfToExcelBuffer(file.buffer);
@@ -2341,18 +2418,32 @@ export async function registerRoutes(
         }
       }
 
-      const result = parseExcelBuffer(excelBuffer);
+      if (looksLikeContractNoteSpreadsheet(excelBuffer)) {
+        res.status(409).json({
+          code: "CONTRACT_NOTE_DETECTED",
+          message: "This is a contract note, not a holdings snapshot. It has been blocked from the holdings importer; review it through Import Contract Note instead.",
+        });
+        return;
+      }
 
-      if (result.errors.length > 0 && result.holdings.length === 0) {
+      const result = parseExcelBuffer(excelBuffer);
+      const suspicious = result.holdings.filter((h: any) =>
+        isLikelyNonHoldingText(h.companyName || h.rawHoldingText || ""));
+      const safeHoldings = result.holdings.filter((h: any) =>
+        !isLikelyNonHoldingText(h.companyName || h.rawHoldingText || ""));
+
+      if ((result.errors.length > 0 || suspicious.length > 0) && safeHoldings.length === 0) {
         res.status(400).json({ message: result.errors.join(", "), errors: result.errors });
         return;
       }
 
       res.json({
-        preview: result.holdings,
+        preview: safeHoldings,
         asOfDate: result.asOfDate,
-        errors: result.errors,
-        totalHoldings: result.holdings.length,
+        errors: suspicious.length > 0
+          ? [...result.errors, `${suspicious.length} non-holding legal/footer row(s) were excluded.`]
+          : result.errors,
+        totalHoldings: safeHoldings.length,
         pdfEntityName,
         pdfAccountId,
       });
@@ -2370,6 +2461,15 @@ export async function registerRoutes(
 
       if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
         res.status(400).json({ message: "No holdings to save" });
+        return;
+      }
+      const suspiciousRows = holdings.filter((h: any) =>
+        isLikelyNonHoldingText(h.companyName || h.rawHoldingText || ""));
+      if (suspiciousRows.length > 0) {
+        res.status(400).json({
+          message: "The snapshot contains transaction/legal text instead of holdings. Remove those rows and use Import Contract Note for transaction documents.",
+          code: "NON_HOLDING_ROWS",
+        });
         return;
       }
 
@@ -2416,25 +2516,32 @@ export async function registerRoutes(
         }
       }
 
-      const snapshot = await storage.createSnapshot({
-        asOfDate: asOfDate || new Date().toISOString().split("T")[0],
-        sourceName: sourceName || "Excel Upload",
-        totalValue: totalValue || null,
-        portfolioId: resolvedPortfolioId,
-      });
-
-      // Carry forward manually-entered purchase dates from the previous
-      // snapshot so a re-import doesn't erase them (incoming file value wins).
-      const priorDates = await buildEquityPriorDateMap(resolvedPortfolioId!, snapshot.id, snapshot.createdAt);
-
-      const holdingsToInsert = [];
+      const resolvedRows: Array<{ h: any; entityId: string | null; needsReview: boolean }> = [];
       for (const h of dedupedHoldings) {
         const { entityId, needsReview } = await resolveEntityId(h.entityName || "", userId, tenantId);
-        holdingsToInsert.push({
-          snapshotId: snapshot.id,
+        resolvedRows.push({ h, entityId, needsReview });
+      }
+
+      const { snapshot, createdHoldings } = await withTenantDbContext(userId, tenantId, async (tx) => {
+        await acquirePortfolioWriteLock(tx, tenantId, resolvedPortfolioId!);
+        const snapshot = await storage.createSnapshot({
+          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+          sourceName: sourceName || "Excel Upload",
+          totalValue: totalValue || null,
+          portfolioId: resolvedPortfolioId,
+        }, tx);
+
+        // Carry forward manually-entered purchase dates from the previous
+        // snapshot so a re-import doesn't erase them (incoming file value wins).
+        const priorDates = await buildEquityPriorDateMap(resolvedPortfolioId!, snapshot.id, snapshot.createdAt);
+        const createdHoldings = [];
+        for (const { h, entityId, needsReview } of resolvedRows) {
+          createdHoldings.push(await storage.createHolding({
+            snapshotId: snapshot.id,
           entityId,
           companyName: h.companyName,
           ticker: h.ticker || null,
+          isin: h.isin || null,
           exchange: h.exchange || null,
           market: h.market || null,
           currency: h.currency || null,
@@ -2453,10 +2560,10 @@ export async function registerRoutes(
           needsReview: h.needsReview || needsReview,
           rawHoldingText: h.rawHoldingText,
           rawRowJson: h.rawRowJson || null,
-        });
-      }
-
-      const createdHoldings = await storage.createHoldings(holdingsToInsert);
+          }, tx));
+        }
+        return { snapshot, createdHoldings };
+      });
 
       seedCompaniesFromHoldings().catch(() => {});
 
@@ -2483,21 +2590,26 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Snapshot not found" });
       }
 
-      // Source dates strictly from the snapshot that PRECEDES the target —
-      // a later snapshot (e.g. a repurchase) must never feed dates backwards.
-      const priorDates = await buildEquityPriorDateMap(portfolio.id, snapshotId, snapshot.createdAt);
-
-      const holdings = await storage.getHoldingsBySnapshot(snapshotId);
-      let filled = 0;
-      for (const h of holdings) {
-        if (h.purchaseDate) continue;
-        const date = priorDates.lookup(h.entityId, h.companyName, h.ticker);
-        if (date) {
-          await storage.updateHolding(h.id, { purchaseDate: date });
-          filled++;
+      const { filled, stillMissing } = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+        // Source dates strictly from the snapshot that PRECEDES the target —
+        // a later snapshot (e.g. a repurchase) must never feed dates backwards.
+        const priorDates = await buildEquityPriorDateMap(portfolio.id, snapshotId, snapshot.createdAt);
+        const holdings = await storage.getHoldingsBySnapshot(snapshotId, tx);
+        let filled = 0;
+        for (const h of holdings) {
+          if (h.purchaseDate) continue;
+          const date = priorDates.lookup(h.entityId, h.companyName, h.ticker);
+          if (date) {
+            await storage.updateHolding(h.id, { purchaseDate: date }, tx);
+            filled++;
+          }
         }
-      }
-      const stillMissing = holdings.filter(h => !h.purchaseDate).length - filled;
+        return {
+          filled,
+          stillMissing: holdings.filter(h => !h.purchaseDate).length - filled,
+        };
+      });
       res.json({ ok: true, filled, stillMissing });
     } catch (err: any) {
       console.error("[backfill-purchase-dates] Error:", err);
@@ -3249,7 +3361,10 @@ export async function registerRoutes(
       const result = parseExcelBuffer(excelBuffer);
 
       if (result.holdings.length === 0) {
-        res.status(400).json({ message: result.errors.join(", ") || "No holdings found in the uploaded file" });
+        res.status(400).json({
+          message: result.errors.join(", ") ||
+            "No valid holding rows were found. If this is a contract note, use Import Contract Note instead.",
+        });
         return;
       }
 
@@ -3982,10 +4097,10 @@ export async function registerRoutes(
     // rows), and SET LOCAL app.active_tenant_id satisfies the
     // trade_transactions RLS policies on the same connection.
     const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+    await acquirePortfolioWriteLock(tx, tenantId, portfolio!.id);
 
-    // Latest snapshot by createdAt (asOfDate is free text — never sort it).
-    const snaps = await storage.getSnapshotsByPortfolio(portfolio!.id, tx);
-    let snapshot = snaps.slice().sort((a, b) => new Date(b.createdAt as any).getTime() - new Date(a.createdAt as any).getTime())[0];
+    // Latest snapshot by full-precision createdAt (asOfDate is free text).
+    let snapshot = await getLatestPortfolioSnapshot(tx, portfolio!.id);
     if (!snapshot) {
       const asOf = todayStr;
       snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 }, tx);
@@ -4140,7 +4255,7 @@ export async function registerRoutes(
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
       if (row.contractNoteImportId) {
-        res.status(400).json({ message: "This entry came from a contract note import. Undo the import instead — that reverses the trades and their ledger entries together." });
+        res.status(400).json({ message: "This entry came from a contract note import. Reverse the import instead — that appends compensating entries and preserves the audit trail." });
         return;
       }
       await storage.deleteTradeTransaction(row.id, tx);
@@ -4159,7 +4274,7 @@ export async function registerRoutes(
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
       if (row.contractNoteImportId) {
-        res.status(400).json({ message: "This entry came from a contract note import. Undo the import instead — that reverses the trades and their ledger entries together." });
+        res.status(400).json({ message: "This entry came from a contract note import. Reverse the import instead — imported ledger rows are immutable." });
         return;
       }
 
@@ -4222,7 +4337,12 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const txns = await withTenantDbContext(getUserId(req), tenantId, async () =>
       storage.getTradeTransactions(tenantId));
-    const sells = txns.filter(t => t.action === "SELL" && t.realizedGain != null);
+    // A reversal of a SELL is an appended BUY row carrying the negative
+    // realised gain. Include it so summaries net to zero without mutating the
+    // original sale.
+    const realizedEntries = txns.filter(t =>
+      (t.action === "SELL" || !!t.reversalOfTransactionId) &&
+      t.realizedGain != null);
 
     // Indian financial year: Apr 1 – Mar 31. "2026-08-07" → "FY2026-27".
     const fyOf = (iso: string) => {
@@ -4233,7 +4353,7 @@ export async function registerRoutes(
     const byFy: Record<string, Record<string, number>> = {};
     const byHolding: Record<string, { name: string; currency: string; realizedGain: number; sellCount: number }> = {};
     const totals: Record<string, number> = {};
-    for (const t of sells) {
+    for (const t of realizedEntries) {
       const cur = t.currency || "INR";
       const fy = fyOf(t.tradeDate);
       byFy[fy] = byFy[fy] || {};
@@ -4241,7 +4361,7 @@ export async function registerRoutes(
       const key = `${t.name.toLowerCase()}::${cur}`;
       byHolding[key] = byHolding[key] || { name: t.name, currency: cur, realizedGain: 0, sellCount: 0 };
       byHolding[key].realizedGain += t.realizedGain || 0;
-      byHolding[key].sellCount += 1;
+      byHolding[key].sellCount += t.reversalOfTransactionId ? -1 : 1;
       totals[cur] = (totals[cur] || 0) + (t.realizedGain || 0);
     }
 
@@ -4277,12 +4397,14 @@ export async function registerRoutes(
       realized: { totals, byFinancialYear: byFy, byHolding: Object.values(byHolding).sort((a, b) => b.realizedGain - a.realizedGain) },
       unrealized,
       transactionCount: txns.length,
-      sellCount: sells.length,
+      sellCount: realizedEntries.reduce((count, row) =>
+        count + (row.reversalOfTransactionId ? -1 : 1), 0),
     });
   });
 
   // ─── Contract Note Import (direct stocks) ───────────
-  // Parse a broker contract note PDF into a trade preview. Nothing is written.
+  // Parse a broker contract note into a source-preserving trade preview.
+  // Nothing is written until the user reviews and confirms selected rows.
   app.post("/api/contract-notes/parse", upload.single("file"), async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -4291,30 +4413,67 @@ export async function registerRoutes(
       if (!file) return res.status(400).json({ message: "No file uploaded" });
       if (!await unlockReqPdfs(req, res, tenantId)) return;
 
-      const { parseContractNote } = await import("./contract-note-parser");
-      const result = await parseContractNote(file.buffer);
+      const requestedBucket = req.body?.bucket === "PROMOTER" || req.body?.bucket === "IIFL"
+        ? req.body.bucket
+        : null;
+      const requestedPortfolioId = typeof req.body?.portfolioId === "string"
+        ? req.body.portfolioId.trim()
+        : null;
+      if ((!requestedBucket && !requestedPortfolioId) || (requestedBucket && requestedPortfolioId)) {
+        return res.status(400).json({ message: "Choose exactly one destination book before parsing." });
+      }
+      if (requestedPortfolioId) {
+        const portfolio = await storage.getPortfolio(requestedPortfolioId);
+        if (!portfolio || portfolio.tenantId !== tenantId) {
+          return res.status(404).json({ message: "Destination portfolio not found" });
+        }
+        if (portfolio.type !== "DIRECT_EQUITY") {
+          return res.status(400).json({ message: "Contract notes can only be applied to direct equity portfolios" });
+        }
+      }
+      const destinationLabel = requestedPortfolioId
+        ? `PF:${requestedPortfolioId}`
+        : requestedBucket!;
 
-      // Flag re-uploads of an already imported note so the UI can warn upfront.
+      const { parseContractNoteFile } = await import("./contract-note-parser");
+      const result = await parseContractNoteFile(file.buffer, file.originalname, file.mimetype);
+
+      // Duplicate status is target/book-aware: the same source file may
+      // legitimately belong to a different direct-equity book.
       let alreadyImported = false;
-      if (result.noteNumber && result.tradeDate) {
+      const destinationKey = crypto.createHash("sha256")
+        .update(`dest:${tenantId}:${destinationLabel}`, "utf8").digest("hex");
+      if (result.fileHash || (result.noteNumber && result.tradeDate)) {
         const { contractNoteImports } = await import("@shared/schema");
-        const { and: andOp, eq: eqOp } = await import("drizzle-orm");
+        const { and: andOp, eq: eqOp, or: orOp } = await import("drizzle-orm");
         const { db } = await import("./db");
         const [existing] = await db.select().from(contractNoteImports).where(andOp(
           eqOp(contractNoteImports.tenantId, tenantId),
-          eqOp(contractNoteImports.noteNumber, result.noteNumber),
-          eqOp(contractNoteImports.tradeDate, result.tradeDate),
+          eqOp(contractNoteImports.destinationKey, destinationKey),
+          orOp(
+            ...(result.fileHash ? [eqOp(contractNoteImports.sourceFileHash, result.fileHash)] : []),
+            ...(result.noteNumber && result.tradeDate ? [andOp(
+              eqOp(contractNoteImports.noteNumber, result.noteNumber),
+              eqOp(contractNoteImports.tradeDate, result.tradeDate),
+            )] : []),
+          ),
         ));
         alreadyImported = !!existing;
       }
 
-      res.json({ ...result, alreadyImported });
+      const parseSessionId = cacheContractNoteParseSession({
+        tenantId,
+        userId: getUserId(req),
+        destinationLabel,
+        result,
+      });
+      res.json({ ...result, alreadyImported, parseSessionId });
     } catch (err: any) {
       if (err?.code === "PASSWORD_REQUIRED") {
         return res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
       }
       console.error("[contract-note-parse] Error:", err);
-      res.status(500).json({ message: err.message || "Failed to parse contract note" });
+      res.status(422).json({ message: err.message || "Failed to parse contract note" });
     }
   });
 
@@ -4327,52 +4486,149 @@ export async function registerRoutes(
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
 
       const bodySchema = sifZ.object({
-        broker: sifZ.string().trim().max(200).nullish(),
-        noteNumber: sifZ.string().trim().min(1).max(100),
-        tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        parseSessionId: sifZ.string().uuid(),
+        noteNumber: sifZ.string().trim().min(1).max(100).optional(),
+        tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
         portfolioId: sifZ.string().trim().min(1).max(100).optional(),
         entityName: sifZ.string().trim().max(200).nullish(),
-        trades: sifZ.array(sifZ.object({
-          name: sifZ.string().trim().min(1).max(300),
-          symbol: sifZ.string().trim().max(50).nullish(),
-          action: sifZ.enum(["BUY", "SELL"]),
-          quantity: sifZ.number().positive(),
-          price: sifZ.number().positive(),
-          netAmount: sifZ.number().positive(),
-        })).min(1).max(200),
+        selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).min(1).max(1000),
+        reviewedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).default([]),
       });
       const parsed = bodySchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid import payload", errors: parsed.error.flatten() });
       }
-      const { broker, noteNumber, tradeDate, bucket, portfolioId, entityName, trades } = parsed.data;
+      const {
+        parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityName,
+        selectedRowIds, reviewedRowIds,
+      } = parsed.data;
       if (!bucket && !portfolioId) return res.status(400).json({ message: "Either bucket or portfolioId is required" });
       if (bucket && portfolioId) return res.status(400).json({ message: "Provide either bucket or portfolioId, not both" });
+      if (new Set(selectedRowIds).size !== selectedRowIds.length) {
+        return res.status(400).json({ message: "The same parsed row was selected more than once." });
+      }
 
-      const [ty, tm, td] = tradeDate.split("-").map(Number);
+      const userId = getUserId(req);
+      const session = getContractNoteParseSession(parseSessionId);
+      if (!session || session.tenantId !== tenantId || session.userId !== userId) {
+        return res.status(410).json({
+          message: "This review session expired or is no longer available. Parse the source file again.",
+          code: "PARSE_SESSION_EXPIRED",
+        });
+      }
+      const destinationLabel = portfolioId ? `PF:${portfolioId}` : bucket!;
+      if (session.destinationLabel !== destinationLabel) {
+        return res.status(400).json({ message: "The reviewed rows belong to a different destination book." });
+      }
+      const tradesById = new Map(session.result.trades.map((trade) => [trade.rowId, trade]));
+      const trades = selectedRowIds.map((rowId) => tradesById.get(rowId));
+      if (trades.some((trade) => !trade)) {
+        return res.status(400).json({ message: "One or more selected rows are not part of this server review session." });
+      }
+      const authoritativeTrades = trades.filter((trade): trade is NonNullable<typeof trade> => !!trade);
+      const { findIneligibleContractNoteTrades } = await import("./contract-note-import-policy");
+      const ineligibleTrades = findIneligibleContractNoteTrades(authoritativeTrades);
+      if (ineligibleTrades.length > 0) {
+        return res.status(422).json({
+          message: `${ineligibleTrades.length} selected row(s) are not cash-equity trades and cannot be imported into Direct Equity.`,
+          code: "INELIGIBLE_ASSET_CLASS",
+          rows: ineligibleTrades.map(({ trade, reason }) => ({
+            rowId: trade.rowId,
+            name: trade.name,
+            reason,
+          })),
+        });
+      }
+      const reviewedSet = new Set(reviewedRowIds);
+      const documentNeedsReview =
+        !["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(session.result.documentType || "") ||
+        session.result.documentConfidence == null ||
+        session.result.documentConfidence < 0.8;
+      const unreviewed = authoritativeTrades.filter((trade) =>
+        (documentNeedsReview || trade.needsReview) && !reviewedSet.has(trade.rowId!));
+      if (unreviewed.length > 0) {
+        return res.status(422).json({
+          message: `${unreviewed.length} uncertain trade row(s) require explicit review before import.`,
+          code: "REVIEW_REQUIRED",
+        });
+      }
+
+      const parsedHeaderNote = String(session.result.noteNumber || "").trim();
+      const sourceNoteNumber = parsedHeaderNote && parsedHeaderNote.length <= 100
+        ? parsedHeaderNote
+        : null;
+      const sourceTradeDate = /^\d{4}-\d{2}-\d{2}$/.test(session.result.tradeDate || "")
+        ? session.result.tradeDate!
+        : null;
+      const effectiveNoteNumber = sourceNoteNumber || noteNumber;
+      const effectiveTradeDate = sourceTradeDate || tradeDate;
+      if (!effectiveNoteNumber || !effectiveTradeDate) {
+        return res.status(400).json({
+          message: "The source did not contain a complete note number/date. Enter the missing value before importing.",
+        });
+      }
+
+      const [ty, tm, td] = effectiveTradeDate.split("-").map(Number);
       const tdParsed = new Date(Date.UTC(ty, tm - 1, td));
       if (tdParsed.getUTCFullYear() !== ty || tdParsed.getUTCMonth() !== tm - 1 || tdParsed.getUTCDate() !== td) {
         return res.status(400).json({ message: "Trade date is not a valid calendar date" });
       }
       const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      if (tradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
+      if (effectiveTradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
 
-      const userId = getUserId(req);
+      if (entityName) {
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        if (!tenantEntities.some((entity: any) => entity.name === entityName)) {
+          return res.status(400).json({
+            message: "The selected family member is not an exact entity in this workspace.",
+            code: "ENTITY_REVIEW_REQUIRED",
+          });
+        }
+      }
       const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
+      const sourceMeta = {
+        sourceFileHash: session.result.fileHash,
+        parserVersion: session.result.parserVersion,
+        sourceFormat: session.result.sourceFormat,
+        documentType: session.result.documentType,
+        documentConfidence: session.result.documentConfidence,
+        identityDate: sourceTradeDate || `source:${session.result.fileHash}`,
+        sourceMetadata: {
+          ...session.result.sourceMetadata,
+          parsedHeader: {
+            broker: session.result.broker,
+            noteNumber: session.result.noteNumber,
+            tradeDate: session.result.tradeDate,
+            clientName: session.result.clientName,
+          },
+        },
+      };
+      const broker = session.result.broker;
       let outcome;
       if (portfolioId) {
         const portfolio = await storage.getPortfolio(portfolioId);
         if (!portfolio || portfolio.tenantId !== tenantId) return res.status(404).json({ message: "Portfolio not found" });
         if (portfolio.type !== "DIRECT_EQUITY") return res.status(400).json({ message: "Contract notes can only be applied to direct equity portfolios" });
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
-          applyContractNoteImportToPortfolio(tx, { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityName, trades }));
+          applyContractNoteImportToPortfolio(tx, {
+            tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
+            portfolio, entityName, trades: authoritativeTrades, sourceMeta,
+          }));
       } else {
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
-          applyContractNoteImport(tx, { tenantId, userId, broker, noteNumber, tradeDate, bucket: bucket!, entityName, trades }));
+          applyContractNoteImport(tx, {
+            tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
+            bucket: bucket!, entityName, trades: authoritativeTrades, sourceMeta,
+          }));
       }
 
-      res.json({ ok: true, imported: outcome.results.length, results: outcome.results });
+      res.json({
+        ok: true,
+        imported: outcome.results.length,
+        duplicatesSkipped: outcome.duplicatesSkipped || 0,
+        results: outcome.results,
+      });
     } catch (err: any) {
       if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
       console.error("[contract-note-import] Error:", err);
@@ -4396,17 +4652,22 @@ export async function registerRoutes(
       const rows = await db.select().from(contractNoteImports)
         .where(andOp(...conds))
         .orderBy(descOp(contractNoteImports.createdAt))
-        .limit(20);
-      res.json(rows);
+        .limit(50);
+      const reversedIds = new Set(rows
+        .map((row) => row.reversalOfImportId)
+        .filter((id): id is string => !!id));
+      res.json(rows
+        .filter((row) => !row.reversalOfImportId)
+        .slice(0, 20)
+        .map((row) => ({ ...row, reversed: reversedIds.has(row.id) })));
     } catch (err: any) {
       console.error("[contract-note-recent] Error:", err);
       res.status(500).json({ message: err.message || "Failed to list contract-note imports" });
     }
   });
 
-  // Undo a contract-note import: reverses the BUY/SELL holding mutations,
-  // deletes the note's ledger rows and its fingerprint — one tenant transaction.
-  // Blocked when later trades on the same stock make reversal ambiguous.
+  // Reverse a contract-note import with compensating, append-only ledger rows.
+  // Original imports, transactions and snapshots remain auditable.
   app.post("/api/contract-notes/:id/undo", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -12210,46 +12471,50 @@ Respond with ONLY valid JSON:
           });
         }
 
-        // Carry forward user-entered purchase dates from the previous snapshot
-        // so re-imports don't erase them (match by ISIN, else scheme/company name).
-        // Tenant-gated: legacy portfolios with a null tenantId are skipped so we
-        // never copy data across the tenant boundary.
-        const prevDateMap = portfolio.tenantId === tenantId
-          ? await buildPriorPurchaseDateMap(portfolio.id)
-          : emptyPriorCarry();
+        const { snapshot, createdHoldings } = await withTenantDbContext(userId, tenantId, async (tx) => {
+          await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+          // Carry forward user-entered purchase dates from the previous
+          // snapshot so re-imports don't erase them. Tenant-null legacy
+          // portfolios never source carry-forward data.
+          const prevDateMap = portfolio.tenantId === tenantId
+            ? await buildPriorPurchaseDateMap(portfolio.id)
+            : emptyPriorCarry();
 
-        const snapshot = await storage.createSnapshot({
-          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
-          sourceName: `CAS Import - ${dp.dpName}`,
-          totalValue: dp.totalValue || dp.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0),
-          portfolioId: portfolio.id,
+          const snapshot = await storage.createSnapshot({
+            asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+            sourceName: `CAS Import - ${dp.dpName}`,
+            totalValue: dp.totalValue || dp.holdings.reduce((s: number, h: any) => s + (h.currentValue || 0), 0),
+            portfolioId: portfolio.id,
+          }, tx);
+
+          const createdHoldings: any[] = [];
+          for (const h of dp.holdings) {
+            createdHoldings.push(await storage.createHolding({
+              snapshotId: snapshot.id,
+              entityId: null,
+              companyName: h.companyName,
+              ticker: h.ticker || null,
+              exchange: null,
+              market: "India",
+              currency: "INR",
+              accountId: `${dp.dpId}:${dp.clientId}`,
+              quantity: h.quantity,
+              lotSize: null,
+              avgCost: null,
+              allocationPct: null,
+              purchaseValue: null,
+              marketPrice: h.marketPrice,
+              currentValue: h.currentValue,
+              gainValue: null,
+              gainPct: null,
+              needsReview: false,
+              rawHoldingText: `ISIN: ${h.isin}`,
+              rawRowJson: { isin: h.isin, faceValue: h.faceValue },
+              purchaseDate: lookupPriorPurchaseDate(prevDateMap, h.isin, h.companyName),
+            }, tx));
+          }
+          return { snapshot, createdHoldings };
         });
-
-        const holdingsToInsert = dp.holdings.map((h: any) => ({
-          snapshotId: snapshot.id,
-          entityId: null,
-          companyName: h.companyName,
-          ticker: h.ticker || null,
-          exchange: null,
-          market: "India",
-          currency: "INR",
-          accountId: `${dp.dpId}:${dp.clientId}`,
-          quantity: h.quantity,
-          lotSize: null,
-          avgCost: null,
-          allocationPct: null,
-          purchaseValue: null,
-          marketPrice: h.marketPrice,
-          currentValue: h.currentValue,
-          gainValue: null,
-          gainPct: null,
-          needsReview: false,
-          rawHoldingText: `ISIN: ${h.isin}`,
-          rawRowJson: { isin: h.isin, faceValue: h.faceValue },
-          purchaseDate: lookupPriorPurchaseDate(prevDateMap, h.isin, h.companyName),
-        }));
-
-        const createdHoldings = await storage.createHoldings(holdingsToInsert);
 
         for (const h of dp.holdings) {
           if (h.ticker && h.companyName) {

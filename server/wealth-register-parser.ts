@@ -59,6 +59,76 @@ const TOP_LEVEL_SECTIONS = new Set([
   "real estate", "lrs", "total", "short term funds",
 ]);
 
+/**
+ * PDF-to-spreadsheet conversion can place contract-note footers and legal
+ * boilerplate in numeric columns. They are document text, never holdings.
+ */
+export function isLikelyNonHoldingText(value: unknown): boolean {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return true;
+  const lower = text.toLowerCase();
+  const legalPatterns = [
+    /\bcontract note\b/,
+    /\bsebi (?:registration|registered)\b/,
+    /\bterms (?:and|&) conditions\b/,
+    /\bsubject to (?:the )?jurisdiction\b/,
+    /\binvestor grievance\b/,
+    /\brisk disclosure\b/,
+    /\bunauthori[sz]ed transactions?\b/,
+    /\bstatutory lev(?:y|ies)\b/,
+    /\bexchange transaction charges?\b/,
+    /\bstamp duty\b/,
+    /\bnot (?:a )?tax invoice\b/,
+    /\bissued in pursuance\b/,
+    /\bregistered office\b/,
+    /\bmember of (?:nse|bse|mcx|stock exchange)\b/,
+    /\bplease verify (?:the )?(?:above|transactions?)\b/,
+    /\bcomplaints? may be (?:addressed|sent)\b/,
+    /\bwithout prejudice\b/,
+  ];
+  if (legalPatterns.some((pattern) => pattern.test(lower))) return true;
+
+  const words = text.split(/\s+/);
+  return text.length > 180 && words.length > 24 && /[.;:]/.test(text);
+}
+
+/** Detect a transaction document without depending on any broker's headings. */
+export function looksLikeContractNoteSpreadsheet(buffer: Buffer): boolean {
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer" });
+  } catch {
+    return false;
+  }
+  const text = workbook.SheetNames.slice(0, 3)
+    .flatMap((name) => {
+      const rows: any[][] = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
+        header: 1,
+        defval: "",
+        raw: false,
+      });
+      return rows.slice(0, 400).flatMap((row) => row.slice(0, 30));
+    })
+    .map((cell) => String(cell ?? "").trim())
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  if (!text) return false;
+  if (/\bcontract note\b/.test(text)) return true;
+
+  const semanticMarkers = [
+    /\border (?:no|number|id)\b/,
+    /\btrade (?:no|number|id)\b/,
+    /\bbuy\s*\/\s*sell\b|\bb\/s\b/,
+    /\bbrokerage\b/,
+    /\bnet (?:amount|obligation|payable|receivable)\b/,
+    /\bsettlement (?:no|number|id)\b/,
+    /\bexchange transaction charges?\b/,
+    /\btrade date\b/,
+  ];
+  return semanticMarkers.filter((pattern) => pattern.test(text)).length >= 3;
+}
+
 function extractIRR(val: any): number | null {
   if (typeof val === "number") return val;
   if (typeof val === "string") {
@@ -212,8 +282,8 @@ export function tryParseWealthRegister(buffer: Buffer): WealthRegisterResult | n
     const nameStr = String(nameRaw).trim();
     const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
 
-    // Skip "Total" and note rows
-    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+    // Skip totals, notes, contract-note footers and legal boilerplate.
+    if (nameLower === "total" || nameLower.startsWith("*-note") || isLikelyNonHoldingText(nameStr)) continue;
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;
@@ -397,7 +467,7 @@ export function parseWealthRegisterPms(buffer: Buffer): WealthPmsResult | null {
 
     const nameStr = String(nameRaw).trim();
     const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
-    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+    if (nameLower === "total" || nameLower.startsWith("*-note") || isLikelyNonHoldingText(nameStr)) continue;
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;
@@ -569,7 +639,7 @@ export function parseWealthRegisterAlternatives(buffer: Buffer): WealthAlternati
 
     const nameStr = String(nameRaw).trim();
     const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
-    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+    if (nameLower === "total" || nameLower.startsWith("*-note") || isLikelyNonHoldingText(nameStr)) continue;
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;
@@ -705,7 +775,7 @@ export function parseWealthRegisterRealEstate(buffer: Buffer): WealthRealEstateR
 
     const nameStr = String(nameRaw).trim();
     const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
-    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+    if (nameLower === "total" || nameLower.startsWith("*-note") || isLikelyNonHoldingText(nameStr)) continue;
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;
@@ -889,7 +959,7 @@ export function parseWealthRegisterEquityBucket(
 
     const nameStr = String(nameRaw).trim();
     const nameLower = nameStr.replace(/\n/g, " ").trim().toLowerCase();
-    if (nameLower === "total" || nameLower.startsWith("*-note")) continue;
+    if (nameLower === "total" || nameLower.startsWith("*-note") || isLikelyNonHoldingText(nameStr)) continue;
 
     const qty = row[COL_QTY];
     const hasQty = typeof qty === "number" && qty > 0;

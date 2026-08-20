@@ -162,7 +162,9 @@ export const equityHoldings = pgTable("equity_holdings", {
   entityId: varchar("entity_id").references(() => entities.id),
   companyName: text("company_name").notNull(),
   ticker: text("ticker"),
+  isin: text("isin"),
   exchange: text("exchange"),
+  series: text("series"),
   market: text("market"),
   currency: text("currency"),
   accountId: text("account_id"),
@@ -1058,6 +1060,10 @@ export const equityLineHoldings = pgTable("equity_line_holdings", {
   bucket: text("bucket").notNull(), // "PROMOTER" | "IIFL" | "CASH" | "STF"
   name: text("name").notNull(),
   entityName: text("entity_name"),
+  ticker: text("ticker"),
+  isin: text("isin"),
+  exchange: text("exchange"),
+  series: text("series"),
   quantity: real("quantity"),
   avgCost: real("avg_cost"),
   marketPrice: real("market_price"),
@@ -1067,6 +1073,9 @@ export const equityLineHoldings = pgTable("equity_line_holdings", {
   purchaseDate: text("purchase_date"),
   notes: text("notes"),
   source: text("source"),
+  needsReview: boolean("needs_review").default(false).notNull(),
+  rawHoldingText: text("raw_holding_text"),
+  rawRowJson: jsonb("raw_row_json"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
@@ -1208,17 +1217,41 @@ export const tradeTransactions = pgTable("trade_transactions", {
   portfolioType: text("portfolio_type"),
   entityId: varchar("entity_id").references(() => entities.id),
   entityName: text("entity_name"),
+  // Verbatim owner text from the broker document. `entityName` is the
+  // separately reviewed/canonical tenant entity; this field is never guessed.
+  originalEntityName: text("original_entity_name"),
   action: text("action").notNull(), // BUY | SELL
   name: text("name").notNull(),
   ticker: text("ticker"),
+  isin: text("isin"),
+  exchange: text("exchange"),
+  series: text("series"),
+  brokerTradeId: text("broker_trade_id"),
+  brokerOrderId: text("broker_order_id"),
   assetType: text("asset_type"), // equity | mutual_fund | foreign_stock
   quantity: real("quantity").notNull(),
   price: real("price"),
   amount: real("amount"), // quantity × price when price known
+  charges: real("charges"),
   avgCostAtSale: real("avg_cost_at_sale"), // SELL only
   realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity
   currency: text("currency").default("INR"),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  // Source/audit evidence retained exactly as extracted. Canonical fields
+  // above may be reviewed, but these originals remain append-only.
+  rawSourceText: text("raw_source_text"),
+  rawIdentifiers: jsonb("raw_identifiers").$type<Record<string, string | number | null> | null>(),
+  sourceFileHash: text("source_file_hash"),
+  parserVersion: text("parser_version"),
+  confidence: real("confidence"),
+  needsReview: boolean("needs_review").default(false).notNull(),
+  reviewReasons: jsonb("review_reasons").$type<string[] | null>(),
+  destinationKey: text("destination_key"),
+  rowFingerprint: text("row_fingerprint"),
+  // Audited corrections append an inverse transaction instead of altering or
+  // deleting the original row.
+  reversalOfTransactionId: varchar("reversal_of_transaction_id"),
+  reversalReason: text("reversal_reason"),
   // Set when the row came from a contract-note import — links the ledger row
   // to its contract_note_imports fingerprint so the whole note can be undone.
   contractNoteImportId: varchar("contract_note_import_id").references(() => contractNoteImports.id, { onDelete: "set null" }),
@@ -1227,6 +1260,7 @@ export const tradeTransactions = pgTable("trade_transactions", {
   index("idx_trade_transactions_tenant_id").on(t.tenantId),
   index("idx_trade_transactions_note_import").on(t.contractNoteImportId),
   index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
+  uniqueIndex("uq_trade_transactions_destination_row").on(t.tenantId, t.destinationKey, t.rowFingerprint),
 ]);
 
 export const insertTradeTransactionSchema = createInsertSchema(tradeTransactions).omit({ id: true, createdAt: true });
@@ -1249,6 +1283,17 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   // Family member the trades were applied under (used for entity-aware undo).
   entityName: text("entity_name"),
   tradesCount: integer("trades_count").notNull().default(0),
+  sourceFileHash: text("source_file_hash"),
+  parserVersion: text("parser_version"),
+  sourceFormat: text("source_format"),
+  documentType: text("document_type"),
+  documentConfidence: real("document_confidence"),
+  sourceMetadata: jsonb("source_metadata").$type<Record<string, any> | null>(),
+  destinationKey: text("destination_key"),
+  importFingerprint: text("import_fingerprint"),
+  // A correction is a new import linked to the original; the original import
+  // and all of its ledger rows remain intact.
+  reversalOfImportId: varchar("reversal_of_import_id"),
   // Exact pre-import state of every holding this note touched, captured inside
   // the import transaction: { prior: <full holding rows before mutation>,
   // createdIds: <ids of holdings the import created> }. Undo restores `prior`
@@ -1258,7 +1303,8 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (t) => [
   index("idx_contract_note_imports_tenant_id").on(t.tenantId),
-  uniqueIndex("uq_contract_note_imports_fingerprint").on(t.tenantId, t.noteNumber, t.tradeDate),
+  index("idx_contract_note_imports_reversal").on(t.reversalOfImportId),
+  uniqueIndex("uq_contract_note_imports_destination_fingerprint").on(t.tenantId, t.destinationKey, t.importFingerprint),
 ]);
 
 export type ContractNoteImport = typeof contractNoteImports.$inferSelect;

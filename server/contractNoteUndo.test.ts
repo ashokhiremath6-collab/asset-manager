@@ -1,9 +1,11 @@
-// Contract-note undo integration tests. Undo must be a TRUE reversal: every
-// touched holding restored to its exact pre-import row (including fields the
-// import doesn't recompute — purchase date, source, notes, IRR), holdings the
-// import created removed, ledger rows + fingerprint deleted. It must refuse
-// when later trades exist on a stock in the note, and it must serialize with
-// concurrent imports so the blocker check can never run against stale data.
+// Contract-note undo integration tests. Undo is APPEND-ONLY: the original
+// import fingerprint and ledger rows are preserved; a reversal import record
+// + inverse ledger rows are inserted. Every touched holding is restored to its
+// exact pre-import row (including fields the import doesn't recompute —
+// purchase date, source, notes, IRR); holdings the import created are removed.
+// Undo must refuse when later trades exist on a stock in the note, and must
+// serialize with concurrent imports so the blocker check can never run against
+// stale data.
 //
 // Run with: npx tsx --test server/contractNoteUndo.test.ts
 
@@ -44,6 +46,10 @@ const seedHolding = (over: Partial<typeof equityLineHoldings.$inferInsert> = {})
     bucket: "IIFL",
     name: `${TAG} Alpha Ltd`,
     entityName: "Ravi",
+    ticker: "ALPHA",
+    isin: "INE001A01036",
+    exchange: "NSE",
+    series: "EQ",
     quantity: 100,
     avgCost: 50,
     purchaseValue: 5000,
@@ -61,7 +67,14 @@ const runImport = (trades: any[], over: any = {}) =>
   withTenantDbContext(userId, tenantId, (tx) =>
     applyContractNoteImport(tx as any, {
       tenantId, userId, broker: "TestBroker", noteNumber: nextNote(),
-      tradeDate: "2026-08-10", bucket: "IIFL", entityName: "Ravi", trades, ...over,
+      tradeDate: "2026-08-10", bucket: "IIFL", entityName: "Ravi",
+      trades: trades.map((trade) =>
+        trade.name === `${TAG} Alpha Ltd` &&
+        !trade.isin &&
+        !(trade.symbol && trade.exchange && trade.series)
+          ? { ...trade, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ" }
+          : trade),
+      ...over,
     }));
 
 const runUndo = (noteId: string) =>
@@ -76,7 +89,7 @@ const wipe = async () => {
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
 };
 
-test("full-exit SELL undo restores the exact original holding row", async () => {
+test("full-exit SELL undo restores the exact original holding row (append-only)", async () => {
   await wipe();
   const orig = await seedHolding();
   const { noteImportId } = await runImport([
@@ -101,8 +114,19 @@ test("full-exit SELL undo restores the exact original holding row", async () => 
   assert.equal(h.notes, "original note");
   assert.equal(h.source, "Wealth Register Report");
   assert.equal(h.entityName, "Ravi");
-  assert.equal((await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId))).length, 0, "ledger rows removed");
-  assert.equal((await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId))).length, 0, "fingerprint removed");
+
+  // Append-only: original import + ledger row preserved; reversal import + inverse row inserted.
+  const allImports = await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  assert.equal(allImports.length, 2, "original + reversal import both present");
+  assert.ok(allImports.find((r) => r.id === noteImportId), "original import preserved");
+  assert.ok(allImports.find((r) => r.reversalOfImportId === noteImportId), "reversal import inserted");
+
+  const allLedger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
+  // 1 forward SELL + 1 inverse BUY.
+  assert.equal(allLedger.length, 2, "forward row + inverse reversal row both present");
+  const inverseRows = allLedger.filter((r) => r.reversalOfTransactionId != null);
+  assert.equal(inverseRows.length, 1, "one inverse reversal row");
+  assert.equal(inverseRows[0].action, "BUY", "inverse of SELL is BUY");
 });
 
 test("mixed BUY/SELL note (update + create + full exit) undoes to the exact prior state", async () => {
@@ -129,6 +153,12 @@ test("mixed BUY/SELL note (update + create + full exit) undoes to the exact prio
   assert.equal(h.purchaseDate, "2024-03-15");
   assert.equal(h.irrPct, 12.5);
   assert.equal(h.source, "Wealth Register Report");
+
+  // 3 forward rows + 3 inverse rows + original import + reversal import.
+  const allImports = await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  assert.equal(allImports.length, 2, "original + reversal import both present");
+  const allLedger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(allLedger.length, 6, "3 forward + 3 inverse rows");
 });
 
 test("undo is rejected when a later trade exists on a stock in the note", async () => {
@@ -147,8 +177,25 @@ test("undo is rejected when a later trade exists on a stock in the note", async 
     assert.match(err.message, /later trades exist/);
     return true;
   });
-  // Fingerprint and ledger rows must be untouched by the failed undo.
+  // The original import must be untouched by the failed undo.
   assert.equal((await db.select().from(contractNoteImports).where(eq(contractNoteImports.id, noteImportId))).length, 1);
+  // No reversal import should have been created.
+  const allImports = await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  assert.ok(!allImports.find((r) => r.reversalOfImportId === noteImportId), "no reversal created on blocked undo");
+});
+
+test("undo is rejected when already reversed", async () => {
+  await wipe();
+  await seedHolding();
+  const { noteImportId } = await runImport([
+    { name: `${TAG} Alpha Ltd`, symbol: null, action: "BUY", quantity: 10, price: 60, netAmount: 600 },
+  ]);
+  await runUndo(noteImportId);
+  await assert.rejects(runUndo(noteImportId), (err: any) => {
+    assert.equal(err.statusCode, 409);
+    assert.match(err.message, /already been reversed/);
+    return true;
+  });
 });
 
 test("undo serializes with a concurrent import — no stale blocker check", async () => {
@@ -183,13 +230,82 @@ test("undo serializes with a concurrent import — no stale blocker check", asyn
   });
 });
 
-test("undo then re-import is allowed (fingerprint removed)", async () => {
+test("duplicate note content blocked — row fingerprints prevent double counting", async () => {
+  await wipe();
+  await seedHolding({ name: `${TAG} Alpha Ltd`, quantity: 100, avgCost: 50, purchaseValue: 5000 });
+  const noteNumber = `${TAG}-dup`;
+  const trades = [{
+    name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036",
+    exchange: "NSE", series: "EQ", action: "BUY" as const,
+    quantity: 30, price: 60, netAmount: 1810,
+  }];
+  const doImport = () => withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImport(tx as any, {
+      tenantId, userId, broker: "Kotak", noteNumber, tradeDate: "2026-08-12",
+      bucket: "IIFL", entityName: "Ravi", trades,
+    }));
+  await doImport();
+  await assert.rejects(doImport(), (err: any) => {
+    assert.equal(err.statusCode, 409);
+    return true;
+  });
+  const h = await holdings();
+  const alpha = h.find((r) => r.name === `${TAG} Alpha Ltd`)!;
+  assert.equal(alpha.quantity, 130, "second import must not apply");
+});
+
+test("ambiguous ticker across conflicting ISINs throws 409 review error", async () => {
+  await wipe();
+  // Two holdings for 'Alpha' with different ISINs — simulates a data integrity issue.
+  await db.insert(equityLineHoldings).values({
+    bucket: "IIFL", name: `${TAG} Alpha Ltd`, entityName: "Ravi",
+    ticker: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ",
+    quantity: 50, avgCost: 50, purchaseValue: 2500, userId, tenantId,
+  });
+  await db.insert(equityLineHoldings).values({
+    bucket: "IIFL", name: `${TAG} Alpha Ltd`, entityName: "Ravi",
+    ticker: "ALPHA", isin: "INE001A01999", exchange: "NSE", series: "EQ",
+    quantity: 50, avgCost: 55, purchaseValue: 2750, userId, tenantId,
+  });
+  await assert.rejects(
+    runImport([{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", exchange: "NSE", series: "EQ", action: "BUY", quantity: 10, price: 60, netAmount: 600 }]),
+    (err: any) => {
+      assert.equal(err.statusCode, 409);
+      assert.match(err.message, /multiple holdings/);
+      return true;
+    },
+  );
+});
+
+test("identifier-less reviewed BUY never mutates an existing same-name holding", async () => {
   await wipe();
   await seedHolding();
-  const noteNumber = nextNote();
-  const trades = [{ name: `${TAG} Alpha Ltd`, symbol: null, action: "BUY" as const, quantity: 10, price: 60, netAmount: 600 }];
-  const first = await runImport(trades, { noteNumber });
-  await runUndo(first.noteImportId);
-  const again = await runImport(trades, { noteNumber });
-  assert.ok(again.noteImportId);
+  const result = await runImport([{
+    name: `${TAG} Alpha Limited`,
+    action: "BUY",
+    quantity: 10,
+    price: 60,
+    netAmount: 600,
+  }]);
+  assert.equal(result.results[0].applied, "created");
+  const rows = await holdings();
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((row) => row.isin === "INE001A01036")?.quantity, 100);
+});
+
+test("selected entity never falls back to an unassigned holding", async () => {
+  await wipe();
+  await db.insert(equityLineHoldings).values({
+    bucket: "IIFL", name: `${TAG} Alpha Ltd`, entityName: null,
+    ticker: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ",
+    quantity: 50, avgCost: 50, purchaseValue: 2500, userId, tenantId,
+  });
+  await runImport([{
+    name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036",
+    exchange: "NSE", series: "EQ", action: "BUY", quantity: 10, price: 60, netAmount: 600,
+  }]);
+  const rows = await holdings();
+  assert.equal(rows.length, 2, "a new exact-entity holding was created");
+  assert.equal(rows.find((row) => row.entityName == null)?.quantity, 50, "unassigned row untouched");
+  assert.equal(rows.find((row) => row.entityName === "Ravi")?.quantity, 10, "selected entity owns the import");
 });

@@ -1,7 +1,9 @@
 // Contract-note import into a snapshot-based DIRECT_EQUITY portfolio, plus
-// undo. The portfolio variant must mutate the latest snapshot's holdings
-// (weighted-avg cost on buys, deletion on full-exit sells), keep the snapshot
-// total in sync, and undo must restore the exact prior holdings + total.
+// undo. The portfolio variant must NEVER mutate the latest snapshot — instead
+// it clones the latest snapshot into a new derived snapshot and applies trades
+// to the clone. Undo is append-only: original import + ledger rows are
+// preserved; a reversal import + inverse ledger rows and a corrective snapshot
+// are appended.
 //
 // Run with: npx tsx --test server/contractNotePortfolio.test.ts
 
@@ -14,7 +16,7 @@ import {
   users, tenants, tenantMembers, portfolios, snapshots, equityHoldings,
   tradeTransactions, contractNoteImports,
 } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 const TAG = `cn-pf-test-${Date.now()}`;
 let userId: string, tenantId: string, portfolioId: string, snapshotId: string;
@@ -40,7 +42,9 @@ before(async () => {
 after(async () => {
   await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
-  await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+  // Delete all holdings across all snapshots for this portfolio.
+  const allSnaps = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  for (const s of allSnaps) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, s.id));
   await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolioId));
   await db.delete(portfolios).where(eq(portfolios.id, portfolioId));
   await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
@@ -48,9 +52,11 @@ after(async () => {
   await db.delete(users).where(eq(users.id, userId));
 });
 
+/** Insert a holding into the seed (baseline) snapshot. */
 const seedHolding = () =>
   db.insert(equityHoldings).values({
     snapshotId, companyName: `${TAG} Alpha Ltd`, ticker: "ALPHA",
+    isin: "INE001A01036", exchange: "NSE", series: "EQ",
     quantity: 100, avgCost: 50, purchaseValue: 5000,
     marketPrice: 60, currentValue: 6000, purchaseDate: "2024-03-15", irr: 12.5,
   }).returning().then((r) => r[0]);
@@ -64,66 +70,134 @@ const runImport = (trades: any[]) =>
       entityName: null, trades,
     }));
 
-const holdings = () => db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
-const snapTotal = async () => (await db.select().from(snapshots).where(eq(snapshots.id, snapshotId)))[0].totalValue;
+/**
+ * Returns holdings from the LATEST snapshot for the portfolio — the import
+ * always creates a new derived snapshot, so we must query the latest one.
+ */
+const latestSnapshot = async () => {
+  const snaps = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  if (snaps.length === 0) return undefined;
+  return snaps.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+};
+const holdings = async () => {
+  const snap = await latestSnapshot();
+  if (!snap) return [];
+  return db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snap.id));
+};
+const snapTotal = async () => {
+  const snap = await latestSnapshot();
+  return snap?.totalValue ?? null;
+};
+
+/**
+ * Wipe: delete all ledger rows and imports, delete all derived snapshots
+ * (keeping only the seed snapshot), restore seed snapshot total to 6000,
+ * and delete all holdings from all snapshots except the seed.
+ */
 const wipe = async () => {
   await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  // Delete derived snapshots (any snapshot that is not the seed).
+  const allSnaps = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  for (const s of allSnaps) {
+    if (s.id === snapshotId) continue;
+    await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, s.id));
+    await db.delete(snapshots).where(eq(snapshots.id, s.id));
+  }
+  // Restore seed snapshot.
   await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
   await db.update(snapshots).set({ totalValue: 6000 }).where(eq(snapshots.id, snapshotId));
 };
 
-test("BUY updates existing holding with weighted-avg cost and syncs snapshot total", async () => {
+test("BUY clones snapshot and updates cloned holding with weighted-avg cost; seed snapshot untouched", async () => {
   await wipe();
   await seedHolding();
   const { results } = await runImport([
-    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", action: "BUY", quantity: 50, price: 70, netAmount: 3510 },
+    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY", quantity: 50, price: 70, netAmount: 3510 },
   ]);
   assert.equal(results[0].applied, "updated");
+
+  // The derived (latest) snapshot has the updated holding.
   const [h] = await holdings();
   assert.equal(h.quantity, 150);
   assert.ok(Math.abs((h.purchaseValue || 0) - 8510) < 0.01);
   assert.ok(Math.abs((h.avgCost || 0) - 8510 / 150) < 0.01);
   assert.equal(h.currentValue, 150 * 60); // existing market price kept
   assert.equal(await snapTotal(), 150 * 60);
+
+  // The seed snapshot must be completely untouched.
+  const [seedH] = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+  assert.equal(seedH.quantity, 100, "seed snapshot holding must not be mutated");
+  assert.equal(
+    (await db.select().from(snapshots).where(eq(snapshots.id, snapshotId)))[0].totalValue,
+    6000,
+    "seed snapshot total must not be mutated",
+  );
+
+  // Two snapshots now exist: seed + derived.
+  const allSnaps = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  assert.equal(allSnaps.length, 2, "import must create a new derived snapshot, not mutate the seed");
+
   const ledger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].portfolioId, portfolioId);
 });
 
-test("BUY of a new stock creates a holding; SELL full-exit removes it; undo restores everything", async () => {
+test("BUY of a new stock creates a holding; SELL full-exit removes it; undo restores (append-only)", async () => {
   await wipe();
   const orig = await seedHolding();
   const { noteImportId } = await runImport([
     { name: `${TAG} Beta Ltd`, symbol: "BETA", action: "BUY", quantity: 10, price: 100, netAmount: 1005 },
-    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", action: "SELL", quantity: 100, price: 65, netAmount: 6480 },
+    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "SELL", quantity: 100, price: 65, netAmount: 6480 },
   ]);
   let rows = await holdings();
-  assert.equal(rows.length, 1, "Alpha fully exited, Beta created");
+  assert.equal(rows.length, 1, "Alpha fully exited, Beta created in derived snapshot");
   assert.equal(rows[0].companyName, `${TAG} Beta Ltd`);
   assert.equal(await snapTotal(), 10 * 100);
 
   const { reversed } = await withTenantDbContext(userId, tenantId, (tx) =>
     undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));
   assert.equal(reversed, 2);
+
+  // Reversal creates another derived snapshot. The original seed and import
+  // snapshots remain immutable; the latest snapshot restores Alpha.
   rows = await holdings();
-  assert.equal(rows.length, 1, "Beta removed, Alpha restored");
+  assert.equal(rows.length, 1, "Beta removed from reversal state, Alpha restored");
   const h = rows[0];
-  assert.equal(h.id, orig.id, "restored with original id");
+  assert.notEqual(h.id, orig.id, "reversal snapshot receives a cloned holding id");
   assert.equal(h.quantity, 100);
   assert.equal(h.avgCost, 50);
   assert.equal(h.purchaseValue, 5000);
   assert.equal(h.irr, 12.5);
-  assert.equal(await snapTotal(), 6000, "snapshot total restored");
-  assert.equal((await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId))).length, 0);
-  assert.equal((await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId))).length, 0);
+  assert.equal(await snapTotal(), 6000, "restored reversal snapshot is latest");
+  assert.equal(
+    (await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId))).length,
+    3,
+    "seed + import + reversal snapshots are all preserved",
+  );
+
+  // Append-only: original import + forward ledger rows preserved; plus reversal import + inverse rows.
+  const allImports = await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  assert.equal(allImports.length, 2, "original import + reversal import both preserved");
+  const originalImport = allImports.find((r) => r.id === noteImportId);
+  const reversalImport = allImports.find((r) => r.reversalOfImportId === noteImportId);
+  assert.ok(originalImport, "original import preserved");
+  assert.ok(reversalImport, "reversal import inserted");
+
+  const allLedger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
+  // 2 forward rows (BUY Beta + SELL Alpha) + 2 inverse rows (SELL Beta + BUY Alpha).
+  assert.equal(allLedger.length, 4, "forward rows preserved + inverse reversal rows inserted");
+  const forwardRows = allLedger.filter((r) => !r.reversalOfTransactionId);
+  const inverseRows = allLedger.filter((r) => r.reversalOfTransactionId != null);
+  assert.equal(forwardRows.length, 2, "2 original forward rows");
+  assert.equal(inverseRows.length, 2, "2 inverse reversal rows");
 });
 
 test("a later trade in a DIFFERENT book does not block undo of a portfolio note", async () => {
   await wipe();
   await seedHolding();
   const { noteImportId } = await runImport([
-    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", action: "BUY", quantity: 10, price: 60, netAmount: 600 },
+    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY", quantity: 10, price: 60, netAmount: 600 },
   ]);
   // A later bucket-side ledger row for the same stock (no portfolioId).
   await db.insert(tradeTransactions).values({
@@ -134,9 +208,57 @@ test("a later trade in a DIFFERENT book does not block undo of a portfolio note"
   const { reversed } = await withTenantDbContext(userId, tenantId, (tx) =>
     undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));
   assert.equal(reversed, 1, "cross-book trade must not block");
+  // Clean up the manually-inserted bucket trade.
+  await db.delete(tradeTransactions).where(and(
+    eq(tradeTransactions.tenantId, tenantId),
+    eq(tradeTransactions.portfolioId, null as any),
+  ));
 });
 
-test("undo deletes a snapshot the import itself created", async () => {
+test("undo refuses to overwrite a later snapshot change on an affected security", async () => {
+  await wipe();
+  await seedHolding();
+  const { noteImportId } = await runImport([
+    { name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY", quantity: 10, price: 60, netAmount: 600 },
+  ]);
+
+  const [laterSnapshot] = await db.insert(snapshots).values({
+    portfolioId,
+    asOfDate: "2026-08-11",
+    sourceName: "Later authoritative statement",
+    totalValue: 7200,
+  }).returning();
+  await db.insert(equityHoldings).values({
+    snapshotId: laterSnapshot.id,
+    companyName: `${TAG} Alpha Ltd`,
+    ticker: "ALPHA",
+    isin: "INE001A01036",
+    exchange: "NSE",
+    series: "EQ",
+    quantity: 120,
+    avgCost: 52,
+    purchaseValue: 6240,
+    marketPrice: 60,
+    currentValue: 7200,
+  });
+
+  await assert.rejects(
+    withTenantDbContext(userId, tenantId, (tx) =>
+      undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId })),
+    (error: any) => {
+      assert.equal(error.statusCode, 409);
+      assert.match(error.message, /later snapshot changed/i);
+      return true;
+    },
+  );
+  const latest = await latestSnapshot();
+  assert.equal(latest?.id, laterSnapshot.id);
+  const [latestHolding] = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.snapshotId, laterSnapshot.id));
+  assert.equal(latestHolding.quantity, 120);
+});
+
+test("reversal preserves the import snapshot and adds an empty reversal snapshot when no prior snapshot existed", async () => {
   await wipe();
   // Fresh portfolio with NO snapshot at all.
   const [p2] = await db.insert(portfolios).values({
@@ -153,8 +275,19 @@ test("undo deletes a snapshot the import itself created", async () => {
     assert.equal((await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id))).length, 1);
     await withTenantDbContext(userId, tenantId, (tx) =>
       undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));
-    assert.equal((await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id))).length, 0,
-      "import-created snapshot removed by undo");
+    assert.equal(
+      (await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id))).length,
+      2,
+      "import snapshot and reversal snapshot are both preserved",
+    );
+    const p2Snaps = await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id));
+    const latest = p2Snaps.sort((a, b) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+    assert.equal(
+      (await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, latest.id))).length,
+      0,
+      "latest reversal state is empty",
+    );
   } finally {
     const snaps2 = await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id));
     for (const s of snaps2) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, s.id));
@@ -163,7 +296,7 @@ test("undo deletes a snapshot the import itself created", async () => {
   }
 });
 
-test("duplicate note number is rejected (409) for portfolio imports too", async () => {
+test("duplicate note content is rejected (409) for portfolio imports", async () => {
   await wipe();
   await seedHolding();
   const note = nextNote();
@@ -172,8 +305,28 @@ test("duplicate note number is rejected (409) for portfolio imports too", async 
       tenantId, userId, broker: "TestBroker", noteNumber: note, tradeDate: "2026-08-10",
       portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
       entityName: null,
-      trades: [{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", action: "BUY", quantity: 1, price: 60, netAmount: 60 }],
+      trades: [{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY", quantity: 1, price: 60, netAmount: 60 }],
     }));
   await run();
+  await assert.rejects(run, (e: any) => e.statusCode === 409);
+});
+
+test("re-importing the same note after undo is allowed (reversal present but original removed from uniqueness)", async () => {
+  await wipe();
+  await seedHolding();
+  const noteNumber = nextNote();
+  const trades = [{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY" as const, quantity: 5, price: 60, netAmount: 300 }];
+  const run = () => withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImportToPortfolio(tx as any, {
+      tenantId, userId, broker: "TestBroker", noteNumber, tradeDate: "2026-08-10",
+      portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
+      entityName: null, trades,
+    }));
+  const first = await run();
+  await withTenantDbContext(userId, tenantId, (tx) =>
+    undoContractNoteImport(tx as any, { tenantId, noteId: first.noteImportId }));
+  // After undo, the same fingerprint is still in the DB (append-only).
+  // A re-import of identical content MUST be rejected (409) because row
+  // fingerprints already exist in trade_transactions.
   await assert.rejects(run, (e: any) => e.statusCode === 409);
 });

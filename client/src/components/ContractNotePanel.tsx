@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,13 +6,13 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Upload } from "lucide-react";
+import { AlertTriangle, Loader2, Upload } from "lucide-react";
 
 /**
- * Shared contract-note import panel: upload a broker contract note PDF,
+ * Shared contract-note import panel: upload a broker contract note,
  * review the extracted trades, and confirm — trades are added to the trade
  * ledger and the matching equity-line holdings (PROMOTER or IIFL bucket)
- * are updated automatically. Includes recent imports with one-click Undo.
+ * are updated automatically. Includes recent imports with an auditable reversal.
  */
 
 function fmtINR(val: number | null | undefined) {
@@ -31,10 +31,25 @@ function fmtQty(val: number | null | undefined) {
 type ContractNoteTrade = {
   name: string;
   symbol: string | null;
+  originalName?: string | null;
+  isin?: string | null;
+  exchange?: string | null;
+  series?: string | null;
+  tradeId?: string | null;
+  orderId?: string | null;
+  originalEntityName?: string | null;
   action: "BUY" | "SELL";
   quantity: number;
   price: number;
   netAmount: number;
+  charges?: number | null;
+  rawSourceText?: string | null;
+  sourceRows?: string[];
+  rawIdentifiers?: Record<string, string | number | null> | null;
+  confidence?: number | null;
+  needsReview?: boolean;
+  reviewReasons?: string[];
+  rowId: string;
 };
 
 type ContractNoteParse = {
@@ -45,6 +60,13 @@ type ContractNoteParse = {
   trades: ContractNoteTrade[];
   warnings: string[];
   alreadyImported: boolean;
+  fileHash?: string | null;
+  parserVersion?: string | null;
+  sourceFormat?: string | null;
+  documentType?: string | null;
+  documentConfidence?: number | null;
+  sourceMetadata?: Record<string, unknown> | null;
+  parseSessionId: string;
 };
 
 type RecentContractNote = {
@@ -56,6 +78,7 @@ type RecentContractNote = {
   entityName: string | null;
   tradesCount: number;
   createdAt: string;
+  reversed?: boolean;
 };
 
 export type ContractNoteBucket = "PROMOTER" | "IIFL";
@@ -65,8 +88,8 @@ export type ContractNoteTarget =
   | { bucket: ContractNoteBucket }
   | { portfolioId: string };
 
-// Recent contract-note imports for this target, each with a one-click Undo
-// that reverses the holding mutations and removes the ledger rows + fingerprint.
+// Recent contract-note imports for this target. Reversal appends compensating
+// ledger entries; it never removes the original audit trail.
 export function RecentContractNotes({ target, invalidateKeys = [] }: { target: ContractNoteTarget; invalidateKeys?: string[] }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -83,11 +106,11 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
     mutationFn: async (id: string) => {
       const res = await fetch(`/api/contract-notes/${id}/undo`, { method: "POST", credentials: "include" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Undo failed");
+      if (!res.ok) throw new Error(data.message || "Reversal failed");
       return data;
     },
     onSuccess: (data) => {
-      toast({ title: "Import undone", description: `Reversed ${data.reversed} trade${data.reversed === 1 ? "" : "s"} — holdings and ledger restored.` });
+      toast({ title: "Reversal recorded", description: `Added ${data.reversed} compensating trade${data.reversed === 1 ? "" : "s"} and restored current holdings.` });
       queryClient.invalidateQueries({ queryKey: [recentKey] });
       for (const k of invalidateKeys) queryClient.invalidateQueries({ queryKey: [k] });
       queryClient.invalidateQueries({ queryKey: ["/api/trade-transactions"] });
@@ -95,7 +118,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
       queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
     },
     onError: (err: any) => {
-      toast({ title: "Cannot undo", description: err.message, variant: "destructive" });
+      toast({ title: "Cannot reverse", description: err.message, variant: "destructive" });
     },
     onSettled: () => setUndoingId(null),
   });
@@ -115,15 +138,16 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               <div className="text-muted-foreground">
                 {n.tradesCount} trade{n.tradesCount === 1 ? "" : "s"}
                 {n.entityName ? ` · ${n.entityName}` : ""}
+                {n.reversed ? " · Reversed" : ""}
               </div>
             </div>
             <Button
               variant="outline"
               size="sm"
               className="shrink-0 h-7 text-xs"
-              disabled={undoMutation.isPending}
+              disabled={undoMutation.isPending || n.reversed}
               onClick={() => {
-                if (confirm(`Undo contract note ${n.noteNumber} (${n.tradeDate})? This reverses its holding changes and removes its ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"}.`)) {
+                if (confirm(`Reverse contract note ${n.noteNumber} (${n.tradeDate})? This adds compensating entries and preserves the original ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"} for audit.`)) {
                   setUndoingId(n.id);
                   undoMutation.mutate(n.id);
                 }
@@ -131,7 +155,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               data-testid={`button-undo-note-${n.id}`}
             >
               {undoMutation.isPending && undoingId === n.id ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
-              Undo
+              {n.reversed ? "Reversed" : "Reverse"}
             </Button>
           </div>
         ))}
@@ -140,10 +164,11 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
   );
 }
 
-export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
+export function ContractNotePanel({ target, invalidateKeys = [], onDone, initialFile }: {
   target: ContractNoteTarget;
   invalidateKeys?: string[];
   onDone: () => void;
+  initialFile?: File | null;
 }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -156,14 +181,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
   const [noteNumber, setNoteNumber] = useState("");
   const [tradeDate, setTradeDate] = useState("");
   const [entityName, setEntityName] = useState("");
+  const lastInitialFile = useRef<File | null>(null);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const parseFile = async (file: File) => {
     setFileName(file.name);
     setParsing(true);
     setParsed(null);
@@ -171,17 +195,29 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
       const fd = new FormData();
       fd.append("file", file);
       if (password) fd.append("password", password);
+      if ("bucket" in target) fd.append("bucket", target.bucket);
+      else fd.append("portfolioId", target.portfolioId);
       const res = await fetch("/api/contract-notes/parse", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Could not read the contract note");
       const p: ContractNoteParse = data;
       if (p.trades.length === 0) {
-        toast({ title: "No trades found", description: "Couldn't detect any stock trades in that PDF.", variant: "destructive" });
+        toast({ title: "No trades found", description: "Couldn't detect any direct-equity trades in that file.", variant: "destructive" });
       }
       setParsed(p);
-      setSelected(p.trades.map(() => true));
+      const acceptedDocumentType = p.documentType === "CONTRACT_NOTE" ||
+        p.documentType === "STATEMENT_OF_TRADES";
+      setSelected(p.trades.map((trade) =>
+        !trade.needsReview &&
+        acceptedDocumentType &&
+        p.documentConfidence != null &&
+        p.documentConfidence >= 0.8
+      ));
       setNoteNumber(p.noteNumber || "");
       setTradeDate(p.tradeDate || "");
+      if (p.clientName && entities.some((entity) => entity.name === p.clientName)) {
+        setEntityName(p.clientName);
+      }
     } catch (err: any) {
       toast({ title: "Parse failed", description: err.message, variant: "destructive" });
     } finally {
@@ -189,6 +225,19 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
       if (fileRef.current) fileRef.current.value = "";
     }
   };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) await parseFile(file);
+  };
+
+  useEffect(() => {
+    if (!initialFile || lastInitialFile.current === initialFile) return;
+    lastInitialFile.current = initialFile;
+    void parseFile(initialFile);
+    // parseFile intentionally runs only for a newly supplied File object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
 
@@ -204,17 +253,29 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          broker: parsed.broker,
+          parseSessionId: parsed.parseSessionId,
           noteNumber: noteNumber.trim(),
           tradeDate,
           ...("bucket" in target ? { bucket: target.bucket } : { portfolioId: target.portfolioId }),
           entityName: entityName || null,
-          trades: chosen,
+          selectedRowIds: chosen.map((trade) => trade.rowId),
+          reviewedRowIds: chosen
+            .filter((trade) =>
+              !!trade.needsReview ||
+              !["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(parsed.documentType || "") ||
+              parsed.documentConfidence == null ||
+              parsed.documentConfidence < 0.8)
+            .map((trade) => trade.rowId),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Import failed");
-      toast({ title: `Imported ${data.imported} trade${data.imported === 1 ? "" : "s"}`, description: "Ledger and holdings updated." });
+      toast({
+        title: `Imported ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
+        description: data.duplicatesSkipped
+          ? `${data.duplicatesSkipped} duplicate fill${data.duplicatesSkipped === 1 ? " was" : "s were"} skipped.`
+          : "Ledger updated and a new holdings snapshot was created.",
+      });
       onDone();
     } catch (err: any) {
       toast({ title: "Import failed", description: err.message, variant: "destructive" });
@@ -227,11 +288,11 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label>Contract note PDF</Label>
-          <input ref={fileRef} type="file" accept=".pdf" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
+          <Label>Contract note file</Label>
+          <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
           <Button variant="outline" className="w-full justify-start" onClick={() => fileRef.current?.click()} disabled={parsing} data-testid="button-choose-contract-note">
             {parsing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
-            {fileName || "Choose PDF"}
+            {fileName || "Choose PDF, CSV or Excel"}
           </Button>
         </div>
         <div className="space-y-1.5">
@@ -247,17 +308,35 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
               This contract note looks like it was already imported — confirming again will be blocked to prevent double-counting.
             </div>
           )}
+          {(parsed.documentConfidence == null || parsed.documentConfidence < 0.8) && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              Document type is uncertain
+              {parsed.documentConfidence != null ? ` (${Math.round(parsed.documentConfidence * 100)}% confidence)` : ""}.
+              {" "}No rows were selected automatically.
+            </div>
+          )}
           {parsed.warnings.map((w, i) => (
             <div key={i} className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{w}</div>
           ))}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="space-y-1.5">
               <Label>Note number</Label>
-              <Input value={noteNumber} onChange={(e) => setNoteNumber(e.target.value)} data-testid="input-note-number" />
+              <Input
+                value={noteNumber}
+                onChange={(e) => setNoteNumber(e.target.value)}
+                readOnly={!!parsed.noteNumber}
+                data-testid="input-note-number"
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Trade date</Label>
-              <Input type="date" value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} data-testid="input-trade-date" />
+              <Input
+                type="date"
+                value={tradeDate}
+                onChange={(e) => setTradeDate(e.target.value)}
+                readOnly={!!parsed.tradeDate}
+                data-testid="input-trade-date"
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Family member (optional)</Label>
@@ -280,6 +359,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
                 <tr className="text-left">
                   <th className="px-2 py-1.5 w-8"></th>
                   <th className="px-2 py-1.5 font-semibold">Stock</th>
+                  <th className="px-2 py-1.5 font-semibold">Identifiers</th>
                   <th className="px-2 py-1.5 font-semibold">Side</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Qty</th>
                   <th className="px-2 py-1.5 font-semibold text-right">Price</th>
@@ -288,13 +368,34 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone }: {
               </thead>
               <tbody>
                 {parsed.trades.map((t, i) => (
-                  <tr key={i} className="border-t" data-testid={`row-cn-trade-${i}`}>
+                  <tr key={i} className={`border-t ${t.needsReview ? "bg-amber-500/5" : ""}`} data-testid={`row-cn-trade-${i}`}>
                     <td className="px-2 py-1.5">
                       <input type="checkbox" checked={selected[i]} onChange={(e) => setSelected((s) => s.map((v, j) => (j === i ? e.target.checked : v)))} data-testid={`checkbox-cn-trade-${i}`} />
                     </td>
                     <td className="px-2 py-1.5">
                       <div className="font-medium">{t.name}</div>
-                      {t.symbol && <div className="text-muted-foreground">{t.symbol}</div>}
+                      {t.originalName && t.originalName !== t.name && <div className="text-muted-foreground">Source: {t.originalName}</div>}
+                      {t.needsReview && (
+                        <div className="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                          <AlertTriangle className="size-3" />
+                          Review required
+                        </div>
+                      )}
+                      {t.reviewReasons?.map((reason) => (
+                        <div key={reason} className="text-[10px] text-amber-700 dark:text-amber-400">{reason}</div>
+                      ))}
+                      {t.rawSourceText && (
+                        <div className="mt-1 max-w-sm truncate text-[10px] text-muted-foreground" title={t.rawSourceText}>
+                          Source: {t.rawSourceText}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-2 py-1.5 text-muted-foreground">
+                      {t.isin && <div className="font-mono">{t.isin}</div>}
+                      {(t.exchange || t.symbol || t.series) && (
+                        <div>{[t.exchange, t.symbol, t.series].filter(Boolean).join(" · ")}</div>
+                      )}
+                      {!t.isin && !t.symbol && <div>Not supplied</div>}
                     </td>
                     <td className="px-2 py-1.5">
                       <Badge variant="outline" className={t.action === "BUY" ? "text-emerald-700 border-emerald-300" : "text-red-700 border-red-300"}>{t.action}</Badge>

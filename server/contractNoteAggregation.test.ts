@@ -1,8 +1,5 @@
-// Multi-trade contract-note import totalling tests. A note with several
-// securities (one of them aggregated from multiple partial fills by the
-// parser) must update each holding exactly once: BUY merges use weighted-avg
-// cost off netAmount (no double counting), SELLs reduce at the prior avg cost,
-// and new securities are created with avgCost = netAmount / quantity.
+// Multi-fill contract-note import tests. Every source fill remains a ledger
+// row, while sequential holding arithmetic must still produce exact totals.
 //
 // Run with: npx tsx --test server/contractNoteAggregation.test.ts
 
@@ -69,36 +66,34 @@ const holdingsByName = async () => {
 const near = (a: number | null, b: number, msg: string) =>
   assert.ok(a != null && Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 1e-6), `${msg}: got ${a}, expected ~${b}`);
 
-test("multi-security note (parser-aggregated partial fills) updates each holding exactly once", async () => {
+test("multi-security note preserves every fill and produces correct final holdings", async () => {
   await wipe();
   // Existing positions before the note.
-  await seed({ name: `${TAG} Reliance Industries Ltd`, quantity: 100, avgCost: 2500, purchaseValue: 250000, marketPrice: 2800, currentValue: 280000 });
-  await seed({ name: `${TAG} HDFC Bank Ltd`, quantity: 500, avgCost: 1500, purchaseValue: 750000, marketPrice: 1600, currentValue: 800000 });
-  await seed({ name: `${TAG} ITC Ltd`, quantity: 300, avgCost: 400, purchaseValue: 120000, marketPrice: 440, currentValue: 132000 });
+  await seed({ name: `${TAG} Reliance Industries Ltd`, ticker: "RELIANCE", isin: "INE002A01018", exchange: "NSE", series: "EQ", quantity: 100, avgCost: 2500, purchaseValue: 250000, marketPrice: 2800, currentValue: 280000 });
+  await seed({ name: `${TAG} HDFC Bank Ltd`, ticker: "HDFCBANK", isin: "INE040A01034", exchange: "NSE", series: "EQ", quantity: 500, avgCost: 1500, purchaseValue: 750000, marketPrice: 1600, currentValue: 800000 });
+  await seed({ name: `${TAG} ITC Ltd`, ticker: "ITC", isin: "INE154A01025", exchange: "NSE", series: "EQ", quantity: 300, avgCost: 400, purchaseValue: 120000, marketPrice: 440, currentValue: 132000 });
 
-  // End-to-end through the parser's deterministic normalization: raw
-  // un-aggregated fill rows (as the LLM might return them) are normalized —
-  // RELIANCE 3 BUY fills → 300 @ WAP, HDFC 2 SELL fills → 200 @ WAP — and the
-  // normalized trades are the exact payload the importer receives.
+  // End-to-end through deterministic normalization: all eight source fills
+  // stay independent and are applied sequentially.
   const rawFills = [
-    { name: `${TAG} Reliance Industries Ltd`, symbol: null, action: "BUY", quantity: 100, price: 2850, netAmount: 286276.86 },
-    { name: `${TAG} Reliance Industries Ltd`, symbol: null, action: "BUY", quantity: 150, price: 2852, netAmount: 429716.17 },
-    { name: `${TAG} Reliance Industries Ltd`, symbol: null, action: "BUY", quantity: 50, price: 2855, netAmount: 142837.56 },
-    { name: `${TAG} Tata Motors Ltd`, symbol: null, action: "BUY", quantity: 200, price: 975.5, netAmount: 195848.11 },
-    { name: `${TAG} HDFC Bank Ltd`, symbol: null, action: "SELL", quantity: 80, price: 1640, netAmount: 130791.14 },
-    { name: `${TAG} HDFC Bank Ltd`, symbol: null, action: "SELL", quantity: 120, price: 1642.5, netAmount: 196250.00 },
-    { name: `${TAG} Infosys Ltd`, symbol: null, action: "BUY", quantity: 60, price: 1520, netAmount: 91549.70 },
-    { name: `${TAG} ITC Ltd`, symbol: null, action: "SELL", quantity: 300, price: 445.25, netAmount: 133062.81 },
+    { name: `${TAG} Reliance Industries Ltd`, symbol: "RELIANCE", isin: "INE002A01018", exchange: "NSE", series: "EQ", action: "BUY", quantity: 100, price: 2850, netAmount: 286276.86 },
+    { name: `${TAG} Reliance Industries Ltd`, symbol: "RELIANCE", isin: "INE002A01018", exchange: "NSE", series: "EQ", action: "BUY", quantity: 150, price: 2852, netAmount: 429716.17 },
+    { name: `${TAG} Reliance Industries Ltd`, symbol: "RELIANCE", isin: "INE002A01018", exchange: "NSE", series: "EQ", action: "BUY", quantity: 50, price: 2855, netAmount: 142837.56 },
+    { name: `${TAG} Tata Motors Ltd`, symbol: "TATAMOTORS", isin: "INE155A01022", exchange: "NSE", series: "EQ", action: "BUY", quantity: 200, price: 975.5, netAmount: 195848.11 },
+    { name: `${TAG} HDFC Bank Ltd`, symbol: "HDFCBANK", isin: "INE040A01034", exchange: "NSE", series: "EQ", action: "SELL", quantity: 80, price: 1640, netAmount: 130791.14 },
+    { name: `${TAG} HDFC Bank Ltd`, symbol: "HDFCBANK", isin: "INE040A01034", exchange: "NSE", series: "EQ", action: "SELL", quantity: 120, price: 1642.5, netAmount: 196250.00 },
+    { name: `${TAG} Infosys Ltd`, symbol: "INFY", isin: "INE009A01021", exchange: "NSE", series: "EQ", action: "BUY", quantity: 60, price: 1520, netAmount: 91549.70 },
+    { name: `${TAG} ITC Ltd`, symbol: "ITC", isin: "INE154A01025", exchange: "NSE", series: "EQ", action: "SELL", quantity: 300, price: 445.25, netAmount: 133062.81 },
   ];
   const { trades: normalized } = normalizeParsedTrades(rawFills);
-  assert.equal(normalized.length, 5, "8 raw fills normalize to 5 trades");
-  const relTrade = normalized.find((t) => t.name.includes("Reliance"))!;
-  assert.equal(relTrade.quantity, 300);
+  assert.equal(normalized.length, 8, "every source fill remains independent");
+  const relTrades = normalized.filter((t) => t.name.includes("Reliance"));
+  assert.equal(relTrades.reduce((sum, trade) => sum + trade.quantity, 0), 300);
   const relNet = 286276.86 + 429716.17 + 142837.56;
-  assert.ok(Math.abs(relTrade.netAmount - relNet) < 0.01, "Reliance netAmount summed");
+  assert.ok(Math.abs(relTrades.reduce((sum, trade) => sum + trade.netAmount, 0) - relNet) < 0.01);
 
   const { results } = await runImport(normalized);
-  assert.equal(results.length, 5);
+  assert.equal(results.length, 8);
 
   const h = await holdingsByName();
 
@@ -119,8 +114,9 @@ test("multi-security note (parser-aggregated partial fills) updates each holding
   assert.equal(hd.quantity, 300);
   near(hd.avgCost, 1500, "HDFC avgCost unchanged");
   near(hd.purchaseValue, 450000, "HDFC purchaseValue = avgCost × remaining qty");
-  const sellResult = results.find((r: any) => r.name.includes("HDFC"))!;
-  near(sellResult.realizedGain, 327041.14 - 1500 * 200, "HDFC realized gain");
+  const hdfcGain = results.filter((r: any) => r.name.includes("HDFC"))
+    .reduce((sum: number, result: any) => sum + (result.realizedGain || 0), 0);
+  near(hdfcGain, 327041.14 - 1500 * 200, "HDFC realized gain");
 
   // Full-exit SELL removes the holding; realized gain vs prior avg cost.
   assert.equal(h.get(`${TAG} ITC Ltd`), undefined, "ITC fully exited");
@@ -130,17 +126,17 @@ test("multi-security note (parser-aggregated partial fills) updates each holding
   const inf = h.get(`${TAG} Infosys Ltd`)!;
   assert.equal(inf.quantity, 60);
 
-  // Ledger: exactly one row per aggregated trade, all linked to the note.
+  // Ledger: exactly one row per source fill, all linked to the note.
   const ledger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
-  assert.equal(ledger.length, 5);
+  assert.equal(ledger.length, 8);
   assert.ok(ledger.every((r) => r.contractNoteImportId != null));
 });
 
 test("re-importing the same note is blocked — no double counting possible", async () => {
   await wipe();
-  await seed({ name: `${TAG} Alpha Ltd`, quantity: 100, avgCost: 50, purchaseValue: 5000 });
+  await seed({ name: `${TAG} Alpha Ltd`, ticker: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", quantity: 100, avgCost: 50, purchaseValue: 5000 });
   const noteNumber = `${TAG}-dup`;
-  const trades = [{ name: `${TAG} Alpha Ltd`, symbol: null, action: "BUY" as const, quantity: 30, price: 60, netAmount: 1810 }];
+  const trades = [{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY" as const, quantity: 30, price: 60, netAmount: 1810 }];
   const doImport = () => withTenantDbContext(userId, tenantId, (tx) =>
     applyContractNoteImport(tx as any, {
       tenantId, userId, broker: "Kotak", noteNumber, tradeDate: "2026-08-12",
@@ -155,4 +151,147 @@ test("re-importing the same note is blocked — no double counting possible", as
   const a = h.get(`${TAG} Alpha Ltd`)!;
   assert.equal(a.quantity, 130, "second import must not apply");
   near(a.purchaseValue, 6810, "purchase value counted once");
+});
+
+test("duplicate fills in one payload and across notes are skipped while valid new fills append", async () => {
+  await wipe();
+  await seed({
+    name: `${TAG} Alpha Ltd`,
+    ticker: "ALPHA",
+    isin: "INE001A01036",
+    exchange: "NSE",
+    series: "EQ",
+    quantity: 100,
+    avgCost: 50,
+    purchaseValue: 5000,
+  });
+  const firstFill = {
+    name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036",
+    exchange: "NSE", series: "EQ", action: "BUY" as const,
+    quantity: 10, price: 60, netAmount: 600, tradeId: "T-001", orderId: "O-001",
+  };
+  const first = await withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImport(tx as any, {
+      tenantId, userId, broker: "Broker A", noteNumber: nextNote(),
+      tradeDate: "2026-08-12", bucket: "IIFL", entityName: "Ravi",
+      trades: [firstFill, { ...firstFill }],
+      sourceMeta: {
+        sourceFileHash: "a".repeat(64),
+        parserVersion: "universal-contract-note-v2",
+        sourceFormat: "xlsx",
+        documentType: "CONTRACT_NOTE",
+        documentConfidence: 0.99,
+        sourceMetadata: { sheetNames: ["Trades"] },
+      },
+    }));
+  assert.equal(first.results.length, 1);
+  assert.equal(first.duplicatesSkipped, 1, "duplicate in the submitted payload skipped");
+
+  const second = await withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImport(tx as any, {
+      tenantId, userId, broker: "Broker A", noteNumber: nextNote(),
+      tradeDate: "2026-08-12", bucket: "IIFL", entityName: "Ravi",
+      trades: [
+        firstFill,
+        { ...firstFill, tradeId: "T-002", orderId: "O-002" },
+      ],
+      sourceMeta: { sourceFileHash: "b".repeat(64), parserVersion: "universal-contract-note-v2" },
+    }));
+  assert.equal(second.results.length, 1);
+  assert.equal(second.duplicatesSkipped, 1, "already-recorded fill skipped");
+
+  const h = await holdingsByName();
+  assert.equal(h.get(`${TAG} Alpha Ltd`)!.quantity, 120, "only two unique fills applied");
+  const ledger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
+  assert.deepEqual(ledger.map((row) => row.brokerTradeId).sort(), ["T-001", "T-002"]);
+  const imports = await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
+  const firstImport = imports.find((row) => row.sourceFileHash === "a".repeat(64));
+  assert.equal(firstImport?.sourceFormat, "xlsx");
+  assert.deepEqual(firstImport?.sourceMetadata, { sheetNames: ["Trades"] });
+});
+
+test("source-bound row identity cannot be bypassed by changing display note metadata", async () => {
+  await wipe();
+  await seed({
+    name: `${TAG} Alpha Ltd`, ticker: "ALPHA", isin: "INE001A01036",
+    exchange: "NSE", series: "EQ", quantity: 100, avgCost: 50, purchaseValue: 5000,
+  });
+  const fill = {
+    name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036",
+    exchange: "NSE", series: "EQ", action: "BUY" as const,
+    quantity: 10, price: 60, netAmount: 600,
+    rawSourceText: "[Trades!ROW_7] Alpha BUY 10 60 600",
+    sourceRowOrdinal: 7,
+  };
+  const sourceMeta = {
+    sourceFileHash: "c".repeat(64),
+    identityDate: `source:${"c".repeat(64)}`,
+  };
+  await withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImport(tx as any, {
+      tenantId, userId, noteNumber: "USER-NOTE-A", tradeDate: "2026-08-11",
+      bucket: "IIFL", entityName: "Ravi", trades: [fill], sourceMeta,
+    }));
+  await assert.rejects(
+    withTenantDbContext(userId, tenantId, (tx) =>
+      applyContractNoteImport(tx as any, {
+        tenantId, userId, noteNumber: "USER-NOTE-B", tradeDate: "2026-08-12",
+        bucket: "IIFL", entityName: "Ravi", trades: [fill], sourceMeta,
+      })),
+    (error: any) => error.statusCode === 409,
+  );
+  const h = await holdingsByName();
+  assert.equal(h.get(`${TAG} Alpha Ltd`)!.quantity, 110);
+});
+
+test("identical note and fill fingerprints are isolated by tenant", async () => {
+  await wipe();
+  const secondTag = `${TAG}-tenant-2`;
+  const [secondUser] = await db.insert(users).values({ username: secondTag, password: "x" }).returning();
+  const [secondTenant] = await db.insert(tenants).values({ name: secondTag, slug: secondTag }).returning();
+  await db.insert(tenantMembers).values({
+    tenantId: secondTenant.id, userId: secondUser.id, role: "owner", status: "active",
+  });
+  try {
+    const holding = {
+      bucket: "IIFL", entityName: "Ravi", name: `${TAG} Shared Ltd`,
+      ticker: "SHARED", isin: "INE003A01024", exchange: "NSE", series: "EQ",
+      quantity: 100, avgCost: 50, purchaseValue: 5000,
+    };
+    await seed(holding);
+    await db.insert(equityLineHoldings).values({
+      ...holding, userId: secondUser.id, tenantId: secondTenant.id,
+    });
+    const fill = [{
+      name: `${TAG} Shared Ltd`, symbol: "SHARED", isin: "INE003A01024",
+      exchange: "NSE", series: "EQ", action: "BUY" as const,
+      quantity: 10, price: 60, netAmount: 600, tradeId: "SHARED-T-1",
+    }];
+    const sourceMeta = { sourceFileHash: "d".repeat(64), identityDate: "2026-08-12" };
+    await withTenantDbContext(userId, tenantId, (tx) =>
+      applyContractNoteImport(tx as any, {
+        tenantId, userId, noteNumber: "SAME-NOTE", tradeDate: "2026-08-12",
+        bucket: "IIFL", entityName: "Ravi", trades: fill, sourceMeta,
+      }));
+    await withTenantDbContext(secondUser.id, secondTenant.id, (tx) =>
+      applyContractNoteImport(tx as any, {
+        tenantId: secondTenant.id, userId: secondUser.id,
+        noteNumber: "SAME-NOTE", tradeDate: "2026-08-12",
+        bucket: "IIFL", entityName: "Ravi", trades: fill, sourceMeta,
+      }));
+
+    const firstRows = await db.select().from(equityLineHoldings)
+      .where(eq(equityLineHoldings.tenantId, tenantId));
+    const secondRows = await db.select().from(equityLineHoldings)
+      .where(eq(equityLineHoldings.tenantId, secondTenant.id));
+    assert.equal(firstRows.find((row) => row.name === `${TAG} Shared Ltd`)?.quantity, 110);
+    assert.equal(secondRows.find((row) => row.name === `${TAG} Shared Ltd`)?.quantity, 110);
+  } finally {
+    await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, secondTenant.id));
+    await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, secondTenant.id));
+    await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, secondTenant.id));
+    await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, secondTenant.id));
+    await db.delete(tenants).where(eq(tenants.id, secondTenant.id));
+    await db.delete(users).where(eq(users.id, secondUser.id));
+  }
 });
