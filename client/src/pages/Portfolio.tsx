@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -21,6 +21,10 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
+import {
+  snapshotDateToIso,
+  sortSnapshotsByStatementDate,
+} from "@shared/snapshot-date";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -73,6 +77,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [showContractNote, setShowContractNote] = useState(false);
   const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
+  const [uploadMode, setUploadMode] = useState<"current" | "historical">("current");
+  const [snapshotDate, setSnapshotDate] = useState("");
 
   const { data: allPortfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -86,7 +92,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const portfolioId = propPortfolioId || directEquityPortfolio?.id || null;
   const isPMS = portfolioMeta?.type === "PMS";
+  const isDirectEquity = !portfolioMeta?.type || portfolioMeta.type === "DIRECT_EQUITY";
   const isSubPortfolio = !!portfolioMeta?.type && portfolioMeta.type !== "DIRECT_EQUITY";
+  const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const [todayYear, todayMonth] = todayIso.split("-").map(Number);
+  const latestFinancialYearEnd = `${todayMonth > 3 ? todayYear : todayYear - 1}-03-31`;
+  const suggestedHistoricalDate = snapshotDateToIso(
+    new URLSearchParams(currentPath.split("?")[1] || "").get("historicalDate"),
+  );
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
@@ -94,7 +107,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     enabled: !!portfolioId,
   });
 
-  const activeSnapshotId = selectedSnapshotId || (snapshots?.[0]?.id ?? null);
+  const orderedSnapshots = sortSnapshotsByStatementDate((snapshots || []) as any[]);
+  const activeSnapshotId = selectedSnapshotId || (orderedSnapshots[0]?.id ?? null);
 
   const { data: holdings, isLoading: loadingHoldings } = useQuery({
     queryKey: ["holdings", activeSnapshotId],
@@ -185,12 +199,22 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
 
+  const prepareSnapshotPreview = (result: any) => {
+    const detectedDate = snapshotDateToIso(result?.asOfDate);
+    setPreview(result);
+    setSnapshotDate(
+      uploadMode === "historical" && suggestedHistoricalDate
+        ? suggestedHistoricalDate
+        : detectedDate || (uploadMode === "historical" ? "" : todayIso),
+    );
+    setShowUpload(true);
+  };
+
   const uploadWithPassword = async (file: File, password?: string) => {
     setUploading(true);
     try {
       const result = await api.uploadSnapshot(file, password);
-      setPreview(result);
-      setShowUpload(true);
+      prepareSnapshotPreview(result);
       setShowPasswordDialog(false);
       setPendingPdfFile(null);
       setPdfPassword("");
@@ -225,8 +249,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       setUploading(true);
       try {
         const result = await api.uploadSnapshot(allFiles);
-        setPreview(result);
-        setShowUpload(true);
+        prepareSnapshotPreview(result);
       } catch (err: any) {
         toast({ title: "Upload failed", description: err.message || "Unknown error", variant: "destructive" });
       } finally {
@@ -251,12 +274,26 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const handleConfirmImport = async () => {
     if (!preview) return;
+    const canonicalDate = snapshotDateToIso(snapshotDate);
+    if (!canonicalDate || canonicalDate > todayIso) {
+      toast({
+        title: "Choose a valid statement date",
+        description: "The date must be a real date and cannot be in the future.",
+        variant: "destructive",
+      });
+      return;
+    }
     setUploading(true);
     try {
       const result = await api.confirmSnapshot({
         holdings: preview.preview,
-        asOfDate: preview.asOfDate,
-        sourceName: portfolioName ? `${portfolioName} - ${uploadedFileType} Upload` : `${uploadedFileType} Upload`,
+        asOfDate: canonicalDate,
+        historical: uploadMode === "historical",
+        sourceName: uploadMode === "historical"
+          ? `${portfolioName || "Direct Equity"} - Historical ${uploadedFileType} Snapshot`
+          : portfolioName
+            ? `${portfolioName} - ${uploadedFileType} Upload`
+            : `${uploadedFileType} Upload`,
         portfolioId: portfolioId || null,
       });
       const savedPortfolioId = result?.snapshot?.portfolioId || portfolioId;
@@ -266,14 +303,29 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       queryClient.invalidateQueries({ queryKey: ["snapshots-none"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
-      toast({ title: "Snapshot imported successfully", description: `${preview.totalHoldings} holdings saved` });
+      queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
+      if (uploadMode === "current") setSelectedSnapshotId(null);
+      toast({
+        title: uploadMode === "historical" ? "Historical snapshot saved" : "Snapshot imported successfully",
+        description: uploadMode === "historical"
+          ? `${preview.totalHoldings} holdings saved as of ${canonicalDate}. Your newer current snapshot was not replaced.`
+          : `${preview.totalHoldings} holdings saved`,
+      });
       setShowUpload(false);
       setPreview(null);
+      setSnapshotDate("");
     } catch (err: any) {
       toast({ title: "Import failed", description: err.message, variant: "destructive" });
     } finally {
       setUploading(false);
     }
+  };
+
+  const startSnapshotUpload = (mode: "current" | "historical") => {
+    setUploadMode(mode);
+    setPreview(null);
+    setSnapshotDate(mode === "historical" ? suggestedHistoricalDate || "" : todayIso);
+    fileInputRef.current?.click();
   };
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
@@ -343,7 +395,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
           {portfolioId && !isPMS && (
             <ManualTradeDialog
@@ -360,7 +412,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               Import Contract Note
             </Button>
           )}
-          <Button onClick={() => fileInputRef.current?.click()} disabled={uploading} data-testid="button-upload-snapshot">
+          {isDirectEquity && (
+            <Button
+              variant="outline"
+              onClick={() => startSnapshotUpload("historical")}
+              disabled={uploading}
+              data-testid="button-upload-historical-snapshot"
+            >
+              <CalendarPlus className="mr-2 h-4 w-4" />
+              {suggestedHistoricalDate
+                ? `Upload as of ${suggestedHistoricalDate}`
+                : "Upload Historical Snapshot"}
+            </Button>
+          )}
+          <Button onClick={() => startSnapshotUpload("current")} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
           </Button>
         </div>
@@ -376,7 +441,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <SelectValue placeholder="Select snapshot" />
                 </SelectTrigger>
                 <SelectContent>
-                  {(snapshots || []).map((s: any) => (
+                  {orderedSnapshots.map((s: any) => (
                     <SelectItem key={s.id} value={s.id}>
                       {s.asOfDate} — {s.sourceName || "Upload"}
                     </SelectItem>
@@ -812,15 +877,54 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       <Dialog open={showUpload} onOpenChange={setShowUpload}>
         <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Import Preview</DialogTitle>
+            <DialogTitle>
+              {uploadMode === "historical" ? "Historical Holdings Preview" : "Import Preview"}
+            </DialogTitle>
           </DialogHeader>
           {preview && (
             <div className="space-y-4">
               <div className="flex items-center gap-4">
                 <Badge variant="outline">{preview.totalHoldings} holdings detected</Badge>
-                {preview.asOfDate && <Badge>As of: {preview.asOfDate}</Badge>}
+                {preview.asOfDate && <Badge variant="secondary">Detected: {preview.asOfDate}</Badge>}
                 {preview.errors?.length > 0 && (
                   <Badge variant="destructive">{preview.errors.length} warnings</Badge>
+                )}
+              </div>
+              <div className="rounded-lg border bg-muted/30 p-4 space-y-2">
+                <label htmlFor="snapshot-as-of-date" className="text-sm font-medium">
+                  Holdings as of
+                </label>
+                <Input
+                  id="snapshot-as-of-date"
+                  type="date"
+                  value={snapshotDate}
+                  max={todayIso}
+                  onChange={(event) => setSnapshotDate(event.target.value)}
+                  className="w-[220px]"
+                  data-testid="input-snapshot-as-of-date"
+                />
+                {uploadMode === "historical" && snapshotDate !== latestFinancialYearEnd && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto px-0"
+                    onClick={() => setSnapshotDate(latestFinancialYearEnd)}
+                    data-testid="button-use-financial-year-end"
+                  >
+                    Use latest financial year-end: {latestFinancialYearEnd}
+                  </Button>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {uploadMode === "historical"
+                    ? "This creates a dated historical snapshot. A newer current snapshot will remain your default view."
+                    : "Confirm the statement date detected from the uploaded file."}
+                </p>
+                {(!snapshotDateToIso(snapshotDate) || snapshotDate > todayIso) && (
+                  <p className="text-xs text-destructive flex items-center gap-1">
+                    <AlertTriangle className="size-3.5" />
+                    Enter a real statement date that is not in the future.
+                  </p>
                 )}
               </div>
               <div className="overflow-x-auto md:overflow-x-visible border rounded-lg max-h-[400px]">
@@ -873,7 +977,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowUpload(false)}>Cancel</Button>
-            <Button onClick={handleConfirmImport} disabled={uploading} data-testid="button-confirm-import">
+            <Button
+              onClick={handleConfirmImport}
+              disabled={uploading || !snapshotDateToIso(snapshotDate) || snapshotDate > todayIso}
+              data-testid="button-confirm-import"
+            >
               {uploading ? "Saving..." : "Confirm Import"}
             </Button>
           </DialogFooter>

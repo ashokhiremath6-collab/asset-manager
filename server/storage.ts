@@ -107,6 +107,7 @@ export interface IStorage {
   deleteEntityAlias(id: string): Promise<void>;
   getPortfolios(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Portfolio[]>;
   getPortfolio(id: string): Promise<Portfolio | undefined>;
+  getPortfolioForTenant(id: string, tenantId: string, tx?: DbClient): Promise<Portfolio | undefined>;
   getPortfoliosByType(type: string, userId?: UserIdFilter): Promise<Portfolio[]>;
   createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
   updatePortfolio(id: string, data: Partial<InsertPortfolio>): Promise<Portfolio | undefined>;
@@ -660,6 +661,14 @@ export class DatabaseStorage implements IStorage {
   async getPortfolio(id: string): Promise<Portfolio | undefined> {
     const [p] = await db.select().from(portfolios).where(eq(portfolios.id, id));
     return p;
+  }
+  async getPortfolioForTenant(id: string, tenantId: string, tx?: DbClient): Promise<Portfolio | undefined> {
+    const client = tx ?? db;
+    const [portfolio] = await client
+      .select()
+      .from(portfolios)
+      .where(and(eq(portfolios.id, id), eq(portfolios.tenantId, tenantId)));
+    return portfolio;
   }
   async getPortfoliosByType(type: string, userId?: UserIdFilter): Promise<Portfolio[]> {
     const w = userIdWhere(portfolios.userId, userId);

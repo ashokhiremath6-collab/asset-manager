@@ -2,6 +2,8 @@ import { Fragment, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
+import { useLocation } from "wouter";
+import { findDirectSnapshotUploadDate } from "@shared/historical-snapshot-cta";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Trash2, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange } from "lucide-react";
+import { Search, Trash2, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange, CalendarPlus } from "lucide-react";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
 import {
@@ -57,6 +59,7 @@ export default function Transactions() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const global = useEntityFilter();
+  const [, navigate] = useLocation();
   const today = isoToday();
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("all");
@@ -160,6 +163,13 @@ export default function Transactions() {
   const currencies = useMemo(() => Array.from(new Set(Object.keys(summary?.periodGain || {}).concat(Object.keys(summary?.unrealizedChange || {}), Object.keys(summary?.realized?.totals || {}), Object.keys(summary?.valuations?.closing?.totals || {})))), [summary]);
   const periodLabel = periodMode === "ytd" ? `Current FY / YTD · ${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}` : `${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}`;
   const totals = summary?.periodGain || {};
+  const directSnapshotIssue = useMemo(() => {
+    const date = findDirectSnapshotUploadDate(summary, {
+      openingDate: period.startDate,
+      closingDate: period.endDate,
+    });
+    return date ? { date } : null;
+  }, [summary, period.startDate, period.endDate]);
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
@@ -180,7 +190,7 @@ export default function Transactions() {
     <div className="grid gap-3 md:grid-cols-3">
       {currencies.length ? currencies.map((cur: string) => { const p = totals[cur] || {}; return <Card key={cur} data-testid={`card-period-gain-${cur}`}><CardHeader className="pb-2"><CardTitle className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{cur} · Total period gain</CardTitle><CardDescription className="text-xs">{periodLabel}</CardDescription></CardHeader><CardContent data-private><div className={`text-2xl font-semibold tabular-nums ${gainClass(p.totalGain)}`}>{fmtMoney(p.totalGain, cur)}</div><div className="mt-3 grid grid-cols-3 gap-2 text-xs"><div><span className="text-muted-foreground block">Realized</span><b className={gainClass(p.realizedGain)}>{fmtMoney(p.realizedGain, cur)}</b></div><div><span className="text-muted-foreground block">Unrealized Δ</span><b className={gainClass(p.unrealizedChange)}>{fmtMoney(p.unrealizedChange, cur)}</b></div><div><span className="text-muted-foreground block">Opening → closing</span><b>{fmtMoney(summary?.unrealizedChange?.[cur]?.opening, cur)} → {fmtMoney(summary?.unrealizedChange?.[cur]?.closing, cur)}</b></div></div></CardContent></Card>; }) : <Card className="md:col-span-3"><CardContent className="py-7 text-sm text-muted-foreground">No period values are available for this scope and date range.</CardContent></Card>}
     </div>
-    {summary && <Card><CardHeader className="pb-3"><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-sm">Valuation evidence</CardTitle><CardDescription>Opening as of {fmtDate(summary.period?.openingDate || period.startDate)} · closing requested {fmtDate(summary.period?.endDate || period.endDate)}</CardDescription></div><Button variant="ghost" size="sm" onClick={() => setShowValuations(!showValuations)}>{showValuations ? "Hide" : "Show"} sources <ChevronDown className={`size-4 ml-1 transition-transform ${showValuations ? "rotate-180" : ""}`} /></Button></div></CardHeader><CardContent className="pt-0">{(summary.warnings || []).map((w: string) => <p key={w} className="mb-2 text-xs text-amber-700 dark:text-amber-400 flex gap-1"><AlertTriangle className="size-3.5 shrink-0" />{w}</p>)}{(["Opening", "Closing"] as const).map((label, index) => { const valuation = index === 0 ? summary.valuations?.opening : summary.valuations?.closing; return <div key={label}><div className="flex flex-wrap items-center gap-2 text-xs mb-2"><Badge variant={valuation?.complete ? "secondary" : "outline"}>{label} · {valuation?.complete ? "complete" : "partial / unavailable"}</Badge><span className="text-muted-foreground">requested {fmtDate(valuation?.requestedDate || (index ? period.endDate : period.startDate))}</span>{(valuation?.warnings || []).map((w: string) => <span key={w} className="text-amber-700 dark:text-amber-400">{w}</span>)}</div>{showValuations && <div className="overflow-auto border-t pt-2"><Table><TableHeader><TableRow><TableHead>Point</TableHead><TableHead>Portfolio</TableHead><TableHead>Status</TableHead><TableHead>Snapshot / price dates</TableHead><TableHead className="text-right">Priced / unpriced</TableHead></TableRow></TableHeader><TableBody>{(valuation?.sources || []).map((source: any, sourceIndex: number) => <TableRow key={`${label}-${source.portfolioId}-${sourceIndex}`}><TableCell>{label} · {fmtDate(valuation?.requestedDate || "")}</TableCell><TableCell>{source.portfolioName}</TableCell><TableCell>{source.status}</TableCell><TableCell>{source.snapshotDate || "—"} · {source.priceDateFrom || "—"} to {source.priceDateTo || "—"}</TableCell><TableCell className="text-right">{source.pricedCount ?? 0} / {source.unpricedCount ?? 0}</TableCell></TableRow>)}</TableBody></Table></div>}</div>; })}</CardContent></Card>}
+    {summary && <Card><CardHeader className="pb-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle className="text-sm">Valuation evidence</CardTitle><CardDescription>Opening as of {fmtDate(summary.period?.openingDate || period.startDate)} · closing requested {fmtDate(summary.period?.endDate || period.endDate)}</CardDescription></div><div className="flex items-center gap-2">{directSnapshotIssue?.date && <Button variant="outline" size="sm" onClick={() => navigate(`/portfolio?historicalDate=${encodeURIComponent(directSnapshotIssue.date)}`)} data-testid="button-upload-missing-direct-snapshot"><CalendarPlus className="size-4 mr-1.5" />Upload Direct Stocks as of {fmtDate(directSnapshotIssue.date)}</Button>}<Button variant="ghost" size="sm" onClick={() => setShowValuations(!showValuations)}>{showValuations ? "Hide" : "Show"} sources <ChevronDown className={`size-4 ml-1 transition-transform ${showValuations ? "rotate-180" : ""}`} /></Button></div></div></CardHeader><CardContent className="pt-0">{(summary.warnings || []).map((w: string) => <p key={w} className="mb-2 text-xs text-amber-700 dark:text-amber-400 flex gap-1"><AlertTriangle className="size-3.5 shrink-0" />{w}</p>)}{(["Opening", "Closing"] as const).map((label, index) => { const valuation = index === 0 ? summary.valuations?.opening : summary.valuations?.closing; return <div key={label}><div className="flex flex-wrap items-center gap-2 text-xs mb-2"><Badge variant={valuation?.complete ? "secondary" : "outline"}>{label} · {valuation?.complete ? "complete" : "partial / unavailable"}</Badge><span className="text-muted-foreground">requested {fmtDate(valuation?.requestedDate || (index ? period.endDate : period.startDate))}</span>{(valuation?.warnings || []).map((w: string) => <span key={w} className="text-amber-700 dark:text-amber-400">{w}</span>)}</div>{showValuations && <div className="overflow-auto border-t pt-2"><Table><TableHeader><TableRow><TableHead>Point</TableHead><TableHead>Portfolio</TableHead><TableHead>Status</TableHead><TableHead>Snapshot / price dates</TableHead><TableHead className="text-right">Priced / unpriced</TableHead></TableRow></TableHeader><TableBody>{(valuation?.sources || []).map((source: any, sourceIndex: number) => <TableRow key={`${label}-${source.portfolioId}-${sourceIndex}`}><TableCell>{label} · {fmtDate(valuation?.requestedDate || "")}</TableCell><TableCell>{source.portfolioName}</TableCell><TableCell>{source.status}</TableCell><TableCell>{source.snapshotDate || "—"} · {source.priceDateFrom || "—"} to {source.priceDateTo || "—"}</TableCell><TableCell className="text-right">{source.pricedCount ?? 0} / {source.unpricedCount ?? 0}</TableCell></TableRow>)}</TableBody></Table></div>}</div>; })}</CardContent></Card>}
     {summaryError && <Card className="border-rose-300"><CardContent className="py-4 text-sm text-rose-700 dark:text-rose-400">The period statement could not be loaded. Please retry by changing the period.</CardContent></Card>}
     {(summary?.realized?.byHolding || []).length > 0 && <Card>
       <CardHeader className="pb-2">

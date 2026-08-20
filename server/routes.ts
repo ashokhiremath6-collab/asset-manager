@@ -58,6 +58,12 @@ import {
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
+import {
+  resolveSnapshotImportDate,
+  sameDatedSnapshotExists,
+  snapshotHoldingDedupKey,
+  SnapshotImportPolicyError,
+} from "./snapshot-import-policy";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
@@ -2503,7 +2509,23 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const userId = getUserId(req);
-      const { holdings, asOfDate, sourceName, portfolioId, tenantId: _bodyTenantId } = req.body;
+      const {
+        holdings,
+        asOfDate,
+        sourceName,
+        portfolioId,
+        historical,
+        tenantId: _bodyTenantId,
+      } = req.body;
+      const isHistorical = historical === true;
+      const todayIso = new Date().toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      });
+      const canonicalAsOfDate = resolveSnapshotImportDate({
+        rawDate: asOfDate,
+        historical: isHistorical,
+        todayIso,
+      });
 
       if (!holdings || !Array.isArray(holdings) || holdings.length === 0) {
         res.status(400).json({ message: "No holdings to save" });
@@ -2521,10 +2543,7 @@ export async function registerRoutes(
 
       const deduped = new Map<string, any>();
       for (const h of holdings) {
-        const nameKey = (h.companyName || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-        const entityKey = (h.entityName || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-        const qty = h.quantity != null ? Number(h.quantity).toFixed(2) : "";
-        const key = `${nameKey}|${entityKey}|${qty}`;
+        const key = snapshotHoldingDedupKey(h);
         if (!deduped.has(key)) {
           deduped.set(key, h);
         }
@@ -2541,9 +2560,15 @@ export async function registerRoutes(
 
       let resolvedPortfolioId = portfolioId || null;
       if (resolvedPortfolioId) {
-        const existingPortfolio = await storage.getPortfolio(resolvedPortfolioId);
-        if (!existingPortfolio || (existingPortfolio.tenantId !== null && existingPortfolio.tenantId !== tenantId)) {
+        const existingPortfolio = await storage.getPortfolioForTenant(resolvedPortfolioId, tenantId);
+        if (!existingPortfolio) {
           res.status(404).json({ message: "Portfolio not found" });
+          return;
+        }
+        if (isHistorical && existingPortfolio.type !== "DIRECT_EQUITY") {
+          res.status(400).json({
+            message: "Historical holdings upload is currently available only for Direct Equity portfolios.",
+          });
           return;
         }
       } else {
@@ -2570,8 +2595,18 @@ export async function registerRoutes(
 
       const { snapshot, createdHoldings } = await withTenantDbContext(userId, tenantId, async (tx) => {
         await acquirePortfolioWriteLock(tx, tenantId, resolvedPortfolioId!);
+        if (isHistorical) {
+          const existingSnapshots = await storage.getSnapshotsByPortfolio(resolvedPortfolioId!, tx);
+          if (sameDatedSnapshotExists(existingSnapshots, canonicalAsOfDate)) {
+            throw new SnapshotImportPolicyError(
+              `A holdings snapshot already exists for ${canonicalAsOfDate}. Delete that snapshot before importing a replacement.`,
+              409,
+              "SNAPSHOT_DATE_EXISTS",
+            );
+          }
+        }
         const snapshot = await storage.createSnapshot({
-          asOfDate: asOfDate || new Date().toISOString().split("T")[0],
+          asOfDate: canonicalAsOfDate,
           sourceName: sourceName || "Excel Upload",
           totalValue: totalValue || null,
           portfolioId: resolvedPortfolioId,
@@ -2579,7 +2614,9 @@ export async function registerRoutes(
 
         // Carry forward manually-entered purchase dates from the previous
         // snapshot so a re-import doesn't erase them (incoming file value wins).
-        const priorDates = await buildEquityPriorDateMap(resolvedPortfolioId!, snapshot.id, snapshot.createdAt);
+        const priorDates = isHistorical
+          ? { lookup: () => null }
+          : await buildEquityPriorDateMap(resolvedPortfolioId!, snapshot.id, snapshot.createdAt);
         const createdHoldings = [];
         for (const { h, entityId, needsReview } of resolvedRows) {
           createdHoldings.push(await storage.createHolding({
@@ -2615,7 +2652,10 @@ export async function registerRoutes(
 
       res.json({ snapshot, holdingsCount: createdHoldings.length });
     } catch (err: any) {
-      res.status(500).json({ message: err.message || "Failed to save snapshot" });
+      res.status(err?.statusCode || 500).json({
+        message: err.message || "Failed to save snapshot",
+        code: err?.code,
+      });
     }
   });
 
