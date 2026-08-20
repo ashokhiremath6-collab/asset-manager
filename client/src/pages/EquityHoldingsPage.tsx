@@ -65,6 +65,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
   });
   const globalEntityFilter = useEntityFilter();
   const holdings = allLineHoldings.filter((h) => globalEntityFilter.matchesName((h as any).entityName));
+  const isBankCash = config.bucket === "CASH";
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) =>
@@ -183,26 +184,26 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-2 ${isBankCash ? "md:grid-cols-2 max-w-xl" : "md:grid-cols-4"} gap-4`}>
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Holdings</p>
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">{isBankCash ? "Bank Accounts" : "Holdings"}</p>
             <p className="text-2xl font-bold tracking-tight mt-1.5" data-testid="text-total-holdings">{holdings.length}</p>
           </CardContent>
         </Card>
-        <Card className="border-border/60">
+        {!isBankCash && <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
             <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-purchase" data-private>{fmtINR(totalPurchase)}</p>
           </CardContent>
-        </Card>
+        </Card>}
         <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
             <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-current" data-private>{fmtINR(totalCurrent)}</p>
           </CardContent>
         </Card>
-        <Card className="border-border/60">
+        {!isBankCash && <Card className="border-border/60">
           <CardContent className="px-5 py-4">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Unrealised Gain</p>
             <p className={`text-2xl font-bold font-mono tracking-tight mt-1.5 ${totalGain >= 0 ? "text-emerald-600" : "text-red-600"}`} data-testid="text-total-gain" data-private>
@@ -214,10 +215,10 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               </p>
             )}
           </CardContent>
-        </Card>
+        </Card>}
       </div>
 
-      {!isLoading && holdings.length > 0 && (
+      {!isBankCash && !isLoading && holdings.length > 0 && (
         <div className="flex justify-end">
           <div className="flex rounded-md border border-border overflow-hidden">
             <button
@@ -259,6 +260,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               deleteEndpoint={(id) => `${config.apiBase}/${id}`}
               editEndpoint={(id) => `${config.apiBase}/${id}`}
               editFields={[{ key: "name", apiKey: "name" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
+              simpleColumns={isBankCash ? "nameCurrent" : undefined}
               rows={holdings.map((h): ChevronRow => ({
                 id: h.id,
                 name: h.name,
@@ -283,7 +285,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             />
           </CardContent>
         </Card>
-      ) : (
+      ) : !isBankCash && (
         <div className="space-y-3">
           {holdings.map((h) => {
             const g = gainPct(h.purchaseValue, h.currentValue);

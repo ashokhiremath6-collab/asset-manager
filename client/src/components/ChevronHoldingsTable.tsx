@@ -350,7 +350,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date" }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -382,6 +382,8 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
   /** Row order within each section: descending current value (default) or alphabetical by name. */
   rowSort?: "value" | "name";
+  /** A deliberately minimal list view for simple assets such as bank balances. */
+  simpleColumns?: "nameCurrent";
 }) {
   const hide = new Set(hideColumns || []);
   const midColsVisible = (["quantity", "avgCost", "marketPrice"] as const).filter(k => !hide.has(k)).length;
@@ -509,6 +511,73 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
 
   if (rows.length === 0) {
     return <div className="text-center py-12 text-muted-foreground text-sm">No holdings match this filter.</div>;
+  }
+
+  if (simpleColumns === "nameCurrent") {
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 z-20 bg-card">
+            <tr className="border-b border-border/60">
+              <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Bank Name</th>
+              <th className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Current Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...rows].sort((a, b) =>
+              rowSort === "name"
+                ? a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+                : (b.currentValue || 0) - (a.currentValue || 0),
+            ).map((h) => (
+              <tr
+                key={h.id}
+                className="border-b border-border/20 last:border-0 hover:bg-muted/40 transition-colors cursor-pointer"
+                data-testid={`row-${testIdPrefix}-holding-${h.id}`}
+                onClick={h.onClick || (() => setDetailRow(h))}
+              >
+                <td className="px-4 py-3 font-medium">{h.name}</td>
+                <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
+                  {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-border/60 bg-muted/40">
+              <td className="px-4 py-3 font-bold text-xs uppercase tracking-wider">Total</td>
+              <td className="px-4 py-3 text-right font-mono text-sm font-bold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
+                {fmtTotals(grand.current)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+        <HoldingDetailDialog
+          key={detailRow?.id ?? "none"}
+          row={detailRow}
+          onClose={() => setDetailRow(null)}
+          purchaseDateLabel={purchaseDateLabel}
+          onEdit={editable ? (r) => setEditRow(r) : undefined}
+          onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
+        />
+        {editRow && editEndpoint && editFields && (
+          <EditRowDialog
+            row={editRow}
+            fields={editFields}
+            endpoint={editEndpoint}
+            method={editMethod}
+            onClose={() => setEditRow(null)}
+          />
+        )}
+        <ConfirmDialog
+          open={!!deleteRow}
+          onOpenChange={(open) => { if (!open) setDeleteRow(null); }}
+          title={deleteRow ? `Delete "${deleteRow.name}"?` : "Delete entry?"}
+          description={deleteConfirmText || "This permanently removes this entry and its value from the totals. This action cannot be undone."}
+          confirmLabel={deleteMut.isPending ? "Deleting…" : "Delete"}
+          onConfirm={() => { if (deleteRow && !deleteMut.isPending) deleteMut.mutate(deleteRow.id); }}
+        />
+      </div>
+    );
   }
 
   return (
