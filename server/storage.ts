@@ -105,7 +105,7 @@ export interface IStorage {
   getEntityAliases(): Promise<EntityAlias[]>;
   createEntityAlias(alias: InsertEntityAlias): Promise<EntityAlias>;
   deleteEntityAlias(id: string): Promise<void>;
-  getPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<Portfolio[]>;
+  getPortfolios(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Portfolio[]>;
   getPortfolio(id: string): Promise<Portfolio | undefined>;
   getPortfoliosByType(type: string, userId?: UserIdFilter): Promise<Portfolio[]>;
   createPortfolio(portfolio: InsertPortfolio): Promise<Portfolio>;
@@ -113,7 +113,7 @@ export interface IStorage {
   deletePortfolio(id: string): Promise<void>;
   getSnapshots(): Promise<Snapshot[]>;
   getSnapshotsByUserIds(userIds: string[]): Promise<Snapshot[]>;
-  getSnapshotsByTenantId(tenantId: string): Promise<Snapshot[]>;
+  getSnapshotsByTenantId(tenantId: string, tx?: DbClient): Promise<Snapshot[]>;
   getSnapshotsByPortfolio(portfolioId: string, tx?: DbClient): Promise<Snapshot[]>;
   getSnapshot(id: string): Promise<Snapshot | undefined>;
   createSnapshot(snapshot: InsertSnapshot, tx?: DbClient): Promise<Snapshot>;
@@ -288,7 +288,7 @@ export interface IStorage {
   deleteRealEstateProperty(id: string): Promise<void>;
   deleteAllRealEstateProperties(tenantId: string): Promise<number>;
 
-  getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string): Promise<EquityLineHolding[]>;
+  getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<EquityLineHolding[]>;
   getEquityLineHolding(id: string): Promise<EquityLineHolding | undefined>;
   createEquityLineHolding(data: InsertEquityLineHolding): Promise<EquityLineHolding>;
   updateEquityLineHolding(id: string, data: Partial<InsertEquityLineHolding>): Promise<EquityLineHolding | undefined>;
@@ -650,11 +650,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ─── Portfolios ────────────────────────────────────
-  async getPortfolios(userId?: UserIdFilter, tenantId?: string): Promise<Portfolio[]> {
-    if (tenantId) return db.select().from(portfolios).where(eq(portfolios.tenantId, tenantId)).orderBy(portfolios.createdAt);
+  async getPortfolios(userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<Portfolio[]> {
+    const client = tx ?? db;
+    if (tenantId) return client.select().from(portfolios).where(eq(portfolios.tenantId, tenantId)).orderBy(portfolios.createdAt);
     const w = userIdWhere(portfolios.userId, userId);
-    if (w) return db.select().from(portfolios).where(w).orderBy(portfolios.createdAt);
-    return db.select().from(portfolios).orderBy(portfolios.createdAt);
+    if (w) return client.select().from(portfolios).where(w).orderBy(portfolios.createdAt);
+    return client.select().from(portfolios).orderBy(portfolios.createdAt);
   }
   async getPortfolio(id: string): Promise<Portfolio | undefined> {
     const [p] = await db.select().from(portfolios).where(eq(portfolios.id, id));
@@ -745,14 +746,15 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(snapshots.createdAt));
   }
 
-  async getSnapshotsByTenantId(tenantId: string): Promise<Snapshot[]> {
-    const tenantPortfolios = await db
+  async getSnapshotsByTenantId(tenantId: string, tx?: DbClient): Promise<Snapshot[]> {
+    const client = tx ?? db;
+    const tenantPortfolios = await client
       .select({ id: portfolios.id })
       .from(portfolios)
       .where(eq(portfolios.tenantId, tenantId));
     if (tenantPortfolios.length === 0) return [];
     const portfolioIds = tenantPortfolios.map(p => p.id);
-    return db
+    return client
       .select()
       .from(snapshots)
       .where(inArray(snapshots.portfolioId, portfolioIds))
@@ -1578,15 +1580,16 @@ export class DatabaseStorage implements IStorage {
   async deleteRealEstateProperty(id: string): Promise<void> {
     await db.delete(realEstateProperties).where(eq(realEstateProperties.id, id));
   }
-  async getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string): Promise<EquityLineHolding[]> {
+  async getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<EquityLineHolding[]> {
+    const client = tx ?? db;
     if (tenantId) {
-      return db.select().from(equityLineHoldings)
+      return client.select().from(equityLineHoldings)
         .where(and(eq(equityLineHoldings.tenantId, tenantId), eq(equityLineHoldings.bucket, bucket)))
         .orderBy(desc(equityLineHoldings.currentValue));
     }
     const w = userIdWhere(equityLineHoldings.userId, userId);
     const cond = w ? and(w, eq(equityLineHoldings.bucket, bucket)) : eq(equityLineHoldings.bucket, bucket);
-    return db.select().from(equityLineHoldings).where(cond).orderBy(desc(equityLineHoldings.currentValue));
+    return client.select().from(equityLineHoldings).where(cond).orderBy(desc(equityLineHoldings.currentValue));
   }
   async getEquityLineHolding(id: string): Promise<EquityLineHolding | undefined> {
     const [row] = await db.select().from(equityLineHoldings).where(eq(equityLineHoldings.id, id));

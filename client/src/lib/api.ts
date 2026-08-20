@@ -79,7 +79,13 @@ export const api = {
   deleteTradeTransaction: (id: string) => fetchAPI(`/trade-transactions/${id}`, { method: "DELETE" }),
   updateTradeTransaction: (id: string, body: { tradeDate?: string; quantity?: number; price?: number | null; entityId?: string | null }) =>
     fetchAPI(`/trade-transactions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  getGainsSummary: () => fetchAPI("/trade-transactions/gains-summary"),
+  getGainsSummary: (params?: { startDate: string; endDate: string; entityIds?: string[] | null; includeUnassigned?: boolean }) => {
+    if (!params) return fetchAPI("/trade-transactions/gains-summary");
+    const query = new URLSearchParams({ startDate: params?.startDate || "", endDate: params?.endDate || "" });
+    if (params.entityIds !== undefined) query.set("entityIds", (params.entityIds || []).join(","));
+    if (params?.includeUnassigned) query.set("includeUnassigned", "1");
+    return fetchAPI(`/trade-transactions/gains-summary?${query.toString()}`);
+  },
   manualTransaction: (portfolioId: string, body: { action: "BUY" | "SELL"; holdingId?: string; name?: string; ticker?: string; quantity: number; price?: number | null; entityId?: string | null; currency?: string | null; tradeDate?: string | null }) =>
     fetchAPI(`/portfolios/${portfolioId}/manual-transaction`, { method: "POST", body: JSON.stringify(body) }),
   updateEntityDob: (id: string, dateOfBirth: string) =>

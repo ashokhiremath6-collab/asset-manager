@@ -1,0 +1,567 @@
+import YahooFinanceDefault from "yahoo-finance2";
+import { fetchNavHistory, getAmfiNavByIsin } from "./mf-data";
+import { toYahooTicker } from "./financial-data";
+import {
+  addDaysIso,
+  parseSnapshotAsOf,
+  selectSnapshotOnOrBefore,
+  type SnapshotLike,
+} from "./gains-statement";
+
+const YahooFinance = (YahooFinanceDefault as any).default || YahooFinanceDefault;
+const yahooFinance = new YahooFinance();
+
+export interface GainsPortfolio {
+  id: string;
+  name: string;
+  type: string;
+  currency?: string | null;
+  entityId?: string | null;
+  market?: string | null;
+}
+
+export interface GainsSnapshot extends SnapshotLike {
+  portfolioId?: string | null;
+}
+
+export interface GainsHolding {
+  entityId?: string | null;
+  companyName: string;
+  ticker?: string | null;
+  isin?: string | null;
+  schemeCode?: string | null;
+  rawRowJson?: unknown;
+  exchange?: string | null;
+  market?: string | null;
+  currency?: string | null;
+  quantity: number;
+  avgCost?: number | null;
+  purchaseValue?: number | null;
+  currentValue?: number | null;
+}
+
+export interface GainsPositionTransaction {
+  portfolioId?: string | null;
+  tradeDate: string;
+  action?: string;
+}
+
+export interface HistoricalHoldingValue {
+  marketValue: number;
+  priceDate: string;
+  source: "historical_stock_close" | "historical_mf_nav";
+}
+
+export interface BoundaryCurrencyTotal {
+  /** Available only when every in-scope holding in this currency was valued. */
+  gain: number | null;
+  cost: number | null;
+  value: number | null;
+  /** Informational partial totals; never use these for combined period gain. */
+  partialGain: number;
+  partialCost: number;
+  partialValue: number;
+  holdingCount: number;
+  pricedCount: number;
+  statementPricedCount: number;
+  historicalPricedCount: number;
+  unpricedCount: number;
+  complete: boolean;
+}
+
+export interface BoundaryPortfolioSource {
+  portfolioId: string;
+  portfolioName: string;
+  portfolioType: string;
+  snapshotDate: string | null;
+  requestedDate: string;
+  pricedCount: number;
+  unpricedCount: number;
+  priceDateFrom: string | null;
+  priceDateTo: string | null;
+  status:
+    | "complete"
+    | "partial"
+    | "missing_snapshot"
+    | "no_in_scope_holdings"
+    | "empty_snapshot"
+    | "stale_snapshot"
+    | "position_changed";
+}
+
+export interface BoundaryValuation {
+  requestedDate: string;
+  totals: Record<string, BoundaryCurrencyTotal>;
+  sources: BoundaryPortfolioSource[];
+  warnings: string[];
+  complete: boolean;
+}
+
+export interface EntityScope {
+  entityIds: Set<string> | null;
+  includeUnassigned: boolean;
+}
+
+type MutableCurrencyTotal = Omit<BoundaryCurrencyTotal, "gain" | "cost" | "value" | "complete"> & {
+  forcedIncomplete: boolean;
+  authoritativeZeroCount: number;
+};
+
+const priceCache = new Map<string, HistoricalHoldingValue | null>();
+const schemeCodeCache = new Map<string, string | null>();
+
+function inEntityScope(
+  portfolio: GainsPortfolio,
+  holding: GainsHolding | null,
+  scope: EntityScope,
+): boolean {
+  if (!scope.entityIds) return true;
+  const entityId = holding?.entityId || portfolio.entityId || null;
+  if (entityId) return scope.entityIds.has(entityId);
+  return scope.includeUnassigned;
+}
+
+function emptyMutableTotal(): MutableCurrencyTotal {
+  return {
+    partialGain: 0,
+    partialCost: 0,
+    partialValue: 0,
+    holdingCount: 0,
+    pricedCount: 0,
+    statementPricedCount: 0,
+    historicalPricedCount: 0,
+    unpricedCount: 0,
+    forcedIncomplete: false,
+    authoritativeZeroCount: 0,
+  };
+}
+
+function currencyOf(portfolio: GainsPortfolio, holding?: GainsHolding | null): string {
+  return (holding?.currency || portfolio.currency || "INR").toUpperCase();
+}
+
+function costOf(holding: GainsHolding): number | null {
+  if (holding.purchaseValue != null && Number.isFinite(holding.purchaseValue)) {
+    return holding.purchaseValue;
+  }
+  if (
+    holding.avgCost != null &&
+    Number.isFinite(holding.avgCost) &&
+    Number.isFinite(holding.quantity)
+  ) {
+    return holding.avgCost * holding.quantity;
+  }
+  return null;
+}
+
+function directTickerCandidates(holding: GainsHolding, portfolio: GainsPortfolio): string[] {
+  const raw = (holding.ticker || "").trim();
+  if (!raw) return [];
+  const market = holding.market || portfolio.market || "";
+  const exchange = (holding.exchange || "").toUpperCase();
+  const upper = raw.toUpperCase();
+  const candidates: string[] = [];
+
+  if (/\.(NS|BO|L)$/i.test(upper)) {
+    candidates.push(upper);
+  } else if (exchange.includes("BSE") || /^\d+$/.test(upper)) {
+    candidates.push(`${upper}.BO`);
+  } else if ((market || "").toLowerCase() === "india" || !market) {
+    candidates.push(`${upper}.NS`, `${upper}.BO`);
+  } else {
+    candidates.push(toYahooTicker(upper, market));
+  }
+  return Array.from(new Set(candidates.filter(Boolean)));
+}
+
+function quoteDateIso(value: unknown): string | null {
+  const date = value instanceof Date ? value : new Date(value as any);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+async function stockValueOnDate(
+  portfolio: GainsPortfolio,
+  holding: GainsHolding,
+  boundaryDate: string,
+): Promise<HistoricalHoldingValue | null> {
+  if (!(holding.quantity > 0)) return null;
+  if (!(holding.ticker || "").trim()) return null;
+  const direct = directTickerCandidates(holding, portfolio);
+
+  for (const symbol of direct) {
+    const key = `stock:${symbol}:${boundaryDate}`;
+    if (priceCache.has(key)) {
+      const cached = priceCache.get(key)!;
+      if (cached) return { ...cached, marketValue: cached.marketValue * holding.quantity };
+      continue;
+    }
+    try {
+      const result: any = await Promise.race([
+        yahooFinance.chart(symbol, {
+          period1: new Date(`${addDaysIso(boundaryDate, -10)}T00:00:00Z`),
+          period2: new Date(`${addDaysIso(boundaryDate, 1)}T00:00:00Z`),
+          interval: "1d",
+        } as any, { validateResult: false } as any),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("historical chart timeout")), 12_000)),
+      ]);
+      const candidatesOnOrBefore = (result?.quotes || [])
+        .map((quote: any) => ({
+          date: quoteDateIso(quote?.date),
+          price: Number(quote?.close ?? quote?.adjclose),
+        }))
+        .filter((quote: any) =>
+          quote.date &&
+          quote.date <= boundaryDate &&
+          Number.isFinite(quote.price) &&
+          quote.price >= 0)
+        .sort((a: any, b: any) => b.date.localeCompare(a.date));
+      const quote = candidatesOnOrBefore[0];
+      if (!quote || quote.date < addDaysIso(boundaryDate, -7)) {
+        priceCache.set(key, null);
+        continue;
+      }
+      const unitValue: HistoricalHoldingValue = {
+        marketValue: quote.price,
+        priceDate: quote.date,
+        source: "historical_stock_close",
+      };
+      priceCache.set(key, unitValue);
+      return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
+    } catch {
+      priceCache.set(key, null);
+    }
+  }
+
+  return null;
+}
+
+function parseMfNavDate(raw: string): string | null {
+  const parts = raw.split("-");
+  if (parts.length !== 3) return null;
+  if (parts[0].length === 4) {
+    const iso = `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
+    return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
+  }
+  const iso = `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
+}
+
+function rawSchemeCode(holding: GainsHolding): string | null {
+  const raw = holding.rawRowJson;
+  const record = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+  const value = holding.schemeCode ?? record?.schemeCode ?? record?.scheme_code;
+  const code = typeof value === "string" || typeof value === "number"
+    ? String(value).trim()
+    : "";
+  return /^\d+$/.test(code) ? code : null;
+}
+
+function rawIsin(holding: GainsHolding): string | null {
+  const raw = holding.rawRowJson;
+  const record = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+  const value = holding.isin ?? record?.isin;
+  const isin = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) ? isin : null;
+}
+
+async function resolveSchemeCode(holding: GainsHolding): Promise<string | null> {
+  const storedCode = rawSchemeCode(holding);
+  if (storedCode) return storedCode;
+  const isin = rawIsin(holding);
+  if (!isin) return null;
+  const key = `isin:${isin}`;
+  if (schemeCodeCache.has(key)) return schemeCodeCache.get(key)!;
+  const match = await getAmfiNavByIsin(isin).catch(() => null);
+  const code = match?.schemeCode ? String(match.schemeCode) : null;
+  schemeCodeCache.set(key, code);
+  return code;
+}
+
+async function mutualFundValueOnDate(
+  holding: GainsHolding,
+  boundaryDate: string,
+): Promise<HistoricalHoldingValue | null> {
+  if (!(holding.quantity > 0)) return null;
+  const schemeCode = await resolveSchemeCode(holding);
+  if (!schemeCode) return null;
+  const key = `mf:${schemeCode}:${boundaryDate}`;
+  if (priceCache.has(key)) {
+    const cached = priceCache.get(key)!;
+    return cached ? { ...cached, marketValue: cached.marketValue * holding.quantity } : null;
+  }
+
+  const history = await fetchNavHistory(schemeCode).catch(() => null);
+  const match = (history?.data || [])
+    .map((entry: any) => ({
+      date: parseMfNavDate(String(entry.date || "")),
+      nav: Number(entry.nav),
+    }))
+    .filter((entry: any) =>
+      entry.date &&
+      entry.date <= boundaryDate &&
+      Number.isFinite(entry.nav) &&
+      entry.nav >= 0)
+    .sort((a: any, b: any) => b.date.localeCompare(a.date))[0] as
+      { date: string; nav: number } | undefined;
+
+  if (!match || match.date < addDaysIso(boundaryDate, -7)) {
+    priceCache.set(key, null);
+    return null;
+  }
+  const unitValue: HistoricalHoldingValue = {
+    marketValue: match.nav,
+    priceDate: match.date,
+    source: "historical_mf_nav",
+  };
+  priceCache.set(key, unitValue);
+  return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
+}
+
+export async function historicalHoldingValue(
+  portfolio: GainsPortfolio,
+  holding: GainsHolding,
+  boundaryDate: string,
+): Promise<HistoricalHoldingValue | null> {
+  if (portfolio.type === "MUTUAL_FUND") {
+    return mutualFundValueOnDate(holding, boundaryDate);
+  }
+  if (portfolio.type === "DIRECT_EQUITY" || portfolio.type === "FOREIGN_STOCKS") {
+    return stockValueOnDate(portfolio, holding, boundaryDate);
+  }
+  return null;
+}
+
+async function mapLimit<T, R>(
+  values: T[],
+  limit: number,
+  fn: (value: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (next < values.length) {
+      const index = next++;
+      results[index] = await fn(values[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export async function buildBoundaryValuation(options: {
+  requestedDate: string;
+  portfolios: GainsPortfolio[];
+  snapshots: GainsSnapshot[];
+  getHoldings: (snapshotId: string) => Promise<GainsHolding[]>;
+  scope: EntityScope;
+  /** Scoped ledger rows used to reject snapshots with later position changes. */
+  positionTransactions?: GainsPositionTransaction[];
+  /** Older statement positions are only usable for a short, trade-free gap. */
+  maxSnapshotAgeDays?: number;
+  valueHolding?: (
+    portfolio: GainsPortfolio,
+    holding: GainsHolding,
+    requestedDate: string,
+  ) => Promise<HistoricalHoldingValue | null>;
+}): Promise<BoundaryValuation> {
+  const {
+    requestedDate,
+    snapshots,
+    getHoldings,
+    scope,
+    valueHolding = historicalHoldingValue,
+    positionTransactions = [],
+    maxSnapshotAgeDays = 7,
+  } = options;
+  const portfolios = options.portfolios.filter((portfolio) =>
+    ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(portfolio.type));
+  const mutable = new Map<string, MutableCurrencyTotal>();
+  const sources: BoundaryPortfolioSource[] = [];
+  const warnings = new Set<string>();
+
+  const getTotal = (currency: string) => {
+    if (!mutable.has(currency)) mutable.set(currency, emptyMutableTotal());
+    return mutable.get(currency)!;
+  };
+
+  for (const portfolio of portfolios) {
+    const portfolioSnapshots = snapshots.filter((snapshot) => snapshot.portfolioId === portfolio.id);
+    const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, requestedDate);
+    if (!snapshot) {
+      if (inEntityScope(portfolio, null, scope)) {
+        const total = getTotal(currencyOf(portfolio));
+        total.forcedIncomplete = true;
+        total.unpricedCount += 1;
+        warnings.add(`No dated holding snapshot exists for ${portfolio.name} on or before ${requestedDate}.`);
+        sources.push({
+          portfolioId: portfolio.id,
+          portfolioName: portfolio.name,
+          portfolioType: portfolio.type,
+          snapshotDate: null,
+          requestedDate,
+          pricedCount: 0,
+          unpricedCount: 1,
+          priceDateFrom: null,
+          priceDateTo: null,
+          status: "missing_snapshot",
+        });
+      }
+      continue;
+    }
+
+    const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
+    const holdings = (await options.getHoldings(snapshot.id))
+      .filter((holding) => inEntityScope(portfolio, holding, scope));
+    const tooOld = snapshotDate < addDaysIso(requestedDate, -maxSnapshotAgeDays);
+    const positionChanged = positionTransactions.some((transaction) =>
+      transaction.portfolioId === portfolio.id &&
+      transaction.tradeDate > snapshotDate &&
+      transaction.tradeDate <= requestedDate);
+    if (tooOld || positionChanged) {
+      if (holdings.length > 0) {
+        holdings.forEach((holding) => {
+          const total = getTotal(currencyOf(portfolio, holding));
+          total.holdingCount += 1;
+          total.unpricedCount += 1;
+        });
+      } else if (inEntityScope(portfolio, null, scope)) {
+        const total = getTotal(currencyOf(portfolio));
+        total.forcedIncomplete = true;
+        total.unpricedCount += 1;
+      }
+      const reason = tooOld
+        ? `The latest snapshot for ${portfolio.name} is ${snapshotDate}, more than ${maxSnapshotAgeDays} days before ${requestedDate}.`
+        : `A scoped trade changed ${portfolio.name} after its ${snapshotDate} snapshot.`;
+      warnings.add(reason);
+      sources.push({
+        portfolioId: portfolio.id,
+        portfolioName: portfolio.name,
+        portfolioType: portfolio.type,
+        snapshotDate,
+        requestedDate,
+        pricedCount: 0,
+        unpricedCount: holdings.length || 1,
+        priceDateFrom: null,
+        priceDateTo: null,
+        status: tooOld ? "stale_snapshot" : "position_changed",
+      });
+      continue;
+    }
+    if (holdings.length === 0) {
+      const isAuthoritativeEmpty =
+        snapshotDate === requestedDate &&
+        inEntityScope(portfolio, null, scope);
+      if (isAuthoritativeEmpty) {
+        const total = getTotal(currencyOf(portfolio));
+        total.authoritativeZeroCount += 1;
+      }
+      sources.push({
+        portfolioId: portfolio.id,
+        portfolioName: portfolio.name,
+        portfolioType: portfolio.type,
+        snapshotDate,
+        requestedDate,
+        pricedCount: 0,
+        unpricedCount: 0,
+        priceDateFrom: null,
+        priceDateTo: null,
+        status: isAuthoritativeEmpty ? "empty_snapshot" : "no_in_scope_holdings",
+      });
+      continue;
+    }
+
+    const priceDates: string[] = [];
+    let portfolioPriced = 0;
+    let portfolioUnpriced = 0;
+    await mapLimit(holdings, 5, async (holding) => {
+      const currency = currencyOf(portfolio, holding);
+      const total = getTotal(currency);
+      total.holdingCount += 1;
+      const cost = costOf(holding);
+      if (cost == null) {
+        total.unpricedCount += 1;
+        portfolioUnpriced += 1;
+        return;
+      }
+
+      let marketValue: number | null = null;
+      if (
+        snapshotDate === requestedDate &&
+        holding.currentValue != null &&
+        Number.isFinite(holding.currentValue)
+      ) {
+        marketValue = holding.currentValue;
+        total.statementPricedCount += 1;
+        priceDates.push(snapshotDate);
+      } else {
+        const historical = await valueHolding(portfolio, holding, requestedDate);
+        if (historical) {
+          marketValue = historical.marketValue;
+          total.historicalPricedCount += 1;
+          priceDates.push(historical.priceDate);
+        }
+      }
+
+      if (marketValue == null || !Number.isFinite(marketValue)) {
+        total.unpricedCount += 1;
+        portfolioUnpriced += 1;
+        return;
+      }
+      total.pricedCount += 1;
+      total.partialCost += cost;
+      total.partialValue += marketValue;
+      total.partialGain += marketValue - cost;
+      portfolioPriced += 1;
+    });
+
+    if (portfolioUnpriced > 0) {
+      warnings.add(`${portfolioUnpriced} holding${portfolioUnpriced === 1 ? "" : "s"} in ${portfolio.name} could not be valued at ${requestedDate}.`);
+    }
+    const sortedPriceDates = priceDates.sort();
+    sources.push({
+      portfolioId: portfolio.id,
+      portfolioName: portfolio.name,
+      portfolioType: portfolio.type,
+      snapshotDate,
+      requestedDate,
+      pricedCount: portfolioPriced,
+      unpricedCount: portfolioUnpriced,
+      priceDateFrom: sortedPriceDates[0] || null,
+      priceDateTo: sortedPriceDates[sortedPriceDates.length - 1] || null,
+      status: portfolioUnpriced > 0 ? "partial" : "complete",
+    });
+  }
+
+  const totals: Record<string, BoundaryCurrencyTotal> = {};
+  for (const [currency, total] of Array.from(mutable.entries())) {
+    const complete =
+      !total.forcedIncomplete &&
+      total.unpricedCount === 0 &&
+      (total.pricedCount > 0 || total.authoritativeZeroCount > 0);
+    totals[currency] = {
+      gain: complete ? total.partialGain : null,
+      cost: complete ? total.partialCost : null,
+      value: complete ? total.partialValue : null,
+      partialGain: total.partialGain,
+      partialCost: total.partialCost,
+      partialValue: total.partialValue,
+      holdingCount: total.holdingCount,
+      pricedCount: total.pricedCount,
+      statementPricedCount: total.statementPricedCount,
+      historicalPricedCount: total.historicalPricedCount,
+      unpricedCount: total.unpricedCount,
+      complete,
+    };
+  }
+
+  return {
+    requestedDate,
+    totals,
+    sources,
+    warnings: Array.from(warnings),
+    complete: Object.values(totals).length > 0 &&
+      Object.values(totals).every((total) => total.complete),
+  };
+}

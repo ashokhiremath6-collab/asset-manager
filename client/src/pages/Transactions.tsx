@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { api } from "@/lib/api";
@@ -11,283 +11,197 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Trash2, Pencil, TrendingUp, TrendingDown, ArrowLeftRight } from "lucide-react";
+import { Search, Trash2, Pencil, ArrowLeftRight, ChevronDown, AlertTriangle, Database, CalendarRange } from "lucide-react";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { currencySymbol, type CurrencyCode } from "@/lib/utils";
+import {
+  matchesIdentitySafeEntityScope,
+  uniqueNamesForSelectedEntities,
+  type IdentitySafeEntityScope,
+} from "@shared/entity-scope";
 
+type PeriodMode = "ytd" | "rolling" | "fy" | "custom";
+const isoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const fyFor = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  const year = d.getUTCFullYear() - (d.getUTCMonth() < 3 ? 1 : 0);
+  return `FY ${year}-${String(year + 1).slice(-2)}`;
+};
+const fyDates = (fy: string) => {
+  const match = /^FY (\d{4})-\d{2}$/.exec(fy);
+  if (!match) return { startDate: "", endDate: "" };
+  const year = Number(match[1]);
+  return { startDate: `${year}-04-01`, endDate: `${year + 1}-03-31` };
+};
+const isIsoDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return date.getUTCFullYear() === Number(value.slice(0, 4))
+    && date.getUTCMonth() + 1 === Number(value.slice(5, 7))
+    && date.getUTCDate() === Number(value.slice(8, 10));
+};
 function fmtMoney(v: number | null | undefined, cur: string) {
-  if (v == null) return "—";
+  if (v == null) return "Unavailable";
   const sym = currencySymbol((cur || "INR") as CurrencyCode);
   const abs = Math.abs(v);
-  let s: string;
-  if (cur === "INR" || !cur) {
-    if (abs >= 1e7) s = `${(abs / 1e7).toFixed(2)} Cr`;
-    else if (abs >= 1e5) s = `${(abs / 1e5).toFixed(2)} L`;
-    else s = abs.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-  } else {
-    s = abs.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  }
+  const s = cur === "INR" ? (abs >= 1e7 ? `${(abs / 1e7).toFixed(2)} Cr` : abs >= 1e5 ? `${(abs / 1e5).toFixed(2)} L` : abs.toLocaleString("en-IN", { maximumFractionDigits: 0 })) : abs.toLocaleString(undefined, { maximumFractionDigits: 0 });
   return `${v < 0 ? "−" : ""}${sym}${s}`;
 }
-
 function fmtDate(iso: string) {
-  const d = new Date(iso);
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00`);
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
-
-const gainClass = (v: number) => (v >= 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400");
+const gainClass = (v: number | null | undefined) => v == null ? "text-muted-foreground" : v >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400";
 
 export default function Transactions() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const globalEntityFilter = useEntityFilter();
+  const global = useEntityFilter();
+  const today = isoToday();
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
+  const [periodMode, setPeriodMode] = useState<PeriodMode>("ytd");
+  const [selectedFy, setSelectedFy] = useState("");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [showValuations, setShowValuations] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editTxn, setEditTxn] = useState<any | null>(null);
 
-  const { data: txns, isLoading } = useQuery<any[]>({
-    queryKey: ["trade-transactions"],
-    queryFn: api.getTradeTransactions,
+  const { data: txns, isLoading } = useQuery<any[]>({ queryKey: ["trade-transactions"], queryFn: api.getTradeTransactions });
+  const entityOptions = useMemo(
+    () => global.entities
+      .filter(entity => !global.entityIds || global.entityIds.includes(entity.id))
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [global.entities, global.entityIds],
+  );
+  const localEntityIds = useMemo(() => {
+    if (entityFilter === "all") return global.entityIds;
+    if (global.entityIds && !global.entityIds.includes(entityFilter)) return [];
+    return [entityFilter];
+  }, [entityFilter, global.entityIds]);
+  const localEntity = entityOptions.find(entity => entity.id === entityFilter);
+  const includeUnassigned = entityFilter === "all" && global.includeUnassigned;
+  const globalTransactionScope = useMemo<IdentitySafeEntityScope>(() => {
+    const entityIds = global.entityIds ? new Set(global.entityIds) : null;
+    return {
+      entityIds,
+      uniqueEntityNames: uniqueNamesForSelectedEntities(global.entities, entityIds),
+      includeUnassigned: global.includeUnassigned,
+    };
+  }, [global.entities, global.entityIds, global.includeUnassigned]);
+  const localTransactionScope = useMemo<IdentitySafeEntityScope | null>(() => {
+    if (entityFilter === "all") return null;
+    const entityIds = localEntity ? new Set([localEntity.id]) : new Set<string>();
+    return {
+      entityIds,
+      uniqueEntityNames: uniqueNamesForSelectedEntities(global.entities, entityIds),
+      includeUnassigned: false,
+    };
+  }, [entityFilter, localEntity, global.entities]);
+  const period = useMemo(() => {
+    if (periodMode === "custom") return { startDate: customStart, endDate: customEnd };
+    if (periodMode === "rolling") {
+      const d = new Date(`${today}T00:00:00Z`);
+      d.setUTCFullYear(d.getUTCFullYear() - 1);
+      return { startDate: d.toISOString().slice(0, 10), endDate: today };
+    }
+    if (periodMode === "fy" && selectedFy) {
+      const dates = fyDates(selectedFy);
+      return { ...dates, endDate: dates.endDate > today ? today : dates.endDate };
+    }
+    const fy = fyFor(today);
+    return { startDate: fyDates(fy).startDate, endDate: today };
+  }, [periodMode, customStart, customEnd, selectedFy, today]);
+  const periodInvalid = !isIsoDate(period.startDate)
+    || !isIsoDate(period.endDate)
+    || period.startDate > period.endDate
+    || period.endDate > today
+    || (periodMode === "fy" && !selectedFy);
+  const { data: summary, isFetching: summaryLoading, error: summaryError } = useQuery<any>({
+    queryKey: ["gains-summary", period.startDate, period.endDate, localEntityIds, includeUnassigned],
+    queryFn: () => api.getGainsSummary({ ...period, entityIds: localEntityIds, includeUnassigned }),
+    enabled: !periodInvalid,
   });
-  const { data: summary } = useQuery<any>({
-    queryKey: ["gains-summary"],
-    queryFn: api.getGainsSummary,
-  });
-
+  const scopedTransactions = useMemo(() => (txns || []).filter(t => {
+    if (!matchesIdentitySafeEntityScope(t, globalTransactionScope)) return false;
+    return !localTransactionScope ||
+      matchesIdentitySafeEntityScope(t, localTransactionScope);
+  }), [txns, globalTransactionScope, localTransactionScope]);
+  const filtered = useMemo(() => scopedTransactions.filter(t => {
+    if (!isIsoDate(String(t.tradeDate).slice(0, 10))
+      || String(t.tradeDate).slice(0, 10) < period.startDate
+      || String(t.tradeDate).slice(0, 10) > period.endDate) return false;
+    if (actionFilter !== "all" && t.action !== actionFilter) return false;
+    return !search || `${t.name} ${t.ticker || ""} ${t.isin || ""}`.toLowerCase().includes(search.toLowerCase());
+  }), [scopedTransactions, actionFilter, search, period.startDate, period.endDate]);
+  const grouped = useMemo(() => {
+    const groups: Record<string, any[]> = {};
+    filtered.slice().sort((a, b) => String(b.tradeDate).localeCompare(String(a.tradeDate))).forEach(t => {
+      const fy = fyFor(t.tradeDate); (groups[fy] ||= []).push(t);
+    });
+    return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
+  }, [filtered]);
+  const availableFys = useMemo(() => Array.from(new Set<string>(
+    (summary?.availableFinancialYears || []).concat(
+      scopedTransactions
+        .map((txn) => String(txn.tradeDate).slice(0, 10))
+        .filter(isIsoDate)
+        .map(fyFor),
+    ),
+  )).sort().reverse(), [summary, scopedTransactions]);
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteTradeTransaction(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
-      queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
-      toast({ title: "Transaction record deleted", description: "The holding itself was not changed." });
-    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["trade-transactions"] }); queryClient.invalidateQueries({ queryKey: ["gains-summary"] }); toast({ title: "Transaction record deleted", description: "The holding itself was not changed." }); },
     onError: (e: any) => toast({ title: "Could not delete", description: e?.message, variant: "destructive" }),
   });
+  const currencies = useMemo(() => Array.from(new Set(Object.keys(summary?.periodGain || {}).concat(Object.keys(summary?.unrealizedChange || {}), Object.keys(summary?.realized?.totals || {}), Object.keys(summary?.valuations?.closing?.totals || {})))), [summary]);
+  const periodLabel = periodMode === "ytd" ? `Current FY / YTD · ${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}` : `${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}`;
+  const totals = summary?.periodGain || {};
 
-  const entityOptions = useMemo(
-    () => Array.from(new Set((txns || []).map((t: any) => t.entityName).filter(Boolean))).sort() as string[],
-    [txns],
-  );
-
-  const filtered = useMemo(() => (txns || []).filter((t: any) => {
-    if (!globalEntityFilter.matchesName(t.entityName)) return false;
-    if (actionFilter !== "all" && t.action !== actionFilter) return false;
-    if (entityFilter !== "all" && t.entityName !== entityFilter) return false;
-    if (search && !`${t.name} ${t.ticker || ""}`.toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  }), [txns, globalEntityFilter, actionFilter, entityFilter, search]);
-
-  const realizedTotals: Record<string, number> = summary?.realized?.totals || {};
-  const unrealized: Record<string, { gain: number; cost: number; value: number }> = summary?.unrealized || {};
-  const byFy: Record<string, Record<string, number>> = summary?.realized?.byFinancialYear || {};
-  const fyKeys = Object.keys(byFy).sort().reverse();
-  const byHolding: Array<{ name: string; currency: string; realizedGain: number; sellCount: number }> = summary?.realized?.byHolding || [];
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Every manual buy and sell is recorded here permanently. Realised gains are locked in at each sale; unrealised gains come from your current holdings.
-        </p>
-      </div>
-
-      {/* Summary cards */}
-      <div className="grid md:grid-cols-2 gap-4">
-        <Card data-testid="card-realized">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <TrendingUp className="size-4 text-primary" /> Realised Gains / Losses
-            </CardTitle>
-            <CardDescription className="text-xs">From recorded sales ({summary?.sellCount ?? 0} sale{(summary?.sellCount ?? 0) === 1 ? "" : "s"})</CardDescription>
-          </CardHeader>
-          <CardContent data-private>
-            {Object.keys(realizedTotals).length === 0 ? (
-              <p className="text-sm text-muted-foreground">No sales recorded yet.</p>
-            ) : (
-              <div className="space-y-1">
-                {Object.entries(realizedTotals).map(([cur, v]) => (
-                  <p key={cur} className={`text-2xl font-bold tracking-tight ${gainClass(v)}`}>{fmtMoney(v, cur)}</p>
-                ))}
-              </div>
-            )}
-            {fyKeys.length > 0 && (
-              <div className="mt-3 space-y-1 border-t pt-2">
-                {fyKeys.map(fy => (
-                  <div key={fy} className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">{fy} <span className="text-xs">(Apr–Mar)</span></span>
-                    <span className="font-medium">
-                      {Object.entries(byFy[fy]).map(([cur, v]) => (
-                        <span key={cur} className={`ml-2 ${gainClass(v)}`}>{fmtMoney(v, cur)}</span>
-                      ))}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card data-testid="card-unrealized">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium flex items-center gap-2">
-              <TrendingDown className="size-4 text-primary" /> Unrealised Gains / Losses
-            </CardTitle>
-            <CardDescription className="text-xs">Current holdings: value minus cost (equity, mutual funds, LRS)</CardDescription>
-          </CardHeader>
-          <CardContent data-private>
-            {Object.keys(unrealized).length === 0 ? (
-              <p className="text-sm text-muted-foreground">No holdings found.</p>
-            ) : (
-              <div className="space-y-2">
-                {Object.entries(unrealized).map(([cur, u]) => (
-                  <div key={cur}>
-                    <p className={`text-2xl font-bold tracking-tight ${gainClass(u.gain)}`}>{fmtMoney(u.gain, cur)}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Cost {fmtMoney(u.cost, cur)} → Value {fmtMoney(u.value, cur)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Realised by holding */}
-      {byHolding.length > 0 && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">Realised by Holding</CardTitle>
-          </CardHeader>
-          <CardContent className="p-0" data-private>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Holding</TableHead>
-                  <TableHead className="text-right">Sales</TableHead>
-                  <TableHead className="text-right">Realised Gain/Loss</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {byHolding.map((h) => (
-                  <TableRow key={`${h.name}-${h.currency}`}>
-                    <TableCell className="font-medium">{h.name}</TableCell>
-                    <TableCell className="text-right">{h.sellCount}</TableCell>
-                    <TableCell className={`text-right font-medium ${gainClass(h.realizedGain)}`}>{fmtMoney(h.realizedGain, h.currency)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Transaction history */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-medium flex items-center gap-2">
-            <ArrowLeftRight className="size-4 text-primary" /> Transaction History
-          </CardTitle>
-          <div className="flex flex-wrap gap-3 items-center pt-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Search holding..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10 w-[220px]" data-testid="input-txn-search" />
-            </div>
-            <Select value={actionFilter} onValueChange={setActionFilter}>
-              <SelectTrigger className="w-[130px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All actions</SelectItem>
-                <SelectItem value="BUY">Buys</SelectItem>
-                <SelectItem value="SELL">Sells</SelectItem>
-              </SelectContent>
-            </Select>
-            {entityOptions.length > 0 && (
-              <Select value={entityFilter} onValueChange={setEntityFilter}>
-                <SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All entities</SelectItem>
-                  {entityOptions.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="p-4"><Skeleton className="h-[200px] w-full rounded-lg" /></div>
-          ) : filtered.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-10">
-              No transactions yet. Use “Record Buy / Sell” on My Portfolio, Mutual Funds, or LRS — every trade will appear here.
-            </p>
-          ) : (
-            <div className="overflow-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Action</TableHead>
-                    <TableHead>Holding</TableHead>
-                    <TableHead>Entity</TableHead>
-                    <TableHead>Portfolio</TableHead>
-                    <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right">Price</TableHead>
-                    <TableHead className="text-right">Amount</TableHead>
-                    <TableHead className="text-right">Realised G/L</TableHead>
-                    <TableHead className="w-[40px]" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody data-private>
-                  {filtered.map((t: any) => (
-                    <TableRow key={t.id} data-testid={`row-txn-${t.id}`}>
-                      <TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell>
-                      <TableCell>
-                        <Badge variant={t.action === "BUY" ? "secondary" : "outline"} className={t.action === "SELL" ? "border-amber-500/50 text-amber-600 dark:text-amber-400" : ""}>
-                          {t.action === "BUY" ? "Buy" : "Sell"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-medium">{t.name}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{t.entityName || "—"}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell>
-                      <TableCell className="text-right">{t.quantity?.toLocaleString("en-IN")}</TableCell>
-                      <TableCell className="text-right">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell>
-                      <TableCell className="text-right">{fmtMoney(t.amount, t.currency)}</TableCell>
-                      <TableCell className={`text-right font-medium ${t.realizedGain != null ? gainClass(t.realizedGain) : ""}`}>
-                        {t.realizedGain != null ? fmtMoney(t.realizedGain, t.currency) : "—"}
-                      </TableCell>
-                      <TableCell>
-                        {t.contractNoteImportId ? (
-                          <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="This entry came from a contract note import — undo the import to reverse it.">from import</span>
-                        ) : (
-                          <div className="flex items-center gap-1">
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}>
-                              <Pencil className="size-3.5" />
-                            </Button>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteId(t.id)} data-testid={`button-delete-txn-${t.id}`}>
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={(o) => { if (!o) setEditTxn(null); }} />
-      <ConfirmDialog
-        open={!!confirmDeleteId}
-        onOpenChange={(o) => { if (!o) setConfirmDeleteId(null); }}
-        title="Delete this transaction record?"
-        description="This removes only the ledger record (and its realised gain, if any). It does NOT reverse the buy/sell itself — your holdings stay as they are."
-        onConfirm={() => { if (confirmDeleteId) deleteMut.mutate(confirmDeleteId); setConfirmDeleteId(null); }}
-      />
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div><h1 className="text-2xl font-bold tracking-tight" data-testid="text-transactions-title">Transactions &amp; Gains</h1><p className="text-sm text-muted-foreground mt-1">Permanent ledger and period statement. Historical valuations are shown only where sourced.</p></div>
+      <Badge variant="outline" className="h-7 gap-1.5 font-normal"><Database className="size-3.5" /> Audit ledger · {filtered.length} visible rows</Badge>
     </div>
-  );
+    <Card className="border-primary/20">
+      <CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><CalendarRange className="size-4 text-primary" /> Statement period</CardTitle><CardDescription>Realized gains use trades in the interval; unrealized values are as-of the opening and closing dates.</CardDescription></CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          {([["ytd", "Current FY / YTD"], ["rolling", "Rolling 1 year"], ["fy", "Selected Indian FY"], ["custom", "Custom dates"]] as [PeriodMode, string][]).map(([mode, label]) => <Button key={mode} size="sm" variant={periodMode === mode ? "default" : "outline"} onClick={() => setPeriodMode(mode)}>{label}</Button>)}
+        </div>
+        {periodMode === "fy" && <Select value={selectedFy} onValueChange={setSelectedFy}><SelectTrigger className="w-[220px]"><SelectValue placeholder="Choose financial year" /></SelectTrigger><SelectContent>{availableFys.map((fy: string) => <SelectItem key={fy} value={fy}>{fy} · Apr–Mar</SelectItem>)}</SelectContent></Select>}
+        {periodMode === "custom" && <div className="flex flex-wrap items-end gap-3"><label className="text-xs text-muted-foreground">Start<Input type="date" value={customStart} max={today} onChange={e => setCustomStart(e.target.value)} /></label><label className="text-xs text-muted-foreground">End<Input type="date" value={customEnd} max={today} onChange={e => setCustomEnd(e.target.value)} /></label></div>}
+        {periodInvalid && <p className="text-xs text-rose-700 dark:text-rose-400 flex items-center gap-1"><AlertTriangle className="size-3.5" />Enter a real range: start must be before end, and end cannot be after today ({fmtDate(today)}).</p>}
+      </CardContent>
+    </Card>
+    <div className="grid gap-3 md:grid-cols-3">
+      {currencies.length ? currencies.map((cur: string) => { const p = totals[cur] || {}; return <Card key={cur} data-testid={`card-period-gain-${cur}`}><CardHeader className="pb-2"><CardTitle className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{cur} · Total period gain</CardTitle><CardDescription className="text-xs">{periodLabel}</CardDescription></CardHeader><CardContent data-private><div className={`text-2xl font-semibold tabular-nums ${gainClass(p.totalGain)}`}>{fmtMoney(p.totalGain, cur)}</div><div className="mt-3 grid grid-cols-3 gap-2 text-xs"><div><span className="text-muted-foreground block">Realized</span><b className={gainClass(p.realizedGain)}>{fmtMoney(p.realizedGain, cur)}</b></div><div><span className="text-muted-foreground block">Unrealized Δ</span><b className={gainClass(p.unrealizedChange)}>{fmtMoney(p.unrealizedChange, cur)}</b></div><div><span className="text-muted-foreground block">Opening → closing</span><b>{fmtMoney(summary?.unrealizedChange?.[cur]?.opening, cur)} → {fmtMoney(summary?.unrealizedChange?.[cur]?.closing, cur)}</b></div></div></CardContent></Card>; }) : <Card className="md:col-span-3"><CardContent className="py-7 text-sm text-muted-foreground">No period values are available for this scope and date range.</CardContent></Card>}
+    </div>
+    {summary && <Card><CardHeader className="pb-3"><div className="flex items-center justify-between gap-3"><div><CardTitle className="text-sm">Valuation evidence</CardTitle><CardDescription>Opening as of {fmtDate(summary.period?.openingDate || period.startDate)} · closing requested {fmtDate(summary.period?.endDate || period.endDate)}</CardDescription></div><Button variant="ghost" size="sm" onClick={() => setShowValuations(!showValuations)}>{showValuations ? "Hide" : "Show"} sources <ChevronDown className={`size-4 ml-1 transition-transform ${showValuations ? "rotate-180" : ""}`} /></Button></div></CardHeader><CardContent className="pt-0">{(summary.warnings || []).map((w: string) => <p key={w} className="mb-2 text-xs text-amber-700 dark:text-amber-400 flex gap-1"><AlertTriangle className="size-3.5 shrink-0" />{w}</p>)}{(["Opening", "Closing"] as const).map((label, index) => { const valuation = index === 0 ? summary.valuations?.opening : summary.valuations?.closing; return <div key={label}><div className="flex flex-wrap items-center gap-2 text-xs mb-2"><Badge variant={valuation?.complete ? "secondary" : "outline"}>{label} · {valuation?.complete ? "complete" : "partial / unavailable"}</Badge><span className="text-muted-foreground">requested {fmtDate(valuation?.requestedDate || (index ? period.endDate : period.startDate))}</span>{(valuation?.warnings || []).map((w: string) => <span key={w} className="text-amber-700 dark:text-amber-400">{w}</span>)}</div>{showValuations && <div className="overflow-auto border-t pt-2"><Table><TableHeader><TableRow><TableHead>Point</TableHead><TableHead>Portfolio</TableHead><TableHead>Status</TableHead><TableHead>Snapshot / price dates</TableHead><TableHead className="text-right">Priced / unpriced</TableHead></TableRow></TableHeader><TableBody>{(valuation?.sources || []).map((source: any, sourceIndex: number) => <TableRow key={`${label}-${source.portfolioId}-${sourceIndex}`}><TableCell>{label} · {fmtDate(valuation?.requestedDate || "")}</TableCell><TableCell>{source.portfolioName}</TableCell><TableCell>{source.status}</TableCell><TableCell>{source.snapshotDate || "—"} · {source.priceDateFrom || "—"} to {source.priceDateTo || "—"}</TableCell><TableCell className="text-right">{source.pricedCount ?? 0} / {source.unpricedCount ?? 0}</TableCell></TableRow>)}</TableBody></Table></div>}</div>; })}</CardContent></Card>}
+    {summaryError && <Card className="border-rose-300"><CardContent className="py-4 text-sm text-rose-700 dark:text-rose-400">The period statement could not be loaded. Please retry by changing the period.</CardContent></Card>}
+    {(summary?.realized?.byHolding || []).length > 0 && <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm">Realised by Holding</CardTitle>
+        <CardDescription>Sales included in the selected period.</CardDescription>
+      </CardHeader>
+      <CardContent className="p-0" data-private>
+        <Table>
+          <TableHeader><TableRow><TableHead>Holding</TableHead><TableHead className="text-right">Sales</TableHead><TableHead className="text-right">Realised Gain/Loss</TableHead></TableRow></TableHeader>
+          <TableBody>
+            {summary.realized.byHolding.map((holding: any) => <TableRow key={`${holding.name}-${holding.currency}`}>
+              <TableCell className="font-medium">{holding.name}</TableCell>
+              <TableCell className="text-right">{holding.sellCount}</TableCell>
+              <TableCell className={`text-right font-medium ${gainClass(holding.realizedGain)}`}>{fmtMoney(holding.realizedGain, holding.currency)}</TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>}
+    <Card><CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle><div className="flex flex-wrap gap-3 items-center pt-2"><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input placeholder="Search holding, ticker, ISIN" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[240px]" data-testid="input-txn-search" /></div><Select value={actionFilter} onValueChange={setActionFilter}><SelectTrigger className="w-[130px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All actions</SelectItem><SelectItem value="BUY">Buys</SelectItem><SelectItem value="SELL">Sells</SelectItem></SelectContent></Select><Select value={entityFilter} onValueChange={setEntityFilter}><SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div></CardHeader><CardContent className="p-0">{isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div> : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p> : <div className="overflow-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Action</TableHead><TableHead>Holding</TableHead><TableHead>Entity</TableHead><TableHead>Portfolio</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Price</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">Realised G/L</TableHead><TableHead /></TableRow></TableHeader><TableBody data-private>{grouped.map(([fy, rows]) => <Fragment key={fy}><TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={10} className="py-2 text-xs font-semibold tracking-wide text-muted-foreground">{fy} · Indian financial year (Apr–Mar) <span className="font-normal">· {rows.length} entries</span></TableCell></TableRow>{rows.map(t => <TableRow key={t.id} data-testid={`row-txn-${t.id}`} className="transition-colors hover:bg-accent/40"><TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell><TableCell><Badge variant={t.action === "BUY" ? "secondary" : "outline"} className={t.action === "SELL" ? "border-amber-500/50 text-amber-700 dark:text-amber-400" : ""}>{t.action === "BUY" ? "Buy" : "Sell"}</Badge></TableCell><TableCell className="font-medium">{t.name}<span className="block text-[11px] text-muted-foreground">{t.ticker || t.isin || ""}</span></TableCell><TableCell className="text-sm text-muted-foreground">{t.entityName || "Unassigned"}</TableCell><TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.quantity?.toLocaleString("en-IN")}</TableCell><TableCell className="text-right tabular-nums">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell><TableCell className="text-right tabular-nums">{fmtMoney(t.amount, t.currency)}</TableCell><TableCell className={`text-right font-medium tabular-nums ${gainClass(t.realizedGain)}`}>{fmtMoney(t.realizedGain, t.currency)}</TableCell><TableCell>{t.contractNoteImportId ? <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="Undo the import to reverse this entry.">from import</span> : <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}><Pencil className="size-3.5" /></Button><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteId(t.id)} data-testid={`button-delete-txn-${t.id}`}><Trash2 className="size-3.5" /></Button></div>}</TableCell></TableRow>)}</Fragment>)}</TableBody></Table></div>}</CardContent></Card>
+    <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={o => { if (!o) setEditTxn(null); }} />
+    <ConfirmDialog open={!!confirmDeleteId} onOpenChange={o => { if (!o) setConfirmDeleteId(null); }} title="Delete this transaction record?" description="This removes only the ledger record. It does not reverse the buy/sell or change holdings." onConfirm={() => { if (confirmDeleteId) deleteMut.mutate(confirmDeleteId); setConfirmDeleteId(null); }} />
+  </div>;
 }

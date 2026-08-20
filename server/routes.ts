@@ -43,6 +43,21 @@ import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-
 import { buildMfLiveNavOverlay, computeMfLiveDelta, parseAmfiDate } from "./mfLiveNav";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { purchaseDateValidationError } from "./purchase-date-validation";
+import {
+  addDaysIso,
+  aggregateRealizedGains,
+  currentIndianFy,
+  isValidIso,
+  mergeUnrealizedChange,
+  parseSnapshotAsOf,
+  selectSnapshotOnOrBefore,
+} from "./gains-statement";
+import {
+  buildBoundaryValuation,
+  type BoundaryValuation,
+  type EntityScope,
+} from "./historical-gains-valuation";
+import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
@@ -4356,73 +4371,231 @@ export async function registerRoutes(
     });
   });
 
-  // Realised (from the ledger) + unrealised (from latest snapshots) summary.
+  // Date-aware realised + unrealised gains statement.
   app.get("/api/trade-transactions/gains-summary", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const txns = await withTenantDbContext(getUserId(req), tenantId, async () =>
-      storage.getTradeTransactions(tenantId));
-    // A reversal of a SELL is an appended BUY row carrying the negative
-    // realised gain. Include it so summaries net to zero without mutating the
-    // original sale.
-    const realizedEntries = txns.filter(t =>
-      (t.action === "SELL" || !!t.reversalOfTransactionId) &&
-      t.realizedGain != null);
+    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const currentFy = currentIndianFy(todayIst);
+    const startDate = typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start;
+    const endDate = typeof req.query.endDate === "string" ? req.query.endDate : todayIst;
+    if (!isValidIso(startDate) || !isValidIso(endDate)) {
+      res.status(400).json({ message: "startDate and endDate must be valid YYYY-MM-DD dates" });
+      return;
+    }
+    if (startDate > endDate) {
+      res.status(400).json({ message: "startDate cannot be after endDate" });
+      return;
+    }
+    if (endDate > todayIst) {
+      res.status(400).json({ message: "endDate cannot be in the future" });
+      return;
+    }
+    const openingDate = addDaysIso(startDate, -1);
+    const rawEntityIds = typeof req.query.entityIds === "string"
+      ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+      : null;
+    const includeUnassigned = req.query.includeUnassigned === "1";
 
-    // Indian financial year: Apr 1 – Mar 31. "2026-08-07" → "FY2026-27".
-    const fyOf = (iso: string) => {
-      const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
-      const start = m >= 4 ? y : y - 1;
-      return `FY${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+    const dbData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const [txns, entities, ports, snaps, promoterRows, iiflRows] = await Promise.all([
+        storage.getTradeTransactions(tenantId, tx),
+        storage.getEntities(undefined, tenantId, tx),
+        storage.getPortfolios(undefined, tenantId, tx),
+        storage.getSnapshotsByTenantId(tenantId, tx),
+        storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
+        storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+      ]);
+      const eligible = ports.filter((p) =>
+        ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
+      const selectedSnapshotIds = new Set<string>();
+      for (const portfolio of eligible) {
+        const portfolioSnapshots = snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id);
+        for (const boundary of [openingDate, endDate]) {
+          const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
+          if (snapshot) selectedSnapshotIds.add(snapshot.id);
+        }
+      }
+      const holdings = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
+      await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
+        holdings.set(snapshotId, await storage.getHoldingsBySnapshot(snapshotId, tx));
+      }));
+      return { txns, entities, ports, snaps, promoterRows, iiflRows, holdings };
+    });
+
+    const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
+    if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
+      res.status(400).json({ message: "One or more selected entities are not in this workspace" });
+      return;
+    }
+    const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
+    const entityNameCounts = new Map<string, number>();
+    for (const entity of dbData.entities) {
+      const name = entity.name.trim().toUpperCase();
+      entityNameCounts.set(name, (entityNameCounts.get(name) || 0) + 1);
+    }
+    const selectedEntityNames = rawEntityIds
+      ? new Set(dbData.entities
+        .filter((entity) => selectedEntityIds!.has(entity.id))
+        .map((entity) => entity.name.trim().toUpperCase())
+        .filter((name) => entityNameCounts.get(name) === 1))
+      : null;
+    const ambiguousSelectedNames = rawEntityIds
+      ? dbData.entities
+        .filter((entity) =>
+          selectedEntityIds!.has(entity.id) &&
+          (entityNameCounts.get(entity.name.trim().toUpperCase()) || 0) > 1)
+        .map((entity) => entity.name)
+      : [];
+    const scope: EntityScope = {
+      entityIds: selectedEntityIds,
+      includeUnassigned,
     };
-    const byFy: Record<string, Record<string, number>> = {};
-    const byHolding: Record<string, { name: string; currency: string; realizedGain: number; sellCount: number }> = {};
-    const totals: Record<string, number> = {};
-    for (const t of realizedEntries) {
-      const cur = t.currency || "INR";
-      const fy = fyOf(t.tradeDate);
-      byFy[fy] = byFy[fy] || {};
-      byFy[fy][cur] = (byFy[fy][cur] || 0) + (t.realizedGain || 0);
-      const key = `${t.name.toLowerCase()}::${cur}`;
-      byHolding[key] = byHolding[key] || { name: t.name, currency: cur, realizedGain: 0, sellCount: 0 };
-      byHolding[key].realizedGain += t.realizedGain || 0;
-      byHolding[key].sellCount += t.reversalOfTransactionId ? -1 : 1;
-      totals[cur] = (totals[cur] || 0) + (t.realizedGain || 0);
+    const matchesEntity = (entityId: string | null | undefined, entityName: string | null | undefined) => {
+      return matchesIdentitySafeEntityScope(
+        { entityId, entityName },
+        {
+          entityIds: selectedEntityIds,
+          uniqueEntityNames: selectedEntityNames,
+          includeUnassigned,
+        },
+      );
+    };
+
+    const scopedTransactions = dbData.txns.filter((txn) =>
+      matchesEntity(txn.entityId, txn.entityName));
+    const periodTransactions = scopedTransactions.filter((txn) =>
+      txn.tradeDate >= startDate && txn.tradeDate <= endDate);
+    const realized = aggregateRealizedGains(scopedTransactions, startDate, endDate);
+    const realizedTotals: Record<string, number> = {};
+    const realizedByHolding: Array<{
+      name: string;
+      ticker: string | null;
+      isin: string | null;
+      currency: string;
+      realizedGain: number;
+      sellCount: number;
+    }> = [];
+    for (const [currency, holdings] of Array.from(realized.entries())) {
+      for (const holding of Array.from(holdings.values())) {
+        realizedTotals[currency] = (realizedTotals[currency] || 0) + holding.realizedGain;
+        realizedByHolding.push({ ...holding, currency });
+      }
+    }
+    realizedByHolding.sort((a, b) => b.realizedGain - a.realizedGain);
+
+    const byFinancialYear: Record<string, Record<string, number>> = {};
+    const realizedPeriodRows = periodTransactions.filter((txn) =>
+      (txn.action === "SELL" || !!txn.reversalOfTransactionId) &&
+      txn.realizedGain != null);
+    for (const txn of realizedPeriodRows) {
+      const fy = currentIndianFy(txn.tradeDate).label;
+      const currency = (txn.currency || "INR").toUpperCase();
+      byFinancialYear[fy] ||= {};
+      byFinancialYear[fy][currency] =
+        (byFinancialYear[fy][currency] || 0) + (txn.realizedGain || 0);
     }
 
-    // Unrealised: sum gainValue across latest snapshots of manual-trade-capable portfolios.
-    const [ports, snaps] = await Promise.all([
-      storage.getPortfolios(undefined, tenantId),
-      storage.getSnapshotsByTenantId(tenantId),
+    const getHoldings = async (snapshotId: string) => dbData.holdings.get(snapshotId) || [];
+    const [openingValuation, closingValuation] = await Promise.all([
+      buildBoundaryValuation({
+        requestedDate: openingDate,
+        portfolios: dbData.ports,
+        snapshots: dbData.snaps,
+        getHoldings,
+        scope,
+        positionTransactions: scopedTransactions,
+      }),
+      buildBoundaryValuation({
+        requestedDate: endDate,
+        portfolios: dbData.ports,
+        snapshots: dbData.snaps,
+        getHoldings,
+        scope,
+        positionTransactions: scopedTransactions,
+      }),
     ]);
-    const eligible = ports.filter(p => ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
-    const latestByPortfolio = new Map<string, typeof snaps[number]>();
-    for (const s of snaps) {
-      if (!s.portfolioId) continue;
-      const prev = latestByPortfolio.get(s.portfolioId);
-      if (!prev || new Date(s.createdAt as any).getTime() > new Date(prev.createdAt as any).getTime()) {
-        latestByPortfolio.set(s.portfolioId, s);
-      }
-    }
-    const unrealized: Record<string, { gain: number; cost: number; value: number }> = {};
-    for (const p of eligible) {
-      const snap = latestByPortfolio.get(p.id);
-      if (!snap) continue;
-      const hs = await storage.getHoldingsBySnapshot(snap.id);
-      const cur = p.currency || "INR";
-      for (const h of hs) {
-        const u = unrealized[cur] = unrealized[cur] || { gain: 0, cost: 0, value: 0 };
-        u.gain += h.gainValue || 0;
-        u.cost += h.purchaseValue || 0;
-        u.value += h.currentValue || 0;
-      }
-    }
+
+    const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
+      .filter((row) => matchesEntity(null, row.entityName));
+    const addUnsupportedWarning = (valuation: BoundaryValuation) => {
+      if (unsupportedRows.length === 0) return;
+      const existing = valuation.totals.INR || {
+        gain: null,
+        cost: null,
+        value: null,
+        partialGain: 0,
+        partialCost: 0,
+        partialValue: 0,
+        holdingCount: 0,
+        pricedCount: 0,
+        statementPricedCount: 0,
+        historicalPricedCount: 0,
+        unpricedCount: 0,
+        complete: false,
+      };
+      existing.gain = null;
+      existing.cost = null;
+      existing.value = null;
+      existing.holdingCount += unsupportedRows.length;
+      existing.unpricedCount += unsupportedRows.length;
+      existing.complete = false;
+      valuation.totals.INR = existing;
+      valuation.complete = false;
+      valuation.warnings.push(
+        `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded from historical unrealised gain.`,
+      );
+    };
+    addUnsupportedWarning(openingValuation);
+    addUnsupportedWarning(closingValuation);
+
+    const openingMap = new Map(Object.entries(openingValuation.totals)
+      .map(([currency, total]) => [currency, total.gain] as const));
+    const closingMap = new Map(Object.entries(closingValuation.totals)
+      .map(([currency, total]) => [currency, total.gain] as const));
+    const merged = mergeUnrealizedChange(openingMap, closingMap, realized);
+    const unrealizedChange = Object.fromEntries(merged.unrealizedChange);
+    const periodGain = Object.fromEntries(merged.totalPeriodGain);
+
+    // Backward-compatible alias for older clients; only complete closing
+    // valuations receive a numeric gain/cost/value.
+    const unrealized = Object.fromEntries(Object.entries(closingValuation.totals).map(
+      ([currency, total]) => [currency, {
+        gain: total.gain,
+        cost: total.cost,
+        value: total.value,
+        complete: total.complete,
+      }],
+    ));
 
     res.json({
-      realized: { totals, byFinancialYear: byFy, byHolding: Object.values(byHolding).sort((a, b) => b.realizedGain - a.realizedGain) },
+      period: {
+        startDate,
+        endDate,
+        openingDate,
+        inclusive: true,
+      },
+      realized: {
+        totals: realizedTotals,
+        byFinancialYear,
+        byHolding: realizedByHolding,
+      },
+      valuations: {
+        opening: openingValuation,
+        closing: closingValuation,
+      },
+      unrealizedChange,
+      periodGain,
       unrealized,
-      transactionCount: txns.length,
-      sellCount: realizedEntries.reduce((count, row) =>
+      transactionCount: periodTransactions.length,
+      totalTransactionCount: scopedTransactions.length,
+      sellCount: realizedPeriodRows.reduce((count, row) =>
         count + (row.reversalOfTransactionId ? -1 : 1), 0),
+      availableFinancialYears: Array.from(new Set(
+        scopedTransactions.map((txn) => currentIndianFy(txn.tradeDate).label),
+      )).sort().reverse(),
+      warnings: ambiguousSelectedNames.length > 0
+        ? [`Legacy rows recorded only by the duplicate entity name${ambiguousSelectedNames.length === 1 ? "" : "s"} ${ambiguousSelectedNames.join(", ")} were excluded from this entity-scoped statement.`]
+        : [],
     });
   });
 
