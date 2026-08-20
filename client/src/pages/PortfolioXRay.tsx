@@ -10,6 +10,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from "recharts";
 import { AlertTriangle, BarChart3, Layers, Target, TrendingUp } from "lucide-react";
+import {
+  selectCurrentXraySnapshots,
+  xraySecurityKey,
+} from "@shared/portfolio-xray";
 
 const TYPE_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
@@ -39,7 +43,7 @@ interface AggregatedStock {
   totalValue: number;
   totalQuantity: number;
   pctOfTotal: number;
-  portfolios: { name: string; type: string; value: number }[];
+  portfolios: { id: string; name: string; type: string; value: number }[];
 }
 
 interface SectorAgg {
@@ -65,18 +69,7 @@ export default function PortfolioXRay() {
 
   const latestSnapshotPerPortfolio = useMemo(() => {
     if (!portfolios || !allSnapshots) return [];
-    const map = new Map<string, any>();
-    for (const snap of allSnapshots) {
-      if (!snap.portfolioId) continue;
-      const existing = map.get(snap.portfolioId);
-      if (!existing || new Date(snap.createdAt) > new Date(existing.createdAt)) {
-        map.set(snap.portfolioId, snap);
-      }
-    }
-    return Array.from(map.entries()).map(([portfolioId, snapshot]) => {
-      const portfolio = (portfolios as any[]).find((p: any) => p.id === portfolioId);
-      return { portfolioId, snapshot, portfolio };
-    }).filter((x) => x.portfolio);
+    return selectCurrentXraySnapshots(portfolios as any[], allSnapshots as any[]);
   }, [portfolios, allSnapshots]);
 
   const snapshotIds = latestSnapshotPerPortfolio.map((x) => x.snapshot.id);
@@ -106,9 +99,10 @@ export default function PortfolioXRay() {
     for (const item of holdingsQueries.data) {
       const portfolioName = item.portfolio?.name || "Unknown";
       const portfolioType = item.portfolio?.type || "DIRECT_EQUITY";
+      const portfolioId = item.portfolioId;
 
       for (const h of item.holdings as any[]) {
-        const key = (h.companyName || "").toLowerCase().trim();
+        const key = xraySecurityKey(h);
         if (!key) continue;
 
         const value = h.currentValue || 0;
@@ -118,7 +112,12 @@ export default function PortfolioXRay() {
           const existing = stockMap.get(key)!;
           existing.totalValue += value;
           existing.totalQuantity += h.quantity || 0;
-          existing.portfolios.push({ name: portfolioName, type: portfolioType, value });
+          const portfolioExposure = existing.portfolios.find((p) => p.id === portfolioId);
+          if (portfolioExposure) {
+            portfolioExposure.value += value;
+          } else {
+            existing.portfolios.push({ id: portfolioId, name: portfolioName, type: portfolioType, value });
+          }
           if (!existing.sector || existing.sector === "Unknown") {
             existing.sector = h.sector || existing.sector;
           }
@@ -134,7 +133,7 @@ export default function PortfolioXRay() {
             totalValue: value,
             totalQuantity: h.quantity || 0,
             pctOfTotal: 0,
-            portfolios: [{ name: portfolioName, type: portfolioType, value }],
+            portfolios: [{ id: portfolioId, name: portfolioName, type: portfolioType, value }],
           });
         }
       }
@@ -322,8 +321,8 @@ export default function PortfolioXRay() {
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-wrap gap-1">
-                              {stock.portfolios.map((p, j) => (
-                                <Badge key={j} variant="outline" className="text-[10px] py-0 px-1.5" style={{ borderColor: TYPE_COLORS[p.type] || "#94a3b8" }}>
+                              {stock.portfolios.map((p) => (
+                                <Badge key={p.id} variant="outline" className="text-[10px] py-0 px-1.5" style={{ borderColor: TYPE_COLORS[p.type] || "#94a3b8" }}>
                                   {p.name}
                                 </Badge>
                               ))}
