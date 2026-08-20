@@ -35,6 +35,8 @@ export interface ChevronRow {
   marketPrice?: number | null;
   /** Shown in small text under the market price (e.g. valuation date). */
   priceDate?: string | null;
+  /** Optional source marker for a valuation, such as a live NAV or statement fallback. */
+  valuationSource?: "live" | "statement";
   purchaseValue?: number | null;
   currentValue?: number | null;
   gainValue?: number | null;
@@ -743,6 +745,11 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       </div>
                       {h.priceDate && h.currentValue != null && (
                         <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {h.priceDate}</div>
+                      )}
+                      {h.valuationSource && h.currentValue != null && (
+                        <div className={`text-[10px] font-sans leading-tight ${h.valuationSource === "live" ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
+                          {h.valuationSource === "live" ? "Live AMFI NAV" : "Statement value"}
+                        </div>
                       )}
                     </td>
                     <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>

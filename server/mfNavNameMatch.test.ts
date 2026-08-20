@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMfName, __testMatchSchemes } from "./mfLiveNav";
+import { normalizeMfName, __testMatchSchemes, isAmfiNavDateStale } from "./mfLiveNav";
 
 // Miniature AMFI feed covering the failure modes we guard against.
 const FEED: Array<[code: string, name: string, nav: number]> = [
@@ -61,4 +61,14 @@ test("known renames and shorthands resolve via aliases", () => {
 test("normalizeMfName expands shorthand and drops noise", () => {
   assert.deepEqual(normalizeMfName("SBI Large & Midcap Fund-Reg(G)").sort(),
     ["growth", "large", "midcap", "regular", "sbi"]);
+});
+
+test("AMFI freshness allows a weekend-sized delay but flags an old or invalid NAV date", () => {
+  const monday = new Date(Date.UTC(2026, 7, 17));
+  assert.equal(isAmfiNavDateStale("14-Aug-2026", monday), false);
+  assert.equal(isAmfiNavDateStale("13-Aug-2026", monday), true);
+  assert.equal(isAmfiNavDateStale(null, monday), true);
+  assert.equal(isAmfiNavDateStale("not a date", monday), true);
+  assert.equal(isAmfiNavDateStale("32-Aug-2026", monday), true);
+  assert.equal(isAmfiNavDateStale("18-Aug-2026", monday), true);
 });

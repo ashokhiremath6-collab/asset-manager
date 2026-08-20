@@ -40,7 +40,7 @@ import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
-import { buildMfLiveNavOverlay, computeMfLiveDelta, parseAmfiDate } from "./mfLiveNav";
+import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import {
@@ -1987,7 +1987,10 @@ export async function registerRoutes(
       }
       const mfPortfolios = Array.from(mfPortfolioMap.values());
       if (mfPortfolios.length === 0) {
-        res.json({ holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0 });
+        res.json({
+          holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0,
+          navFreshness: { liveHoldings: 0, statementFallbackHoldings: 0, latestLiveNavDate: null, feedAvailable: false, isStale: false },
+        });
         return;
       }
 
@@ -2049,6 +2052,8 @@ export async function registerRoutes(
             gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
             asOfDate: liveNav ? liveNav.date : (latest.asOfDate || null),
             livePriced: !!liveNav,
+            liveNavDateMs: liveNav ? parseAmfiDate(liveNav.date) : null,
+            liveNavStale: liveNav ? isAmfiNavDateStale(liveNav.date) : null,
           });
         }
       }
@@ -2061,6 +2066,13 @@ export async function registerRoutes(
         portfolioCount: mfPortfolios.length,
         asOfDate: liveNavDate || latestDate,
         pricedLive,
+        navFreshness: {
+          liveHoldings: pricedLive,
+          statementFallbackHoldings: allHoldings.length - pricedLive,
+          latestLiveNavDate: liveNavDate,
+          feedAvailable: liveNavOverlay.active,
+          isStale: allHoldings.length > 0 && (!liveNavOverlay.active || pricedLive === 0 || isAmfiNavDateStale(liveNavDate)),
+        },
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

@@ -33,7 +33,28 @@ export function parseAmfiDate(s: string): number {
   if (!m) return 0;
   const months: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
   const mo = months[m[2].toLowerCase()];
-  return mo === undefined ? 0 : Date.UTC(+m[3], mo, +m[1]);
+  if (mo === undefined) return 0;
+  const day = +m[1];
+  const year = +m[3];
+  const parsed = Date.UTC(year, mo, day);
+  const roundTrip = new Date(parsed);
+  return roundTrip.getUTCFullYear() === year && roundTrip.getUTCMonth() === mo && roundTrip.getUTCDate() === day
+    ? parsed
+    : 0;
+}
+
+/**
+ * AMFI normally publishes every business day.  Allow a three-calendar-day
+ * window for weekends/holidays, then make the date visible as stale instead of
+ * presenting an old feed as a current price.
+ */
+export function isAmfiNavDateStale(date: string | null, now = new Date()): boolean {
+  if (!date) return true;
+  const dateMs = parseAmfiDate(date);
+  if (!dateMs) return true;
+  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (dateMs > todayMs) return true;
+  return todayMs - dateMs > 3 * 24 * 60 * 60 * 1000;
 }
 
 // ---------------------------------------------------------------------------

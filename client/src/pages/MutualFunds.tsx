@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Layers, List, LayoutGrid } from "lucide-react";
+import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, List, LayoutGrid } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 
@@ -143,6 +143,13 @@ export default function MutualFunds() {
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
   }, [mfConsolidated, globalEntityFilter, localFilter]);
 
+  const visibleMfPortfolios = useMemo(() => {
+    if (localScope === "all") return mfPortfolios;
+    const portfolioIdsInScope = new Set(filteredHoldings.map((h: any) => h.portfolioId).filter(Boolean));
+    return mfPortfolios.filter((p: any) =>
+      portfolioIdsInScope.has(p.id) || localFilter.matchesId(p.entityId) || localFilter.matchesName(p.entityName));
+  }, [filteredHoldings, localFilter, localScope, mfPortfolios]);
+
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
     return (filteredHoldings || []).map((h: any) => ({
@@ -156,6 +163,7 @@ export default function MutualFunds() {
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
       priceDate: h.asOfDate ?? null,
+      valuationSource: h.livePriced ? "live" : "statement",
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
@@ -549,6 +557,62 @@ export default function MutualFunds() {
         </div>
       )}
 
+      {!holdingsLoading && filteredHoldings.length > 0 && (() => {
+        const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
+        const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
+        const gain = total - invested;
+        const liveRows = filteredHoldings.filter((h: any) => h.livePriced);
+        const liveHoldings = liveRows.length;
+        const statementFallbackHoldings = filteredHoldings.length - liveHoldings;
+        const freshness = mfConsolidated?.navFreshness;
+        const latestLiveRow = liveRows.reduce((latest: any, h: any) =>
+          (Number(h.liveNavDateMs) || 0) > (Number(latest?.liveNavDateMs) || 0) ? h : latest, null);
+        const latestLiveNavDate = latestLiveRow?.asOfDate || freshness?.latestLiveNavDate || null;
+        const scopedLiveNavsAreStale = liveRows.length > 0 && liveRows.every((h: any) => h.liveNavStale === true);
+        const staleNavFeed = freshness?.feedAvailable === false || liveHoldings === 0 || scopedLiveNavsAreStale;
+        const fmt = (v: number) => Math.abs(v) >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${Math.round(v).toLocaleString("en-IN")}`;
+        return (
+          <Card data-testid="card-mf-summary">
+            <CardContent className="py-4 flex flex-wrap items-center gap-x-8 gap-y-2">
+              <div>
+                <p className="text-xs text-muted-foreground">Total Mutual Funds — selected view</p>
+                <p className="text-2xl font-bold font-mono" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Invested</p>
+                <p className="text-sm font-semibold font-mono" data-private>{invested > 0 ? fmt(invested) : "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Un-realized Gain/Loss</p>
+                <p className={`text-sm font-semibold font-mono ${gain >= 0 ? "text-emerald-600" : "text-red-600"}`} data-private>
+                  {invested > 0 ? `${fmt(gain)} (${((gain / invested) * 100).toFixed(2)}%)` : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Valuation source</p>
+                <p className="text-sm font-semibold">
+                  <span className="text-emerald-700 dark:text-emerald-400" data-testid="text-mf-live-nav-count">{liveHoldings} live AMFI</span>
+                  <span className="text-muted-foreground"> · </span>
+                  <span className="text-amber-700 dark:text-amber-400" data-testid="text-mf-statement-fallback-count">{statementFallbackHoldings} statement fallback</span>
+                </p>
+              </div>
+              {staleNavFeed && (
+                <div className="basis-full flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-testid="alert-mf-stale-nav">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    {freshness?.feedAvailable === false
+                      ? "Live AMFI NAVs are unavailable. Values marked “Statement value” remain at their last imported statement price."
+                      : liveHoldings === 0
+                        ? "No holdings in this view could be safely priced from the current AMFI NAV feed. Values remain at their last imported statement price."
+                        : `The newest live AMFI NAV in this view is from ${latestLiveNavDate || "an unknown date"}, which is older than expected. Statement fallbacks have not been force-matched.`}
+                  </span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })()}
+
       {isLoading ? (
         <div className="text-center py-12 text-muted-foreground">Loading portfolios...</div>
       ) : mfPortfolios.length === 0 ? (
@@ -575,43 +639,18 @@ export default function MutualFunds() {
         </Card>
       ) : viewMode === "cards" ? (
         <>
-          {mfPortfolios.length > 1 && (
-            <ConsolidatedMFCard />
+          {visibleMfPortfolios.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {visibleMfPortfolios.map((mf: any) => (
+                <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
+              ))}
+            </div>
+          ) : (
+            <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No mutual fund portfolios match this filter.</CardContent></Card>
           )}
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {mfPortfolios.map((mf: any) => (
-              <MFCard key={mf.id} fund={mf} onDelete={() => setConfirmDeleteId(mf.id)} />
-            ))}
-          </div>
         </>
       ) : (
         <>
-          {!holdingsLoading && filteredHoldings.length > 0 && (() => {
-            const total = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.currentValue) || 0), 0);
-            const invested = filteredHoldings.reduce((s: number, h: any) => s + (Number(h.purchaseValue) || 0), 0);
-            const gain = total - invested;
-            const fmt = (v: number) => Math.abs(v) >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : Math.abs(v) >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${Math.round(v).toLocaleString("en-IN")}`;
-            return (
-              <Card>
-                <CardContent className="py-4 flex flex-wrap items-center gap-x-8 gap-y-2">
-                  <div>
-                    <p className="text-xs text-muted-foreground">Total Mutual Funds — whole family</p>
-                    <p className="text-2xl font-bold font-mono" data-private data-testid="text-mf-family-total">{fmt(total)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">Invested</p>
-                    <p className="text-sm font-semibold font-mono" data-private>{invested > 0 ? fmt(invested) : "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground">Un-realized Gain/Loss</p>
-                    <p className={`text-sm font-semibold font-mono ${gain >= 0 ? "text-emerald-600" : "text-red-600"}`} data-private>
-                      {invested > 0 ? `${fmt(gain)} (${((gain / invested) * 100).toFixed(2)}%)` : "—"}
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })()}
           <Card>
             <CardContent className="p-0">
               {holdingsLoading ? (
@@ -961,7 +1000,6 @@ export default function MutualFunds() {
     </div>
   );
 }
-
 function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
   const { data: summary } = useQuery({
     queryKey: ["/api/portfolios", fund.id, "summary"],
@@ -1033,62 +1071,6 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
             View Portfolio <ArrowRight className="size-3.5 ml-2" />
           </Button>
         </Link>
-      </CardContent>
-    </Card>
-  );
-}
-
-function ConsolidatedMFCard() {
-  const { data: consolidated } = useQuery({
-    queryKey: ["mf-consolidated"],
-    queryFn: () => api.getMfConsolidated(),
-    staleTime: 60000,
-  });
-
-  const formatCurrency = (val: number) => {
-    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
-    return val.toLocaleString("en-IN");
-  };
-
-  if (!consolidated || consolidated.totalSchemes === 0) return null;
-
-  return (
-    <Card className="mb-4 border-primary/20 bg-gradient-to-r from-primary/5 to-transparent" data-testid="card-mf-consolidated">
-      <CardContent className="p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="size-10 rounded-lg bg-primary/10 flex items-center justify-center">
-              <Layers className="size-5 text-primary" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-base">All Mutual Funds — Consolidated</h3>
-              <p className="text-xs text-muted-foreground">
-                {consolidated.portfolioCount} portfolios · {consolidated.totalSchemes} schemes · as of {consolidated.asOfDate}
-                {(consolidated as any).pricedLive > 0 && (
-                  <Badge variant="secondary" className="ml-2 text-[10px]" data-testid="badge-live-nav">
-                    Live NAV · {(consolidated as any).pricedLive}/{consolidated.totalSchemes}
-                  </Badge>
-                )}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-6">
-            <div className="text-right">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Total Value</p>
-              <p className="text-lg font-bold" data-private>₹{formatCurrency(consolidated.totalValue)}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Entities</p>
-              <p className="text-lg font-bold">{Object.keys(consolidated.entityBreakdown || {}).length}</p>
-            </div>
-            <Link href="/mutual-funds/consolidated">
-              <Button size="sm" data-testid="button-view-consolidated-mf">
-                View All <ArrowRight className="size-3.5 ml-2" />
-              </Button>
-            </Link>
-          </div>
-        </div>
       </CardContent>
     </Card>
   );
