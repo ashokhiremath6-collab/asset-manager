@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { api } from "@/lib/api";
@@ -84,6 +85,8 @@ interface CasResult {
   fixedIncomeHoldings: CasFixedIncomeHolding[];
   insurancePolicies: CasInsurancePolicy[];
   errors: string[];
+  reconciliationSessionId?: string;
+  entityMatch?: { entityId?: string; entityName?: string; method?: string; requiresConfirmation?: boolean; candidates?: any[] };
 }
 
 const fmtINR = (v: number) => {
@@ -103,6 +106,10 @@ export default function CasImport() {
   const [parseStep, setParseStep] = useState<"parsing" | "importing" | null>(null);
   const [clearing, setClearing] = useState(false);
   const [importedSummary, setImportedSummary] = useState<{ categories: {name: string; count: number; value: number}[]; totalAccounts: number } | null>(null);
+  const [casResult, setCasResult] = useState<CasResult | null>(null);
+  const [assignments, setAssignments] = useState<Record<number, string>>({});
+  const [startingReconciliation, setStartingReconciliation] = useState(false);
+  const { data: entities } = useQuery({ queryKey: ["entities"], queryFn: api.getEntities });
 
   const { data: portfolios } = useQuery({
     queryKey: ["/api/portfolios"],
@@ -133,7 +140,7 @@ export default function CasImport() {
     if (f) setFile(f);
   }, []);
 
-  const handleParseAndImport = useCallback(async () => {
+  const handleParse = useCallback(async () => {
     if (!file) return;
 
     setParsing(true);
@@ -153,38 +160,36 @@ export default function CasImport() {
         throw new Error(err.message || "Failed to parse CAS");
       }
 
-      const data: CasResult = await parseResponse.json();
+       const data: CasResult = await parseResponse.json();
+       setCasResult(data);
+       const next: Record<number, string> = {};
+       const match = data.entityMatch;
+       if (match?.entityId && match.method === "PAN") {
+         data.mutualFunds.folios.forEach((_: any, i) => { next[i] = match.entityId!; });
+       }
+       setAssignments(next);
+       toast({ title: "CAS parsed", description: `${data.mutualFunds.folios.length} mutual-fund folios are ready for review.` });
+     } catch (err: any) {
+       toast({ title: "Error", description: err.message, variant: "destructive" });
+     } finally {
+       setParsing(false);
+       setParseStep(null);
+     }
+   }, [file, password, toast]);
 
-      const configs = data.dpAccounts.map((dp) => ({
-        selected: dp.holdings.length > 0 && dp.totalValue > 1000,
-        classification: dp.classification,
-        portfolioName: dp.classification === "PMS"
-          ? `PMS - ${dp.pmsName || dp.dpName}`
-          : dp.classification === "AIF"
-          ? `AIF - ${dp.dpName}`
-          : `Direct Equity - ${dp.dpName.split(" ").slice(0, 2).join(" ")}`,
-        portfolioId: null,
-      }));
-
-      setParseStep("importing");
-
-      const selectedAccounts = data.dpAccounts
-        .map((dp, i) => ({ ...dp, ...configs[i] }))
-        .filter((dp) => dp.selected && dp.holdings.length > 0);
-
-      const mfToImport = data.mutualFunds.folios.map(mf => ({
-        isin: mf.isin,
-        schemeName: mf.schemeName,
-        folioNo: mf.folioNo,
-        units: mf.units,
-        currentNav: mf.currentNav,
-        currentValue: mf.currentValue,
-        isDebtFund: mf.isDebtFund || false,
-      }));
-      const insToImport = data.insurancePolicies || [];
-      const fiToImport = data.fixedIncomeHoldings || [];
-
-      const importBody = {
+  const handleFullImport = useCallback(async () => {
+    if (!casResult) return;
+    setParsing(true); setParseStep("importing");
+    try {
+       const data = casResult;
+       const configs = data.dpAccounts.map((dp) => ({
+         selected: dp.holdings.length > 0 && dp.totalValue > 1000,
+         classification: dp.classification,
+         portfolioName: dp.classification === "PMS" ? `PMS - ${dp.pmsName || dp.dpName}` : dp.classification === "AIF" ? `AIF - ${dp.dpName}` : `Direct Equity - ${dp.dpName.split(" ").slice(0, 2).join(" ")}`,
+         portfolioId: null,
+       }));
+       const selectedAccounts = data.dpAccounts.map((dp, i) => ({ ...dp, ...configs[i] })).filter((dp) => dp.selected && dp.holdings.length > 0);
+       const importBody = {
         dpAccounts: selectedAccounts.map((dp) => ({
           depository: dp.depository,
           dpName: dp.dpName,
@@ -204,9 +209,9 @@ export default function CasImport() {
           })),
           totalValue: dp.totalValue,
         })),
-        importMutualFunds: mfToImport,
-        importFixedIncome: fiToImport,
-        importInsurance: insToImport,
+         importMutualFunds: data.mutualFunds.folios.map(mf => ({ ...mf, isDebtFund: mf.isDebtFund || false })),
+         importFixedIncome: data.fixedIncomeHoldings || [],
+         importInsurance: data.insurancePolicies || [],
         asOfDate: data.statementDate || new Date().toISOString().split("T")[0],
       };
 
@@ -229,7 +234,7 @@ export default function CasImport() {
       queryClient.invalidateQueries({ queryKey: ["/api/debt-funds"] });
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
-      await queryClient.fetchQuery({ queryKey: ["dashboard"], queryFn: api.getDashboard, staleTime: 0 });
+       await queryClient.fetchQuery({ queryKey: ["dashboard"], queryFn: () => api.getDashboard(), staleTime: 0 });
 
       const categories = (importResult.imported || []).map((imp: any) => ({
         name: imp.portfolioName,
@@ -238,14 +243,28 @@ export default function CasImport() {
       }));
       setImportedSummary({ categories, totalAccounts: importResult.totalAccounts });
 
-      toast({ title: "Import Complete", description: `Successfully imported ${importResult.totalAccounts} category(s)` });
+       toast({ title: "CAS assets imported", description: `Successfully imported ${importResult.totalAccounts} category(s)` });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
       setParsing(false);
       setParseStep(null);
     }
-  }, [file, password, toast, queryClient]);
+  }, [casResult, toast, queryClient]);
+
+  const handleStartReconciliation = useCallback(async () => {
+    if (!casResult?.reconciliationSessionId) return;
+    setStartingReconciliation(true);
+    try {
+      const run = await api.startMfReconciliation({
+        sessionId: casResult.reconciliationSessionId,
+        assignments: casResult.mutualFunds.folios.map((_: any, sourceIndex: number) => ({ sourceIndex, entityId: assignments[sourceIndex] || null })),
+      });
+      toast({ title: "Reconciliation started", description: "MF Central folios are now being compared to tracked holdings." });
+      setLocation(`/mutual-funds?run=${run.run?.id || ""}`);
+    } catch (err: any) { toast({ title: "Could not start reconciliation", description: err.message, variant: "destructive" }); }
+    finally { setStartingReconciliation(false); }
+  }, [casResult, assignments, toast, setLocation]);
 
   const handleClearAll = useCallback(async () => {
     if (!confirm("This will delete all portfolios, debt funds, fixed income, and insurance policies that were created from CAS imports. Continue?")) return;
@@ -293,9 +312,9 @@ export default function CasImport() {
     <div className="p-6 max-w-5xl mx-auto space-y-6" data-testid="cas-import-page">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold" data-testid="text-page-title">NSDL / CDSL CAS Import</h1>
+           <h1 className="text-2xl font-bold" data-testid="text-page-title">MF Central / CAS Import</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Import holdings directly from your Consolidated Account Statement (CAS) PDF
+             Parse a Consolidated Account Statement, review folio ownership, then reconcile against MF Central.
           </p>
         </div>
         <Button
@@ -322,7 +341,7 @@ export default function CasImport() {
             Upload CAS PDF
           </CardTitle>
           <CardDescription>
-            Upload your NSDL or CDSL Consolidated Account Statement. The password is typically your PAN number.
+             Upload your CAS PDF. The password is typically the primary holder PAN.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -351,7 +370,7 @@ export default function CasImport() {
           </div>
           <div className="flex justify-end">
             <Button
-              onClick={handleParseAndImport}
+               onClick={handleParse}
               disabled={!file || parsing}
               data-testid="button-parse-cas"
             >
@@ -363,7 +382,7 @@ export default function CasImport() {
               ) : (
                 <>
                   <FileText className="h-4 w-4 mr-2" />
-                  Parse and Import
+                   Parse CAS
                 </>
               )}
             </Button>
@@ -378,7 +397,45 @@ export default function CasImport() {
         </CardContent>
       </Card>
 
-      {importedSummary && (
+       {casResult && (
+         <Card className="border-amber-500/30 bg-amber-500/5" data-testid="cas-folio-review">
+           <CardHeader>
+             <CardTitle>Review MF folio ownership</CardTitle>
+             <CardDescription>
+               {casResult.holderName} · Statement {casResult.statementDate || "date unavailable"} · PAN {casResult.panNumber || "not detected"}
+             </CardDescription>
+           </CardHeader>
+           <CardContent className="space-y-3">
+             <div className="flex items-center gap-2 text-xs text-muted-foreground">
+               <Badge variant="outline">{casResult.mutualFunds.folios.length} folios</Badge>
+               <span>PAN matches are preselected. Name suggestions are intentionally left unassigned: choose the suggested entity in each selector to confirm it.</span>
+             </div>
+             <div className="overflow-x-auto rounded-lg border">
+               <table className="w-full text-sm">
+                 <thead className="bg-muted/50 text-left text-xs text-muted-foreground"><tr><th className="p-3">Scheme / folio</th><th className="p-3">Units</th><th className="p-3">Suggested match</th><th className="p-3">Assign entity</th></tr></thead>
+                 <tbody>
+                   {casResult.mutualFunds.folios.map((mf: any, i) => {
+                     const match = casResult.entityMatch;
+                     const isNameSuggestion = match?.method === "NAME";
+                     return <tr key={`${mf.isin}-${i}`} className="border-t">
+                       <td className="p-3"><div className="font-medium">{mf.schemeName}</div><div className="text-xs text-muted-foreground">{mf.folioNo || "No folio"} · {mf.isin}</div></td>
+                       <td className="p-3 font-mono">{Number(mf.units).toLocaleString("en-IN")}</td>
+                       <td className="p-3"><Badge variant={match?.method === "PAN" ? "default" : "outline"}>{match?.method === "PAN" ? "PAN auto-match" : isNameSuggestion ? `Name suggestion · ${match.entityName || "review"}` : "No match"}</Badge></td>
+                       <td className="p-3 min-w-[210px]"><Select value={assignments[i] || "unassigned"} onValueChange={value => setAssignments(a => ({ ...a, [i]: value === "unassigned" ? "" : value }))}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="unassigned">Unassigned — review later</SelectItem>{(entities || []).map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></td>
+                     </tr>;
+                   })}
+                 </tbody>
+               </table>
+             </div>
+             <div className="flex flex-wrap justify-end gap-2">
+               <Button variant="outline" onClick={handleFullImport} disabled={parsing}>Import all CAS assets</Button>
+               <Button data-testid="button-start-mf-reconciliation" onClick={handleStartReconciliation} disabled={startingReconciliation || !casResult.reconciliationSessionId}>{startingReconciliation ? "Starting..." : "Start reconciliation"}</Button>
+             </div>
+           </CardContent>
+         </Card>
+       )}
+
+       {importedSummary && (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3" data-testid="import-success">
           <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-semibold">
             <CheckCircle2 className="h-5 w-5" />
@@ -397,7 +454,7 @@ export default function CasImport() {
               <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
               Go to Dashboard
             </Button>
-            <Button variant="outline" size="sm" onClick={() => { setImportedSummary(null); setFile(null); setPassword(""); }} data-testid="button-import-again">
+             <Button variant="outline" size="sm" onClick={() => { setImportedSummary(null); setCasResult(null); setFile(null); setPassword(""); }} data-testid="button-import-again">
               Import Another CAS
             </Button>
           </div>
@@ -463,8 +520,8 @@ export default function CasImport() {
                   Arbitrage, liquid, overnight, gilt funds → Debt Funds page
                 </li>
                 <li>
-                  <Badge variant="outline" className="mr-2 text-blue-700 border-blue-300 bg-blue-50 dark:bg-blue-900/20">Direct Equity</Badge>
-                  Demat stock holdings (NSDL/CDSL) → Direct Equity portfolio per DP
+                   <Badge variant="outline" className="mr-2 text-blue-700 border-blue-300 bg-blue-50 dark:bg-blue-900/20">Direct Equity</Badge>
+                   Demat stock holdings from the CAS → Direct Equity portfolio per DP
                 </li>
                 <li>
                   <Badge variant="outline" className="mr-2 text-indigo-700 border-indigo-300 bg-indigo-50 dark:bg-indigo-900/20">Fixed Income</Badge>

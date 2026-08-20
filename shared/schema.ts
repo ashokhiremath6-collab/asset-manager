@@ -1658,6 +1658,103 @@ export const insertFamilyGroupMemberSchema = createInsertSchema(familyGroupMembe
 export type FamilyGroupMember = typeof familyGroupMembers.$inferSelect;
 export type InsertFamilyGroupMember = z.infer<typeof insertFamilyGroupMemberSchema>;
 
+// ─── MF Reconciliation ─────────────────────────────────
+// Immutable run records — one per CAS parse session that was reconciled.
+export const mfReconciliationRuns = pgTable("mf_reconciliation_runs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  createdByUserId: varchar("created_by_user_id").notNull(),
+  // CAS parse session details
+  sessionId: varchar("session_id").notNull(),
+  sourceFileName: text("source_file_name"),
+  sourceFileHash: text("source_file_hash").notNull(),
+  sourceAsOfDate: text("source_as_of_date"),
+  sourceHolderName: text("source_holder_name"),
+  sourcePanNumber: text("source_pan_number"),
+  totalSourceRows: integer("total_source_rows").notNull().default(0),
+  // Run metadata
+  status: text("status").notNull().default("PENDING"), // PENDING | COMPLETE
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_mf_recon_runs_tenant").on(t.tenantId),
+  index("idx_mf_recon_runs_tenant_hash").on(t.tenantId, t.sourceFileHash),
+  uniqueIndex("uq_mf_recon_runs_tenant_hash").on(t.tenantId, t.sourceFileHash),
+]);
+
+export const insertMfReconciliationRunSchema = createInsertSchema(mfReconciliationRuns).omit({ id: true, createdAt: true });
+export type MfReconciliationRun = typeof mfReconciliationRuns.$inferSelect;
+export type InsertMfReconciliationRun = z.infer<typeof insertMfReconciliationRunSchema>;
+
+// One item per source folio row. Mutable (reviewer resolves items).
+export const mfReconciliationItems = pgTable("mf_reconciliation_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  runId: varchar("run_id").notNull().references(() => mfReconciliationRuns.id, { onDelete: "cascade" }),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  // Source folio from CAS
+  sourceIndex: integer("source_index").notNull(), // position in original folios array
+  sourceIsin: text("source_isin").notNull(),
+  sourceFolio: text("source_folio"), // folioNo — null if absent
+  sourceSchemeName: text("source_scheme_name"),
+  sourceUnits: real("source_units"),
+  sourceNav: real("source_nav"),
+  sourceValue: real("source_value"),
+  sourceAvgCost: real("source_avg_cost"),
+  sourceTotalCost: real("source_total_cost"),
+  sourceRawJson: jsonb("source_raw_json").$type<Record<string, any>>(),
+  // Entity assignment
+  assignedEntityId: varchar("assigned_entity_id").references(() => entities.id),
+  // Comparison result (recomputed on assignment/re-assignment)
+  matchStatus: text("match_status"), // MATCHED | DIFFERENT | MISSING | DUPLICATE | ENTITY_CONFLICT | UNMATCHED_ENTITY
+  // Current holding snapshot at time of comparison (for evidence)
+  currentPortfolioId: varchar("current_portfolio_id"),
+  currentSnapshotId: varchar("current_snapshot_id"),
+  currentHoldingId: varchar("current_holding_id"),
+  currentUnits: real("current_units"),
+  currentValue: real("current_value"),
+  // Resolution
+  resolution: text("resolution"), // PENDING | ASSIGNED | IGNORED | APPLIED
+  reviewedByUserId: varchar("reviewed_by_user_id"),
+  reviewedAt: timestamp("reviewed_at"),
+  // Applied snapshot ref (when APPLY was executed)
+  appliedSnapshotId: varchar("applied_snapshot_id"),
+  appliedAt: timestamp("applied_at"),
+  appliedByUserId: varchar("applied_by_user_id"),
+  // Evidence: full array of matched/conflict holdings + duplicate source indexes
+  comparisonEvidenceJson: jsonb("comparison_evidence_json").$type<Record<string, any>>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_mf_recon_items_run").on(t.runId),
+  index("idx_mf_recon_items_tenant").on(t.tenantId),
+  index("idx_mf_recon_items_entity").on(t.assignedEntityId),
+]);
+
+export const insertMfReconciliationItemSchema = createInsertSchema(mfReconciliationItems).omit({ id: true, createdAt: true });
+export type MfReconciliationItem = typeof mfReconciliationItems.$inferSelect;
+export type InsertMfReconciliationItem = z.infer<typeof insertMfReconciliationItemSchema>;
+
+// ─── MF Reconciliation Events (append-only audit log) ───
+// Immutable: INSERT only. No UPDATE/DELETE. RLS: SELECT + INSERT only.
+export const mfReconciliationEvents = pgTable("mf_reconciliation_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  runId: varchar("run_id").notNull().references(() => mfReconciliationRuns.id),
+  itemId: varchar("item_id").notNull().references(() => mfReconciliationItems.id),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  action: text("action").notNull(), // ASSIGN | IGNORE | APPLY | START
+  actorUserId: varchar("actor_user_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  beforeStateJson: jsonb("before_state_json").$type<Record<string, any>>(),
+  afterStateJson: jsonb("after_state_json").$type<Record<string, any>>(),
+  evidenceJson: jsonb("evidence_json").$type<Record<string, any>>(),
+}, (t) => [
+  index("idx_mf_recon_events_run").on(t.runId),
+  index("idx_mf_recon_events_item").on(t.itemId),
+  index("idx_mf_recon_events_tenant").on(t.tenantId),
+]);
+
+export const insertMfReconciliationEventSchema = createInsertSchema(mfReconciliationEvents).omit({ id: true, createdAt: true });
+export type MfReconciliationEvent = typeof mfReconciliationEvents.$inferSelect;
+export type InsertMfReconciliationEvent = z.infer<typeof insertMfReconciliationEventSchema>;
+
 // ─── PMS Statement Attachments ──────────────────────────
 export const statementAttachments = pgTable("statement_attachments", {
   id: integer("id").primaryKey().generatedAlwaysAsIdentity(),

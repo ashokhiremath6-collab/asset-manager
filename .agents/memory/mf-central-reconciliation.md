@@ -1,0 +1,34 @@
+---
+name: MF Central reconciliation
+description: Durable ownership, identity, concurrency, and history rules for CAS-driven mutual-fund reconciliation.
+---
+
+MF Central/CAS reconciliation is a discovery-and-review workflow, not a replacement import. Exact normalized PAN is the only automatic entity assignment. A unique exact holder-name or alias match is only a suggestion that requires an explicit user assignment; ambiguous, joint, or missing identity remains unmatched.
+
+**Why:** Family-group membership and names are not proof of ownership. Silent ownership inference can put a folio under the wrong family entity.
+
+**How to apply:** Keep authoritative parsed CAS data server-side and tenant/user-bound. Use normalized ISIN + folio as the sole position identity; scheme names are evidence only.
+
+Every approved holding change must serialize first on a transaction advisory lock keyed by tenant + normalized ISIN + folio, then coordinate with the tenant-wide MF snapshot-write lock before re-reading current state. All MF snapshot inserts participate through a database trigger.
+
+**Why:** Portfolio- or entity-only locks still allow simultaneous applies to create the same folio under different entities, while reconciliation-only locks do not protect against legacy snapshot writers.
+
+**How to apply:** Keep the tenant snapshot trigger installed by the standard database-policy workflow. Reconciliation must lock existing MF portfolios deterministically before the tenant lock, then re-read. Reject source duplicates, current duplicates, and cross-entity conflicts.
+
+A CAS apply may only advance effective state: its statement date must be a real calendar date in canonical ISO or `DD-MMM-YYYY` form and must not precede the relevant current snapshot dates.
+
+**Why:** Snapshots are selected by creation time, so applying a historical CAS without a date guard can make old units and values look current.
+
+**How to apply:** Validate dates strictly rather than relying on permissive runtime parsing. Reject missing, malformed, impossible, or stale source dates before creating a snapshot.
+
+Reconciliation source rows are retained, item state is only a projection, and each assign/ignore/apply decision must also be written to an append-only event record in the same transaction.
+
+**Why:** Review decisions and evidence must remain reconstructable even when the current projection changes.
+
+**How to apply:** Never add destructive reconciliation routes or mutate historical snapshots. Snapshot creation, applied status, evidence, and the audit event commit atomically.
+
+Legacy `EQUITY_MF` portfolios are part of the same reconciliation universe as `MUTUAL_FUND` portfolios.
+
+**Why:** Excluding the legacy type from current-state reads can misclassify an existing ISIN+folio as missing and create a duplicate position.
+
+**How to apply:** Include both types in holdings discovery, entity maps, snapshot freshness, coverage, and apply locking. New reconciliation-owned portfolios may still use the canonical `MUTUAL_FUND` type.

@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Briefcase, Building2, Wallet, Clock, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
@@ -257,6 +258,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
             <ChevronHoldingsTable
               testIdPrefix="eh"
               purchaseDateEndpoint={(id) => `${config.apiBase}/${id}`}
+              purchaseDateMethod="PUT"
               deleteEndpoint={(id) => `${config.apiBase}/${id}`}
               editEndpoint={(id) => `${config.apiBase}/${id}`}
               editFields={[{ key: "name", apiKey: "name" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
@@ -516,9 +518,14 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
     purchaseDate: holding?.purchaseDate || "",
     notes: holding?.notes || "",
   });
+  const futurePurchaseDate = isFuturePurchaseDate(form.purchaseDate);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (futurePurchaseDate) {
+      toast({ title: "Future purchase date", description: "Purchase date cannot be in the future.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const num = (v: string) => (v ? parseFloat(v) : null);
@@ -593,14 +600,15 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         </div>
         <div className="col-span-2">
           <Label>Valuation / Purchase Date</Label>
-          <Input type="date" value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-holding-date" />
+          <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-holding-date" />
+          {futurePurchaseDate && <p className="mt-1 text-sm text-destructive">Purchase date cannot be in the future.</p>}
         </div>
         <div className="col-span-2">
           <Label>Notes</Label>
           <Input value={form.notes} onChange={set("notes")} data-testid="input-holding-notes" />
         </div>
       </div>
-      <Button type="submit" disabled={saving} className="w-full" data-testid="button-save-holding">
+      <Button type="submit" disabled={saving || futurePurchaseDate} className="w-full" data-testid="button-save-holding">
         {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
         {holding ? "Update Holding" : "Add Holding"}
       </Button>

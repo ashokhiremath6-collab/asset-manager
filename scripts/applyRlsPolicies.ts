@@ -41,6 +41,38 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    // Every MF snapshot writer participates in one tenant-scoped transaction
+    // lock, including older code paths that do not explicitly call a lock
+    // helper. Reconciliation acquires the same lock before freshness reads.
+    await client.query(`
+      CREATE OR REPLACE FUNCTION lock_tenant_mf_snapshot_write()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
+      DECLARE
+        tenant_key text;
+      BEGIN
+        SELECT tenant_id INTO tenant_key
+        FROM portfolios
+        WHERE id = NEW.portfolio_id
+          AND type IN ('MUTUAL_FUND', 'EQUITY_MF');
+
+        IF tenant_key IS NOT NULL THEN
+          PERFORM pg_advisory_xact_lock(hashtext('mf-snapshot-write:' || tenant_key));
+        END IF;
+        RETURN NEW;
+      END;
+      $$
+    `);
+    await client.query(`DROP TRIGGER IF EXISTS snapshots_mf_write_lock ON snapshots`);
+    await client.query(`
+      CREATE TRIGGER snapshots_mf_write_lock
+      BEFORE INSERT ON snapshots
+      FOR EACH ROW
+      EXECUTE FUNCTION lock_tenant_mf_snapshot_write()
+    `);
+    console.log("[rls] MF snapshot write lock trigger: OK");
+
     // ── rebalance_targets ────────────────────────────────────────────────────
     await client.query(`DROP POLICY IF EXISTS rebalance_targets_select_policy ON rebalance_targets`);
     await client.query(`DROP POLICY IF EXISTS rebalance_targets_insert_policy ON rebalance_targets`);
@@ -310,6 +342,75 @@ async function apply() {
     await client.query(`ALTER TABLE contract_note_imports ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] contract_note_imports: 4 policies applied, RLS enabled");
     console.log("[rls] catalysts: 4 policies applied, RLS enabled");
+
+    // ── mf_reconciliation_runs (SELECT + INSERT + UPDATE; no DELETE — retained records) ──
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_runs_select_policy ON mf_reconciliation_runs`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_runs_insert_policy ON mf_reconciliation_runs`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_runs_update_policy ON mf_reconciliation_runs`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_runs_delete_policy ON mf_reconciliation_runs`);
+
+    await client.query(`
+      CREATE POLICY mf_reconciliation_runs_select_policy ON mf_reconciliation_runs
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_runs_insert_policy ON mf_reconciliation_runs
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_runs_update_policy ON mf_reconciliation_runs
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE mf_reconciliation_runs ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] mf_reconciliation_runs: 3 policies applied (no DELETE), RLS enabled");
+
+    // ── mf_reconciliation_items (SELECT + INSERT + UPDATE; no DELETE — retained records) ──
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_select_policy ON mf_reconciliation_items`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_insert_policy ON mf_reconciliation_items`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_update_policy ON mf_reconciliation_items`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_items_delete_policy ON mf_reconciliation_items`);
+
+    await client.query(`
+      CREATE POLICY mf_reconciliation_items_select_policy ON mf_reconciliation_items
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_items_insert_policy ON mf_reconciliation_items
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_items_update_policy ON mf_reconciliation_items
+        FOR UPDATE
+        USING  (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE mf_reconciliation_items ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] mf_reconciliation_items: 3 policies applied (no DELETE), RLS enabled");
+
+    // ── mf_reconciliation_events (SELECT + INSERT only — append-only audit log) ──
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_events_select_policy ON mf_reconciliation_events`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_events_insert_policy ON mf_reconciliation_events`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_events_update_policy ON mf_reconciliation_events`);
+    await client.query(`DROP POLICY IF EXISTS mf_reconciliation_events_delete_policy ON mf_reconciliation_events`);
+
+    await client.query(`
+      CREATE POLICY mf_reconciliation_events_select_policy ON mf_reconciliation_events
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY mf_reconciliation_events_insert_policy ON mf_reconciliation_events
+        FOR INSERT
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE mf_reconciliation_events ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] mf_reconciliation_events: 2 policies applied (SELECT+INSERT only), RLS enabled");
 
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");

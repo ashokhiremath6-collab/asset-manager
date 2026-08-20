@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -350,7 +351,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -361,6 +362,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
    * backing table's ids, e.g. `/api/holdings/:id` or `/api/iifl-investments/:id`).
    */
   purchaseDateEndpoint?: (id: string) => string;
+  purchaseDateMethod?: "PATCH" | "PUT";
   /**
    * When provided, each holding row gets a "⋮" menu with a Delete action.
    * Given a row id, returns the URL to DELETE (row ids must be the backing
@@ -419,7 +421,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
 
   const saveDateMut = useMutation({
     mutationFn: async ({ id, purchaseDate }: { id: string; purchaseDate: string | null }) => {
-      await apiRequest("PATCH", purchaseDateEndpoint!(id), { purchaseDate });
+      await apiRequest(purchaseDateMethod, purchaseDateEndpoint!(id), { purchaseDate });
       return id;
     },
     onSuccess: (id) => {
@@ -445,6 +447,14 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     const trimmed = dateInput.trim();
     if (trimmed === originalDateRef.current.trim()) { setEditingId((cur) => (cur === id ? null : cur)); return; }
     if (saveDateMut.isPending) return;
+    if (isFuturePurchaseDate(trimmed)) {
+      toast({
+        title: "Future purchase date",
+        description: "Purchase date cannot be in the future.",
+        variant: "destructive",
+      });
+      return;
+    }
     saveDateMut.mutate({ id, purchaseDate: trimmed || null });
   };
 
@@ -660,21 +670,25 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       onClick={editablePurchaseDate ? (e) => e.stopPropagation() : undefined}
                     >
                       {editablePurchaseDate && editingId === h.id ? (
-                        <input
-                          type="text"
-                          autoFocus
-                          value={dateInput}
-                          onChange={(e) => setDateInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") e.currentTarget.blur();
-                            if (e.key === "Escape") { cancelEditRef.current = true; e.currentTarget.blur(); }
-                          }}
-                          onBlur={() => commitEdit(h.id)}
-                          placeholder="e.g. 15-Mar-2021"
-                          disabled={saveDateMut.isPending}
-                          className="w-28 px-1 py-0.5 text-xs font-mono text-right bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
-                          data-testid={`input-${testIdPrefix}-purchase-date-${h.id}`}
-                        />
+                        <div>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={dateInput}
+                            onChange={(e) => setDateInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                              if (e.key === "Escape") { cancelEditRef.current = true; e.currentTarget.blur(); }
+                            }}
+                            onBlur={() => commitEdit(h.id)}
+                            placeholder="e.g. 15-Mar-2021"
+                            disabled={saveDateMut.isPending}
+                            aria-invalid={isFuturePurchaseDate(dateInput)}
+                            className={`w-28 px-1 py-0.5 text-xs font-mono text-right bg-background border rounded focus:outline-none focus:ring-1 ${isFuturePurchaseDate(dateInput) ? "border-destructive focus:ring-destructive" : "border-border focus:ring-primary"}`}
+                            data-testid={`input-${testIdPrefix}-purchase-date-${h.id}`}
+                          />
+                          {isFuturePurchaseDate(dateInput) && <div className="mt-0.5 text-[10px] font-sans text-destructive">Future date not allowed</div>}
+                        </div>
                       ) : editablePurchaseDate ? (
                         h.purchaseDate ? (
                           <button

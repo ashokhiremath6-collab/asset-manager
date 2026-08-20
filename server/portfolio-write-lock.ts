@@ -16,6 +16,19 @@ export async function acquirePortfolioWriteLock(
 }
 
 /**
+ * Coordinates reconciliation freshness reads with every MF snapshot insert.
+ * The database trigger installed by applyRlsPolicies acquires this same lock
+ * before inserting a MUTUAL_FUND snapshot, including legacy writers.
+ */
+export async function acquireTenantMfSnapshotWriteLock(
+  tx: any,
+  tenantId: string,
+): Promise<void> {
+  const lockKey = `mf-snapshot-write:${tenantId}`;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+}
+
+/**
  * Let PostgreSQL order full-precision timestamps before converting them to JS
  * Date values (which only retain milliseconds).
  */

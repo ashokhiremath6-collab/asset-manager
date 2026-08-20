@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Home, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
@@ -506,6 +507,10 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isFuturePurchaseDate(form.purchaseDate)) {
+      toast({ title: "Future date not allowed", description: "Purchase date cannot be in the future.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const body = {
@@ -579,7 +584,8 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
         </div>
         <div>
           <Label>Purchase Date</Label>
-          <Input type="date" value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-purchase-date" />
+          <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-purchase-date" />
+          {isFuturePurchaseDate(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Future date not allowed.</p>}
         </div>
         <div>
           <Label>Area</Label>
@@ -612,7 +618,7 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
         <Label>Notes</Label>
         <Input value={form.notes} onChange={set("notes")} data-testid="input-notes" />
       </div>
-      <Button type="submit" disabled={saving} className="w-full" data-testid="button-save-property">
+      <Button type="submit" disabled={saving || isFuturePurchaseDate(form.purchaseDate)} className="w-full" data-testid="button-save-property">
         {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
         {property ? "Update Property" : "Add Property"}
       </Button>

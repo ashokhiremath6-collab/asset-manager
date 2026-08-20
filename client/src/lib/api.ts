@@ -58,9 +58,21 @@ export const api = {
   getForeignSummary: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
     fetchAPI(`/portfolios/foreign-summary${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getMfConsolidated: () => fetchAPI("/portfolios/mf-consolidated"),
+  startMfReconciliation: (data: { sessionId: string; assignments: { sourceIndex: number; entityId: string | null }[] }) =>
+    fetchAPI("/mf-reconciliations/start", { method: "POST", body: JSON.stringify(data) }),
+  getMfReconciliations: () => fetchAPI("/mf-reconciliations"),
+  getMfReconciliation: (id: string) => fetchAPI(`/mf-reconciliations/${id}`),
+  resolveMfReconciliationItem: (
+    runId: string,
+    itemId: string,
+    body: { action: string; entityId?: string | null; entityName?: string },
+  ) =>
+    fetchAPI(`/mf-reconciliations/${runId}/items/${itemId}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   // Entities
   getEntities: () => fetchAPI("/entities"),
+  createEntity: (data: any) =>
+    fetchAPI("/entities", { method: "POST", body: JSON.stringify(data) }),
   updateEntityPan: (id: string, panNumber: string) =>
     fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getTradeTransactions: () => fetchAPI("/trade-transactions"),

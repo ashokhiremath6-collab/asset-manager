@@ -17,6 +17,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
+import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
@@ -392,6 +393,10 @@ export default function DebtFunds() {
   };
 
   const handleSubmit = () => {
+    if (isFuturePurchaseDate(form.purchaseDate)) {
+      toast({ title: "Future date not allowed", description: "Purchase date cannot be in the future.", variant: "destructive" });
+      return;
+    }
     const data: any = {
       fundName: form.fundName,
       schemeCode: form.schemeCode || null,
@@ -1512,7 +1517,8 @@ export default function DebtFunds() {
               </div>
               <div>
                 <Label>Purchase Date</Label>
-                <Input type="date" value={form.purchaseDate} onChange={e => setForm(f => ({ ...f, purchaseDate: e.target.value }))} data-testid="input-purchase-date" />
+                <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={e => setForm(f => ({ ...f, purchaseDate: e.target.value }))} data-testid="input-purchase-date" />
+                {isFuturePurchaseDate(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Future date not allowed.</p>}
               </div>
             </div>
 
@@ -1595,7 +1601,7 @@ export default function DebtFunds() {
               </Button>
             )}
             <Button variant="outline" onClick={() => { setShowDialog(false); setEditId(null); setForm(EMPTY_FORM); }} data-testid="button-cancel">Cancel</Button>
-            <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || createMutation.isPending || updateMutation.isPending}
+            <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || isFuturePurchaseDate(form.purchaseDate) || createMutation.isPending || updateMutation.isPending}
               data-testid="button-submit-fund">
               {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
               {editId ? "Update" : "Add Fund"}

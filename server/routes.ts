@@ -41,6 +41,8 @@ import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, 
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, parseAmfiDate } from "./mfLiveNav";
+import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
+import { purchaseDateValidationError } from "./purchase-date-validation";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
@@ -541,6 +543,8 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const parsed = equityLineBodySchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
+      const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const row = await storage.createEquityLineHolding({ ...parsed.data, bucket, userId: (req.user as any)?.id || "", tenantId });
       res.json(row);
     } catch (err: any) {
@@ -548,7 +552,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     }
   });
 
-  app.put(`${prefix}/:id`, async (req: Request, res: Response) => {
+  const updateBucketHolding = async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -558,13 +562,19 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const parsed = equityLineBodySchema.partial().safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
+      if ("purchaseDate" in parsed.data) {
+        const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
+        if (dateError) return res.status(400).json({ message: dateError });
+      }
       const row = await storage.updateEquityLineHolding(id, parsed.data);
       if (!row) return res.status(404).json({ message: "Not found" });
       res.json(row);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }
-  });
+  };
+  app.put(`${prefix}/:id`, updateBucketHolding);
+  app.patch(`${prefix}/:id`, updateBucketHolding);
 
   app.delete(`${prefix}/:id`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -595,6 +605,10 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const userId = (req.user as any)?.id || "";
       const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
       if (rows.length === 0) return res.status(400).json({ message: "No rows to import" });
+      for (const row of rows) {
+        const dateError = purchaseDateValidationError(row?.purchaseDate);
+        if (dateError) return res.status(400).json({ message: dateError });
+      }
       // A detailed (expanded) Wealth Register import supersedes any previously
       // imported collapsed group-total row for this bucket — remove those so
       // totals are not double-counted.
@@ -2056,6 +2070,8 @@ export async function registerRoutes(
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const { tenantId: _t, ...body } = req.body;
+    const dateError = purchaseDateValidationError(body.purchaseDate);
+    if (dateError) return res.status(400).json({ message: dateError });
     const created = await storage.createPortfolio({ ...body, userId: getUserId(req), tenantId });
     res.json(created);
   });
@@ -2070,9 +2086,11 @@ export async function registerRoutes(
     // Allowlist: only benign descriptive fields may be edited here (never
     // ownership/relationship fields like userId, tenantId or id).
     const body: Record<string, any> = {};
-    for (const k of ["name", "description", "category", "currency", "market"]) {
+    for (const k of ["name", "description", "category", "currency", "market", "purchaseDate"]) {
       if (k in req.body) body[k] = req.body[k];
     }
+    const dateError = purchaseDateValidationError(body.purchaseDate);
+    if (dateError) return res.status(400).json({ message: dateError });
     if ("entityId" in req.body) {
       const entityId = req.body.entityId || null;
       if (entityId) {
@@ -2288,6 +2306,7 @@ export async function registerRoutes(
 
   app.post("/api/entities", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const { name, panNumber } = req.body;
     if (!name || !name.trim()) {
       res.status(400).json({ message: "Entity name is required" });
@@ -3966,6 +3985,11 @@ export async function registerRoutes(
       const trimmed = typeof pd === "string" ? pd.trim() : null;
       if (trimmed && trimmed.length > 40) {
         res.status(400).json({ message: "purchaseDate too long" });
+        return;
+      }
+      const dateError = purchaseDateValidationError(trimmed);
+      if (dateError) {
+        res.status(400).json({ message: dateError });
         return;
       }
       update.purchaseDate = trimmed || null;
@@ -8363,6 +8387,8 @@ export async function registerRoutes(
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const body = req.body;
+      const investmentDateError = purchaseDateValidationError(body.investmentDate);
+      if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       if (!body.companyName || typeof body.companyName !== "string" || !body.companyName.trim()) {
         res.status(400).json({ message: "Company name is required" });
         return;
@@ -8404,6 +8430,8 @@ export async function registerRoutes(
       if (!existing) { res.status(404).json({ message: "Not found" }); return; }
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const body = req.body;
+      const investmentDateError = purchaseDateValidationError(body.purchaseDate ?? body.investmentDate);
+      if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       const data: any = {};
       if (body.companyName !== undefined) data.companyName = body.companyName;
       if (body.entityId !== undefined) data.entityId = body.entityId || null;
@@ -8759,6 +8787,8 @@ RULES:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { tenantId: _t, ...data } = req.body;
+      const investmentDateError = purchaseDateValidationError(data.investmentDate);
+      if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       const metrics = computePEMetrics(data);
       const fund = await storage.createPrivateEquityFund({ ...data, ...metrics, userId: getUserId(req), tenantId });
       res.json(fund);
@@ -8781,6 +8811,8 @@ RULES:
       if ("purchaseDate" in req.body) {
         data.investmentDate = req.body.purchaseDate ? String(req.body.purchaseDate) : null;
       }
+      const investmentDateError = purchaseDateValidationError(data.investmentDate);
+      if (investmentDateError) return res.status(400).json({ message: investmentDateError });
       if ("entityId" in data && data.entityId) {
         const tenantEntities = await storage.getEntities(undefined, tenantId);
         if (!tenantEntities.some((e) => e.id === data.entityId)) {
@@ -10817,6 +10849,10 @@ Respond with ONLY valid JSON:
         res.status(400).json({ message: "No funds provided" });
         return;
       }
+      for (const fund of funds) {
+        const dateError = purchaseDateValidationError(fund?.purchaseDate);
+        if (dateError) return res.status(400).json({ message: dateError });
+      }
 
       const created: any[] = [];
       for (const f of funds) {
@@ -10875,6 +10911,8 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { tenantId: _t, ...body } = req.body;
+      const startDateError = purchaseDateValidationError(body.startDate);
+      if (startDateError) return res.status(400).json({ message: startDateError });
       const policy = await storage.createInsurancePolicy({ ...body, userId: getUserId(req), tenantId });
       res.json(policy);
     } catch (err: any) {
@@ -10891,6 +10929,8 @@ Respond with ONLY valid JSON:
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { tenantId: _t, ...body } = req.body;
+      const startDateError = purchaseDateValidationError(body.startDate);
+      if (startDateError) return res.status(400).json({ message: startDateError });
       const policy = await storage.updateInsurancePolicy(id, body);
       if (!policy) return res.status(404).json({ message: "Not found" });
       res.json(policy);
@@ -10914,6 +10954,8 @@ Respond with ONLY valid JSON:
         body.startDate = body.purchaseDate ? String(body.purchaseDate) : null;
         delete body.purchaseDate;
       }
+      const startDateError = purchaseDateValidationError(body.startDate);
+      if (startDateError) return res.status(400).json({ message: startDateError });
       const policy = await storage.updateInsurancePolicy(id, body);
       if (!policy) return res.status(404).json({ message: "Not found" });
       res.json(policy);
@@ -10988,6 +11030,8 @@ Respond with ONLY valid JSON:
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const parsed = realEstateBodySchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
+      const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const property = await storage.createRealEstateProperty({ ...parsed.data, userId: getUserId(req), tenantId });
       res.json(property);
     } catch (err: any) {
@@ -11005,6 +11049,8 @@ Respond with ONLY valid JSON:
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const parsed = realEstateBodySchema.partial().safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
+      const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const property = await storage.updateRealEstateProperty(id, parsed.data);
       if (!property) return res.status(404).json({ message: "Not found" });
       res.json(property);
@@ -11043,6 +11089,10 @@ Respond with ONLY valid JSON:
       const userId = getUserId(req);
       const rows: any[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
       if (rows.length === 0) return res.status(400).json({ message: "No rows to import" });
+      for (const row of rows) {
+        const dateError = purchaseDateValidationError(row?.purchaseDate);
+        if (dateError) return res.status(400).json({ message: dateError });
+      }
       const created: any[] = [];
       for (const r of rows) {
         const parsed = realEstateBodySchema.safeParse({ ...r, propertyName: String(r?.propertyName || "").trim() });
@@ -11149,6 +11199,8 @@ Respond with ONLY valid JSON:
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { insertFixedIncomeHoldingSchema } = await import("@shared/schema");
       const { tenantId: _t, ...body } = req.body;
+      const dateError = purchaseDateValidationError(body.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const parsed = insertFixedIncomeHoldingSchema.parse({ ...body, userId: getUserId(req) });
       const holding = await storage.createFixedIncomeHolding({ ...parsed, tenantId });
       res.json(holding);
@@ -11392,6 +11444,8 @@ Respond with ONLY valid JSON:
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { tenantId: _t, ...body } = req.body;
+      const dateError = purchaseDateValidationError(body.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const updated = await storage.updateFixedIncomeHolding(id, body);
       if (!updated) return res.status(404).json({ message: "Not found" });
       res.json(updated);
@@ -11414,6 +11468,8 @@ Respond with ONLY valid JSON:
         if (pd != null && typeof pd !== "string") return res.status(400).json({ message: "purchaseDate must be a string or null" });
         const trimmed = typeof pd === "string" ? pd.trim() : null;
         if (trimmed && trimmed.length > 40) return res.status(400).json({ message: "purchaseDate too long" });
+        const dateError = purchaseDateValidationError(trimmed);
+        if (dateError) return res.status(400).json({ message: dateError });
         update.purchaseDate = trimmed || null;
       }
       // Row-edit dialog fields (shared chevron table "⋮ → Edit entry").
@@ -11560,6 +11616,8 @@ Respond with ONLY valid JSON:
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const { insertDebtFundSchema } = await import("@shared/schema");
       const { tenantId: _t, ...body } = req.body;
+      const dateError = purchaseDateValidationError(body.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const parsed = insertDebtFundSchema.parse(body);
       const created = await storage.createDebtFund({ ...parsed, userId: getUserId(req), tenantId });
       res.json(created);
@@ -11578,6 +11636,8 @@ Respond with ONLY valid JSON:
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
       const { insertDebtFundSchema } = await import("@shared/schema");
       const { tenantId: _t, ...body } = req.body;
+      const dateError = purchaseDateValidationError(body.purchaseDate);
+      if (dateError) return res.status(400).json({ message: dateError });
       const parsed = insertDebtFundSchema.partial().parse(body);
       const updated = await storage.updateDebtFund(id, parsed);
       if (!updated) return res.status(404).json({ message: "Not found" });
@@ -12400,7 +12460,21 @@ Respond with ONLY valid JSON:
         console.log(`[cas-parse] Fixed income total: ₹${fiTotal.toLocaleString()}`);
       }
 
-      res.json(result);
+      // ── Reconciliation session extension ────────────────────────────────
+      // Cache the parse result server-side (30 min, bound to user+tenant+file).
+      // Compute entity match from CAS PAN/holderName vs tenant entities.
+      let reconciliationSessionId: string | null = null;
+      let entityMatch: any = null;
+      try {
+        const userId = getUserId(req);
+        const fileHash = computeFileHash(file.buffer);
+        reconciliationSessionId = cacheCasSession(tenantId, userId, result, fileHash, file.originalname || "");
+        entityMatch = await computeEntityMatchForCas(result, tenantId);
+      } catch (e: any) {
+        console.warn("[cas-parse] Reconciliation session cache failed:", e?.message);
+      }
+
+      res.json({ ...result, reconciliationSessionId, entityMatch });
     } catch (err: any) {
       if (err.code === "PASSWORD_REQUIRED") {
         res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
@@ -15369,6 +15443,9 @@ Respond with ONLY valid JSON:
       res.json({ ok: true });
     } catch (e: any) { res.status(500).json({ error: e.message }); }
   });
+
+  // ── MF Reconciliation routes (task #94) ──────────────────────────────────
+  registerMfReconciliationRoutes(app, requireAuth, getUserId);
 
   return httpServer;
 }

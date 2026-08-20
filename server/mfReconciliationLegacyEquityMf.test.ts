@@ -1,0 +1,82 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { eq, inArray } from "drizzle-orm";
+import { db } from "./db";
+import { withTenantDbContext } from "./tenantContext";
+import { buildEntityPortfolioMap, loadCurrentMfHoldings } from "./mf-reconciliation-routes";
+import { compareSourceToCurrentHoldings } from "./mf-reconciliation";
+import {
+  users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings,
+} from "@shared/schema";
+
+const TAG = `mf-equity-mf-recon-${Date.now()}`;
+let userId = "";
+let tenantId = "";
+let entityId = "";
+
+before(async () => {
+  const [user] = await db.insert(users).values({ username: TAG, password: "x" }).returning();
+  userId = user.id;
+  const [tenant] = await db.insert(tenants).values({ name: TAG, slug: TAG }).returning();
+  tenantId = tenant.id;
+  await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+});
+
+after(async () => {
+  const ps = await db.select({ id: portfolios.id }).from(portfolios).where(eq(portfolios.tenantId, tenantId));
+  const pids = ps.map(p => p.id);
+  if (pids.length) {
+    const ss = await db.select({ id: snapshots.id }).from(snapshots).where(inArray(snapshots.portfolioId, pids));
+    const sids = ss.map(s => s.id);
+    if (sids.length) {
+      await db.delete(equityHoldings).where(inArray(equityHoldings.snapshotId, sids));
+      await db.delete(snapshots).where(inArray(snapshots.id, sids));
+    }
+    await db.delete(portfolios).where(inArray(portfolios.id, pids));
+  }
+  await db.delete(entities).where(eq(entities.tenantId, tenantId));
+  await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
+  await db.delete(tenants).where(eq(tenants.id, tenantId));
+  await db.delete(users).where(eq(users.id, userId));
+});
+
+test("legacy EQUITY_MF holding is loaded and blocks a duplicate reconciliation apply", async () => {
+  const ISIN = "INF200K01RR0";
+  const FOLIO = "1234567/56";
+
+  const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+    const [entity] = await tx.insert(entities).values({ name: TAG, userId, tenantId }).returning();
+    entityId = entity.id;
+    const [portfolio] = await tx.insert(portfolios).values({
+      name: TAG, type: "EQUITY_MF", entityId, userId, tenantId, market: "India", currency: "INR",
+    }).returning();
+    const [snapshot] = await tx.insert(snapshots).values({
+      portfolioId: portfolio.id, asOfDate: "2026-08-20", sourceName: TAG, totalValue: 5000,
+    }).returning();
+    await tx.insert(equityHoldings).values({
+      snapshotId: snapshot.id,
+      companyName: "Legacy Mutual Fund",
+      isin: ISIN,
+      accountId: FOLIO,
+      quantity: 100,
+      currentValue: 5000,
+    });
+
+    const holdings = await loadCurrentMfHoldings(tx, tenantId);
+    const portfolioMap = await buildEntityPortfolioMap(tx, tenantId);
+    const comparison = compareSourceToCurrentHoldings(
+      ISIN, FOLIO, 100, 5000, entityId,
+      portfolioMap.get(entityId) ?? new Set<string>(),
+      holdings,
+    );
+    return { holdings, comparison };
+  });
+
+  assert.equal(result.holdings.length, 1);
+  assert.equal(result.comparison.status, "MATCHED");
+  assert.equal(
+    result.comparison.status === "MISSING",
+    false,
+    "apply must never enter the snapshot-insert path for an existing legacy holding",
+  );
+});

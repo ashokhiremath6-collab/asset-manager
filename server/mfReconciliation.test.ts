@@ -1,0 +1,508 @@
+/**
+ * Unit tests for the pure MF reconciliation helpers.
+ * Run with: npx tsx --test server/mfReconciliation.test.ts
+ *
+ * Covers:
+ *   - normalizePan / normalizeNameForMatch
+ *   - sourceKey / holdingKey normalisation
+ *   - classifySourceDuplicates — A pure-helper for source-level duplicate detection
+ *   - extractHoldingIsin multi-source priority
+ *   - computeEntityMatch — PAN/name/alias/conflict/none
+ *   - toEntityMatchResult UI contract shape
+ *   - compareSourceToCurrentHoldings — all status paths + precedence rules
+ *   - buildComparisonEvidence — shape validation
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  computeEntityMatch,
+  toEntityMatchResult,
+  classifySourceDuplicates,
+  compareSourceToCurrentHoldings,
+  buildComparisonEvidence,
+  extractHoldingIsin,
+  sourceKey,
+  positionIdentityLockKey,
+  parseReconciliationDateMs,
+  evaluateSourceDateFreshness,
+  holdingKey,
+  normalizePan,
+  normalizeNameForMatch,
+  UNITS_TOLERANCE,
+  VALUE_TOLERANCE,
+  type EntityRecord,
+  type AliasRecord,
+  type CurrentHolding,
+  type ComparisonResult,
+} from "./mf-reconciliation";
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function makeHolding(
+  id: string,
+  portfolioId: string,
+  entityId: string | null,
+  isin: string,
+  accountId: string | null,
+  quantity: number,
+  currentValue: number,
+): CurrentHolding {
+  return {
+    id,
+    portfolioId,
+    snapshotId: `snap-${portfolioId}`,
+    entityId,
+    isin,
+    accountId,
+    quantity,
+    currentValue,
+  };
+}
+
+// ─── normalizePan ─────────────────────────────────────────────────────────────
+
+test("normalizePan trims and uppercases", () => {
+  assert.equal(normalizePan("  aactc5455d  "), "AACTC5455D");
+  assert.equal(normalizePan(null), "");
+  assert.equal(normalizePan(undefined), "");
+  assert.equal(normalizePan(""), "");
+});
+
+// ─── normalizeNameForMatch ────────────────────────────────────────────────────
+
+test("normalizeNameForMatch collapses whitespace and uppercases", () => {
+  assert.equal(normalizeNameForMatch("  Rahul  Sharma  "), "RAHUL SHARMA");
+  assert.equal(normalizeNameForMatch(null), "");
+});
+
+// ─── sourceKey ───────────────────────────────────────────────────────────────
+
+test("sourceKey normalises ISIN and folio", () => {
+  assert.equal(sourceKey("INF200K01RR0", "1234/56"), "INF200K01RR0::1234/56");
+  assert.equal(sourceKey(" inf200k01rr0 ", " 1234/56 "), "INF200K01RR0::1234/56");
+  assert.equal(sourceKey("INF200K01RR0", null), "INF200K01RR0::");
+  assert.equal(sourceKey("INF200K01RR0", undefined), "INF200K01RR0::");
+});
+
+test("sourceKey is the same regardless of case", () => {
+  assert.equal(sourceKey("inf200k01rr0", "1234/56"), sourceKey("INF200K01RR0", "1234/56"));
+});
+
+test("position identity lock is tenant-scoped and normalizes ISIN+folio", () => {
+  assert.equal(
+    positionIdentityLockKey("tenant-a", " inf200k01rr0 ", " 1234/56 "),
+    positionIdentityLockKey("tenant-a", "INF200K01RR0", "1234/56"),
+  );
+  assert.notEqual(
+    positionIdentityLockKey("tenant-a", "INF200K01RR0", "1234/56"),
+    positionIdentityLockKey("tenant-b", "INF200K01RR0", "1234/56"),
+  );
+});
+
+test("reconciliation date parsing accepts ISO and statement dates", () => {
+  assert.equal(
+    parseReconciliationDateMs("2026-08-04"),
+    parseReconciliationDateMs("04-Aug-2026"),
+  );
+  assert.equal(parseReconciliationDateMs("not-a-date"), null);
+  assert.equal(parseReconciliationDateMs("2026-02-30"), null);
+  assert.equal(parseReconciliationDateMs("31-Feb-2026"), null);
+  assert.equal(parseReconciliationDateMs("08/04/2026"), null);
+});
+
+test("source date freshness rejects older or unknown CAS dates", () => {
+  assert.deepEqual(
+    evaluateSourceDateFreshness("03-Aug-2026", ["04-Aug-2026"]),
+    { ok: false, reason: "SOURCE_IS_STALE", latestCurrentDate: "04-Aug-2026" },
+  );
+  assert.deepEqual(
+    evaluateSourceDateFreshness(null, ["04-Aug-2026"]),
+    { ok: false, reason: "SOURCE_DATE_MISSING" },
+  );
+  assert.deepEqual(
+    evaluateSourceDateFreshness("04-Aug-2026", ["bad-date"]),
+    { ok: false, reason: "CURRENT_DATE_INVALID", latestCurrentDate: "bad-date" },
+  );
+});
+
+test("source date freshness allows equal, newer, and first snapshots", () => {
+  assert.deepEqual(evaluateSourceDateFreshness("04-Aug-2026", ["04-Aug-2026"]), { ok: true });
+  assert.deepEqual(evaluateSourceDateFreshness("05-Aug-2026", ["04-Aug-2026"]), { ok: true });
+  assert.deepEqual(evaluateSourceDateFreshness("04-Aug-2026", []), { ok: true });
+});
+
+// ─── holdingKey ──────────────────────────────────────────────────────────────
+
+test("holdingKey matches sourceKey for same isin+folio", () => {
+  assert.equal(sourceKey("INF200K01RR0", "1234/56"), holdingKey("inf200k01rr0", " 1234/56 "));
+});
+
+// ─── classifySourceDuplicates ────────────────────────────────────────────────
+
+test("classifySourceDuplicates: empty list → empty map", () => {
+  const result = classifySourceDuplicates([]);
+  assert.equal(result.size, 0);
+});
+
+test("classifySourceDuplicates: all unique → empty map", () => {
+  const folios = [
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01SS0", folioNo: "222" },
+    { isin: "INF200K01TT0", folioNo: "333" },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 0);
+});
+
+test("classifySourceDuplicates: two rows with same ISIN+folio → both flagged", () => {
+  const folios = [
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01SS0", folioNo: "222" },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 2);
+  assert.deepEqual(result.get(0), [1]);
+  assert.deepEqual(result.get(1), [0]);
+  assert.equal(result.get(2), undefined);
+});
+
+test("classifySourceDuplicates: three rows with same key → all three flagged with correct 'other' indexes", () => {
+  const folios = [
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01RR0", folioNo: "111" },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 3);
+  assert.deepEqual(result.get(0), [1, 2]);
+  assert.deepEqual(result.get(1), [0, 2]);
+  assert.deepEqual(result.get(2), [0, 1]);
+});
+
+test("classifySourceDuplicates: normalises ISIN+folio for comparison (case-insensitive)", () => {
+  const folios = [
+    { isin: "inf200k01rr0", folioNo: " 111 " },
+    { isin: "INF200K01RR0", folioNo: "111" },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 2);
+});
+
+test("classifySourceDuplicates: different folio → not duplicates", () => {
+  const folios = [
+    { isin: "INF200K01RR0", folioNo: "111" },
+    { isin: "INF200K01RR0", folioNo: "222" },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 0);
+});
+
+test("classifySourceDuplicates: null/undefined folio treated as empty", () => {
+  const folios = [
+    { isin: "INF200K01RR0", folioNo: null },
+    { isin: "INF200K01RR0", folioNo: undefined },
+  ];
+  const result = classifySourceDuplicates(folios);
+  assert.equal(result.size, 2);
+});
+
+// ─── extractHoldingIsin ───────────────────────────────────────────────────────
+
+test("extractHoldingIsin: top-level isin wins", () => {
+  assert.equal(extractHoldingIsin("INF200K01RR0", { isin: "OTHER" }, "ISIN: THIRD"), "INF200K01RR0");
+});
+
+test("extractHoldingIsin: rawRowJson.isin when no top-level", () => {
+  assert.equal(extractHoldingIsin(null, { isin: "INF200K01RR0" }, null), "INF200K01RR0");
+});
+
+test("extractHoldingIsin: rawRowJson.ISIN (uppercase key)", () => {
+  assert.equal(extractHoldingIsin(null, { ISIN: "INF200K01RR0" }, null), "INF200K01RR0");
+});
+
+test("extractHoldingIsin: rawRowJson 'ISIN / CUSIP / Symbol'", () => {
+  assert.equal(extractHoldingIsin(null, { "ISIN / CUSIP / Symbol": "US123456789" }, null), "US123456789");
+});
+
+test("extractHoldingIsin: rawHoldingText fallback", () => {
+  assert.equal(extractHoldingIsin(null, null, "ISIN: INF200K01RR0, Folio: 123"), "INF200K01RR0");
+});
+
+test("extractHoldingIsin: returns null when nothing present", () => {
+  assert.equal(extractHoldingIsin(null, {}, "no isin here"), null);
+});
+
+// ─── computeEntityMatch ──────────────────────────────────────────────────────
+
+const entities: EntityRecord[] = [
+  { id: "e1", name: "Rahul Sharma", panNumber: "ABCDE1234F" },
+  { id: "e2", name: "Priya Sharma", panNumber: "XYZAB5678G" },
+  { id: "e3", name: "Rahul Sharma", panNumber: null }, // duplicate name, no PAN
+];
+const aliases: AliasRecord[] = [
+  { entityId: "e2", alias: "Priya S" },
+];
+
+test("exact PAN → EXACT_PAN", () => {
+  const r = computeEntityMatch("Rahul Sharma", "ABCDE1234F", entities, aliases);
+  assert.equal(r.kind, "EXACT_PAN");
+  if (r.kind === "EXACT_PAN") assert.equal(r.entityId, "e1");
+});
+
+test("PAN case-insensitive match", () => {
+  const r = computeEntityMatch("Rahul Sharma", " abcde1234f ", entities, aliases);
+  assert.equal(r.kind, "EXACT_PAN");
+  if (r.kind === "EXACT_PAN") assert.equal(r.entityId, "e1");
+});
+
+test("PAN ambiguity (two entities same PAN) → CONFLICT", () => {
+  const ambiguous: EntityRecord[] = [
+    { id: "e1", name: "A", panNumber: "ABCDE1234F" },
+    { id: "e2", name: "B", panNumber: "ABCDE1234F" },
+  ];
+  const r = computeEntityMatch("A", "ABCDE1234F", ambiguous, []);
+  assert.equal(r.kind, "CONFLICT");
+});
+
+test("no PAN, unique name → SUGGESTION", () => {
+  const r = computeEntityMatch("Priya Sharma", null, entities, aliases);
+  assert.equal(r.kind, "SUGGESTION");
+  if (r.kind === "SUGGESTION") assert.equal(r.entityId, "e2");
+});
+
+test("alias match → SUGGESTION", () => {
+  const r = computeEntityMatch("Priya S", null, entities, aliases);
+  assert.equal(r.kind, "SUGGESTION");
+  if (r.kind === "SUGGESTION") assert.equal(r.entityId, "e2");
+});
+
+test("name matches two entities (e1 and e3 both named Rahul Sharma) → CONFLICT", () => {
+  const r = computeEntityMatch("Rahul Sharma", null, entities, aliases);
+  assert.equal(r.kind, "CONFLICT");
+});
+
+test("no PAN, unknown name → NONE", () => {
+  const r = computeEntityMatch("Unknown Person", null, entities, aliases);
+  assert.equal(r.kind, "NONE");
+});
+
+test("null holderName and null PAN → NONE", () => {
+  const r = computeEntityMatch(null, null, entities, aliases);
+  assert.equal(r.kind, "NONE");
+});
+
+// ─── toEntityMatchResult UI contract ─────────────────────────────────────────
+
+test("toEntityMatchResult: EXACT_PAN → method=PAN, requiresConfirmation=false", () => {
+  const decision = computeEntityMatch("Rahul Sharma", "ABCDE1234F", entities, aliases);
+  const r = toEntityMatchResult(decision, entities);
+  assert.equal(r.method, "PAN");
+  assert.equal(r.requiresConfirmation, false);
+  assert.equal(r.entityId, "e1");
+  assert.equal(r.entityName, "Rahul Sharma");
+  assert.equal(r.candidates.length, 1);
+  assert.equal(r.candidates[0].method, "PAN");
+});
+
+test("toEntityMatchResult: SUGGESTION → method=NAME, requiresConfirmation=true", () => {
+  const decision = computeEntityMatch("Priya Sharma", null, entities, aliases);
+  const r = toEntityMatchResult(decision, entities);
+  assert.equal(r.method, "NAME");
+  assert.equal(r.requiresConfirmation, true);
+  assert.equal(r.entityId, "e2");
+  assert.equal(r.entityName, "Priya Sharma");
+});
+
+test("toEntityMatchResult: CONFLICT → method=CONFLICT, requiresConfirmation=true, no single entityId", () => {
+  const decision = computeEntityMatch("Rahul Sharma", null, entities, aliases);
+  const r = toEntityMatchResult(decision, entities);
+  assert.equal(r.method, "CONFLICT");
+  assert.equal(r.requiresConfirmation, true);
+  assert.equal(r.entityId, undefined);
+  assert.ok(r.candidates.length >= 1);
+});
+
+test("toEntityMatchResult: NONE → method=NONE, no entityId, empty candidates", () => {
+  const decision = computeEntityMatch("Unknown", null, entities, aliases);
+  const r = toEntityMatchResult(decision, entities);
+  assert.equal(r.method, "NONE");
+  assert.equal(r.requiresConfirmation, false);
+  assert.equal(r.entityId, undefined);
+  assert.equal(r.candidates.length, 0);
+});
+
+// ─── compareSourceToCurrentHoldings ─────────────────────────────────────────
+
+const PORT_E1 = "port-e1";
+const PORT_E2 = "port-e2";
+
+const e1PortfolioIds = new Set([PORT_E1]);
+const e2PortfolioIds = new Set([PORT_E2]);
+
+const ISIN = "INF200K01RR0";
+const FOLIO = "1234567/56";
+
+test("UNMATCHED_ENTITY when no entity assigned", () => {
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, null, e1PortfolioIds, []);
+  assert.equal(r.status, "UNMATCHED_ENTITY");
+});
+
+test("MISSING when entity assigned but no holding", () => {
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, []);
+  assert.equal(r.status, "MISSING");
+});
+
+test("MATCHED when units and value within tolerance", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "MATCHED");
+  assert.equal(r.matchedHoldings.length, 1);
+});
+
+test("MATCHED when difference is within tolerance", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(
+    ISIN, FOLIO,
+    100 + UNITS_TOLERANCE * 0.5,
+    5000 + VALUE_TOLERANCE * 0.5,
+    "e1", e1PortfolioIds, holdings,
+  );
+  assert.equal(r.status, "MATCHED");
+});
+
+test("DIFFERENT when units differ beyond tolerance", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 110, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "DIFFERENT");
+});
+
+test("DIFFERENT when value differs beyond tolerance", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5100, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "DIFFERENT");
+});
+
+test("DUPLICATE when two holdings have same ISIN+folio in entity portfolio", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 50, 2500),
+    makeHolding("h2", PORT_E1, "e1", ISIN, FOLIO, 50, 2500),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "DUPLICATE");
+  assert.equal(r.matchedHoldings.length, 2);
+});
+
+test("ENTITY_CONFLICT when ISIN+folio is only in another entity's portfolio", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E2, "e2", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "ENTITY_CONFLICT");
+  assert.equal(r.conflictHoldings.length, 1);
+  assert.equal(r.conflictHoldings[0].portfolioId, PORT_E2);
+});
+
+test("ENTITY_CONFLICT wins even when assigned entity also has a match", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 100, 5000),
+    makeHolding("h2", PORT_E2, "e2", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "ENTITY_CONFLICT");
+  assert.equal(r.conflictHoldings.length, 1);
+  assert.equal(r.conflictHoldings[0].portfolioId, PORT_E2);
+  assert.equal(r.matchedHoldings.length, 1);
+  assert.equal(r.matchedHoldings[0].portfolioId, PORT_E1);
+});
+
+test("DUPLICATE beats ENTITY_CONFLICT when assigned entity has >1 matches", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, FOLIO, 50, 2500),
+    makeHolding("h2", PORT_E1, "e1", ISIN, FOLIO, 50, 2500),
+    makeHolding("h3", PORT_E2, "e2", ISIN, FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "DUPLICATE");
+  assert.equal(r.matchedHoldings.length, 2);
+});
+
+test("ISIN normalisation: lowercase ISIN in holding still matches uppercase source", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN.toLowerCase(), FOLIO, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "MATCHED");
+});
+
+test("folio normalisation: whitespace-padded folio still matches", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, `  ${FOLIO}  `, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "MATCHED");
+});
+
+test("empty folio source matches empty folio holding", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, null, 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, null, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "MATCHED");
+});
+
+test("different folio numbers do not match", () => {
+  const holdings: CurrentHolding[] = [
+    makeHolding("h1", PORT_E1, "e1", ISIN, "OTHER_FOLIO", 100, 5000),
+  ];
+  const r = compareSourceToCurrentHoldings(ISIN, FOLIO, 100, 5000, "e1", e1PortfolioIds, holdings);
+  assert.equal(r.status, "MISSING");
+});
+
+// ─── buildComparisonEvidence ──────────────────────────────────────────────────
+
+test("buildComparisonEvidence: MATCHED shape", () => {
+  const result: ComparisonResult = {
+    status: "MATCHED",
+    matchedHoldings: [makeHolding("h1", "p1", "e1", ISIN, FOLIO, 100, 5000)],
+    conflictHoldings: [],
+  };
+  const ev = buildComparisonEvidence(result);
+  assert.equal(ev.matchedHoldings.length, 1);
+  assert.equal(ev.matchedHoldings[0].holdingId, "h1");
+  assert.equal(ev.matchedHoldings[0].portfolioId, "p1");
+  assert.equal(ev.conflictHoldings.length, 0);
+  assert.equal(ev.duplicateSourceIndexes, undefined);
+});
+
+test("buildComparisonEvidence: ENTITY_CONFLICT includes conflict holding detail", () => {
+  const result: ComparisonResult = {
+    status: "ENTITY_CONFLICT",
+    matchedHoldings: [],
+    conflictHoldings: [makeHolding("h2", "p2", "e2", ISIN, FOLIO, 100, 5000)],
+  };
+  const ev = buildComparisonEvidence(result);
+  assert.equal(ev.conflictHoldings.length, 1);
+  assert.equal(ev.conflictHoldings[0].holdingId, "h2");
+  assert.equal(ev.conflictHoldings[0].entityId, "e2");
+});
+
+test("buildComparisonEvidence: SOURCE_DUPLICATE includes duplicateSourceIndexes", () => {
+  const result: ComparisonResult = {
+    status: "SOURCE_DUPLICATE",
+    matchedHoldings: [],
+    conflictHoldings: [],
+  };
+  const ev = buildComparisonEvidence(result, [3, 7]);
+  assert.deepEqual(ev.duplicateSourceIndexes, [3, 7]);
+});
