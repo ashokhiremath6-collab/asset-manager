@@ -15,8 +15,9 @@ import {
   ArrowLeft, BarChart3, TrendingUp, Shield, Users, FileText, BookOpen, Search, Link2, RefreshCw,
   ArrowUpRight, ArrowDownRight, Minus, Plus, Target, ExternalLink, ChevronRight, GitCompare, X, Loader2, Trophy, AlertTriangle,
   Calendar, Pencil, Check, Zap, ShieldCheck, Activity, Star, ThumbsUp, ThumbsDown, Gauge, Info, Briefcase, Building2, PieChart, Newspaper,
-  Clock, PlusCircle, Trash2, UserCheck
+  Clock, PlusCircle, UserCheck
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from "recharts";
 import { useToast } from "@/hooks/use-toast";
 import { isOldEnoughFor, isYoungFund } from "@/lib/fundAge";
@@ -1391,9 +1392,12 @@ export default function MutualFundDossier({ company, onBack }: { company: any; o
                                 </div>
                                 {entry.notes && <p className="text-[11px] text-muted-foreground mt-0.5 italic">{entry.notes}</p>}
                               </div>
-                              <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive shrink-0" onClick={() => deleteManagerMut.mutate(entry.id)} data-testid={`button-delete-manager-${entry.id}`}>
-                                <Trash2 className="size-3" />
-                              </Button>
+                              <DeleteActionMenu
+                                itemLabel="manager entry"
+                                onDelete={() => deleteManagerMut.mutate(entry.id)}
+                                triggerTestId={`button-delete-manager-${entry.id}`}
+                                className="h-6 w-6 shrink-0"
+                              />
                             </div>
                           );
                         })}

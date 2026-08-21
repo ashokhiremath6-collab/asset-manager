@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { UserPlus, Trash2, Users, Shield } from "lucide-react";
+import { UserPlus, Users, Shield } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 interface WorkspaceMember {
   userId: string;
@@ -192,16 +193,12 @@ export default function SharingPage() {
                               <option key={r.value} value={r.value}>{r.label}</option>
                             ))}
                           </select>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            data-testid={`button-remove-access-${m.userId}`}
-                            onClick={() => removeMutation.mutate(m.userId)}
+                          <DeleteActionMenu
+                            itemLabel="access"
+                            onDelete={() => removeMutation.mutate(m.userId)}
                             disabled={removeMutation.isPending}
-                            className="text-destructive hover:text-destructive h-8 px-2"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
+                            triggerTestId={`button-remove-access-${m.userId}`}
+                          />
                         </>
                       ) : (
                         <Badge variant={isOwner ? "default" : "secondary"} data-testid={`badge-role-${m.userId}`}>

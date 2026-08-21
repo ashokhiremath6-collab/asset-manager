@@ -20,11 +20,12 @@ import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, Trash2, Pencil, TrendingUp,
+  Plus, Pencil, TrendingUp,
   IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
   ArrowUpRight, Landmark, Briefcase, Upload, FileSpreadsheet,
   Loader2, Check, Image, List, LayoutGrid
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 const STRATEGIES = [
   "Buyout", "Growth Equity", "Venture Capital", "Distressed", "Mezzanine",
@@ -880,18 +881,16 @@ export default function PrivateEquity() {
                               >
                                 <Pencil className="size-3" />
                               </Button>
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="size-7 text-destructive hover:text-destructive"
-                                onClick={() => {
+                              <DeleteActionMenu
+                                itemLabel="fund"
+                                triggerLabel="Fund actions"
+                                triggerTestId={`button-actions-pe-${fund.id}`}
+                                menuItemTestId={`button-delete-pe-${fund.id}`}
+                                onDelete={() => {
                                   setConfirmDeleteId(fund.id);
                                   setConfirmDeleteName(fund.fundName);
                                 }}
-                                data-testid={`button-delete-pe-${fund.id}`}
-                              >
-                                <Trash2 className="size-3" />
-                              </Button>
+                              />
                             </div>
                           </TableCell>
                         </TableRow>

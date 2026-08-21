@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Shield, Plus, Trash2, Edit2, Loader2, IndianRupee, List, LayoutGrid } from "lucide-react";
+import { Shield, Plus, Edit2, Loader2, List, LayoutGrid } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import type { InsurancePolicy } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -64,7 +65,7 @@ export default function InsurancePolicies() {
           <p className="text-muted-foreground text-sm mt-1">Track your life, health, and ULIP insurance policies</p>
         </div>
         <div className="flex gap-2">
-        <DeleteAllButton endpoint="/api/insurance-policies" queryKey="/api/insurance-policies" count={policies.length} itemLabel="policy" />
+        <DeleteAllButton endpoint="/api/insurance-policies" queryKey="/api/insurance-policies" count={allPolicies.length} itemLabel="policy" />
         <Dialog open={showAdd} onOpenChange={setShowAdd}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-policy">
@@ -233,19 +234,17 @@ export default function InsurancePolicies() {
                           />
                         </DialogContent>
                       </Dialog>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => {
+                      <DeleteActionMenu
+                        itemLabel="policy"
+                        triggerLabel={`${policy.policyName} actions`}
+                        triggerTestId={`button-actions-${policy.id}`}
+                        menuItemTestId={`button-delete-${policy.id}`}
+                        onDelete={() => {
                           if (confirm(`Delete "${policy.policyName}"?`)) {
                             deleteMutation.mutate(policy.id);
                           }
                         }}
-                        data-testid={`button-delete-${policy.id}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      />
                     </div>
                   </div>
                 </div>

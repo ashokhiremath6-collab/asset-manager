@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, ChevronDown, ChevronRight, UserPlus, Trash2, LogOut, Users, Shield } from "lucide-react";
+import { Plus, ChevronDown, ChevronRight, UserPlus, LogOut, Users, Shield } from "lucide-react";
+import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 
 interface GroupWithRole {
   id: string;
@@ -272,27 +273,28 @@ function GroupCard({
                   )}
                 </div>
                 {isAdmin && member.userId !== currentUserId && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-testid={`button-remove-member-${member.userId}`}
-                    onClick={() => onRemoveMember(member.userId)}
-                    className="text-destructive hover:text-destructive h-7 px-2"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
+                  <DeleteActionMenu
+                    itemLabel="member"
+                    onDelete={() => onRemoveMember(member.userId)}
+                    triggerLabel="Member actions"
+                    triggerTestId={`button-remove-member-${member.userId}`}
+                    className="h-7 w-7"
+                  />
                 )}
                 {!isAdmin && member.userId === currentUserId && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    data-testid="button-leave-group"
-                    onClick={() => onRemoveMember(member.userId)}
-                    className="text-destructive hover:text-destructive h-7 px-2 text-xs"
-                  >
-                    <LogOut className="size-3.5 mr-1" />
-                    Leave
-                  </Button>
+                  <ActionsMenu
+                    triggerLabel="Leave group"
+                    triggerTestId="button-leave-group"
+                    className="h-7 w-7"
+                    items={[
+                      {
+                        label: "Leave group",
+                        onSelect: () => onRemoveMember(member.userId),
+                        destructive: true,
+                        icon: <LogOut className="size-4" />,
+                      },
+                    ]}
+                  />
                 )}
               </div>
             ))}
@@ -320,18 +322,14 @@ function GroupCard({
                 </Button>
               </form>
 
-              <div className="border-t pt-3">
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  data-testid={`button-delete-group-${group.id}`}
-                  onClick={onDeleteGroup}
+              <div className="border-t pt-3 flex justify-end">
+                <DeleteActionMenu
+                  itemLabel="group"
+                  onDelete={onDeleteGroup}
                   disabled={isDeleting}
-                  className="w-full"
-                >
-                  <Trash2 className="size-4 mr-2" />
-                  {isDeleting ? "Deleting..." : "Delete Group"}
-                </Button>
+                  triggerLabel="Group actions"
+                  triggerTestId={`button-delete-group-${group.id}`}
+                />
               </div>
             </div>
           )}

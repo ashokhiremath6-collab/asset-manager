@@ -20,11 +20,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, Landmark, Trash2, Pencil, TrendingUp, TrendingDown,
+  Plus, Landmark, Pencil, TrendingUp, TrendingDown,
   IndianRupee, ChevronDown, ChevronRight, Building2, CircleDollarSign,
   ArrowUpRight, ArrowDownRight, AlertTriangle, Upload, FileSpreadsheet,
   Loader2, Check, List, LayoutGrid
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 const STAGES = ["Pre-Seed", "Seed", "Series A", "Series B", "Series C", "Series D+", "Pre-IPO", "Growth", "Buyout", "Other"];
 const INSTRUMENTS = ["Equity", "CCPS", "CCD", "SAFE", "Convertible Note", "Preference Shares", "Warrants", "Other"];
@@ -893,18 +894,16 @@ export default function PrivateInvestments() {
                                 >
                                   <Pencil className="size-3" />
                                 </Button>
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="size-7 text-destructive hover:text-destructive"
-                                  onClick={() => {
+                                <DeleteActionMenu
+                                  itemLabel="investment"
+                                  triggerLabel="Investment actions"
+                                  triggerTestId={`button-actions-pi-${inv.id}`}
+                                  menuItemTestId={`button-delete-pi-${inv.id}`}
+                                  onDelete={() => {
                                     setConfirmDeleteId(inv.id);
                                     setConfirmDeleteName(inv.companyName);
                                   }}
-                                  data-testid={`button-delete-pi-${inv.id}`}
-                                >
-                                  <Trash2 className="size-3" />
-                                </Button>
+                                />
                               </div>
                             </TableCell>
                           </TableRow>

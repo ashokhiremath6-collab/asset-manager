@@ -463,7 +463,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   })()}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" data-testid="button-snapshot-menu">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        aria-label="Snapshot actions"
+                        title="Snapshot actions"
+                        data-testid="button-snapshot-menu"
+                      >
                         <MoreVertical className="h-4 w-4" />
                       </Button>
                     </DropdownMenuTrigger>

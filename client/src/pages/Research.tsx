@@ -13,7 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History, Pencil, Trash2 } from "lucide-react";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History, Pencil } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
@@ -2228,9 +2229,12 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                                 <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}>
                                   <Pencil className="size-3.5" />
                                 </Button>
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDeleteTxnId(t.id)} data-testid={`button-delete-txn-${t.id}`}>
-                                  <Trash2 className="size-3.5" />
-                                </Button>
+                                <DeleteActionMenu
+                                  itemLabel="transaction"
+                                  onDelete={() => setConfirmDeleteTxnId(t.id)}
+                                  triggerLabel="Transaction actions"
+                                  triggerTestId={`button-delete-txn-${t.id}`}
+                                />
                               </div>
                             )}
                           </TableCell>

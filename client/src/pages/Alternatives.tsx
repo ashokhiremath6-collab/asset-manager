@@ -14,9 +14,10 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Plus, Layers, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, Pencil,
+  Plus, Layers, ArrowRight, Search, ChevronUp, ChevronDown, Pencil,
   Loader2, Upload, FileSpreadsheet, List, LayoutGrid,
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -618,14 +619,11 @@ export default function Alternatives() {
 
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={e => { e.stopPropagation(); setConfirmDeleteId(alt.id); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                            data-testid={`button-delete-alternative-${alt.id}`}
-                            title="Delete investment"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                          <DeleteActionMenu
+                            itemLabel="investment"
+                            onDelete={() => setConfirmDeleteId(alt.id)}
+                            triggerTestId={`button-delete-alternative-${alt.id}`}
+                          />
                           <button
                             onClick={e => { e.stopPropagation(); setEditEntityAlt(alt); setEditEntityId(alt.entityId || ""); }}
                             className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"

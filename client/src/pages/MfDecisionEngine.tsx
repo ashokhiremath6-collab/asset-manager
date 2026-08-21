@@ -33,7 +33,6 @@ import {
   Globe,
   ArrowRightLeft,
   Camera,
-  Trash2,
   GitCompareArrows,
   Calendar,
   ChevronDown,
@@ -46,6 +45,7 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 interface FundScore {
   companyId: string;
@@ -2204,15 +2204,12 @@ export default function MfDecisionEngine() {
                             </div>
                           </div>
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-8 text-muted-foreground hover:text-red-500"
-                          onClick={() => deleteSnapshot.mutate(snap.id)}
-                          data-testid={`button-delete-snapshot-${snap.id}`}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                        <DeleteActionMenu
+                          itemLabel="snapshot"
+                          onDelete={() => deleteSnapshot.mutate(snap.id)}
+                          triggerLabel="Snapshot actions"
+                          triggerTestId={`button-delete-snapshot-${snap.id}`}
+                        />
                       </div>
 
                       {expandedSnapshotId === snap.id && snapshotDetailQuery.data && (
@@ -2454,15 +2451,16 @@ function PerformanceTracker() {
                   {runCheckpoint.isPending ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Play className="mr-1.5 size-3.5" />}
                   Run Checkpoint
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={() => { if (confirm("Delete this tracker and all its checkpoints?")) deleteTracker.mutate(tracker.id); }}
-                  data-testid={`button-delete-tracker-${tracker.id}`}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                <DeleteActionMenu
+                  itemLabel="tracker"
+                  onDelete={() => {
+                    if (confirm("Delete this tracker and all its checkpoints?")) {
+                      deleteTracker.mutate(tracker.id);
+                    }
+                  }}
+                  triggerLabel="Tracker actions"
+                  triggerTestId={`button-delete-tracker-${tracker.id}`}
+                />
               </div>
             </div>
 
@@ -2814,15 +2812,16 @@ function PerformanceTracker() {
                                   </Badge>
                                 </TableCell>
                                 <TableCell className="text-right">
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
-                                    onClick={() => { if (confirm("Delete this checkpoint?")) deleteCheckpoint.mutate(cp.id); }}
-                                    data-testid={`button-delete-checkpoint-${cp.id}`}
-                                  >
-                                    <Trash2 className="size-3" />
-                                  </Button>
+                                  <DeleteActionMenu
+                                    itemLabel="checkpoint"
+                                    onDelete={() => {
+                                      if (confirm("Delete this checkpoint?")) {
+                                        deleteCheckpoint.mutate(cp.id);
+                                      }
+                                    }}
+                                    triggerLabel="Checkpoint actions"
+                                    triggerTestId={`button-delete-checkpoint-${cp.id}`}
+                                  />
                                 </TableCell>
                               </TableRow>
                             );

@@ -15,9 +15,9 @@ import {
   Shield,
   CheckCircle2,
   Loader2,
-  Trash2,
   ExternalLink,
 } from "lucide-react";
+import { ActionsMenu } from "@/components/ActionsMenu";
 
 interface CasMutualFund {
   isin: string;
@@ -267,7 +267,7 @@ export default function CasImport() {
   }, [casResult, assignments, toast, setLocation]);
 
   const handleClearAll = useCallback(async () => {
-    if (!confirm("This will delete all portfolios, debt funds, fixed income, and insurance policies that were created from CAS imports. Continue?")) return;
+    if (!confirm("This will delete all portfolios, debt funds, fixed income, and insurance policies that were created from CAS imports in the active workspace. Continue?")) return;
     setClearing(true);
     try {
       const response = await fetch("/api/cas/imports", { method: "DELETE" });
@@ -317,21 +317,20 @@ export default function CasImport() {
              Parse a Consolidated Account Statement, review folio ownership, then reconcile against MF Central.
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleClearAll}
-          disabled={clearing}
-          className="text-destructive border-destructive/30 hover:bg-destructive/10"
-          data-testid="button-clear-cas"
-        >
-          {clearing ? (
-            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-          ) : (
-            <Trash2 className="h-4 w-4 mr-2" />
-          )}
-          Clear All CAS Imports
-        </Button>
+        <ActionsMenu
+          triggerLabel="CAS import actions"
+          triggerTestId="button-cas-actions"
+          items={[
+            {
+              label: "Clear all CAS imports in active workspace",
+              onSelect: handleClearAll,
+              destructive: true,
+              disabled: clearing,
+              icon: clearing ? <Loader2 className="h-4 w-4 animate-spin" /> : undefined,
+              testId: "button-clear-cas",
+            },
+          ]}
+        />
       </div>
 
       <Card>

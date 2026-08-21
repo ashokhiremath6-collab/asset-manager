@@ -12,7 +12,8 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Home, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { Home, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import type { RealEstateProperty } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -145,7 +146,7 @@ export default function RealEstate() {
               />
             </DialogContent>
           </Dialog>
-          <DeleteAllButton endpoint="/api/real-estate" queryKey="/api/real-estate" count={properties.length} itemLabel="property" />
+          <DeleteAllButton endpoint="/api/real-estate" queryKey="/api/real-estate" count={allProperties.length} itemLabel="property" />
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-property">
@@ -329,17 +330,15 @@ export default function RealEstate() {
                             />
                           </DialogContent>
                         </Dialog>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-destructive"
-                          onClick={() => {
+                        <DeleteActionMenu
+                          itemLabel="property"
+                          triggerLabel={`${property.propertyName} actions`}
+                          triggerTestId={`button-actions-${property.id}`}
+                          menuItemTestId={`button-delete-${property.id}`}
+                          onDelete={() => {
                             if (confirm(`Delete "${property.propertyName}"?`)) deleteMutation.mutate(property.id);
                           }}
-                          data-testid={`button-delete-${property.id}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        />
                       </div>
                     </div>
                   </div>

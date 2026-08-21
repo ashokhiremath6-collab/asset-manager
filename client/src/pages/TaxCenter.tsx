@@ -13,7 +13,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
-import { Calculator, TrendingDown, IndianRupee, AlertTriangle, RefreshCw, Plus, Trash2, Pencil } from "lucide-react";
+import { Calculator, TrendingDown, IndianRupee, AlertTriangle, RefreshCw, Plus, Pencil } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 const STCG_RATE = 0.20;
 const LTCG_RATE = 0.125;
@@ -853,15 +854,12 @@ export default function TaxCenter() {
                                 >
                                   <Pencil className="size-3.5" />
                                 </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 text-destructive hover:text-destructive"
-                                  onClick={() => deleteChurnMutation.mutate(c.id)}
-                                  data-testid={`button-delete-churn-${c.id}`}
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </Button>
+                                <DeleteActionMenu
+                                  itemLabel="churn entry"
+                                  onDelete={() => deleteChurnMutation.mutate(c.id)}
+                                  triggerLabel="Churn entry actions"
+                                  triggerTestId={`button-delete-churn-${c.id}`}
+                                />
                               </div>
                             </TableCell>
                           </TableRow>

@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Users, Plus, Settings2, Trash2, Minus, Crown, X, Check, ChevronRight, AlertTriangle } from "lucide-react";
+import { Users, Plus, Settings2, Minus, Crown, X, Check, ChevronRight, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { useToast } from "@/hooks/use-toast";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { cn } from "@/lib/utils";
+import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 
@@ -523,9 +524,13 @@ function ManageGroupsSheet() {
                     {g.isConsolidated && <Badge variant="outline" className="text-[10px] py-0">consolidated</Badge>}
                   </div>
                   {!isProtected && (
-                    <button onClick={() => deleteGroup.mutate(g.id)} className="text-muted-foreground hover:text-red-500 transition-colors p-1" data-testid={`delete-group-${g.id}`}>
-                      <Trash2 className="size-3.5" />
-                    </button>
+                    <DeleteActionMenu
+                      itemLabel="group"
+                      onDelete={() => deleteGroup.mutate(g.id)}
+                      triggerTestId={`delete-group-trigger-${g.id}`}
+                      menuItemTestId={`delete-group-${g.id}`}
+                      className="size-7"
+                    />
                   )}
                 </div>
 
@@ -534,9 +539,16 @@ function ManageGroupsSheet() {
                     {gMembers.map((m) => (
                       <div key={m.id} className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>{m.entityName}</span>
-                        <button onClick={() => removeMember.mutate({ groupId: g.id, entityName: m.entityName })} className="hover:text-red-500 transition-colors ml-2">
-                          <Minus className="size-3" />
-                        </button>
+                        <ActionsMenu
+                          triggerLabel={`${m.entityName} group actions`}
+                          className="size-7 ml-2"
+                          items={[{
+                            label: `Remove ${m.entityName} from group`,
+                            destructive: true,
+                            icon: <Minus className="size-3.5" />,
+                            onSelect: () => removeMember.mutate({ groupId: g.id, entityName: m.entityName }),
+                          }]}
+                        />
                       </div>
                     ))}
                     {newMemberGroup === g.id ? (

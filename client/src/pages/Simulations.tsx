@@ -15,9 +15,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, FlaskConical, Trash2, Pencil, TrendingUp, ArrowRight,
+  Plus, FlaskConical, Pencil, TrendingUp, ArrowRight,
   BarChart3, Beaker, Target
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 const THEMES = [
   "AI & Machine Learning", "Clean Energy", "EV & Mobility", "Fintech",
@@ -158,9 +159,12 @@ export default function Simulations() {
                     <Button variant="ghost" size="icon" className="size-7" data-testid={`button-edit-simulation-${sim.id}`} onClick={() => openEdit(sim)}>
                       <Pencil className="size-3.5" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="size-7 text-destructive" data-testid={`button-delete-simulation-${sim.id}`} onClick={() => { setConfirmDeleteId(sim.id); setConfirmDeleteName(sim.name); }}>
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                    <DeleteActionMenu
+                      itemLabel="simulation"
+                      onDelete={() => { setConfirmDeleteId(sim.id); setConfirmDeleteName(sim.name); }}
+                      triggerLabel="Simulation actions"
+                      triggerTestId={`button-delete-simulation-${sim.id}`}
+                    />
                   </div>
                 </div>
               </CardHeader>

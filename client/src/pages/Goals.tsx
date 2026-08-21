@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { Target, Plus, Edit, Trash2, Calendar, TrendingUp } from "lucide-react";
+import { Target, Plus, Edit, Calendar, TrendingUp } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -310,9 +311,12 @@ export default function Goals() {
                       <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(goal)} data-testid={`button-edit-goal-${goal.id}`}>
                         <Edit className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => deleteMutation.mutate(goal.id)} data-testid={`button-delete-goal-${goal.id}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <DeleteActionMenu
+                        itemLabel="goal"
+                        onDelete={() => deleteMutation.mutate(goal.id)}
+                        triggerLabel="Goal actions"
+                        triggerTestId={`button-delete-goal-${goal.id}`}
+                      />
                     </div>
                   </div>
                 </CardHeader>

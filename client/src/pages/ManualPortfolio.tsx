@@ -11,9 +11,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Loader2, Plus, Trash2, TrendingUp, ChevronDown, ChevronRight,
+  Loader2, Plus, TrendingUp, ChevronDown, ChevronRight,
   Search, X, RefreshCw,
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { cn } from "@/lib/utils";
 
 const fmt = (n: number | null | undefined, dec = 2) =>
@@ -601,18 +602,18 @@ export default function ManualPortfolio() {
                       : "border-border text-muted-foreground hover:border-primary hover:text-foreground"
                   )}
                 >{p.name}</button>
-                <button
-                  data-testid={`button-delete-portfolio-${p.id}`}
-                  title={`Delete "${p.name}"`}
-                  onClick={() => {
+                <DeleteActionMenu
+                  itemLabel="portfolio"
+                  triggerLabel={`Delete "${p.name}"`}
+                  triggerTestId={`button-actions-portfolio-${p.id}`}
+                  menuItemTestId={`button-delete-portfolio-${p.id}`}
+                  onDelete={() => {
                     if (confirm(`Delete portfolio "${p.name}"? This will delete all transactions.`)) {
                       deletePortfolioMutation.mutate(p.id);
                     }
                   }}
-                  className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-red-500/10 text-muted-foreground hover:text-red-500"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
+                  className="opacity-0 group-hover:opacity-100 transition-opacity"
+                />
               </div>
             ))}
           </div>
@@ -818,20 +819,18 @@ export default function ManualPortfolio() {
                                           <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
                                             History
                                           </Button>
-                                          <Button
-                                            variant="ghost" size="icon"
-                                            className="size-7 text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
-                                            data-testid={`button-delete-position-${h.ticker}`}
-                                            onClick={e => {
-                                              e.stopPropagation();
+                                          <DeleteActionMenu
+                                            itemLabel="position"
+                                            triggerLabel="Position actions"
+                                            triggerTestId={`button-actions-position-${h.ticker}`}
+                                            menuItemTestId={`button-delete-position-${h.ticker}`}
+                                            onDelete={() => {
                                               const key = h.ticker || h.name;
                                               if (confirm(`Delete all transactions for ${h.name}?`)) {
                                                 deletePositionMutation.mutate(key);
                                               }
                                             }}
-                                          >
-                                            <Trash2 className="size-3.5" />
-                                          </Button>
+                                          />
                                         </div>
                                       </td>
                                     </tr>
@@ -1427,9 +1426,13 @@ export default function ManualPortfolio() {
                     <div className="text-xs text-muted-foreground mt-0.5">Total: ₹{fmt(tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0))}{tx.brokerage ? ` (incl. ₹${fmt(tx.brokerage)} charges)` : ""}</div>
                     {tx.notes && <p className="text-xs text-muted-foreground mt-1 italic">{tx.notes}</p>}
                   </div>
-                  <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0 h-8 w-8 p-0" onClick={() => { if (confirm("Delete this transaction?")) deleteTransactionMutation.mutate(tx.id); }} data-testid={`button-delete-tx-${tx.id}`}>
-                    <Trash2 className="size-3.5" />
-                  </Button>
+                  <DeleteActionMenu
+                    itemLabel="transaction"
+                    triggerLabel="Transaction actions"
+                    triggerTestId={`button-actions-tx-${tx.id}`}
+                    menuItemTestId={`button-delete-tx-${tx.id}`}
+                    onDelete={() => { if (confirm("Delete this transaction?")) deleteTransactionMutation.mutate(tx.id); }}
+                  />
                 </div>
               ));
             })()}
@@ -1462,9 +1465,13 @@ export default function ManualPortfolio() {
                     </div>
                     {tx.notes && <p className="text-xs text-muted-foreground mt-1 italic">{tx.notes}</p>}
                   </div>
-                  <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0 h-8 w-8 p-0" onClick={() => { if (confirm("Delete this transaction?")) deleteTransactionMutation.mutate(tx.id); }} data-testid={`button-delete-mf-tx-${tx.id}`}>
-                    <Trash2 className="size-3.5" />
-                  </Button>
+                  <DeleteActionMenu
+                    itemLabel="transaction"
+                    triggerLabel="MF transaction actions"
+                    triggerTestId={`button-actions-mf-tx-${tx.id}`}
+                    menuItemTestId={`button-delete-mf-tx-${tx.id}`}
+                    onDelete={() => { if (confirm("Delete this transaction?")) deleteTransactionMutation.mutate(tx.id); }}
+                  />
                 </div>
               ));
             })()}

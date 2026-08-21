@@ -14,7 +14,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, Trash2, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
+import { Plus, Globe, ArrowRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
@@ -601,15 +602,14 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
               {portfolio.manager && <p className="text-[10px] text-muted-foreground/70">{portfolio.manager}</p>}
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 opacity-0 group-hover:opacity-100 transition-opacity"
-            onClick={(e) => { e.preventDefault(); onDelete(); }}
-            data-testid={`button-delete-foreign-${portfolio.id}`}
-          >
-            <Trash2 className="size-3.5 text-destructive" />
-          </Button>
+          <DeleteActionMenu
+            itemLabel="portfolio"
+            triggerLabel="Portfolio actions"
+            triggerTestId={`button-actions-foreign-${portfolio.id}`}
+            menuItemTestId={`button-delete-foreign-${portfolio.id}`}
+            onDelete={onDelete}
+            className="opacity-0 group-hover:opacity-100 transition-opacity"
+          />
         </div>
       </CardHeader>
       <CardContent className="space-y-3">

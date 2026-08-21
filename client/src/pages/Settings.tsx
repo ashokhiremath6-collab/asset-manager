@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2, Users, Key, Database, ShieldCheck, RefreshCw } from "lucide-react";
+import { Plus, Users, Key, Database, ShieldCheck, RefreshCw } from "lucide-react";
+import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 
@@ -241,11 +242,17 @@ export default function Settings() {
                       {e.hasPan ? "Change PAN" : "Add PAN"}
                     </Button>
                     {e.hasPan && (
-                      <Button size="sm" variant="ghost" className="h-8 text-xs text-destructive"
-                        onClick={() => savePanMut.mutate({ id: e.id, panNumber: "" })}
-                        data-testid={`button-clear-pan-${e.id}`}>
-                        Remove
-                      </Button>
+                      <ActionsMenu
+                        triggerLabel={`${e.name} secure-field actions`}
+                        triggerTestId={`button-pan-actions-${e.id}`}
+                        className="h-8 w-8"
+                        items={[{
+                          label: "Remove saved PAN",
+                          destructive: true,
+                          onSelect: () => savePanMut.mutate({ id: e.id, panNumber: "" }),
+                          testId: `button-clear-pan-${e.id}`,
+                        }]}
+                      />
                     )}
                   </div>
                 )}
@@ -322,9 +329,13 @@ export default function Settings() {
                         <Badge variant="outline" className="text-xs">{entity?.name || "Unknown"}</Badge>
                       </TableCell>
                       <TableCell>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteAliasMut.mutate(a.id)} data-testid={`button-delete-alias-${a.id}`}>
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                        <DeleteActionMenu
+                          itemLabel="alias"
+                          onDelete={() => deleteAliasMut.mutate(a.id)}
+                          triggerLabel="Alias actions"
+                          triggerTestId={`button-delete-alias-${a.id}`}
+                          className="h-7 w-7"
+                        />
                       </TableCell>
                     </TableRow>
                   );
@@ -443,17 +454,16 @@ export default function Settings() {
                         <Key className="size-3 mr-1" /> Reset PW
                       </Button>
                       {u.id !== ADMIN_USER_ID && (
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => {
+                        <DeleteActionMenu
+                          itemLabel="user"
+                          onDelete={() => {
                             if (confirm(`Delete user "${u.username}"? This cannot be undone.`)) {
                               deleteUserMut.mutate(u.id);
                             }
                           }}
-                        >
-                          <Trash2 className="size-3 mr-1" /> Delete
-                        </Button>
+                          triggerLabel="User actions"
+                          className="inline-flex"
+                        />
                       )}
                     </TableCell>
                   </TableRow>

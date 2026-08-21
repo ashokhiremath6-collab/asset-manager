@@ -9,7 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Upload, Trash2, Users, TrendingUp, TrendingDown, Minus, ChevronsUpDown, Check } from "lucide-react";
+import { Loader2, Upload, Users, TrendingUp, TrendingDown, Minus, ChevronsUpDown, Check } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { cn } from "@/lib/utils";
 
 interface InvestorSummary { investorName: string; snapshots: string[]; latestDate: string; holdingsCount: number; }
@@ -260,7 +261,16 @@ export default function SuperinvestorTracker() {
                     <button className="font-medium text-left hover:underline truncate block w-full" onClick={() => { setSelectedInvestor(inv.investorName); setTab("portfolio"); }} data-testid={`button-select-${inv.investorName}`}>{inv.investorName}</button>
                     <div className="text-xs text-muted-foreground">{inv.holdingsCount} holdings · latest {inv.latestDate} · {inv.snapshots.length} snapshot{inv.snapshots.length === 1 ? "" : "s"}</div>
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Delete latest snapshot (${inv.latestDate}) for ${inv.investorName}?`)) deleteM.mutate({ name: inv.investorName, date: inv.latestDate }); }} data-testid={`button-delete-${inv.investorName}`}><Trash2 className="h-4 w-4" /></Button>
+                  <DeleteActionMenu
+                    itemLabel={`snapshot (${inv.latestDate})`}
+                    onDelete={() => {
+                      if (confirm(`Delete latest snapshot (${inv.latestDate}) for ${inv.investorName}?`)) {
+                        deleteM.mutate({ name: inv.investorName, date: inv.latestDate });
+                      }
+                    }}
+                    triggerLabel={`${inv.investorName} actions`}
+                    triggerTestId={`button-delete-${inv.investorName}`}
+                  />
                 </div>
               ))}
             </div>

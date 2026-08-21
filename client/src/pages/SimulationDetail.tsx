@@ -14,9 +14,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, ArrowLeft, Trash2, Pencil, TrendingUp, TrendingDown,
+  Plus, ArrowLeft, Pencil, TrendingUp, TrendingDown,
   FlaskConical, Search, Loader2, RefreshCw, BarChart3
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
   if (val == null) return "—";
@@ -326,9 +327,12 @@ export default function SimulationDetail({ params }: { params: { id: string } })
                           <Button variant="ghost" size="icon" className="size-7" data-testid={`button-edit-holding-${h.id}`} onClick={() => openEditHolding(h)}>
                             <Pencil className="size-3" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="size-7 text-destructive" data-testid={`button-delete-holding-${h.id}`} onClick={() => { setConfirmDeleteId(h.id); setConfirmDeleteName(h.companyName); }}>
-                            <Trash2 className="size-3" />
-                          </Button>
+                          <DeleteActionMenu
+                            itemLabel="holding"
+                            onDelete={() => { setConfirmDeleteId(h.id); setConfirmDeleteName(h.companyName); }}
+                            triggerTestId={`button-delete-holding-${h.id}`}
+                            className="size-7"
+                          />
                         </div>
                       </TableCell>
                     </TableRow>

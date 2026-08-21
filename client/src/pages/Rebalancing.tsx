@@ -12,7 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
-import { Scale, Plus, Edit, Trash2, AlertTriangle, Check } from "lucide-react";
+import { Scale, Plus, Edit, AlertTriangle, Check } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -307,9 +308,12 @@ export default function Rebalancing() {
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-edit-${t.id}`}>
                           <Edit className="h-3.5 w-3.5" />
                         </Button>
-                        <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(t.id)} data-testid={`button-delete-${t.id}`}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        <DeleteActionMenu
+                          itemLabel="target"
+                          onDelete={() => deleteMutation.mutate(t.id)}
+                          triggerLabel="Target actions"
+                          triggerTestId={`button-delete-${t.id}`}
+                        />
                       </div>
                     </div>
                     <div className="flex items-center gap-4 text-xs">
@@ -397,9 +401,12 @@ export default function Rebalancing() {
                             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(t)} data-testid={`button-table-edit-${t.id}`}>
                               <Edit className="h-3.5 w-3.5" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteMutation.mutate(t.id)} data-testid={`button-table-delete-${t.id}`}>
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                            <DeleteActionMenu
+                              itemLabel="target"
+                              onDelete={() => deleteMutation.mutate(t.id)}
+                              triggerLabel="Target actions"
+                              triggerTestId={`button-table-delete-${t.id}`}
+                            />
                           </div>
                         </TableCell>
                       </TableRow>

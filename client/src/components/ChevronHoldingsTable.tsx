@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -226,9 +227,13 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
         {((row.detailActions?.length || 0) > 0 || onEdit || onDelete) && (
           <div className="flex justify-end gap-2 mt-2">
             {onDelete && (
-              <Button variant="outline" size="sm" className="text-red-600 hover:text-red-600" onClick={() => { onClose(); onDelete(row); }} data-testid="button-detail-delete">
-                <Trash2 className="size-3.5 mr-1.5" /> Delete
-              </Button>
+              <DeleteActionMenu
+                itemLabel="holding"
+                onDelete={() => { onClose(); onDelete(row); }}
+                triggerLabel="Holding actions"
+                triggerTestId="button-detail-actions"
+                menuItemTestId="menu-detail-delete"
+              />
             )}
             {onEdit && (
               <Button variant="outline" size="sm" onClick={() => { onClose(); onEdit(row); }} data-testid="button-detail-edit">
@@ -770,6 +775,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                             <button
                               type="button"
                               className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                              aria-label={`${h.name} actions`}
                               title="More actions"
                               data-testid={`button-${testIdPrefix}-row-menu-${h.id}`}
                             >

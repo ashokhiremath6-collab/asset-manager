@@ -12,7 +12,8 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { Briefcase, Building2, Wallet, Clock, Plus, Trash2, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import type { EquityLineHolding } from "@shared/schema";
 
@@ -161,7 +162,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
               />
             </>
           )}
-          <DeleteAllButton endpoint={config.apiBase} queryKey={config.queryKey} count={holdings.length} itemLabel={config.itemLabel} />
+          <DeleteAllButton endpoint={config.apiBase} queryKey={config.queryKey} count={allLineHoldings.length} itemLabel={config.itemLabel} />
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-holding">
@@ -352,17 +353,15 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                             />
                           </DialogContent>
                         </Dialog>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7 text-destructive"
-                          onClick={() => {
+                        <DeleteActionMenu
+                          itemLabel={config.itemLabel}
+                          triggerLabel={`${h.name} actions`}
+                          triggerTestId={`button-actions-${h.id}`}
+                          menuItemTestId={`button-delete-${h.id}`}
+                          onDelete={() => {
                             if (confirm(`Delete "${h.name}"?`)) deleteMutation.mutate(h.id);
                           }}
-                          data-testid={`button-delete-${h.id}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        />
                       </div>
                     </div>
                   </div>

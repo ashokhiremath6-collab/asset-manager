@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { api } from "@/lib/api";
 import Portfolio from "./Portfolio";
-import { ArrowLeft, Plus, Trash2, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, TrendingUp, TrendingDown, Receipt, DollarSign, Calculator, ChevronDown, ChevronRight, FileText, Download, Eye, AlertTriangle, XCircle, Pencil, Check, X, RefreshCw } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -335,15 +336,13 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                       <TableCell className="text-xs text-muted-foreground">{flow.financialYear || "--"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{flow.description || "--"}</TableCell>
                       <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7"
-                          onClick={() => setConfirmDeleteId(flow.id)}
-                          data-testid={`button-delete-flow-${flow.id}`}
-                        >
-                          <Trash2 className="size-3.5 text-destructive" />
-                        </Button>
+                        <DeleteActionMenu
+                          itemLabel="cash flow"
+                          triggerLabel="Cash flow actions"
+                          triggerTestId={`button-actions-flow-${flow.id}`}
+                          menuItemTestId={`button-delete-flow-${flow.id}`}
+                          onDelete={() => setConfirmDeleteId(flow.id)}
+                        />
                       </TableCell>
                     </TableRow>
                   );
@@ -859,14 +858,13 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                               <Pencil className="size-3.5" />
                             </button>
                           )}
-                          <button
-                            onClick={() => setConfirmDeleteId(s.snapshotId)}
-                            className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                            title={isWR ? "Delete this import" : "Delete this statement"}
-                            data-testid={`button-delete-statement-${s.snapshotId}`}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                          <DeleteActionMenu
+                            itemLabel={isWR ? "import" : "statement"}
+                            triggerLabel={isWR ? "Import actions" : "Statement actions"}
+                            triggerTestId={`button-actions-statement-${s.snapshotId}`}
+                            menuItemTestId={`button-delete-statement-${s.snapshotId}`}
+                            onDelete={() => setConfirmDeleteId(s.snapshotId)}
+                          />
                         </div>
                       </td>
                     </tr>

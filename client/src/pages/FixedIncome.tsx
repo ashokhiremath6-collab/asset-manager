@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Scale, Plus, Pencil, Trash2, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
+import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 interface FixedIncomeHolding {
   id: string;
@@ -387,7 +388,7 @@ export default function FixedIncome() {
         <Button variant="outline" onClick={() => screenshotInputRef.current?.click()} disabled={uploading} data-testid="button-import-fi-screenshot">
           {uploading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Parsing...</> : <><Camera className="h-4 w-4 mr-2" /> Screenshot</>}
         </Button>
-        <DeleteAllButton endpoint="/api/fixed-income" queryKey="/api/fixed-income" count={holdings.length} itemLabel="holding" />
+        <DeleteAllButton endpoint="/api/fixed-income" queryKey="/api/fixed-income" count={allFiHoldings.length} itemLabel="holding" />
         <Dialog open={showForm} onOpenChange={(open) => { setShowForm(open); if (!open) { setEditId(null); setForm(emptyForm); } }}>
           <DialogTrigger asChild>
             <Button data-testid="button-add-fixed-income">
@@ -639,9 +640,13 @@ export default function FixedIncome() {
                                 <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEdit(h)} data-testid={`button-edit-fi-${h.id}`}>
                                   <Pencil className="h-3.5 w-3.5" />
                                 </Button>
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={() => { if (confirm("Delete this holding?")) deleteMut.mutate(h.id); }} data-testid={`button-delete-fi-${h.id}`}>
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
+                                <DeleteActionMenu
+                                  itemLabel="holding"
+                                  triggerLabel={`${h.instrumentName} actions`}
+                                  triggerTestId={`button-actions-fi-${h.id}`}
+                                  menuItemTestId={`button-delete-fi-${h.id}`}
+                                  onDelete={() => { if (confirm("Delete this holding?")) deleteMut.mutate(h.id); }}
+                                />
                               </div>
                             </td>
                           </tr>

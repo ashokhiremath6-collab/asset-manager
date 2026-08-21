@@ -6,7 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, ExternalLink, Plus, Trash2, Pencil } from "lucide-react";
+import { ArrowLeft, ExternalLink, Plus, Pencil } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { SifMasterEditDialog } from "@/components/SifAdminDialog";
 import { SifNavUploadDialog, SifHoldingsUploadDialog, SifEventDialog, SifManagerDialog } from "@/components/SifAdminDialog";
@@ -204,15 +205,12 @@ export default function SIFDetail() {
             <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} data-testid="button-edit-sif">
               <Pencil className="size-4 mr-1" />Edit
             </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => { if (confirm(`Delete "${sif.name}"? This cascades NAV, holdings, events, and manager history.`)) deleteMut.mutate(); }}
+            <DeleteActionMenu
+              itemLabel="SIF"
+              onDelete={() => { if (confirm(`Delete "${sif.name}"? This cascades NAV, holdings, events, and manager history.`)) deleteMut.mutate(); }}
               disabled={deleteMut.isPending}
-              data-testid="button-delete-sif"
-            >
-              <Trash2 className="size-4 mr-1" />Delete
-            </Button>
+              triggerTestId="button-delete-sif"
+            />
           </div>
         )}
       </div>

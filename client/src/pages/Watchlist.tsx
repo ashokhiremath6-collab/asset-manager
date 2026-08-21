@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2, Eye, Tag } from "lucide-react";
+import { Plus, Eye, Tag } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { useToast } from "@/hooks/use-toast";
 
 export default function Watchlist() {
@@ -86,9 +87,13 @@ export default function Watchlist() {
                     <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{item.entryCondition || "—"}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleDateString()}</TableCell>
                     <TableCell>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeMut.mutate(item.id)} data-testid={`button-remove-${item.id}`}>
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                      <DeleteActionMenu
+                        itemLabel="watchlist item"
+                        onDelete={() => removeMut.mutate(item.id)}
+                        triggerLabel="Watchlist item actions"
+                        triggerTestId={`button-remove-${item.id}`}
+                        className="h-7 w-7"
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

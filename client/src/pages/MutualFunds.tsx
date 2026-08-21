@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, List, LayoutGrid } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 
@@ -1027,15 +1028,12 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
               {fund.manager && <p className="text-[10px] text-muted-foreground/70">{fund.manager}</p>}
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
+          <DeleteActionMenu
+            itemLabel="portfolio"
+            onDelete={onDelete}
+            triggerTestId={`button-delete-mf-${fund.id}`}
             className="size-7 opacity-0 group-hover:opacity-100 transition-opacity"
-            onClick={(e) => { e.preventDefault(); onDelete(); }}
-            data-testid={`button-delete-mf-${fund.id}`}
-          >
-            <Trash2 className="size-3.5 text-destructive" />
-          </Button>
+          />
         </div>
       </CardHeader>
       <CardContent className="space-y-3">

@@ -14,9 +14,10 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Plus, Briefcase, ArrowRight, Trash2, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
+  Plus, Briefcase, ArrowRight, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
   FileSpreadsheet, Loader2, Upload, List, LayoutGrid,
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -651,14 +652,11 @@ export default function PMS() {
                       {/* Actions */}
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={e => { e.stopPropagation(); setConfirmDeleteId(pms.id); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                            data-testid={`button-delete-pms-${pms.id}`}
-                            title="Delete portfolio"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                          <DeleteActionMenu
+                            itemLabel="portfolio"
+                            onDelete={() => setConfirmDeleteId(pms.id)}
+                            triggerTestId={`button-delete-pms-${pms.id}`}
+                          />
                           <button
                             onClick={e => { e.stopPropagation(); setEditEntityPms(pms); setEditEntityId(pms.entityId || ""); }}
                             className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"

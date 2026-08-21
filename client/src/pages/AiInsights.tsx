@@ -14,10 +14,10 @@ import {
   MessageSquare,
   Sparkles,
   Clock,
-  Trash2,
   Send,
   Loader2,
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 const INSIGHT_TYPES = [
   {
@@ -389,15 +389,12 @@ export default function AiInsights() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">{formatRelativeTime(insight.createdAt)}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
+                      <DeleteActionMenu
+                        itemLabel="insight"
+                        onDelete={() => deleteMutation.mutate(insight.id)}
+                        triggerTestId={`button-delete-insight-${insight.id}`}
                         className="h-6 w-6"
-                        onClick={() => deleteMutation.mutate(insight.id)}
-                        data-testid={`button-delete-insight-${insight.id}`}
-                      >
-                        <Trash2 className="h-3 w-3 text-muted-foreground" />
-                      </Button>
+                      />
                     </div>
                   </div>
                 </CardHeader>

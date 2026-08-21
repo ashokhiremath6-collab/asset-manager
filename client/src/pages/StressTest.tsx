@@ -13,6 +13,7 @@ import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertTriangle, TrendingDown, Shield, Activity, Play, Plus, Save, Trash2, Pencil } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -705,9 +706,12 @@ export default function StressTest() {
                     <Button size="sm" variant="outline" onClick={() => openEditForm(s)} data-testid={`button-edit-saved-${s.id}`}>
                       <Pencil className="size-3" />
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => setDeleteId(s.id)} data-testid={`button-delete-saved-${s.id}`}>
-                      <Trash2 className="size-3 text-red-500" />
-                    </Button>
+                    <DeleteActionMenu
+                      itemLabel="scenario"
+                      onDelete={() => setDeleteId(s.id)}
+                      triggerLabel="Scenario actions"
+                      triggerTestId={`button-delete-saved-${s.id}`}
+                    />
                   </div>
                 </CardContent>
               </Card>

@@ -22,9 +22,10 @@ import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
   ChevronDown, ChevronUp, Search, ArrowUpRight, ArrowDownRight,
-  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2, Trash2,
+  Banknote, BarChart3, Info, FileSpreadsheet, Camera, Upload, X, Building2,
   List, LayoutGrid
 } from "lucide-react";
+import { DeleteActionMenu } from "@/components/ActionsMenu";
 
 function computeAnnualizedIRR(invested: number | null, current: number | null, purchaseDate: string | null): number | null {
   if (!invested || !current || !purchaseDate || invested <= 0) return null;
@@ -605,7 +606,7 @@ export default function DebtFunds() {
           <Button onClick={() => { setEditId(null); setForm(EMPTY_FORM); setShowDialog(true); }} data-testid="button-add-debt-fund">
             <Plus className="h-4 w-4 mr-1" /> Add Fund
           </Button>
-          <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={funds.length} itemLabel="fund" />
+          <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={allDebtFunds.length} itemLabel="fund" />
         </div>
       </div>
 
@@ -861,11 +862,13 @@ export default function DebtFunds() {
                                   data-testid={`button-redeem-${f.id}`}>
                                   Redeem
                                 </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive"
-                                  onClick={() => setDeleteId(f.id)}
-                                  data-testid={`button-delete-${f.id}`}>
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
+                                <DeleteActionMenu
+                                  itemLabel="fund"
+                                  triggerLabel={`${f.fundName} actions`}
+                                  triggerTestId={`button-actions-${f.id}`}
+                                  menuItemTestId={`button-delete-${f.id}`}
+                                  onDelete={() => setDeleteId(f.id)}
+                                />
                               </div>
                             </TableCell>
                           </TableRow>
