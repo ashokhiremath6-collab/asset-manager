@@ -75,7 +75,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.3.0";
+const PARSER_VERSION = "3.3.1";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -656,6 +656,15 @@ function quantityEqual(actual: number, expected: number): boolean {
   return Math.abs(actual - expected) <= Math.max(1e-6, Math.abs(expected) * 1e-9);
 }
 
+function sourceQuantityOccurrenceCount(rawSourceText: unknown, quantity: number): number {
+  const text = String(rawSourceText || "");
+  const tokens = text.match(/-?\d[\d,]*(?:\.\d+)?/g) || [];
+  return tokens.reduce((count, token) => {
+    const value = Math.abs(Number(token.replace(/,/g, "")));
+    return Number.isFinite(value) && quantityEqual(value, quantity) ? count + 1 : count;
+  }, 0);
+}
+
 function withReviewReason(trade: ContractNoteTrade, reason: string): ContractNoteTrade {
   const reasons = Array.from(new Set([...(trade.reviewReasons || []), reason]));
   return { ...trade, needsReview: true, reviewReasons: reasons };
@@ -736,6 +745,57 @@ export function reconcileTradesWithEquitySummary(
     const cameFromMergedFragments = summary.rawIdentifiers?.summaryFragmentsMerged === true;
     let expectedBuy = summary.buyQuantity;
     let expectedSell = summary.sellQuantity;
+    const mirroredPositiveSummaryQuantities =
+      expectedBuy != null &&
+      expectedSell != null &&
+      expectedBuy > 0 &&
+      expectedSell > 0 &&
+      quantityEqual(expectedBuy, expectedSell);
+    const mirroredQuantitySourceOccurrences = mirroredPositiveSummaryQuantities
+      ? sourceQuantityOccurrenceCount(summary.rawSourceText, expectedBuy!)
+      : 0;
+    if (
+      hasReliableIdentity(summary) &&
+      mirroredPositiveSummaryQuantities &&
+      mirroredQuantitySourceOccurrences === 1 &&
+      actualBuy === 0 &&
+      quantityEqual(actualSell, expectedSell!)
+    ) {
+      const originalBuyQuantity = expectedBuy;
+      const originalSellQuantity = expectedSell;
+      expectedBuy = 0;
+      summary.buyQuantity = 0;
+      summary.rawIdentifiers = {
+        ...(summary.rawIdentifiers || {}),
+        mirroredSummaryQuantityCorrection: {
+          correctedSide: "BUY",
+          originalBuyQuantity,
+          originalSellQuantity,
+          sourceQuantityOccurrenceCount: mirroredQuantitySourceOccurrences,
+        },
+      };
+    }
+    if (
+      hasReliableIdentity(summary) &&
+      mirroredPositiveSummaryQuantities &&
+      mirroredQuantitySourceOccurrences === 1 &&
+      actualSell === 0 &&
+      quantityEqual(actualBuy, expectedBuy!)
+    ) {
+      const originalBuyQuantity = expectedBuy;
+      const originalSellQuantity = expectedSell;
+      expectedSell = 0;
+      summary.sellQuantity = 0;
+      summary.rawIdentifiers = {
+        ...(summary.rawIdentifiers || {}),
+        mirroredSummaryQuantityCorrection: {
+          correctedSide: "SELL",
+          originalBuyQuantity,
+          originalSellQuantity,
+          sourceQuantityOccurrenceCount: mirroredQuantitySourceOccurrences,
+        },
+      };
+    }
     if (
       cameFromMergedFragments &&
       expectedBuy == null &&
@@ -808,6 +868,8 @@ export function reconcileTradesWithEquitySummary(
             buyQuantity: summary.buyQuantity,
             sellQuantity: summary.sellQuantity,
             rawSourceText: summary.rawSourceText || null,
+            mirroredSummaryQuantityCorrection:
+              summary.rawIdentifiers?.mirroredSummaryQuantityCorrection || null,
           },
         },
       };
