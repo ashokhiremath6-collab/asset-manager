@@ -39,6 +39,18 @@ Model extraction must never treat a token-limited response as complete.
 
 **How to apply:** Keep chunks bounded, inspect completion reasons, and recursively split/retry truncated or incomplete JSON. Show extracted, reviewable, and selected counts separately in the review UI.
 
+A mirrored BUY/SELL summary total may be corrected to a one-sided note only when multiple distinct verbatim rows each contain their own unique broker trade ID and explicitly prove the same side and quantity.
+
+**Why:** Some broker summary tables repeat one total into both extracted columns, but equal BUY/SELL totals can also represent a genuine same-day round trip. Detailed source rows must independently disambiguate the two cases.
+
+**How to apply:** Source-bind every trade ID with identifier boundaries (including validated collapsed time+ID PDF tokens), preserve original summary values and proof metadata, and reject duplicate rows or any unproven/contradictory evidence.
+
+Parsed client names may preselect ownership only through one unique case/whitespace-normalized exact entity match.
+
+**Why:** Broker casing should not leave a known owner blank, but fuzzy or ambiguous owner matching can mutate the wrong family member's holdings.
+
+**How to apply:** Use the workspace entity's canonical name, revalidate it server-side, and leave unmatched or ambiguous names unassigned for explicit selection.
+
 Large imports must batch independent database writes and bound advisory-lock waits.
 
 **Why:** Sequential snapshot cloning and one-ledger-insert-per-fill can make large notes look stuck, while an unbounded advisory lock can leave the client waiting indefinitely.

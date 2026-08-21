@@ -58,6 +58,7 @@ import {
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
+import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
   resolveSnapshotImportDate,
   sameDatedSnapshotExists,
@@ -4831,14 +4832,17 @@ export async function registerRoutes(
       const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       if (effectiveTradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
 
+      let authoritativeEntityName: string | null = null;
       if (entityName) {
         const tenantEntities = await storage.getEntities(undefined, tenantId);
-        if (!tenantEntities.some((entity: any) => entity.name === entityName)) {
+        const uniqueEntityName = findUniqueContractNoteEntityName(entityName, tenantEntities);
+        if (!uniqueEntityName || uniqueEntityName !== entityName) {
           return res.status(400).json({
-            message: "The selected family member is not an exact entity in this workspace.",
+            message: "The selected family member is not one unique exact entity in this workspace.",
             code: "ENTITY_REVIEW_REQUIRED",
           });
         }
+        authoritativeEntityName = uniqueEntityName;
       }
       const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
       const sourceMeta = {
@@ -4867,13 +4871,13 @@ export async function registerRoutes(
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
           applyContractNoteImportToPortfolio(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
-            portfolio, entityName, trades: authoritativeTrades, sourceMeta,
+            portfolio, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
           }));
       } else {
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
           applyContractNoteImport(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
-            bucket: bucket!, entityName, trades: authoritativeTrades, sourceMeta,
+            bucket: bucket!, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
           }));
       }
 

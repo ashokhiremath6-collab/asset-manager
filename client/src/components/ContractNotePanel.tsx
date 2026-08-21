@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
+import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
@@ -190,6 +191,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const [noteNumber, setNoteNumber] = useState("");
   const [tradeDate, setTradeDate] = useState("");
   const [entityName, setEntityName] = useState("");
+  const entitySelectionTouched = useRef(false);
   const lastInitialFile = useRef<File | null>(null);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
@@ -200,6 +202,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     setFileName(file.name);
     setParsing(true);
     setParsed(null);
+    setEntityName("");
+    entitySelectionTouched.current = false;
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -225,9 +229,6 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       ));
       setNoteNumber(p.noteNumber || "");
       setTradeDate(p.tradeDate || "");
-      if (p.clientName && entities.some((entity) => entity.name === p.clientName)) {
-        setEntityName(p.clientName);
-      }
     } catch (err: any) {
       toast({ title: "Parse failed", description: err.message, variant: "destructive" });
     } finally {
@@ -248,6 +249,12 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     // parseFile intentionally runs only for a newly supplied File object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile]);
+
+  useEffect(() => {
+    if (!parsed?.clientName || entityName || entitySelectionTouched.current) return;
+    const matchedEntityName = findUniqueContractNoteEntityName(parsed.clientName, entities);
+    if (matchedEntityName) setEntityName(matchedEntityName);
+  }, [entities, entityName, parsed?.clientName]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
   const extractedCandidateRows = parsed && typeof parsed.sourceMetadata?.extractedCandidateRows === "number"
@@ -371,7 +378,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
             </div>
             <div className="space-y-1.5">
               <Label>Family member (optional)</Label>
-              <Select value={entityName || "__none__"} onValueChange={(v) => setEntityName(v === "__none__" ? "" : v)}>
+              <Select
+                value={entityName || "__none__"}
+                onValueChange={(v) => {
+                  entitySelectionTouched.current = true;
+                  setEntityName(v === "__none__" ? "" : v);
+                }}
+              >
                 <SelectTrigger data-testid="select-entity"><SelectValue placeholder="Select" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">Not specified</SelectItem>

@@ -75,7 +75,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.3.1";
+const PARSER_VERSION = "3.3.2";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -665,6 +665,126 @@ function sourceQuantityOccurrenceCount(rawSourceText: unknown, quantity: number)
   }, 0);
 }
 
+type OneSidedFillEvidence = {
+  action: "BUY" | "SELL";
+  fillCount: number;
+  uniqueTradeIdCount: number;
+  sourceVerifiedFillCount: number;
+  sourceVerifiedTradeIdCount: number;
+  uniqueSourceRowCount: number;
+  evidenceMode: "UNIQUE_TRADE_IDS_AND_SOURCE_ROWS";
+};
+
+function numericSourceToken(token: string | undefined): number | null {
+  if (!token) return null;
+  const normalized = token
+    .replace(/[₹,()]/g, "")
+    .replace(/^[^\d-]+|[^\d.]+$/g, "");
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) return null;
+  const value = Math.abs(Number(normalized));
+  return Number.isFinite(value) ? value : null;
+}
+
+function sourceRowProvesActionAndQuantity(trade: ContractNoteTrade): boolean {
+  const tokens = String(trade.rawSourceText || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  const expectedMarkers = trade.action === "BUY" ? new Set(["BUY", "B"]) : new Set(["SELL", "S"]);
+  const oppositeMarkers = trade.action === "BUY" ? new Set(["SELL", "S"]) : new Set(["BUY", "B"]);
+  let expectedPairFound = false;
+  let oppositePairFound = false;
+
+  for (let index = 0; index < tokens.length - 1; index += 1) {
+    const marker = tokens[index].replace(/[^A-Za-z&]/g, "").toUpperCase();
+    const followingQuantity = numericSourceToken(tokens[index + 1]);
+    if (followingQuantity == null) continue;
+    if (expectedMarkers.has(marker) && quantityEqual(followingQuantity, trade.quantity)) {
+      expectedPairFound = true;
+    }
+    if (oppositeMarkers.has(marker)) oppositePairFound = true;
+  }
+
+  return expectedPairFound && !oppositePairFound;
+}
+
+function regexEscape(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function validHhMmSsPrefix(value: string): boolean {
+  if (!/^\d{6}$/.test(value)) return false;
+  const hours = Number(value.slice(0, 2));
+  const minutes = Number(value.slice(2, 4));
+  const seconds = Number(value.slice(4, 6));
+  return hours <= 23 && minutes <= 59 && seconds <= 59;
+}
+
+function sourceTextContainsTradeId(rawSourceText: unknown, rawTradeId: unknown): boolean {
+  const tradeId = upperIdentifier(rawTradeId);
+  const sourceText = String(rawSourceText || "").toUpperCase();
+  if (!tradeId || !sourceText) return false;
+
+  const boundedIdentifier = new RegExp(
+    `(?:^|[^A-Z0-9])${regexEscape(tradeId)}(?=$|[^A-Z0-9])`,
+  );
+  if (boundedIdentifier.test(sourceText)) return true;
+
+  // Some PDF text extractors collapse adjacent columns, yielding a token such
+  // as "11:47:46604645557" for time 11:47:46 + trade no. 604645557.
+  // Accept only a numeric trade ID that is the suffix after a valid HHMMSS.
+  if (!/^\d+$/.test(tradeId)) return false;
+  const sourceTokens = sourceText.match(/[A-Z0-9:._/-]+/g) || [];
+  return sourceTokens.some((token) => {
+    if (!token.includes(":")) return false;
+    const digits = token.replace(/\D/g, "");
+    if (!digits.endsWith(tradeId)) return false;
+    const prefix = digits.slice(0, -tradeId.length);
+    return validHhMmSsPrefix(prefix);
+  });
+}
+
+function normalizedSourceRow(rawSourceText: unknown): string {
+  return String(rawSourceText || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function getOneSidedFillEvidence(
+  trades: ContractNoteTrade[],
+  assigned: { tradeIndex: number; basis: string }[],
+): OneSidedFillEvidence | null {
+  if (assigned.length < 2) return null;
+  const assignedTrades = assigned.map(({ tradeIndex }) => trades[tradeIndex]);
+  const action = assignedTrades[0]?.action;
+  if (!action || assignedTrades.some((trade) => trade.action !== action)) return null;
+
+  const tradeIds = assignedTrades.map((trade) => upperIdentifier(trade.tradeId));
+  if (tradeIds.some((tradeId) => !tradeId)) return null;
+  if (new Set(tradeIds).size !== assignedTrades.length) return null;
+  const sourceRows = assignedTrades.map((trade) => normalizedSourceRow(trade.rawSourceText));
+  if (sourceRows.some((sourceRow) => !sourceRow)) return null;
+  if (new Set(sourceRows).size !== assignedTrades.length) return null;
+  if (!assignedTrades.every((trade) =>
+    sourceRowProvesActionAndQuantity(trade) &&
+    sourceTextContainsTradeId(trade.rawSourceText, trade.tradeId))) {
+    return null;
+  }
+  const sourceOccurrenceCounts = tradeIds.map((tradeId) =>
+    sourceRows.filter((sourceRow) => sourceTextContainsTradeId(sourceRow, tradeId)).length);
+  if (sourceOccurrenceCounts.some((count) => count !== 1)) return null;
+
+  return {
+    action,
+    fillCount: assignedTrades.length,
+    uniqueTradeIdCount: tradeIds.length,
+    sourceVerifiedFillCount: assignedTrades.length,
+    sourceVerifiedTradeIdCount: assignedTrades.length,
+    uniqueSourceRowCount: sourceRows.length,
+    evidenceMode: "UNIQUE_TRADE_IDS_AND_SOURCE_ROWS",
+  };
+}
+
 function withReviewReason(trade: ContractNoteTrade, reason: string): ContractNoteTrade {
   const reasons = Array.from(new Set([...(trade.reviewReasons || []), reason]));
   return { ...trade, needsReview: true, reviewReasons: reasons };
@@ -754,10 +874,15 @@ export function reconcileTradesWithEquitySummary(
     const mirroredQuantitySourceOccurrences = mirroredPositiveSummaryQuantities
       ? sourceQuantityOccurrenceCount(summary.rawSourceText, expectedBuy!)
       : 0;
+    const oneSidedFillEvidence = getOneSidedFillEvidence(trades, assigned);
+    const summarySourceSupportsMirroredCorrection =
+      mirroredQuantitySourceOccurrences >= 1 &&
+      mirroredQuantitySourceOccurrences <= 2;
     if (
       hasReliableIdentity(summary) &&
       mirroredPositiveSummaryQuantities &&
-      mirroredQuantitySourceOccurrences === 1 &&
+      summarySourceSupportsMirroredCorrection &&
+      oneSidedFillEvidence?.action === "SELL" &&
       actualBuy === 0 &&
       quantityEqual(actualSell, expectedSell!)
     ) {
@@ -772,13 +897,15 @@ export function reconcileTradesWithEquitySummary(
           originalBuyQuantity,
           originalSellQuantity,
           sourceQuantityOccurrenceCount: mirroredQuantitySourceOccurrences,
+          oneSidedFillEvidence,
         },
       };
     }
     if (
       hasReliableIdentity(summary) &&
       mirroredPositiveSummaryQuantities &&
-      mirroredQuantitySourceOccurrences === 1 &&
+      summarySourceSupportsMirroredCorrection &&
+      oneSidedFillEvidence?.action === "BUY" &&
       actualSell === 0 &&
       quantityEqual(actualBuy, expectedBuy!)
     ) {
@@ -793,6 +920,7 @@ export function reconcileTradesWithEquitySummary(
           originalBuyQuantity,
           originalSellQuantity,
           sourceQuantityOccurrenceCount: mirroredQuantitySourceOccurrences,
+          oneSidedFillEvidence,
         },
       };
     }

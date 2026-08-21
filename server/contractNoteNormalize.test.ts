@@ -367,7 +367,8 @@ test("a strong-identifier summary with a mirrored quantity is corrected when all
       quantity: 100,
       price: 308.01,
       netAmount: 30770,
-      rawSourceText: "TRIVENI ENGINEERING SELL 100 308.01 30770",
+      tradeId: "604645557",
+      rawSourceText: "11:47:46604645557 TRIVENI ENGINEERING SELL 100 308.01 30770",
     },
     {
       name: "Triveni Engineering",
@@ -375,7 +376,8 @@ test("a strong-identifier summary with a mirrored quantity is corrected when all
       quantity: 32,
       price: 308.01,
       netAmount: 9846,
-      rawSourceText: "TRIVENI ENGINEERING SELL 32 308.01 9846",
+      tradeId: "604645558",
+      rawSourceText: "11:47:47604645558 TRIVENI ENGINEERING SELL 32 308.01 9846",
     },
   ]);
   const reconciled = reconcileTradesWithEquitySummary(trades, [{
@@ -395,6 +397,15 @@ test("a strong-identifier summary with a mirrored quantity is corrected when all
       originalBuyQuantity: 132,
       originalSellQuantity: 132,
       sourceQuantityOccurrenceCount: 1,
+      oneSidedFillEvidence: {
+        action: "SELL",
+        fillCount: 2,
+        uniqueTradeIdCount: 2,
+        sourceVerifiedFillCount: 2,
+        sourceVerifiedTradeIdCount: 2,
+        uniqueSourceRowCount: 2,
+        evidenceMode: "UNIQUE_TRADE_IDS_AND_SOURCE_ROWS",
+      },
     },
   );
   assert.equal(reconciled.reconciliationComplete, true);
@@ -407,7 +418,80 @@ test("a strong-identifier summary with a mirrored quantity is corrected when all
       originalBuyQuantity: 132,
       originalSellQuantity: 132,
       sourceQuantityOccurrenceCount: 1,
+      oneSidedFillEvidence: {
+        action: "SELL",
+        fillCount: 2,
+        uniqueTradeIdCount: 2,
+        sourceVerifiedFillCount: 2,
+        sourceVerifiedTradeIdCount: 2,
+        uniqueSourceRowCount: 2,
+        evidenceMode: "UNIQUE_TRADE_IDS_AND_SOURCE_ROWS",
+      },
     },
+  );
+});
+
+test("twenty uniquely evidenced SELL fills correct a duplicated BUY and SELL summary total", () => {
+  const rawTrades = Array.from({ length: 20 }, (_, index) => ({
+    name: "Triveni Engineering",
+    action: "SELL",
+    quantity: 500,
+    price: 308.01,
+    netAmount: 153_850,
+    tradeId: `6046455${String(index).padStart(2, "0")}`,
+    orderId: `1300000039937${String(index).padStart(3, "0")}`,
+    rawSourceText:
+      `NSE 1300000039937${String(index).padStart(3, "0")} 6046455${String(index).padStart(2, "0")} ` +
+      "TRIVENI ENGINEERING S 500 308.0100 154005.00",
+  }));
+  const { trades } = normalizeParsedTrades(rawTrades);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 10_000,
+    sellQuantity: 10_000,
+    rawSourceText: "TRIVENI ENGINEERING INE256C01024 BUY 10,000 SELL 10,000",
+  }]);
+
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 0);
+  assert.equal(reconciled.equitySummary[0].sellQuantity, 10_000);
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(reconciled.verifiedTradeCount, 20);
+  assert.equal(
+    (reconciled.equitySummary[0].rawIdentifiers?.mirroredSummaryQuantityCorrection as any)
+      ?.sourceQuantityOccurrenceCount,
+    2,
+  );
+  assert.ok(reconciled.trades.every((trade) => trade.summaryVerified));
+  assert.ok(reconciled.trades.every((trade) => trade.isin === "INE256C01024"));
+});
+
+test("uniquely evidenced BUY fills correct a duplicated BUY and SELL summary total", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "BUY", quantity: 100, price: 308.01,
+      netAmount: 30_801, tradeId: "BUY-100", rawSourceText: "BUY-100 TRIVENI ENGINEERING B 100 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "BUY", quantity: 32, price: 308.01,
+      netAmount: 9_856.32, tradeId: "BUY-32", rawSourceText: "BUY-32 TRIVENI ENGINEERING BUY 32 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+  assert.equal(reconciled.equitySummary[0].sellQuantity, 0);
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(
+    (reconciled.equitySummary[0].rawIdentifiers?.mirroredSummaryQuantityCorrection as any)
+      ?.correctedSide,
+    "SELL",
   );
 });
 
@@ -435,6 +519,199 @@ test("equal BUY and SELL summary quantities remain unresolved when both values a
   assert.equal(reconciled.trades[0].needsReview, true);
 });
 
+test("duplicated summary quantities remain unresolved when detailed fill IDs are duplicated", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 100, price: 308.01,
+      netAmount: 30_801, tradeId: "DUPLICATE", rawSourceText: "DUPLICATE TRIVENI ENGINEERING S 100 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 32, price: 308.01,
+      netAmount: 9_856.32, tradeId: "DUPLICATE", rawSourceText: "DUPLICATE TRIVENI ENGINEERING S 32 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("duplicated summary quantities remain unresolved when detailed fill IDs are missing", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 100, price: 308.01,
+      netAmount: 30_801, rawSourceText: "TRIVENI ENGINEERING S 100 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 32, price: 308.01,
+      netAmount: 9_856.32, rawSourceText: "TRIVENI ENGINEERING S 32 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("duplicated summary quantities remain unresolved when a source row does not prove its side and quantity", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 100, price: 308.01,
+      netAmount: 30_801, tradeId: "T-1", rawSourceText: "T-1 TRIVENI ENGINEERING 100 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 32, price: 308.01,
+      netAmount: 9_856.32, tradeId: "T-2", rawSourceText: "T-2 TRIVENI ENGINEERING S 32 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("duplicated summary quantities remain unresolved when a source row contains an opposing side", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 100, price: 308.01,
+      netAmount: 30_801, tradeId: "T-1",
+      rawSourceText: "T-1 TRIVENI ENGINEERING BUY 50 SELL 100 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 32, price: 308.01,
+      netAmount: 9_856.32, tradeId: "T-2", rawSourceText: "T-2 TRIVENI ENGINEERING S 32 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("distinct model trade IDs absent from duplicated source rows cannot authorize correction", () => {
+  const duplicatedSourceRow = "TRIVENI ENGINEERING S 66 308.01";
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 66, price: 308.01,
+      netAmount: 20_328.66, tradeId: "MODEL-T-1", rawSourceText: duplicatedSourceRow,
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 66, price: 308.01,
+      netAmount: 20_328.66, tradeId: "MODEL-T-2", rawSourceText: duplicatedSourceRow,
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("distinct source-bound IDs still cannot authorize correction from one duplicated row", () => {
+  const duplicatedSourceRow = "MODEL-T-1 MODEL-T-2 TRIVENI ENGINEERING S 66 308.01";
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 66, price: 308.01,
+      netAmount: 20_328.66, tradeId: "MODEL-T-1", rawSourceText: duplicatedSourceRow,
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 66, price: 308.01,
+      netAmount: 20_328.66, tradeId: "MODEL-T-2", rawSourceText: duplicatedSourceRow,
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("trade IDs appearing across multiple source rows cannot authorize correction", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 60, price: 308.01,
+      netAmount: 18_480.6, tradeId: "T-60",
+      rawSourceText: "T-60 T-72 TRIVENI ENGINEERING S 60 308.01",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 72, price: 308.01,
+      netAmount: 22_176.72, tradeId: "T-72",
+      rawSourceText: "T-60 T-72 TRIVENI ENGINEERING S 72 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, false);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+});
+
+test("genuine BUY and SELL fills are never collapsed into one side", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering", action: "BUY", quantity: 132, price: 307,
+      netAmount: 40_524, tradeId: "BUY-1", rawSourceText: "TRIVENI ENGINEERING B 132 307",
+    },
+    {
+      name: "Triveni Engineering", action: "SELL", quantity: 132, price: 308.01,
+      netAmount: 40_657.32, tradeId: "SELL-1", rawSourceText: "TRIVENI ENGINEERING S 132 308.01",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "TRIVENI ENGINEERING",
+    isin: "INE256C01024",
+    buyQuantity: 132,
+    sellQuantity: 132,
+    rawSourceText: "TRIVENI ENGINEERING BUY 132 SELL 132",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 132);
+  assert.equal(reconciled.equitySummary[0].sellQuantity, 132);
+  assert.equal(
+    reconciled.equitySummary[0].rawIdentifiers?.mirroredSummaryQuantityCorrection,
+    undefined,
+  );
+});
 test("an identifier-only summary fragment is not merged when two names share its quantity", () => {
   const reconciled = reconcileTradesWithEquitySummary([], [
     { name: "Alpha Ltd", buyQuantity: 0, sellQuantity: 10 },
