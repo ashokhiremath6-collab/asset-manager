@@ -13,8 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History, Pencil } from "lucide-react";
-import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { Search, Plus, Building2, TrendingUp, Newspaper, FileText, Target, BookOpen, ArrowLeft, X, ExternalLink, Users, BarChart3, RefreshCw, ArrowUpDown, ChevronRight, Globe, Landmark, Briefcase, FolderOpen, PieChart as PieChartIcon, LayoutGrid, History, Pencil, Trash2, Undo2 } from "lucide-react";
+import { ActionsMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
@@ -1494,9 +1494,15 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
     queryFn: api.getTradeTransactions,
   });
   const companyTxns = (allTxns || []).filter((t: any) => txnMatchesCompany(t, company));
+  const reversedTransactionIds = new Set(
+    (allTxns || [])
+      .map((t: any) => t.reversalOfTransactionId)
+      .filter((id: unknown): id is string => typeof id === "string" && id.length > 0),
+  );
 
   const [editTxn, setEditTxn] = useState<any | null>(null);
   const [confirmDeleteTxnId, setConfirmDeleteTxnId] = useState<string | null>(null);
+  const [confirmUndoImportId, setConfirmUndoImportId] = useState<string | null>(null);
   const [showContractNote, setShowContractNote] = useState(false);
   // "PROMOTER" | "IIFL" | "pf:<portfolioId>"
   const [contractNoteBook, setContractNoteBook] = useState<string>("PROMOTER");
@@ -1508,6 +1514,37 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
       toast({ title: "Transaction record deleted", description: "The holding itself was not changed." });
     },
     onError: (e: any) => toast({ title: "Could not delete", description: e?.message, variant: "destructive" }),
+  });
+  const undoImportMut = useMutation({
+    mutationFn: (id: string) => api.undoContractNoteImport(id),
+    onSuccess: (data: any) => {
+      const affectedQueryPrefixes = [
+        ["trade-transactions"],
+        ["gains-summary"],
+        ["dashboard"],
+        ["dashboard-classification"],
+        ["companies-by-portfolio"],
+        ["/api/portfolios"],
+        ["/portfolios"],
+        ["/api/snapshots"],
+        ["portfolio-snapshots"],
+        ["holdings"],
+        ["manual-trade-snapshots"],
+        ["manual-trade-holdings"],
+        ["classification-snapshots"],
+        ["xray-holdings"],
+        ["/api/promoter-investments"],
+        ["/api/iifl-investments"],
+      ];
+      for (const queryKey of affectedQueryPrefixes) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+      toast({
+        title: "Contract-note import reversed",
+        description: `Added ${data.reversed} compensating trade${data.reversed === 1 ? "" : "s"} and restored current holdings.`,
+      });
+    },
+    onError: (e: any) => toast({ title: "Could not undo import", description: e?.message, variant: "destructive" }),
   });
 
   // Portfolios that support manual buy/sell recording, for the Record Buy / Sell dialog.
@@ -2169,7 +2206,9 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
             <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
               <div>
                 <CardTitle className="text-base flex items-center gap-2"><History className="size-4 text-primary" /> Transactions</CardTitle>
-                <CardDescription className="text-xs mt-1">Buys and sells recorded in this app for {company.name}</CardDescription>
+                <CardDescription className="text-xs mt-1">
+                  Buys and sells for {company.name}. Manual records can be edited or deleted; imported notes can be safely reversed as a complete import.
+                </CardDescription>
               </div>
               <div className="flex items-center gap-2">
                 {tradablePortfolios.length > 0 && (
@@ -2202,7 +2241,7 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                         <TableHead className="text-right">Price</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
                         <TableHead className="text-right">Realised G/L</TableHead>
-                        <TableHead className="w-[80px]" />
+                        <TableHead className="w-[80px] text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody data-private>
@@ -2222,21 +2261,63 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
                             {t.realizedGain != null ? fmtTxnMoney(t.realizedGain, t.currency) : "—"}
                           </TableCell>
                           <TableCell>
-                            {t.contractNoteImportId ? (
-                              <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="This entry came from a contract note import — undo the import to reverse it.">from import</span>
-                            ) : (
-                              <div className="flex items-center justify-end gap-1">
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}>
-                                  <Pencil className="size-3.5" />
-                                </Button>
-                                <DeleteActionMenu
-                                  itemLabel="transaction"
-                                  onDelete={() => setConfirmDeleteTxnId(t.id)}
-                                  triggerLabel="Transaction actions"
-                                  triggerTestId={`button-delete-txn-${t.id}`}
+                            <div className="flex items-center justify-end">
+                              {t.contractNoteImportId ? (
+                                <ActionsMenu
+                                  triggerLabel="Imported transaction actions"
+                                  triggerTestId={`button-imported-txn-actions-${t.id}`}
+                                  className="h-8 w-8"
+                                  items={[
+                                    t.reversalOfTransactionId
+                                      ? {
+                                          label: "Reversal entry — audit only",
+                                          onSelect: () => {},
+                                          disabled: true,
+                                          icon: <Undo2 className="size-3.5" />,
+                                          testId: `menu-reversal-entry-${t.id}`,
+                                        }
+                                      : reversedTransactionIds.has(t.id)
+                                        ? {
+                                            label: "Import already reversed",
+                                            onSelect: () => {},
+                                            disabled: true,
+                                            icon: <Undo2 className="size-3.5" />,
+                                            testId: `menu-import-reversed-${t.id}`,
+                                          }
+                                        : {
+                                            label: "Undo imported contract note",
+                                            onSelect: () => setConfirmUndoImportId(t.contractNoteImportId),
+                                            destructive: true,
+                                            disabled: undoImportMut.isPending,
+                                            icon: <Undo2 className="size-3.5" />,
+                                            testId: `menu-undo-import-${t.id}`,
+                                          },
+                                  ]}
                                 />
-                              </div>
-                            )}
+                              ) : (
+                                <ActionsMenu
+                                  triggerLabel="Transaction actions"
+                                  triggerTestId={`button-txn-actions-${t.id}`}
+                                  className="h-8 w-8"
+                                  items={[
+                                    {
+                                      label: "Edit transaction",
+                                      onSelect: () => setEditTxn(t),
+                                      icon: <Pencil className="size-3.5" />,
+                                      testId: `button-edit-txn-${t.id}`,
+                                    },
+                                    {
+                                      label: "Delete transaction",
+                                      onSelect: () => setConfirmDeleteTxnId(t.id),
+                                      destructive: true,
+                                      separatorBefore: true,
+                                      icon: <Trash2 className="size-3.5" />,
+                                      testId: `button-delete-txn-${t.id}`,
+                                    },
+                                  ]}
+                                />
+                              )}
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -2322,6 +2403,17 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
         title="Delete this transaction record?"
         description="This removes only the ledger record (and its realised gain, if any). It does NOT reverse the buy/sell itself — your holdings stay as they are."
         onConfirm={() => { if (confirmDeleteTxnId) deleteTxnMut.mutate(confirmDeleteTxnId); setConfirmDeleteTxnId(null); }}
+      />
+      <ConfirmDialog
+        open={!!confirmUndoImportId}
+        onOpenChange={(o) => { if (!o) setConfirmUndoImportId(null); }}
+        title="Undo this contract-note import?"
+        description="This reverses every trade from the source contract note, restores current holdings, and appends compensating ledger entries. The original imported records remain preserved for audit."
+        confirmLabel={undoImportMut.isPending ? "Undoing import…" : "Undo complete import"}
+        onConfirm={() => {
+          if (confirmUndoImportId) undoImportMut.mutate(confirmUndoImportId);
+          setConfirmUndoImportId(null);
+        }}
       />
 
       <Dialog open={showDecisionForm} onOpenChange={setShowDecisionForm}>
