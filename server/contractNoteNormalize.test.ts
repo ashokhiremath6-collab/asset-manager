@@ -97,7 +97,37 @@ test("rows missing quantity are skipped, while unnamed fills and missing net amo
   assert.equal(noNet.netAmount, 1000);
   assert.ok(trades.some((trade) => trade.name === "Unidentified cash-equity trade"));
   assert.ok(warnings.some((w) => /missing quantity or price/.test(w)));
-  assert.ok(warnings.some((w) => /No net amount/.test(w)));
+  assert.ok(warnings.some((w) => /had no readable net amount/.test(w)));
+});
+
+test("a missing model net amount is recovered from the final monetary value in source evidence", () => {
+  const { trades, warnings } = normalizeParsedTrades([{
+    name: "Triveni Engineering",
+    symbol: "TRIVENI",
+    exchange: "NSE",
+    series: "EQ",
+    action: "SELL",
+    quantity: 100,
+    price: 308.01,
+    netAmount: null,
+    rawSourceText: "NSE 1100000057045597 13:39:28 TRIVENI ENGINEERING S 100 308.0100 0.3080 30,770.00",
+  }]);
+
+  assert.equal(trades[0].netAmount, 30770);
+  assert.equal(trades[0].rawIdentifiers?.netAmountRecoveredFromSource, true);
+  assert.equal(trades[0].needsReview, undefined);
+  assert.equal(warnings.length, 0);
+});
+
+test("missing net-amount warnings are aggregated instead of repeated per fill", () => {
+  const { warnings } = normalizeParsedTrades([
+    { name: "Alpha Ltd", action: "BUY", quantity: 10, price: 100 },
+    { name: "Beta Ltd", action: "SELL", quantity: 20, price: 200 },
+    { name: "Gamma Ltd", action: "BUY", quantity: 30, price: 300 },
+  ]);
+
+  assert.equal(warnings.filter((warning) => /readable net amount/.test(warning)).length, 1);
+  assert.match(warnings.find((warning) => /readable net amount/.test(warning))!, /^3 detailed fills/);
 });
 
 test("same ISIN on multiple fills preserves each fill", () => {
@@ -174,7 +204,7 @@ test("missing netAmount sets needsReview=true and adds reviewReasons", () => {
   assert.equal(trades.length, 1);
   assert.equal(trades[0].needsReview, true);
   assert.ok(Array.isArray(trades[0].reviewReasons));
-  assert.ok(trades[0].reviewReasons!.some((r) => /netAmount|qty.price/i.test(r)));
+  assert.ok(trades[0].reviewReasons!.some((r) => /net amount|quantity.*price/i.test(r)));
 });
 
 test("low confidence row sets needsReview=true", () => {
@@ -282,6 +312,62 @@ test("summary identifiers enrich every detailed fill only when side quantities r
   assert.ok(reconciled.trades.every((trade) => trade.summaryVerified));
   assert.ok(reconciled.trades.every((trade) => !trade.needsReview));
   assert.equal(reconciled.reconciliationComplete, true);
+});
+
+test("split company-name and ISIN summary fragments are merged without duplicating a one-sided quantity", () => {
+  const { trades } = normalizeParsedTrades([
+    {
+      name: "Triveni Engineering",
+      action: "SELL",
+      quantity: 100,
+      price: 308.01,
+      netAmount: 30770,
+      rawSourceText: "TRIVENI ENGINEERING SELL 100 308.01 30770",
+    },
+    {
+      name: "Triveni Engineering",
+      action: "SELL",
+      quantity: 32,
+      price: 308.01,
+      netAmount: 9846,
+      rawSourceText: "TRIVENI ENGINEERING SELL 32 308.01 9846",
+    },
+  ]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [
+    {
+      name: "TRIVENI ENGINEERING",
+      buyQuantity: 132,
+      sellQuantity: 132,
+      rawSourceText: "TRIVENI ENGINEERING 132 132",
+    },
+    {
+      name: "INE256C01024",
+      buyQuantity: null,
+      sellQuantity: 132,
+      rawSourceText: "INE256C01024 SELL 132",
+    },
+  ]);
+
+  assert.equal(reconciled.equitySummary.length, 1);
+  assert.equal(reconciled.equitySummary[0].name, "TRIVENI ENGINEERING");
+  assert.equal(reconciled.equitySummary[0].isin, "INE256C01024");
+  assert.equal(reconciled.equitySummary[0].buyQuantity, 0);
+  assert.equal(reconciled.equitySummary[0].sellQuantity, 132);
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(reconciled.verifiedTradeCount, 2);
+  assert.ok(reconciled.trades.every((trade) => trade.isin === "INE256C01024"));
+  assert.ok(reconciled.trades.every((trade) => trade.summaryVerified));
+});
+
+test("an identifier-only summary fragment is not merged when two names share its quantity", () => {
+  const reconciled = reconcileTradesWithEquitySummary([], [
+    { name: "Alpha Ltd", buyQuantity: 0, sellQuantity: 10 },
+    { name: "Beta Ltd", buyQuantity: 0, sellQuantity: 10 },
+    { name: "INE001A01036", buyQuantity: 0, sellQuantity: 10 },
+  ]);
+
+  assert.equal(reconciled.equitySummary.length, 3);
+  assert.equal(reconciled.reconciliationComplete, false);
 });
 
 test("multiple summary securities reconcile independently without bridging names", () => {
