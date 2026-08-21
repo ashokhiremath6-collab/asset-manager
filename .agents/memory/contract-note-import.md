@@ -15,6 +15,12 @@ Holding mutation may match only exact ISIN, then exact exchange + symbol + serie
 
 **How to apply:** Ambiguity must fail closed. A reviewed identifier-less BUY may create a separate holding, but must not alter an existing same-name row.
 
+Identifier-less legacy holdings may receive a contract-note identifier only after the user explicitly selects the exact holding and the server revalidates it in the locked latest snapshot.
+
+**Why:** Historical statement imports can preserve quantity and owner but omit every security identifier. Automatic name matching is unsafe, while rejecting every sale makes those valid positions unusable.
+
+**How to apply:** Restrict choices to the selected portfolio/entity with positive quantity, plausible name evidence, and no identifier conflicts. Persist the exact import pre-image locator so append-only undo restores the legacy state without name matching.
+
 Explicit review cannot override a deterministically ineligible asset class.
 
 **Why:** Universal broker documents may mix cash equity with F&O, currency, commodity, debt, or mutual-fund rows; importing those as equity corrupts holdings.

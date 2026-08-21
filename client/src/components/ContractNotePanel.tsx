@@ -79,6 +79,24 @@ type ContractNoteParse = {
   parseSessionId: string;
 };
 
+type HoldingLinkRequest = {
+  security: {
+    name: string;
+    isin: string | null;
+    exchange: string | null;
+    symbol: string | null;
+    series: string | null;
+  };
+  rowIds: string[];
+  sellQuantity: number;
+  candidates: Array<{
+    holdingId: string;
+    name: string;
+    quantity: number;
+    entityName: string | null;
+  }>;
+};
+
 type RecentContractNote = {
   id: string;
   broker: string | null;
@@ -191,6 +209,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const [noteNumber, setNoteNumber] = useState("");
   const [tradeDate, setTradeDate] = useState("");
   const [entityName, setEntityName] = useState("");
+  const [holdingLinkRequest, setHoldingLinkRequest] = useState<HoldingLinkRequest | null>(null);
+  const [holdingLinks, setHoldingLinks] = useState<Record<string, string>>({});
   const entitySelectionTouched = useRef(false);
   const lastInitialFile = useRef<File | null>(null);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
@@ -203,6 +223,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     setParsing(true);
     setParsed(null);
     setEntityName("");
+    setHoldingLinkRequest(null);
+    setHoldingLinks({});
     entitySelectionTouched.current = false;
     try {
       const fd = new FormData();
@@ -257,6 +279,10 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   }, [entities, entityName, parsed?.clientName]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
+  const chosenRowIds = new Set(chosen.map((trade) => trade.rowId));
+  const unresolvedHoldingLinkRows = holdingLinkRequest
+    ? holdingLinkRequest.rowIds.filter((rowId) => chosenRowIds.has(rowId) && !holdingLinks[rowId])
+    : [];
   const extractedCandidateRows = parsed && typeof parsed.sourceMetadata?.extractedCandidateRows === "number"
     ? parsed.sourceMetadata.extractedCandidateRows
     : parsed?.trades.length ?? 0;
@@ -290,9 +316,25 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               parsed.documentConfidence < 0.8 ||
               parsed.summaryReconciliationComplete === false)
             .map((trade) => trade.rowId),
+          holdingLinks: Object.entries(holdingLinks)
+            .filter(([rowId]) => chosenRowIds.has(rowId))
+            .map(([rowId, holdingId]) => ({ rowId, holdingId })),
         }),
       });
       const data = await res.json();
+      if (!res.ok && data.code === "HOLDING_LINK_REQUIRED" && data.linkRequest) {
+        setHoldingLinkRequest(data.linkRequest);
+        setHoldingLinks({});
+        toast({
+          title: "Link the existing holding",
+          description: data.message,
+        });
+        return;
+      }
+      if (!res.ok && data.code === "HOLDING_LINK_STALE") {
+        setHoldingLinkRequest(null);
+        setHoldingLinks({});
+      }
       if (!res.ok) throw new Error(data.message || "Import failed");
       toast({
         title: `Imported ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
@@ -383,6 +425,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                 onValueChange={(v) => {
                   entitySelectionTouched.current = true;
                   setEntityName(v === "__none__" ? "" : v);
+                  setHoldingLinkRequest(null);
+                  setHoldingLinks({});
                 }}
               >
                 <SelectTrigger data-testid="select-entity"><SelectValue placeholder="Select" /></SelectTrigger>
@@ -402,6 +446,52 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               </span>
             )}
           </div>
+          {holdingLinkRequest && (
+            <div
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 space-y-2"
+              data-testid="section-contract-note-holding-link"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <div>
+                  <p className="text-sm font-medium text-foreground">Link this sale to the existing holding</p>
+                  <p className="text-xs text-muted-foreground">
+                    The contract note identifies {holdingLinkRequest.security.name}
+                    {holdingLinkRequest.security.isin ? ` as ${holdingLinkRequest.security.isin}` : ""}
+                    , but the older holding has no security identifier. Choose it once; the server will
+                    verify the portfolio and family member before applying {fmtQty(holdingLinkRequest.sellQuantity)} sold shares.
+                  </p>
+                </div>
+              </div>
+              <Select
+                value={
+                  holdingLinkRequest.rowIds
+                    .map((rowId) => holdingLinks[rowId])
+                    .find(Boolean) || ""
+                }
+                onValueChange={(holdingId) => {
+                  setHoldingLinks((current) => ({
+                    ...current,
+                    ...Object.fromEntries(
+                      holdingLinkRequest.rowIds.map((rowId) => [rowId, holdingId]),
+                    ),
+                  }));
+                }}
+              >
+                <SelectTrigger data-testid="select-contract-note-holding-link">
+                  <SelectValue placeholder="Choose the existing holding" />
+                </SelectTrigger>
+                <SelectContent>
+                  {holdingLinkRequest.candidates.map((candidate) => (
+                    <SelectItem key={candidate.holdingId} value={candidate.holdingId}>
+                      {candidate.name} · {fmtQty(candidate.quantity)} shares
+                      {candidate.entityName ? ` · ${candidate.entityName}` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
             <span>
               <span className="font-semibold text-foreground">{parsed.trades.length}</span> reviewable trade{parsed.trades.length === 1 ? "" : "s"} shown
@@ -482,9 +572,16 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               </tbody>
             </table>
           </div>
-          <Button onClick={handleImport} disabled={importing || chosen.length === 0} className="w-full" data-testid="button-confirm-contract-note">
+          <Button
+            onClick={handleImport}
+            disabled={importing || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0}
+            className="w-full"
+            data-testid="button-confirm-contract-note"
+          >
             {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            Confirm {chosen.length} trade{chosen.length === 1 ? "" : "s"} — update ledger & holdings
+            {holdingLinkRequest
+              ? `Confirm link & import ${chosen.length} trade${chosen.length === 1 ? "" : "s"}`
+              : `Confirm ${chosen.length} trade${chosen.length === 1 ? "" : "s"} — update ledger & holdings`}
           </Button>
         </div>
       )}

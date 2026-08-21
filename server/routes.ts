@@ -4745,6 +4745,10 @@ export async function registerRoutes(
         entityName: sifZ.string().trim().max(200).nullish(),
         selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).min(1).max(1000),
         reviewedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).default([]),
+        holdingLinks: sifZ.array(sifZ.object({
+          rowId: sifZ.string().regex(/^[a-f0-9]{64}$/i),
+          holdingId: sifZ.string().uuid(),
+        })).max(1000).default([]),
       });
       const parsed = bodySchema.safeParse(req.body);
       if (!parsed.success) {
@@ -4752,7 +4756,7 @@ export async function registerRoutes(
       }
       const {
         parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityName,
-        selectedRowIds, reviewedRowIds,
+        selectedRowIds, reviewedRowIds, holdingLinks,
       } = parsed.data;
       console.info(
         `[contract-note-import] started destination=${portfolioId ? "portfolio" : "bucket"} rows=${selectedRowIds.length}`,
@@ -4761,6 +4765,9 @@ export async function registerRoutes(
       if (bucket && portfolioId) return res.status(400).json({ message: "Provide either bucket or portfolioId, not both" });
       if (new Set(selectedRowIds).size !== selectedRowIds.length) {
         return res.status(400).json({ message: "The same parsed row was selected more than once." });
+      }
+      if (new Set(holdingLinks.map((link) => link.rowId)).size !== holdingLinks.length) {
+        return res.status(400).json({ message: "The same trade row has more than one holding link." });
       }
 
       const userId = getUserId(req);
@@ -4781,6 +4788,16 @@ export async function registerRoutes(
         return res.status(400).json({ message: "One or more selected rows are not part of this server review session." });
       }
       const authoritativeTrades = trades.filter((trade): trade is NonNullable<typeof trade> => !!trade);
+      const selectedRowIdSet = new Set(selectedRowIds);
+      const linkedTradesById = new Map(authoritativeTrades.map((trade) => [trade.rowId, trade]));
+      for (const link of holdingLinks) {
+        const linkedTrade = linkedTradesById.get(link.rowId);
+        if (!selectedRowIdSet.has(link.rowId) || !linkedTrade || linkedTrade.action !== "SELL") {
+          return res.status(400).json({
+            message: "Holding links may only reference selected sale rows from this review session.",
+          });
+        }
+      }
       const { findIneligibleContractNoteTrades } = await import("./contract-note-import-policy");
       const ineligibleTrades = findIneligibleContractNoteTrades(authoritativeTrades);
       if (ineligibleTrades.length > 0) {
@@ -4872,6 +4889,9 @@ export async function registerRoutes(
           applyContractNoteImportToPortfolio(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
             portfolio, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
+            legacyHoldingLinks: Object.fromEntries(
+              holdingLinks.map((link) => [link.rowId, link.holdingId]),
+            ),
           }));
       } else {
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
@@ -4891,7 +4911,13 @@ export async function registerRoutes(
         results: outcome.results,
       });
     } catch (err: any) {
-      if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
+      if (err?.statusCode) {
+        return res.status(err.statusCode).json({
+          message: err.message,
+          ...(err.code ? { code: err.code } : {}),
+          ...(err.linkRequest ? { linkRequest: err.linkRequest } : {}),
+        });
+      }
       if (String(err?.code) === "55P03" || /lock timeout/i.test(String(err?.message))) {
         return res.status(409).json({
           message: "Another update is still finishing. Please wait a few seconds and try again.",

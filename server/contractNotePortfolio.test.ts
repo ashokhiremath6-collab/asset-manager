@@ -13,13 +13,13 @@ import { db } from "./db";
 import { withTenantDbContext } from "./tenantContext";
 import { applyContractNoteImportToPortfolio, undoContractNoteImport } from "./contractNotes";
 import {
-  users, tenants, tenantMembers, portfolios, snapshots, equityHoldings,
+  users, tenants, tenantMembers, entities, portfolios, snapshots, equityHoldings,
   tradeTransactions, contractNoteImports,
 } from "@shared/schema";
 import { and, eq } from "drizzle-orm";
 
 const TAG = `cn-pf-test-${Date.now()}`;
-let userId: string, tenantId: string, portfolioId: string, snapshotId: string;
+let userId: string, tenantId: string, entityId: string, portfolioId: string, snapshotId: string;
 let seq = 0;
 const nextNote = () => `${TAG}-N${++seq}`;
 
@@ -29,6 +29,10 @@ before(async () => {
   const [t] = await db.insert(tenants).values({ name: TAG, slug: TAG }).returning();
   tenantId = t.id;
   await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  const [entity] = await db.insert(entities).values({
+    name: `${TAG} Family Trust`, userId, tenantId,
+  }).returning();
+  entityId = entity.id;
   const [p] = await db.insert(portfolios).values({
     name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR", userId, tenantId,
   }).returning();
@@ -47,6 +51,7 @@ after(async () => {
   for (const s of allSnaps) await db.delete(equityHoldings).where(eq(equityHoldings.snapshotId, s.id));
   await db.delete(snapshots).where(eq(snapshots.portfolioId, portfolioId));
   await db.delete(portfolios).where(eq(portfolios.id, portfolioId));
+  await db.delete(entities).where(eq(entities.id, entityId));
   await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
   await db.delete(tenants).where(eq(tenants.id, tenantId));
   await db.delete(users).where(eq(users.id, userId));
@@ -193,6 +198,233 @@ test("BUY of a new stock creates a holding; SELL full-exit removes it; undo rest
   const inverseRows = allLedger.filter((r) => r.reversalOfTransactionId != null);
   assert.equal(forwardRows.length, 2, "2 original forward rows");
   assert.equal(inverseRows.length, 2, "2 inverse reversal rows");
+});
+
+test("an explicit link safely upgrades an identifier-less legacy holding before applying a sale", async () => {
+  await wipe();
+  const [legacyHolding] = await db.insert(equityHoldings).values({
+    snapshotId,
+    entityId,
+    companyName: `${TAG} Triveni Engineering & Industries Ltd.`,
+    quantity: 22_600,
+    avgCost: 424.36,
+    purchaseValue: 9_590_536,
+    marketPrice: 300.05,
+    currentValue: 6_781_130,
+  }).returning();
+  const rowId = "a".repeat(64);
+  const trade = {
+    rowId,
+    name: `${TAG} Triveni Engineering`,
+    isin: "INE256C01024",
+    exchange: "NSE",
+    action: "SELL" as const,
+    quantity: 10_000,
+    price: 308.01,
+    netAmount: 3_080_100,
+  };
+  const noteNumber = nextNote();
+  const apply = (legacyHoldingLinks?: Record<string, string>) =>
+    withTenantDbContext(userId, tenantId, (tx) =>
+      applyContractNoteImportToPortfolio(tx as any, {
+        tenantId,
+        userId,
+        broker: "Kotak Securities",
+        noteNumber,
+        tradeDate: "2026-08-20",
+        portfolio: {
+          id: portfolioId,
+          name: `${TAG} Direct Equity`,
+          type: "DIRECT_EQUITY",
+          currency: "INR",
+        },
+        entityName: `${TAG} Family Trust`,
+        trades: [trade],
+        legacyHoldingLinks,
+      }));
+
+  await assert.rejects(apply(), (error: any) => {
+    assert.equal(error.statusCode, 409);
+    assert.equal(error.code, "HOLDING_LINK_REQUIRED");
+    assert.deepEqual(error.linkRequest.rowIds, [rowId]);
+    assert.equal(error.linkRequest.sellQuantity, 10_000);
+    assert.equal(error.linkRequest.candidates.length, 1);
+    assert.equal(error.linkRequest.candidates[0].holdingId, legacyHolding.id);
+    return true;
+  });
+
+  const outcome = await apply({ [rowId]: legacyHolding.id });
+  assert.equal(outcome.results[0].applied, "reduced");
+
+  const [latestHolding] = await holdings();
+  assert.equal(latestHolding.entityId, entityId);
+  assert.equal(latestHolding.quantity, 12_600);
+  assert.equal(latestHolding.isin, "INE256C01024");
+  assert.equal(latestHolding.exchange, "NSE");
+
+  const [sourceHolding] = await db.select().from(equityHoldings)
+    .where(eq(equityHoldings.id, legacyHolding.id));
+  assert.equal(sourceHolding.quantity, 22_600, "the source snapshot remains immutable");
+  assert.equal(sourceHolding.isin, null, "the legacy source snapshot is not rewritten");
+
+  const [ledger] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(ledger.entityId, entityId);
+  assert.equal(ledger.isin, "INE256C01024");
+  assert.equal((ledger.rawIdentifiers as any)?.legacyHoldingLink?.sourceHoldingId, legacyHolding.id);
+  assert.equal(typeof (ledger.rawIdentifiers as any)?.legacyHoldingLink?.importHoldingId, "string");
+  assert.equal((ledger.rawIdentifiers as any)?.legacyHoldingLink?.explicitlyConfirmed, true);
+
+  const { reversed } = await withTenantDbContext(userId, tenantId, (tx) =>
+    undoContractNoteImport(tx as any, { tenantId, noteId: outcome.noteImportId }));
+  assert.equal(reversed, 1);
+
+  const [restoredHolding] = await holdings();
+  assert.equal(restoredHolding.entityId, entityId);
+  assert.equal(restoredHolding.quantity, 22_600);
+  assert.equal(restoredHolding.isin, null, "undo restores the identifier-less pre-import state");
+  assert.equal(restoredHolding.exchange, null);
+
+  const allLedger = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(allLedger.length, 2, "the forward and inverse audit rows are both preserved");
+  assert.equal(allLedger.filter((row) => row.reversalOfTransactionId).length, 1);
+});
+
+test("undo restores an identifier-less holding after a linked multi-fill full exit", async () => {
+  await wipe();
+  const [legacyHolding] = await db.insert(equityHoldings).values({
+    snapshotId,
+    entityId,
+    companyName: `${TAG} Triveni Engineering & Industries Ltd.`,
+    quantity: 100,
+    avgCost: 250,
+    purchaseValue: 25_000,
+    marketPrice: 300,
+    currentValue: 30_000,
+  }).returning();
+  const firstRowId = "b".repeat(64);
+  const secondRowId = "c".repeat(64);
+  const trades = [
+    {
+      rowId: firstRowId,
+      name: `${TAG} Triveni Engineering`,
+      isin: "INE256C01024",
+      exchange: "NSE",
+      action: "SELL" as const,
+      quantity: 40,
+      price: 308,
+      netAmount: 12_320,
+    },
+    {
+      rowId: secondRowId,
+      name: `${TAG} Triveni Engineering`,
+      isin: "INE256C01024",
+      exchange: "NSE",
+      action: "SELL" as const,
+      quantity: 60,
+      price: 309,
+      netAmount: 18_540,
+    },
+  ];
+  const outcome = await withTenantDbContext(userId, tenantId, (tx) =>
+    applyContractNoteImportToPortfolio(tx as any, {
+      tenantId,
+      userId,
+      broker: "Kotak Securities",
+      noteNumber: nextNote(),
+      tradeDate: "2026-08-20",
+      portfolio: {
+        id: portfolioId,
+        name: `${TAG} Direct Equity`,
+        type: "DIRECT_EQUITY",
+        currency: "INR",
+      },
+      entityName: `${TAG} Family Trust`,
+      trades,
+      legacyHoldingLinks: {
+        [firstRowId]: legacyHolding.id,
+        [secondRowId]: legacyHolding.id,
+      },
+    }));
+
+  assert.equal((await holdings()).length, 0, "the linked holding is fully exited");
+  const { reversed } = await withTenantDbContext(userId, tenantId, (tx) =>
+    undoContractNoteImport(tx as any, { tenantId, noteId: outcome.noteImportId }));
+  assert.equal(reversed, 2);
+
+  const [restoredHolding] = await holdings();
+  assert.equal(restoredHolding.quantity, 100);
+  assert.equal(restoredHolding.entityId, entityId);
+  assert.equal(restoredHolding.isin, null);
+  assert.equal(restoredHolding.exchange, null);
+
+  const allLedger = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(allLedger.length, 4, "two forward fills and two inverse fills remain auditable");
+  assert.equal(allLedger.filter((row) => row.reversalOfTransactionId).length, 2);
+});
+
+test("a linked oversell rolls back without leaving an import, ledger row, or derived snapshot", async () => {
+  await wipe();
+  const [legacyHolding] = await db.insert(equityHoldings).values({
+    snapshotId,
+    entityId,
+    companyName: `${TAG} Triveni Engineering & Industries Ltd.`,
+    quantity: 50,
+    avgCost: 250,
+    purchaseValue: 12_500,
+    marketPrice: 300,
+    currentValue: 15_000,
+  }).returning();
+  const rowId = "d".repeat(64);
+
+  await assert.rejects(
+    withTenantDbContext(userId, tenantId, (tx) =>
+      applyContractNoteImportToPortfolio(tx as any, {
+        tenantId,
+        userId,
+        broker: "Kotak Securities",
+        noteNumber: nextNote(),
+        tradeDate: "2026-08-20",
+        portfolio: {
+          id: portfolioId,
+          name: `${TAG} Direct Equity`,
+          type: "DIRECT_EQUITY",
+          currency: "INR",
+        },
+        entityName: `${TAG} Family Trust`,
+        trades: [{
+          rowId,
+          name: `${TAG} Triveni Engineering`,
+          isin: "INE256C01024",
+          exchange: "NSE",
+          action: "SELL",
+          quantity: 60,
+          price: 308,
+          netAmount: 18_480,
+        }],
+        legacyHoldingLinks: { [rowId]: legacyHolding.id },
+      })),
+    (error: any) => {
+      assert.equal(error.statusCode, 400);
+      assert.match(error.message, /only 50 held/i);
+      return true;
+    },
+  );
+
+  assert.equal(
+    (await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId))).length,
+    1,
+  );
+  assert.equal(
+    (await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId))).length,
+    0,
+  );
+  assert.equal(
+    (await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId))).length,
+    0,
+  );
 });
 
 test("a later trade in a DIFFERENT book does not block undo of a portfolio note", async () => {

@@ -78,8 +78,8 @@ function currentValueAtExistingMarket(existing: any, newQuantity: number): numbe
   return oldCurrentValue != null && Number.isFinite(oldCurrentValue) ? oldCurrentValue : null;
 }
 
-function httpError(message: string, statusCode: number): Error {
-  return Object.assign(new Error(message), { statusCode });
+function httpError(message: string, statusCode: number, details?: Record<string, unknown>): Error {
+  return Object.assign(new Error(message), { statusCode, ...(details || {}) });
 }
 
 // ─── Crypto helpers ─────────────────────────────────────────────────────────
@@ -302,6 +302,46 @@ function findByIdentifiers(
   }
 
   return undefined;
+}
+
+function strongSecurityKey(t: ContractNoteTrade): string | null {
+  if (t.isin) return `isin:${upper(t.isin)}`;
+  if (t.exchange && t.symbol && t.series) {
+    return `symbol:${upper(t.exchange)}:${upper(t.symbol)}:${upper(t.series)}`;
+  }
+  return null;
+}
+
+function holdingHasIdentifierConflict(h: any, t: ContractNoteTrade): boolean {
+  if (h.isin && t.isin && upper(h.isin) !== upper(t.isin)) return true;
+  if (h.ticker && t.symbol && upper(h.ticker) !== upper(t.symbol)) return true;
+  if (h.exchange && t.exchange && upper(h.exchange) !== upper(t.exchange)) return true;
+  if (h.series && t.series && upper(h.series) !== upper(t.series)) return true;
+  return false;
+}
+
+function isLikelyLegacyNameMatch(h: any, t: ContractNoteTrade): boolean {
+  const holdingName = norm(h.companyName || h.name || "");
+  const tradeName = norm(t.name || "");
+  return !!holdingName && !!tradeName && (
+    holdingName === tradeName ||
+    holdingName.includes(tradeName) ||
+    tradeName.includes(holdingName)
+  );
+}
+
+function eligibleLegacyPortfolioHoldings(
+  rows: any[],
+  t: ContractNoteTrade,
+  selectedEntity: any | undefined,
+): any[] {
+  if (!strongSecurityKey(t)) return [];
+  return rows.filter((h: any) => {
+    if (!(Number(h.quantity) > 0)) return false;
+    if (selectedEntity ? h.entityId !== selectedEntity.id : !!h.entityId) return false;
+    if (holdingHasIdentifierConflict(h, t)) return false;
+    return isLikelyLegacyNameMatch(h, t);
+  });
 }
 
 function matchHoldingByIdentifiers(
@@ -645,6 +685,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   entityName?: string | null;
   trades: ContractNoteTrade[];
   sourceMeta?: ImportSourceMeta;
+  legacyHoldingLinks?: Record<string, string>;
 }): Promise<{ noteImportId: string; results: any[]; duplicatesSkipped: number }> {
   const { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityName, trades } = args;
   const sourceMeta = args.sourceMeta ?? {};
@@ -715,9 +756,12 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
     ? await storage.getHoldingsBySnapshot(latestSnapshot.id, tx)
     : [];
 
+  const clonedIdBySourceId = new Map<string, string>();
   const clonedHoldingValues = priorHeldRows.map((srcHolding) => {
     const { id: _srcId, snapshotId: _srcSnapshotId, ...holdingFields } = srcHolding;
-    return { ...holdingFields, snapshotId: snapshot.id };
+    const clonedId = crypto.randomUUID();
+    clonedIdBySourceId.set(srcHolding.id, clonedId);
+    return { ...holdingFields, id: clonedId, snapshotId: snapshot.id };
   });
   const clonedHoldings: any[] = clonedHoldingValues.length > 0
     ? await tx.insert(equityHoldings).values(clonedHoldingValues).returning()
@@ -725,6 +769,12 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
 
   // Work on the cloned holdings array.
   const held: any[] = [...clonedHoldings];
+  const clonedBySourceId = new Map(
+    priorHeldRows.map((sourceHolding) => {
+      const clonedId = clonedIdBySourceId.get(sourceHolding.id);
+      return [sourceHolding.id, clonedHoldings.find((holding) => holding.id === clonedId)];
+    }),
+  );
 
   // Resolve entity.
   const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
@@ -763,7 +813,68 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   const postHoldingIdByFingerprint = new Map<string, string | null>();
   for (const t of newTrades) {
     const rowFingerprint = makeRowFingerprint(destinationKey, t, fingerprintDate);
-    const existing = findHolding(t);
+    let existing = findHolding(t);
+    let linkedSourceHoldingId: string | null = null;
+    if (!existing && t.action === "SELL") {
+      const requestedSourceHoldingId = t.rowId
+        ? args.legacyHoldingLinks?.[t.rowId]
+        : undefined;
+      const eligibleLegacyHoldings = eligibleLegacyPortfolioHoldings(
+        priorHeldRows,
+        t,
+        selectedEntity,
+      );
+      if (requestedSourceHoldingId) {
+        const sourceHolding = eligibleLegacyHoldings.find((holding) =>
+          holding.id === requestedSourceHoldingId);
+        const clonedHolding = sourceHolding
+          ? clonedBySourceId.get(sourceHolding.id)
+          : undefined;
+        if (!sourceHolding || !clonedHolding) {
+          throw httpError(
+            `The selected legacy holding for "${t.name}" is no longer an eligible match. Review the link again.`,
+            409,
+            { code: "HOLDING_LINK_STALE" },
+          );
+        }
+        existing = clonedHolding;
+        linkedSourceHoldingId = sourceHolding.id;
+      } else if (t.rowId && eligibleLegacyHoldings.length > 0) {
+        const securityKey = strongSecurityKey(t);
+        const relatedTrades = securityKey
+          ? newTrades.filter((trade) =>
+            trade.action === "SELL" && strongSecurityKey(trade) === securityKey)
+          : [t];
+        throw httpError(
+          `"${t.name}" has a strong identifier, but the existing legacy holding does not. ` +
+          "Choose the existing holding once so it can be linked safely.",
+          409,
+          {
+            code: "HOLDING_LINK_REQUIRED",
+            linkRequest: {
+              security: {
+                name: t.name,
+                isin: t.isin || null,
+                exchange: t.exchange || null,
+                symbol: t.symbol || null,
+                series: t.series || null,
+              },
+              rowIds: relatedTrades.map((trade) => trade.rowId).filter(Boolean),
+              sellQuantity: relatedTrades.reduce((sum, trade) => sum + Number(trade.quantity || 0), 0),
+              candidates: eligibleLegacyHoldings
+                .sort((a, b) => String(a.companyName || "").localeCompare(String(b.companyName || "")))
+                .slice(0, 50)
+                .map((holding) => ({
+                  holdingId: holding.id,
+                  name: holding.companyName,
+                  quantity: holding.quantity,
+                  entityName: (holding.entityId && entityById.get(holding.entityId)) || null,
+                })),
+            },
+          },
+        );
+      }
+    }
     let postHoldingId: string | null = existing?.id ?? null;
     let avgCostAtSale: number | null = null;
     let realizedGain: number | null = null;
@@ -865,6 +976,10 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
           : avgCost * newQty;
         const newCurrent = currentValueAtExistingMarket(existing, newQty);
         const updated = await storage.updateHolding(existing.id, {
+          ticker: existing.ticker || t.symbol || null,
+          isin: existing.isin || t.isin || null,
+          exchange: existing.exchange || t.exchange || null,
+          series: existing.series || t.series || null,
           quantity: newQty,
           purchaseValue: newPurchase,
           currentValue: newCurrent,
@@ -913,7 +1028,16 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       currency: portfolio.currency || "INR",
       tradeDate,
       rawSourceText: t.rawSourceText ?? null,
-      rawIdentifiers: t.rawIdentifiers ?? null,
+      rawIdentifiers: linkedSourceHoldingId
+        ? {
+          ...(t.rawIdentifiers || {}),
+          legacyHoldingLink: {
+            sourceHoldingId: linkedSourceHoldingId,
+            importHoldingId: existing?.id || null,
+            explicitlyConfirmed: true,
+          },
+        }
+        : t.rawIdentifiers ?? null,
       confidence: t.confidence ?? null,
       needsReview: t.needsReview ?? false,
       reviewReasons: t.reviewReasons ?? null,
@@ -1224,12 +1348,29 @@ export async function undoContractNoteImport(tx: any, args: {
 
     const priorRows = undoState.prior || [];
     const processed = new Set<string>();
+    const reversalSecurityKey = (orig: any) => orig.isin
+      ? `isin:${upper(orig.isin)}:${orig.entityId || ""}`
+      : orig.ticker
+        ? `symbol:${upper(orig.exchange)}:${upper(orig.ticker)}:${upper(orig.series)}:${orig.entityId || ""}`
+        : `name:${norm(orig.name)}:${orig.entityId || ""}`;
+    const legacyLinkBySecurityKey = new Map<string, { importHoldingId: string; sourceHoldingId: string | null }>();
     for (const orig of forwardRows) {
-      const securityKey = orig.isin
-        ? `isin:${upper(orig.isin)}:${orig.entityId || ""}`
-        : orig.ticker
-          ? `symbol:${upper(orig.exchange)}:${upper(orig.ticker)}:${upper(orig.series)}:${orig.entityId || ""}`
-          : `name:${norm(orig.name)}:${orig.entityId || ""}`;
+      const legacyLink = (orig.rawIdentifiers as any)?.legacyHoldingLink;
+      if (
+        legacyLink?.explicitlyConfirmed === true &&
+        typeof legacyLink.importHoldingId === "string" &&
+        legacyLink.importHoldingId
+      ) {
+        legacyLinkBySecurityKey.set(reversalSecurityKey(orig), {
+          importHoldingId: legacyLink.importHoldingId,
+          sourceHoldingId: typeof legacyLink.sourceHoldingId === "string"
+            ? legacyLink.sourceHoldingId
+            : null,
+        });
+      }
+    }
+    for (const orig of forwardRows) {
+      const securityKey = reversalSecurityKey(orig);
       if (processed.has(securityKey)) continue;
       processed.add(securityKey);
 
@@ -1237,7 +1378,17 @@ export async function undoContractNoteImport(tx: any, args: {
       // incomplete source identifiers. Keep this relaxed lookup private to the
       // already-audited import being reversed; normal imports remain strict.
       const currentMatch = findImportedSecurityForReversal(reversedHoldings, orig);
-      const priorMatch = findImportedSecurityForReversal(priorRows, orig);
+      const legacyLink = legacyLinkBySecurityKey.get(securityKey);
+      const priorMatch = legacyLink
+        ? priorRows.find((row) => row.id === legacyLink.importHoldingId)
+        : findImportedSecurityForReversal(priorRows, orig);
+      if (legacyLink && !priorMatch) {
+        throw httpError(
+          `Cannot undo: the recorded pre-import holding for "${orig.name}" is unavailable. ` +
+          "No reversal was applied.",
+          409,
+        );
+      }
 
       if (currentMatch) {
         await storage.deleteHolding(currentMatch.id, tx);
