@@ -153,7 +153,9 @@ test("BUY of a new stock creates a holding; SELL full-exit removes it; undo rest
   let rows = await holdings();
   assert.equal(rows.length, 1, "Alpha fully exited, Beta created in derived snapshot");
   assert.equal(rows[0].companyName, `${TAG} Beta Ltd`);
-  assert.equal(await snapTotal(), 10 * 100);
+  assert.equal(rows[0].marketPrice, null, "trade price is not a current market quote");
+  assert.equal(rows[0].currentValue, null, "new holding waits for live market valuation");
+  assert.equal(await snapTotal(), 0);
 
   const { reversed } = await withTenantDbContext(userId, tenantId, (tx) =>
     undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));

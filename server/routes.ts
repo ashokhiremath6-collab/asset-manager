@@ -4797,7 +4797,8 @@ export async function registerRoutes(
       const documentNeedsReview =
         !["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(session.result.documentType || "") ||
         session.result.documentConfidence == null ||
-        session.result.documentConfidence < 0.8;
+        session.result.documentConfidence < 0.8 ||
+        session.result.summaryReconciliationComplete === false;
       const unreviewed = authoritativeTrades.filter((trade) =>
         (documentNeedsReview || trade.needsReview) && !reviewedSet.has(trade.rowId!));
       if (unreviewed.length > 0) {

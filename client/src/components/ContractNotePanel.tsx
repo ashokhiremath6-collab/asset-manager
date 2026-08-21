@@ -45,10 +45,12 @@ type ContractNoteTrade = {
   charges?: number | null;
   rawSourceText?: string | null;
   sourceRows?: string[];
-  rawIdentifiers?: Record<string, string | number | null> | null;
+  rawIdentifiers?: Record<string, unknown> | null;
   confidence?: number | null;
   needsReview?: boolean;
   reviewReasons?: string[];
+  summaryVerified?: boolean;
+  identitySource?: "DETAIL" | "EQUITY_SEGMENT_SUMMARY";
   rowId: string;
 };
 
@@ -58,6 +60,13 @@ type ContractNoteParse = {
   tradeDate: string | null;
   clientName: string | null;
   trades: ContractNoteTrade[];
+  equitySummary?: Array<{
+    name: string;
+    buyQuantity: number | null;
+    sellQuantity: number | null;
+  }>;
+  summaryReconciliationComplete?: boolean | null;
+  summaryReconciliationIssues?: string[];
   warnings: string[];
   alreadyImported: boolean;
   fileHash?: string | null;
@@ -211,7 +220,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         !trade.needsReview &&
         acceptedDocumentType &&
         p.documentConfidence != null &&
-        p.documentConfidence >= 0.8
+        p.documentConfidence >= 0.8 &&
+        p.summaryReconciliationComplete !== false
       ));
       setNoteNumber(p.noteNumber || "");
       setTradeDate(p.tradeDate || "");
@@ -270,7 +280,8 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               !!trade.needsReview ||
               !["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(parsed.documentType || "") ||
               parsed.documentConfidence == null ||
-              parsed.documentConfidence < 0.8)
+              parsed.documentConfidence < 0.8 ||
+              parsed.summaryReconciliationComplete === false)
             .map((trade) => trade.rowId),
         }),
       });
@@ -329,6 +340,12 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               {" "}No rows were selected automatically.
             </div>
           )}
+          {parsed.summaryReconciliationComplete === false && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              Equity Segment Summary and detailed fills do not fully reconcile. No rows were selected automatically;
+              review the warnings and affected rows before importing.
+            </div>
+          )}
           {parsed.warnings.map((w, i) => (
             <div key={i} className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">{w}</div>
           ))}
@@ -366,6 +383,11 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           <div className="text-xs text-muted-foreground">
             {parsed.broker && <span className="mr-3">Broker: <span className="font-medium text-foreground">{parsed.broker}</span></span>}
             {parsed.clientName && <span>Client: <span className="font-medium text-foreground">{parsed.clientName}</span></span>}
+            {!!parsed.equitySummary?.length && (
+              <span className="ml-3">
+                Summary securities: <span className="font-medium text-foreground">{parsed.equitySummary.length}</span>
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
             <span>
@@ -404,6 +426,16 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
                     <td className="px-2 py-1.5">
                       <div className="font-medium">{t.name}</div>
                       {t.originalName && t.originalName !== t.name && <div className="text-muted-foreground">Source: {t.originalName}</div>}
+                      {t.summaryVerified && (
+                        <Badge
+                          variant="outline"
+                          className="mt-1 border-emerald-300 text-emerald-700 dark:text-emerald-400"
+                        >
+                          {t.identitySource === "EQUITY_SEGMENT_SUMMARY"
+                            ? "Identity verified from summary"
+                            : "Quantity verified from summary"}
+                        </Badge>
+                      )}
                       {t.needsReview && (
                         <div className="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
                           <AlertTriangle className="size-3" />

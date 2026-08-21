@@ -30,8 +30,23 @@ export interface ContractNoteTrade {
   confidence?: number | null;           // 0..1 model confidence for this row
   reviewReasons?: string[];
   needsReview?: boolean;
+  summaryVerified?: boolean;
+  identitySource?: "DETAIL" | "EQUITY_SEGMENT_SUMMARY";
   rowId?: string;
   sourceRowOrdinal?: number;
+}
+
+export interface ContractNoteSummarySecurity {
+  name: string;
+  originalName?: string | null;
+  symbol?: string | null;
+  isin?: string | null;
+  exchange?: string | null;
+  series?: string | null;
+  buyQuantity: number | null;
+  sellQuantity: number | null;
+  rawSourceText?: string | null;
+  rawIdentifiers?: Record<string, unknown> | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -44,6 +59,9 @@ export interface ContractNoteParseResult {
   tradeDate: string | null; // ISO YYYY-MM-DD
   clientName: string | null;
   trades: ContractNoteTrade[];
+  equitySummary: ContractNoteSummarySecurity[];
+  summaryReconciliationComplete: boolean | null;
+  summaryReconciliationIssues: string[];
   warnings: string[];
   fileHash: string;
   parserVersion: string;
@@ -57,7 +75,7 @@ export interface ContractNoteParseResult {
 // ---------------------------------------------------------------------------
 // Parser version — bump when logic changes materially
 // ---------------------------------------------------------------------------
-const PARSER_VERSION = "3.1.0";
+const PARSER_VERSION = "3.2.0";
 
 // ---------------------------------------------------------------------------
 // LLM prompt — handles arbitrary broker layouts, preserves verbatim originals
@@ -73,7 +91,14 @@ Extract and return strict JSON with the following top-level fields:
 - noteNumber: the contract note number / reference number (string) or null
 - tradeDate: the trade date in ISO YYYY-MM-DD format or null
 - clientName: the client/account holder name or null
+- equitySummary: rows from the "Equity Segment Summary" (or equivalent cash-equity security summary), kept separately from detailed fills
 - trades: array of trade objects (see below)
+
+WHAT TO INCLUDE IN equitySummary:
+- One object per cash-equity security shown in the Equity Segment Summary or equivalent summary section.
+- These rows are identity and quantity-check evidence only. NEVER also include a summary row in trades.
+- Extract name/originalName, ISIN, symbol, exchange, series, total buy quantity, total sell quantity, verbatim row text, and other visible identifiers.
+- Use 0 when the summary explicitly shows no quantity for one side; use null only when that side is not shown or cannot be read.
 
 WHAT TO INCLUDE IN trades:
 - Every direct cash equity fill and every plausible cash-equity candidate row.
@@ -103,7 +128,7 @@ WHAT TO SKIP (return nothing for these):
 - Commodity rows
 - Mutual fund rows
 - Corporate action rows (dividend, bonus, rights, split)
-- Total / sub-total / grand-total summary rows
+- Total / sub-total / grand-total rows (security-level Equity Segment Summary rows belong only in equitySummary)
 - Legal disclaimers, footer text, terms and conditions
 - Rows that are clearly not trades (no BUY/SELL side or no quantity/price)
 
@@ -115,6 +140,7 @@ RULES:
 5. Never silently drop a plausible trade row. When uncertain, include it with confidence < 0.5 so the user can review it.
 6. Spreadsheet rows may start with a [Sheet!ROW_N] marker. Preserve that marker in rawSourceText/rawIdentifiers.
 7. Never extract rows inside a block labelled CONTEXT ROWS ONLY.
+8. The detailed fills' price and netAmount must come only from detailed transaction evidence. Never copy a summary valuation into a fill.
 
 Respond with ONLY valid JSON — no markdown, no prose:
 {
@@ -124,6 +150,18 @@ Respond with ONLY valid JSON — no markdown, no prose:
   "noteNumber": string|null,
   "tradeDate": "YYYY-MM-DD"|null,
   "clientName": string|null,
+  "equitySummary": [{
+    "originalName": string|null,
+    "name": string,
+    "symbol": string|null,
+    "isin": string|null,
+    "exchange": string|null,
+    "series": string|null,
+    "buyQuantity": number|null,
+    "sellQuantity": number|null,
+    "rawSourceText": string|null,
+    "rawIdentifiers": object|null
+  }],
   "trades": [{
     "originalName": string|null,
     "name": string,
@@ -149,6 +187,7 @@ Respond with ONLY valid JSON — no markdown, no prose:
 // ---------------------------------------------------------------------------
 
 const ISIN_RE = /^IN[A-Z0-9]{10}$/;
+const UNIDENTIFIED_TRADE_NAME = "Unidentified cash-equity trade";
 
 function isValidIsin(s: unknown): s is string {
   return typeof s === "string" && ISIN_RE.test(s.trim());
@@ -235,7 +274,7 @@ export function normalizeParsedTrades(rawTrades: unknown): {
       continue;
     }
 
-    const name = String(raw?.name || "").trim();
+    const suppliedName = String(raw?.name || raw?.originalName || "").trim();
     const originalName = raw?.originalName ? String(raw.originalName).trim() || null : null;
     const action = String(raw?.action || "").toUpperCase();
     const quantity = Number(raw?.quantity);
@@ -245,9 +284,9 @@ export function normalizeParsedTrades(rawTrades: unknown): {
       ? Math.min(1, Math.max(0, raw.confidence))
       : 1;
 
-    if (!name || (action !== "BUY" && action !== "SELL")) continue;
+    if (action !== "BUY" && action !== "SELL") continue;
     if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(price) || price <= 0) {
-      warnings.push(`Skipped "${name || "unknown"}" — missing quantity or price.`);
+      warnings.push(`Skipped "${suppliedName || "unknown"}" — missing quantity or price.`);
       continue;
     }
 
@@ -258,7 +297,7 @@ export function normalizeParsedTrades(rawTrades: unknown): {
       netAmount = quantity * price;
       reviewReasons.push("netAmount missing — fell back to qty×price");
       needsReview = true;
-      warnings.push(`No net amount for "${name}" — using quantity × price.`);
+      warnings.push(`No net amount for "${suppliedName || "unidentified row"}" — using quantity × price.`);
     }
 
     // ISIN validation
@@ -267,7 +306,7 @@ export function normalizeParsedTrades(rawTrades: unknown): {
     if (rawIsin && !isin) {
       reviewReasons.push(`Invalid ISIN format: "${rawIsin}"`);
       needsReview = true;
-      warnings.push(`Invalid ISIN "${rawIsin}" for "${name}" — cleared.`);
+      warnings.push(`Invalid ISIN "${rawIsin}" for "${suppliedName || "unidentified row"}" — cleared.`);
     }
 
     // Exchange/series validation
@@ -288,6 +327,12 @@ export function normalizeParsedTrades(rawTrades: unknown): {
     const symbol = typeof raw?.symbol === "string" && raw.symbol.trim()
       ? raw.symbol.trim().toUpperCase()
       : null;
+    const name = suppliedName || symbol || isin || UNIDENTIFIED_TRADE_NAME;
+
+    if (!suppliedName) {
+      reviewReasons.push("Security name missing from detailed transaction row");
+      needsReview = true;
+    }
 
     if (rowConfidence < 0.8) {
       reviewReasons.push(`Low model confidence: ${rowConfidence.toFixed(2)}`);
@@ -325,6 +370,7 @@ export function normalizeParsedTrades(rawTrades: unknown): {
       confidence: rowConfidence,
       reviewReasons: reviewReasons.length > 0 ? reviewReasons : undefined,
       needsReview: needsReview || undefined,
+      identitySource: "DETAIL",
     };
 
     validated.push(trade);
@@ -338,6 +384,275 @@ export function normalizeParsedTrades(rawTrades: unknown): {
     warnings,
     inputCount,
     excludedCount: inputCount - validated.length,
+  };
+}
+
+function optionalSummaryQuantity(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function securityNameKey(value: unknown): string {
+  return String(value ?? "")
+    .toUpperCase()
+    .replace(/&/g, " AND ")
+    .replace(/\b(?:PRIVATE|PVT|LIMITED|LTD)\b\.?/g, " ")
+    .replace(/[^A-Z0-9]+/g, "");
+}
+
+const upperIdentifier = (value: unknown) => String(value ?? "").trim().toUpperCase();
+const hasReliableIdentity = (security: {
+  isin?: string | null;
+  symbol?: string | null;
+  exchange?: string | null;
+  series?: string | null;
+}) => !!security.isin || !!(security.symbol && security.exchange && security.series);
+
+function normalizeEquitySummary(rawSummary: unknown): ContractNoteSummarySecurity[] {
+  const normalized: ContractNoteSummarySecurity[] = [];
+  const seen = new Set<string>();
+  for (const value of Array.isArray(rawSummary) ? rawSummary : []) {
+    const raw = value as Record<string, any>;
+    if (getKnownNonCashEquityReason(raw)) continue;
+    const rawIsin = upperIdentifier(raw?.isin);
+    const isin = isValidIsin(rawIsin) ? rawIsin : null;
+    const symbol = upperIdentifier(raw?.symbol) || null;
+    const exchange = upperIdentifier(raw?.exchange) || null;
+    const series = upperIdentifier(raw?.series) || null;
+    const originalName = String(raw?.originalName || "").trim() || null;
+    const name = String(raw?.name || originalName || symbol || isin || "").trim();
+    const buyQuantity = optionalSummaryQuantity(
+      raw?.buyQuantity ?? raw?.buyQty ?? raw?.totalBuyQuantity,
+    );
+    const sellQuantity = optionalSummaryQuantity(
+      raw?.sellQuantity ?? raw?.sellQty ?? raw?.totalSellQuantity,
+    );
+    if (!name || (buyQuantity == null && sellQuantity == null)) continue;
+    const summary: ContractNoteSummarySecurity = {
+      name,
+      originalName,
+      symbol,
+      isin,
+      exchange,
+      series,
+      buyQuantity,
+      sellQuantity,
+      rawSourceText: String(raw?.rawSourceText || "").trim() || null,
+      rawIdentifiers: raw?.rawIdentifiers && typeof raw.rawIdentifiers === "object"
+        ? raw.rawIdentifiers
+        : null,
+    };
+    const key = JSON.stringify({
+      name: securityNameKey(summary.name),
+      symbol: summary.symbol,
+      isin: summary.isin,
+      exchange: summary.exchange,
+      series: summary.series,
+      buyQuantity: summary.buyQuantity,
+      sellQuantity: summary.sellQuantity,
+    });
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(summary);
+    }
+  }
+  return normalized;
+}
+
+function identifiersConflict(
+  trade: ContractNoteTrade,
+  summary: ContractNoteSummarySecurity,
+): boolean {
+  if (trade.isin && summary.isin && upperIdentifier(trade.isin) !== upperIdentifier(summary.isin)) return true;
+  if (trade.symbol && summary.symbol && upperIdentifier(trade.symbol) !== upperIdentifier(summary.symbol)) return true;
+  if (trade.exchange && summary.exchange && upperIdentifier(trade.exchange) !== upperIdentifier(summary.exchange)) return true;
+  if (trade.series && summary.series && upperIdentifier(trade.series) !== upperIdentifier(summary.series)) return true;
+  return false;
+}
+
+function summaryMatchBasis(
+  trade: ContractNoteTrade,
+  summary: ContractNoteSummarySecurity,
+  summaryCount: number,
+): string | null {
+  if (identifiersConflict(trade, summary)) return null;
+  if (trade.isin && summary.isin && upperIdentifier(trade.isin) === upperIdentifier(summary.isin)) {
+    return "ISIN";
+  }
+  if (
+    trade.symbol && trade.exchange && trade.series &&
+    summary.symbol && summary.exchange && summary.series &&
+    upperIdentifier(trade.symbol) === upperIdentifier(summary.symbol) &&
+    upperIdentifier(trade.exchange) === upperIdentifier(summary.exchange) &&
+    upperIdentifier(trade.series) === upperIdentifier(summary.series)
+  ) {
+    return "exchange + symbol + series";
+  }
+  const namesMatch =
+    trade.name !== UNIDENTIFIED_TRADE_NAME &&
+    securityNameKey(trade.name) !== "" &&
+    securityNameKey(trade.name) === securityNameKey(summary.name);
+  if (trade.symbol && summary.symbol && upperIdentifier(trade.symbol) === upperIdentifier(summary.symbol) && namesMatch) {
+    return "symbol + exact normalized name";
+  }
+  if (namesMatch) return "exact normalized name";
+  if (
+    summaryCount === 1 &&
+    trade.name === UNIDENTIFIED_TRADE_NAME &&
+    !trade.isin && !trade.symbol
+  ) {
+    return "single summary security + reconciled quantity";
+  }
+  return null;
+}
+
+function quantityEqual(actual: number, expected: number): boolean {
+  return Math.abs(actual - expected) <= Math.max(1e-6, Math.abs(expected) * 1e-9);
+}
+
+function withReviewReason(trade: ContractNoteTrade, reason: string): ContractNoteTrade {
+  const reasons = Array.from(new Set([...(trade.reviewReasons || []), reason]));
+  return { ...trade, needsReview: true, reviewReasons: reasons };
+}
+
+export function reconcileTradesWithEquitySummary(
+  trades: ContractNoteTrade[],
+  rawSummary: unknown,
+): {
+  trades: ContractNoteTrade[];
+  equitySummary: ContractNoteSummarySecurity[];
+  warnings: string[];
+  verifiedTradeCount: number;
+  reconciliationComplete: boolean | null;
+  issues: string[];
+} {
+  const equitySummary = normalizeEquitySummary(rawSummary);
+  if (equitySummary.length === 0) {
+    return {
+      trades,
+      equitySummary,
+      warnings: [],
+      verifiedTradeCount: 0,
+      reconciliationComplete: null,
+      issues: [],
+    };
+  }
+
+  const issues: string[] = [];
+  const candidateIndexes = trades.map((trade) =>
+    equitySummary
+      .map((summary, index) => ({
+        index,
+        basis: summaryMatchBasis(trade, summary, equitySummary.length),
+      }))
+      .filter((candidate): candidate is { index: number; basis: string } => !!candidate.basis),
+  );
+  const assignments = new Map<number, { tradeIndex: number; basis: string }[]>();
+  const output = trades.map((trade, tradeIndex) => {
+    const candidates = candidateIndexes[tradeIndex];
+    if (candidates.length === 1) {
+      const candidate = candidates[0];
+      const group = assignments.get(candidate.index) || [];
+      group.push({ tradeIndex, basis: candidate.basis });
+      assignments.set(candidate.index, group);
+      return trade;
+    }
+    if (candidates.length > 1) {
+      issues.push(`Detailed row "${trade.name}" matches multiple Equity Segment Summary securities`);
+      return withReviewReason(
+        trade,
+        "Detailed row matches multiple Equity Segment Summary securities; identifiers were not filled automatically",
+      );
+    }
+    const sameNameConflict = equitySummary.some((summary) =>
+      trade.name !== UNIDENTIFIED_TRADE_NAME &&
+      securityNameKey(trade.name) === securityNameKey(summary.name) &&
+      identifiersConflict(trade, summary));
+    const reason = sameNameConflict
+      ? "Detailed identifiers conflict with the Equity Segment Summary"
+      : "Detailed row did not reconcile to any Equity Segment Summary security";
+    issues.push(`${reason}: "${trade.name}"`);
+    return withReviewReason(trade, reason);
+  });
+
+  const warnings: string[] = [];
+  let verifiedTradeCount = 0;
+  equitySummary.forEach((summary, summaryIndex) => {
+    const assigned = assignments.get(summaryIndex) || [];
+    const actualBuy = assigned.reduce(
+      (sum, assignment) => sum + (trades[assignment.tradeIndex].action === "BUY" ? trades[assignment.tradeIndex].quantity : 0),
+      0,
+    );
+    const actualSell = assigned.reduce(
+      (sum, assignment) => sum + (trades[assignment.tradeIndex].action === "SELL" ? trades[assignment.tradeIndex].quantity : 0),
+      0,
+    );
+    const hasBothSideQuantities = summary.buyQuantity != null && summary.sellQuantity != null;
+    const buyMatches = summary.buyQuantity != null && quantityEqual(actualBuy, summary.buyQuantity);
+    const sellMatches = summary.sellQuantity != null && quantityEqual(actualSell, summary.sellQuantity);
+    const hasExpectedQuantity = (summary.buyQuantity || 0) > 0 || (summary.sellQuantity || 0) > 0;
+    if (!hasBothSideQuantities || !hasExpectedQuantity || !buyMatches || !sellMatches) {
+      const expected = `BUY ${summary.buyQuantity ?? "not supplied"}, SELL ${summary.sellQuantity ?? "not supplied"}`;
+      const actual = `BUY ${actualBuy}, SELL ${actualSell}`;
+      const reason = !hasBothSideQuantities
+        ? `Equity Segment Summary quantities are incomplete for "${summary.name}" (${expected})`
+        : `Equity Segment Summary quantity mismatch for "${summary.name}" (${expected}; detailed fills ${actual})`;
+      warnings.push(reason);
+      issues.push(reason);
+      for (const assignment of assigned) {
+        output[assignment.tradeIndex] = withReviewReason(output[assignment.tradeIndex], reason);
+      }
+      return;
+    }
+
+    for (const assignment of assigned) {
+      const trade = output[assignment.tradeIndex];
+      const addedSummaryIdentity = !hasReliableIdentity(trade) && hasReliableIdentity(summary);
+      const hadMissingName = trade.name === UNIDENTIFIED_TRADE_NAME;
+      const enriched: ContractNoteTrade = {
+        ...trade,
+        name: hadMissingName ? summary.name : trade.name,
+        originalName: trade.originalName || summary.originalName || null,
+        isin: trade.isin || summary.isin || null,
+        symbol: trade.symbol || summary.symbol || null,
+        exchange: trade.exchange || summary.exchange || null,
+        series: trade.series || summary.series || null,
+        summaryVerified: true,
+        identitySource: addedSummaryIdentity || hadMissingName
+          ? "EQUITY_SEGMENT_SUMMARY"
+          : (trade.identitySource || "DETAIL"),
+        rawIdentifiers: {
+          ...(trade.rawIdentifiers || {}),
+          equitySummaryVerification: {
+            summaryName: summary.name,
+            matchBasis: assignment.basis,
+            buyQuantity: summary.buyQuantity,
+            sellQuantity: summary.sellQuantity,
+            rawSourceText: summary.rawSourceText || null,
+          },
+        },
+      };
+      const reasons = (enriched.reviewReasons || []).filter((reason) =>
+        reason !== "No complete reliable identifier (need ISIN or exchange + symbol + series)" &&
+        reason !== "Security name missing from detailed transaction row");
+      if (!hasReliableIdentity(enriched)) {
+        reasons.push("Equity Segment Summary quantity matched but did not provide a complete reliable identifier");
+      }
+      enriched.reviewReasons = reasons.length > 0 ? Array.from(new Set(reasons)) : undefined;
+      enriched.needsReview = reasons.length > 0 || undefined;
+      output[assignment.tradeIndex] = enriched;
+      verifiedTradeCount += 1;
+    }
+  });
+
+  return {
+    trades: output,
+    equitySummary,
+    warnings,
+    verifiedTradeCount,
+    reconciliationComplete: issues.length === 0,
+    issues: Array.from(new Set(issues)),
   };
 }
 
@@ -563,7 +878,7 @@ async function parseVisionBatchWithRetry(imageDataUrls: string[]): Promise<Recor
   }
 }
 
-function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Record<string, unknown> {
+export function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Record<string, unknown> {
   if (parsedChunks.length === 0) return { trades: [] };
   const firstValue = (key: string) =>
     parsedChunks.map((chunk) => chunk[key]).find((value) =>
@@ -583,6 +898,12 @@ function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Record<stri
     noteNumber: firstValue("noteNumber"),
     tradeDate: firstValue("tradeDate"),
     clientName: firstValue("clientName"),
+    equitySummary: parsedChunks.flatMap((chunk) => {
+      if (Array.isArray(chunk.equitySummary)) return chunk.equitySummary;
+      if (Array.isArray(chunk.equitySegmentSummary)) return chunk.equitySegmentSummary;
+      if (Array.isArray(chunk.summarySecurities)) return chunk.summarySecurities;
+      return [];
+    }),
     trades: parsedChunks.flatMap((chunk) => Array.isArray(chunk.trades) ? chunk.trades : []),
   };
 }
@@ -594,6 +915,9 @@ function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Record<stri
 function buildResult(
   parsed: Record<string, unknown>,
   normalizedTrades: ContractNoteTrade[],
+  equitySummary: ContractNoteSummarySecurity[],
+  summaryReconciliationComplete: boolean | null,
+  summaryReconciliationIssues: string[],
   warnings: string[],
   fileHash: string,
   sourceFormat: ContractNoteParseResult["sourceFormat"],
@@ -637,6 +961,9 @@ function buildResult(
           : null
       ),
     })),
+    equitySummary,
+    summaryReconciliationComplete,
+    summaryReconciliationIssues,
     warnings,
     fileHash,
     parserVersion: PARSER_VERSION,
@@ -755,15 +1082,31 @@ export async function parseContractNoteFile(
     throw new Error("The document had no readable pages or rows. Nothing was imported.");
   }
   const parsed = mergeParsedChunks(parsedChunks);
-  const { trades, warnings, inputCount, excludedCount } = normalizeParsedTrades(parsed.trades);
+  const normalized = normalizeParsedTrades(parsed.trades);
+  const reconciled = reconcileTradesWithEquitySummary(normalized.trades, parsed.equitySummary);
+  const warnings = [...normalized.warnings, ...reconciled.warnings];
 
   if (rawTextDigest) sourceMetadata.rawTextDigest = rawTextDigest;
   sourceMetadata.chunkCount = parsedChunks.length;
-  sourceMetadata.extractedCandidateRows = inputCount;
-  sourceMetadata.reviewableTradeRows = trades.length;
-  sourceMetadata.excludedCandidateRows = excludedCount;
+  sourceMetadata.extractedCandidateRows = normalized.inputCount;
+  sourceMetadata.reviewableTradeRows = reconciled.trades.length;
+  sourceMetadata.excludedCandidateRows = normalized.excludedCount;
+  sourceMetadata.equitySummaryRows = reconciled.equitySummary.length;
+  sourceMetadata.summaryVerifiedTradeRows = reconciled.verifiedTradeCount;
+  sourceMetadata.summaryReconciliationComplete = reconciled.reconciliationComplete;
   sourceMetadata.extractionComplete = true;
-  const result = buildResult(parsed, trades, warnings, fileHash, sourceFormat, rawTextDigest, sourceMetadata);
+  const result = buildResult(
+    parsed,
+    reconciled.trades,
+    reconciled.equitySummary,
+    reconciled.reconciliationComplete,
+    reconciled.issues,
+    warnings,
+    fileHash,
+    sourceFormat,
+    rawTextDigest,
+    sourceMetadata,
+  );
   result.trades = result.trades.map((trade, sourceRowOrdinal) => ({
     ...trade,
     sourceRowOrdinal,

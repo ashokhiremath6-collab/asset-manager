@@ -66,6 +66,18 @@ const norm = (s: string) =>
   s.toLowerCase().replace(/\b(ltd|limited|pvt|private)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
 const entNorm = (s: string | null | undefined) => (s || "").trim().toLowerCase();
 
+function currentValueAtExistingMarket(existing: any, newQuantity: number): number | null {
+  if (existing.marketPrice != null && Number.isFinite(Number(existing.marketPrice))) {
+    return newQuantity * Number(existing.marketPrice);
+  }
+  const oldQuantity = Number(existing.quantity);
+  const oldCurrentValue = existing.currentValue == null ? null : Number(existing.currentValue);
+  if (oldQuantity > 0 && oldCurrentValue != null && Number.isFinite(oldCurrentValue)) {
+    return oldCurrentValue * (newQuantity / oldQuantity);
+  }
+  return oldCurrentValue != null && Number.isFinite(oldCurrentValue) ? oldCurrentValue : null;
+}
+
 function httpError(message: string, statusCode: number): Error {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -471,7 +483,7 @@ export async function applyContractNoteImport(tx: any, args: {
         const newQty = oldQty + t.quantity;
         const newCostTotal = oldCostTotal + t.netAmount;
         const newAvg = newQty > 0 ? newCostTotal / newQty : null;
-        const marketPrice = existing.marketPrice || t.price;
+        const newCurrentValue = currentValueAtExistingMarket(existing, newQty);
         const [updated] = await tx.update(equityLineHoldings).set({
           ticker: existing.ticker || t.symbol || null,
           isin: existing.isin || t.isin || null,
@@ -480,8 +492,7 @@ export async function applyContractNoteImport(tx: any, args: {
           quantity: newQty,
           avgCost: newAvg,
           purchaseValue: newCostTotal,
-          marketPrice,
-          currentValue: marketPrice ? newQty * marketPrice : (existing.currentValue || 0) + t.netAmount,
+          currentValue: newCurrentValue,
           updatedAt: new Date(),
         }).where(eq(equityLineHoldings.id, existing.id)).returning();
         Object.assign(existing, updated);
@@ -497,9 +508,7 @@ export async function applyContractNoteImport(tx: any, args: {
           series: t.series || null,
           quantity: t.quantity,
           avgCost: t.netAmount / t.quantity,
-          marketPrice: t.price,
           purchaseValue: t.netAmount,
-          currentValue: t.quantity * t.price,
           purchaseDate: tradeDate,
           source: `Contract note${broker ? ` — ${broker}` : ""}`,
           needsReview: t.needsReview ?? false,
@@ -541,12 +550,11 @@ export async function applyContractNoteImport(tx: any, args: {
         existing.__deleted = true;
       } else {
         const newCostTotal = avgCost * newQty;
-        const marketPrice = existing.marketPrice || t.price;
+        const newCurrentValue = currentValueAtExistingMarket(existing, newQty);
         const [updated] = await tx.update(equityLineHoldings).set({
           quantity: newQty,
           purchaseValue: newCostTotal,
-          marketPrice,
-          currentValue: marketPrice ? newQty * marketPrice : existing.currentValue,
+          currentValue: newCurrentValue,
           updatedAt: new Date(),
         }).where(eq(equityLineHoldings.id, existing.id)).returning();
         Object.assign(existing, updated);
@@ -767,8 +775,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
         const oldCostTotal = existing.purchaseValue ?? ((existing.avgCost || 0) * oldQty);
         const newQty = oldQty + t.quantity;
         const newCostTotal = oldCostTotal + t.netAmount;
-        const mkt = existing.marketPrice ?? t.price;
-        const newCurrent = mkt != null ? newQty * mkt : (existing.currentValue || 0) + t.netAmount;
+        const newCurrent = currentValueAtExistingMarket(existing, newQty);
         const updated = await storage.updateHolding(existing.id, {
           ticker: existing.ticker || t.symbol || null,
           isin: existing.isin || t.isin || null,
@@ -779,7 +786,9 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
           avgCost: newQty > 0 ? newCostTotal / newQty : null,
           currentValue: newCurrent,
           gainValue: newCurrent != null ? newCurrent - newCostTotal : null,
-          gainPct: newCostTotal ? ((newCurrent - newCostTotal) / newCostTotal) * 100 : null,
+          gainPct: newCostTotal && newCurrent != null
+            ? ((newCurrent - newCostTotal) / newCostTotal) * 100
+            : null,
           irr: computeOpenPositionIrr({
             oldPurchaseValue: existing.purchaseValue ?? null,
             purchaseDate: existing.purchaseDate ?? null,
@@ -804,10 +813,10 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
           quantity: t.quantity,
           avgCost: t.netAmount / t.quantity,
           purchaseValue: t.netAmount,
-          marketPrice: t.price,
-          currentValue: t.quantity * t.price,
-          gainValue: t.quantity * t.price - t.netAmount,
-          gainPct: t.netAmount ? ((t.quantity * t.price - t.netAmount) / t.netAmount) * 100 : null,
+          marketPrice: null,
+          currentValue: null,
+          gainValue: null,
+          gainPct: null,
           purchaseDate: tradeDate,
           needsReview: t.needsReview ?? false,
           rawHoldingText: t.originalName || t.rawSourceText || t.name,
@@ -854,10 +863,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
         const newPurchase = existing.purchaseValue != null
           ? existing.purchaseValue * ratio
           : avgCost * newQty;
-        const mkt = existing.marketPrice ?? t.price;
-        const newCurrent = mkt != null
-          ? newQty * mkt
-          : (existing.currentValue != null ? existing.currentValue * ratio : null);
+        const newCurrent = currentValueAtExistingMarket(existing, newQty);
         const updated = await storage.updateHolding(existing.id, {
           quantity: newQty,
           purchaseValue: newPurchase,

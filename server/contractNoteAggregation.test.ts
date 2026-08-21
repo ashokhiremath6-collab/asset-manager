@@ -102,18 +102,24 @@ test("multi-security note preserves every fill and produces correct final holdin
   assert.equal(rel.quantity, 400);
   near(rel.purchaseValue, 1108830.59, "Reliance purchaseValue");
   near(rel.avgCost, 1108830.59 / 400, "Reliance avgCost (WAP)");
+  assert.equal(rel.marketPrice, 2800, "contract-note trade price must not replace live market price");
+  near(rel.currentValue, 400 * 2800, "Reliance current value stays on existing live price");
 
   // New holding: avgCost = netAmount / qty.
   const tm = h.get(`${TAG} Tata Motors Ltd`)!;
   assert.equal(tm.quantity, 200);
   near(tm.purchaseValue, 195848.11, "TataMotors purchaseValue");
   near(tm.avgCost, 195848.11 / 200, "TataMotors avgCost");
+  assert.equal(tm.marketPrice, null, "new holding must not use contract-note price as market price");
+  assert.equal(tm.currentValue, null, "new holding waits for live market valuation");
 
   // Partial SELL: qty 500→300 at prior avg cost; avgCost unchanged.
   const hd = h.get(`${TAG} HDFC Bank Ltd`)!;
   assert.equal(hd.quantity, 300);
   near(hd.avgCost, 1500, "HDFC avgCost unchanged");
   near(hd.purchaseValue, 450000, "HDFC purchaseValue = avgCost × remaining qty");
+  assert.equal(hd.marketPrice, 1600);
+  near(hd.currentValue, 300 * 1600, "HDFC current value stays on existing live price");
   const hdfcGain = results.filter((r: any) => r.name.includes("HDFC"))
     .reduce((sum: number, result: any) => sum + (result.realizedGain || 0), 0);
   near(hdfcGain, 327041.14 - 1500 * 200, "HDFC realized gain");
