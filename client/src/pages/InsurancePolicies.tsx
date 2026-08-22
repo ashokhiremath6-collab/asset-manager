@@ -14,6 +14,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { Shield, Plus, Edit2, Loader2, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import type { InsurancePolicy } from "@shared/schema";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
@@ -201,7 +202,7 @@ export default function InsurancePolicies() {
                         <span>Premium: {fmtINR(policy.premiumAmount)}{policy.premiumFrequency ? ` / ${policy.premiumFrequency}` : ""}</span>
                       )}
                       {policy.sumAssured != null && <span>Sum Assured: {fmtINR(policy.sumAssured)}</span>}
-                      {policy.maturityDate && <span>Maturity: {policy.maturityDate}</span>}
+                      {policy.maturityDate && <span>Maturity: {formatAssetDate(policy.maturityDate)}</span>}
                       {policy.nominee && <span>Nominee: {policy.nominee}</span>}
                       {policy.source && <span className="italic">Source: {policy.source}</span>}
                     </div>
@@ -284,10 +285,18 @@ function PolicyForm({ policy, onSave }: { policy?: InsurancePolicy; onSave: () =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const startDate = form.startDate ? assetDateToIso(form.startDate) : null;
+    const maturityDate = form.maturityDate ? assetDateToIso(form.maturityDate) : null;
+    if ((form.startDate && !startDate) || (form.maturityDate && !maturityDate)) {
+      toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const body = {
         ...form,
+        startDate,
+        maturityDate,
         entityId: form.entityId || null,
         premiumAmount: form.premiumAmount ? parseFloat(form.premiumAmount) : null,
         sumAssured: form.sumAssured ? parseFloat(form.sumAssured) : null,
@@ -371,11 +380,13 @@ function PolicyForm({ policy, onSave }: { policy?: InsurancePolicy; onSave: () =
         </div>
         <div>
           <Label>Start Date</Label>
-          <Input type="date" value={form.startDate} onChange={set("startDate")} data-testid="input-start-date" />
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.startDate)} onChange={set("startDate")} data-testid="input-start-date" />
+          {form.startDate && !assetDateToIso(form.startDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
         <div>
           <Label>Maturity Date</Label>
-          <Input type="date" value={form.maturityDate} onChange={set("maturityDate")} data-testid="input-maturity-date" />
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.maturityDate)} onChange={set("maturityDate")} data-testid="input-maturity-date" />
+          {form.maturityDate && !assetDateToIso(form.maturityDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
         <div>
           <Label>Status</Label>

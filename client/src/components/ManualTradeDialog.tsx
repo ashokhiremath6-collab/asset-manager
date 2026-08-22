@@ -11,6 +11,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeftRight, Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 
 /**
  * Record a manual buy or sell against a statement-backed portfolio
@@ -63,6 +64,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
 
   // Today in IST — trade dates follow Indian market time.
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const canonicalTradeDate = assetDateToIso(tradeDate);
 
   const mut = useMutation({
     mutationFn: () => api.manualTransaction(effectivePortfolioId, {
@@ -71,7 +73,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
       name: name.trim() || undefined,
       quantity: Number(quantity),
       price: price.trim() === "" ? null : Number(price),
-      tradeDate: tradeDate || undefined,
+      tradeDate: canonicalTradeDate || undefined,
       entityId: (action === "BUY" && !holdingId && entityId) ? entityId : undefined,
     }),
     onSuccess: () => {
@@ -88,7 +90,9 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
   const isNewHolding = action === "BUY" && !holdingId;
   const canSubmit = !!effectivePortfolioId && isFinite(qtyNum) && qtyNum > 0 &&
     (action === "BUY" ? (!!name.trim() || !!holdingId) : !!holdingId) &&
-    (!isNewHolding || price.trim() !== "") && (!tradeDate || tradeDate <= todayIst) && !mut.isPending;
+    (!isNewHolding || price.trim() !== "") &&
+    (!tradeDate || (!!canonicalTradeDate && canonicalTradeDate <= todayIst)) &&
+    !mut.isPending;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -187,9 +191,11 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
           </div>
           <div>
             <Label>Trade date <span className="text-muted-foreground font-normal">(optional, defaults to today)</span></Label>
-            <Input type="date" max={todayIst} value={tradeDate} onChange={(e) => setTradeDate(e.target.value)} data-testid={`input-${testIdPrefix}-trade-date`} />
-            {tradeDate && tradeDate > todayIst && (
-              <p className="text-xs text-destructive mt-1">Trade date cannot be in the future</p>
+            <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(tradeDate)} onChange={(e) => setTradeDate(e.target.value)} data-testid={`input-${testIdPrefix}-trade-date`} />
+            {tradeDate && (!canonicalTradeDate || canonicalTradeDate > todayIst) && (
+              <p className="text-xs text-destructive mt-1">
+                {!canonicalTradeDate ? "Enter a valid date as DD-MM-YY" : "Trade date cannot be in the future"}
+              </p>
             )}
           </div>
         </div>

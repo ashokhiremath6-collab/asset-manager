@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
@@ -205,8 +206,9 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                   <div>
                     <Label>Date</Label>
                     <Input
-                      type="date"
-                      value={newFlow.date}
+                      type="text"
+                      placeholder="DD-MM-YY"
+                      value={assetDateInputValue(newFlow.date)}
                       onChange={(e) => setNewFlow({ ...newFlow, date: e.target.value })}
                       data-testid="input-flow-date"
                     />
@@ -246,9 +248,9 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                 </div>
                 <Button
                   className="w-full"
-                  disabled={!newFlow.date || !newFlow.amount || Number(newFlow.amount) <= 0 || createMutation.isPending}
+                  disabled={!assetDateToIso(newFlow.date) || !newFlow.amount || Number(newFlow.amount) <= 0 || createMutation.isPending}
                   onClick={() => createMutation.mutate({
-                    date: newFlow.date,
+                    date: assetDateToIso(newFlow.date)!,
                     amount: Number(newFlow.amount),
                     type: newFlow.type,
                     financialYear: newFlow.financialYear || null,
@@ -267,7 +269,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         {irrData && (
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
             <MetricTile label="Total Invested" value={fmtAmt(irrData.totalInvested)} />
-            <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${irrData.asOfDate}` : undefined} />
+            <MetricTile label="Current Value" value={fmtAmt(irrData.currentValue)} sub={irrData.asOfDate ? `as of ${formatAssetDate(irrData.asOfDate)}` : undefined} />
             <MetricTile label="Taxes Paid" value={fmtAmt(irrData.totalTaxPaid)} className="text-red-400" />
             <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
             <MetricTile
@@ -324,7 +326,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                   const tc = typeConfig(flow.type);
                   return (
                     <TableRow key={flow.id} data-testid={`row-cash-flow-${flow.id}`}>
-                      <TableCell className="font-mono text-sm">{flow.date}</TableCell>
+                      <TableCell className="font-mono text-sm">{formatAssetDate(flow.date)}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={`text-xs ${tc.color}`}>
                           {tc.label}
@@ -467,7 +469,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
 
   const saveMutation = useMutation({
     mutationFn: () => api.addPmsStatement(portfolioId, {
-      asOfDate: form.asOfDate,
+      asOfDate: assetDateToIso(form.asOfDate)!,
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
@@ -493,7 +495,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing && parseWarning?.type !== "wrong_doc";
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing && parseWarning?.type !== "wrong_doc";
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -550,8 +552,9 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               <Label className="text-xs" htmlFor="pms-asofdate">Statement date</Label>
               <Input
                 id="pms-asofdate"
-                type="date"
-                value={form.asOfDate}
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(form.asOfDate)}
                 onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
                 data-testid="input-pms-asofdate"
               />
@@ -768,9 +771,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                     <Fragment key={s.snapshotId}>
                     <tr className="hover:bg-muted/30 transition-colors" data-testid={`row-statement-${s.snapshotId}`}>
                       <td className="px-4 py-2.5 font-medium tabular-nums">
-                        {s.asOfDate
-                          ? new Date(s.asOfDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
-                          : "—"}
+                        {formatAssetDate(s.asOfDate)}
                       </td>
                       <td className="px-4 py-2.5">
                         {isWR

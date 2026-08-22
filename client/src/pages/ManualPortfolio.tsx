@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { cn } from "@/lib/utils";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 const fmt = (n: number | null | undefined, dec = 2) =>
   n == null ? "—" : n.toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
@@ -407,15 +408,19 @@ export default function ManualPortfolio() {
   }
 
   async function fetchHistoricalPrice() {
-    if (!txForm.ticker || !txForm.date) return;
+    const canonicalDate = assetDateToIso(txForm.date);
+    if (!txForm.ticker || !canonicalDate) {
+      toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" });
+      return;
+    }
     setPriceLoading(true);
     try {
-      const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(txForm.ticker)}&date=${txForm.date}`, { credentials: "include" });
+      const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(txForm.ticker)}&date=${canonicalDate}`, { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.price) {
           setTxForm(f => ({ ...f, pricePerUnit: String(data.price.toFixed(2)) }));
-          toast({ title: "Price fetched", description: `₹${data.price.toFixed(2)} on ${txForm.date}` });
+          toast({ title: "Price fetched", description: `₹${data.price.toFixed(2)} on ${formatAssetDate(canonicalDate)}` });
         } else {
           toast({ title: "No price found", description: "Try a different date or enter manually", variant: "destructive" });
         }
@@ -426,13 +431,15 @@ export default function ManualPortfolio() {
   }
 
   function handleSubmitTx() {
+    const canonicalDate = assetDateToIso(txForm.date);
+    if (!canonicalDate) { toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" }); return; }
     if (!txForm.ticker || !txForm.name) { toast({ title: "Select a stock first", variant: "destructive" }); return; }
     if (!txForm.quantity || isNaN(Number(txForm.quantity))) { toast({ title: "Enter a valid quantity", variant: "destructive" }); return; }
     if (!txForm.pricePerUnit || isNaN(Number(txForm.pricePerUnit))) { toast({ title: "Enter a valid price", variant: "destructive" }); return; }
     addTransactionMutation.mutate({
       assetType: "equity",
       transactionType: txForm.transactionType,
-      date: txForm.date,
+      date: canonicalDate,
       ticker: txForm.ticker,
       name: txForm.name,
       exchange: txForm.exchange,
@@ -473,12 +480,13 @@ export default function ManualPortfolio() {
   }
 
   async function fetchNavOnDate() {
-    if (!mfTxForm.schemeCode || !mfTxForm.date) {
+    const canonicalDate = assetDateToIso(mfTxForm.date);
+    if (!mfTxForm.schemeCode || !canonicalDate) {
       toast({ title: "Select a fund and date first", variant: "destructive" }); return;
     }
     setMfNavLoading(true);
     try {
-      const res = await fetch(`/api/mf-nav-on-date?schemeCode=${encodeURIComponent(mfTxForm.schemeCode)}&date=${mfTxForm.date}`, { credentials: "include" });
+      const res = await fetch(`/api/mf-nav-on-date?schemeCode=${encodeURIComponent(mfTxForm.schemeCode)}&date=${canonicalDate}`, { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.nav) {
@@ -491,7 +499,7 @@ export default function ManualPortfolio() {
             }
             return newF;
           });
-          toast({ title: "NAV fetched", description: `NAV: ₹${nav.toFixed(4)} (${data.date})` });
+          toast({ title: "NAV fetched", description: `NAV: ₹${nav.toFixed(4)} (${formatAssetDate(data.date)})` });
         } else {
           toast({ title: "NAV not found", description: "Try a different date or enter manually", variant: "destructive" });
         }
@@ -502,6 +510,8 @@ export default function ManualPortfolio() {
   }
 
   function handleSubmitMfTx() {
+    const canonicalDate = assetDateToIso(mfTxForm.date);
+    if (!canonicalDate) { toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" }); return; }
     if (!mfTxForm.schemeCode || !mfTxForm.name) { toast({ title: "Select a fund first", variant: "destructive" }); return; }
     if (!mfTxForm.nav || isNaN(Number(mfTxForm.nav))) { toast({ title: "Enter or fetch NAV", variant: "destructive" }); return; }
 
@@ -512,7 +522,7 @@ export default function ManualPortfolio() {
       addMfTransactionMutation.mutate({
         assetType: "mutual_fund",
         transactionType: "buy",
-        date: mfTxForm.date,
+        date: canonicalDate,
         schemeCode: mfTxForm.schemeCode,
         name: mfTxForm.name,
         quantity: units,
@@ -527,7 +537,7 @@ export default function ManualPortfolio() {
       addMfTransactionMutation.mutate({
         assetType: "mutual_fund",
         transactionType: "redeem",
-        date: mfTxForm.date,
+        date: canonicalDate,
         schemeCode: mfTxForm.schemeCode,
         name: mfTxForm.name,
         quantity: units,
@@ -1130,7 +1140,8 @@ export default function ManualPortfolio() {
             </div>
             <div>
               <Label>Date</Label>
-              <Input type="date" data-testid="input-tx-date" value={txForm.date} onChange={e => setTxForm(f => ({ ...f, date: e.target.value }))} className="mt-1" />
+              <Input type="text" placeholder="DD-MM-YY" data-testid="input-tx-date" value={assetDateInputValue(txForm.date)} onChange={e => setTxForm(f => ({ ...f, date: e.target.value }))} className="mt-1" />
+              {txForm.date && !assetDateToIso(txForm.date) && <p className="text-xs text-destructive mt-1">Enter a valid date as DD-MM-YY</p>}
             </div>
             <div>
               <Label>Stock</Label>
@@ -1181,7 +1192,7 @@ export default function ManualPortfolio() {
             <div>
               <div className="flex items-center justify-between">
                 <Label>Price per Share (₹)</Label>
-                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchHistoricalPrice} disabled={!txForm.ticker || !txForm.date || priceLoading} data-testid="button-fetch-price">
+                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchHistoricalPrice} disabled={!txForm.ticker || !assetDateToIso(txForm.date) || priceLoading} data-testid="button-fetch-price">
                   {priceLoading ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
                   Use closing price on this date
                 </Button>
@@ -1264,7 +1275,8 @@ export default function ManualPortfolio() {
             </div>
             <div>
               <Label>Date</Label>
-              <Input type="date" data-testid="input-mf-date" value={mfTxForm.date} onChange={e => setMfTxForm(f => ({ ...f, date: e.target.value, nav: "", units: "" }))} className="mt-1" />
+              <Input type="text" placeholder="DD-MM-YY" data-testid="input-mf-date" value={assetDateInputValue(mfTxForm.date)} onChange={e => setMfTxForm(f => ({ ...f, date: e.target.value, nav: "", units: "" }))} className="mt-1" />
+              {mfTxForm.date && !assetDateToIso(mfTxForm.date) && <p className="text-xs text-destructive mt-1">Enter a valid date as DD-MM-YY</p>}
             </div>
             <div>
               <Label>Mutual Fund</Label>
@@ -1345,7 +1357,7 @@ export default function ManualPortfolio() {
             <div>
               <div className="flex items-center justify-between">
                 <Label>NAV (₹)</Label>
-                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchNavOnDate} disabled={!mfTxForm.schemeCode || !mfTxForm.date || mfNavLoading} data-testid="button-fetch-nav">
+                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchNavOnDate} disabled={!mfTxForm.schemeCode || !assetDateToIso(mfTxForm.date) || mfNavLoading} data-testid="button-fetch-nav">
                   {mfNavLoading ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
                   Fetch NAV on this date
                 </Button>
@@ -1420,7 +1432,7 @@ export default function ManualPortfolio() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className={cn("text-xs capitalize", tx.transactionType === "buy" ? "border-emerald-500/50 text-emerald-600" : "border-red-500/50 text-red-600")}>{tx.transactionType}</Badge>
-                      <span className="text-xs text-muted-foreground">{tx.date}</span>
+                      <span className="text-xs text-muted-foreground">{formatAssetDate(tx.date)}</span>
                     </div>
                     <div className="mt-1.5 text-sm font-mono">{fmt(tx.quantity, 2)} shares @ ₹{fmt(tx.pricePerUnit)}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">Total: ₹{fmt(tx.quantity * tx.pricePerUnit + (tx.brokerage ?? 0))}{tx.brokerage ? ` (incl. ₹${fmt(tx.brokerage)} charges)` : ""}</div>
@@ -1457,7 +1469,7 @@ export default function ManualPortfolio() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className={cn("text-xs capitalize", tx.transactionType === "buy" ? "border-emerald-500/50 text-emerald-600" : "border-amber-500/50 text-amber-600")}>{tx.transactionType === "redeem" ? "Redeem" : "Buy"}</Badge>
-                      <span className="text-xs text-muted-foreground">{tx.date}</span>
+                      <span className="text-xs text-muted-foreground">{formatAssetDate(tx.date)}</span>
                     </div>
                     <div className="mt-1.5 text-sm font-mono">{fmt(tx.quantity, 4)} units @ ₹{fmt(tx.pricePerUnit, 4)}</div>
                     <div className="text-xs text-muted-foreground mt-0.5">

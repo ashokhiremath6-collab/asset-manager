@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { AlertTriangle, Loader2, Upload } from "lucide-react";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 /**
  * Shared contract-note import panel: upload a broker contract note,
@@ -160,7 +161,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
           <div key={n.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs" data-testid={`row-recent-note-${n.id}`}>
             <div className="min-w-0">
               <div className="font-medium truncate">
-                Note {n.noteNumber} · {n.tradeDate}
+                Note {n.noteNumber} · {formatAssetDate(n.tradeDate)}
                 {n.broker && <span className="text-muted-foreground font-normal"> — {n.broker}</span>}
               </div>
               <div className="text-muted-foreground">
@@ -175,7 +176,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               className="shrink-0 h-7 text-xs"
               disabled={undoMutation.isPending || n.reversed}
               onClick={() => {
-                if (confirm(`Reverse contract note ${n.noteNumber} (${n.tradeDate})? This adds compensating entries and preserves the original ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"} for audit.`)) {
+                if (confirm(`Reverse contract note ${n.noteNumber} (${formatAssetDate(n.tradeDate)})? This adds compensating entries and preserves the original ${n.tradesCount} ledger entr${n.tradesCount === 1 ? "y" : "ies"} for audit.`)) {
                   setUndoingId(n.id);
                   undoMutation.mutate(n.id);
                 }
@@ -289,8 +290,9 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
 
   const handleImport = async () => {
     if (!parsed || chosen.length === 0) return;
-    if (!noteNumber.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
-      toast({ title: "Missing details", description: "Please fill the note number and trade date (YYYY-MM-DD).", variant: "destructive" });
+    const canonicalTradeDate = assetDateToIso(tradeDate);
+    if (!noteNumber.trim() || !canonicalTradeDate) {
+      toast({ title: "Missing details", description: "Please fill the note number and trade date (DD-MM-YY).", variant: "destructive" });
       return;
     }
     setImporting(true);
@@ -304,7 +306,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         body: JSON.stringify({
           parseSessionId: parsed.parseSessionId,
           noteNumber: noteNumber.trim(),
-          tradeDate,
+          tradeDate: canonicalTradeDate,
           ...("bucket" in target ? { bucket: target.bucket } : { portfolioId: target.portfolioId }),
           entityName: entityName || null,
           selectedRowIds: chosen.map((trade) => trade.rowId),
@@ -411,8 +413,9 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
             <div className="space-y-1.5">
               <Label>Trade date</Label>
               <Input
-                type="date"
-                value={tradeDate}
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(tradeDate)}
                 onChange={(e) => setTradeDate(e.target.value)}
                 readOnly={!!parsed.tradeDate}
                 data-testid="input-trade-date"

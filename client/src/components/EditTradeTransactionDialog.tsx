@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 
 /**
  * Record-only edit of a trade ledger entry (date, quantity, price, entity).
@@ -41,10 +42,11 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
   });
 
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const canonicalTradeDate = assetDateToIso(tradeDate);
 
   const mut = useMutation({
     mutationFn: () => api.updateTradeTransaction(txn.id, {
-      tradeDate: tradeDate || undefined,
+      tradeDate: canonicalTradeDate || undefined,
       quantity: Number(quantity),
       price: price.trim() === "" ? null : Number(price),
       entityId: entityId || null,
@@ -60,7 +62,7 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
 
   const qtyNum = Number(quantity);
   const canSubmit = !!txn && isFinite(qtyNum) && qtyNum > 0 &&
-    !!tradeDate && tradeDate <= todayIst &&
+    !!canonicalTradeDate && canonicalTradeDate <= todayIst &&
     (price.trim() === "" || (isFinite(Number(price)) && Number(price) >= 0)) &&
     !mut.isPending;
 
@@ -77,7 +79,12 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
           </p>
           <div>
             <Label>Trade date</Label>
-            <Input type="date" value={tradeDate} max={todayIst} onChange={(e) => setTradeDate(e.target.value)} data-testid="input-edit-txn-date" />
+            <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(tradeDate)} onChange={(e) => setTradeDate(e.target.value)} data-testid="input-edit-txn-date" />
+            {tradeDate && (!canonicalTradeDate || canonicalTradeDate > todayIst) && (
+              <p className="text-xs text-destructive mt-1">
+                {!canonicalTradeDate ? "Enter a valid date as DD-MM-YY" : "Trade date cannot be in the future"}
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

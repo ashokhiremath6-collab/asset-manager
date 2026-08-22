@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
+import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
+import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Home, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
@@ -46,10 +47,7 @@ function annualizedIRR(
 }
 
 function fmtDate(d?: string | null) {
-  if (!d) return "—";
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return d;
-  return dt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  return formatAssetDate(d);
 }
 
 export default function RealEstate() {
@@ -506,6 +504,11 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const purchaseDateIso = purchaseDateToIso(form.purchaseDate);
+    if (form.purchaseDate.trim() && !purchaseDateIso) {
+      toast({ title: "Invalid purchase date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     if (isFuturePurchaseDate(form.purchaseDate)) {
       toast({ title: "Future date not allowed", description: "Purchase date cannot be in the future.", variant: "destructive" });
       return;
@@ -514,6 +517,7 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
     try {
       const body = {
         ...form,
+        purchaseDate: purchaseDateIso,
         entityId: form.entityId || null,
         purchasePrice: form.purchasePrice ? parseFloat(form.purchasePrice) : null,
         currentValue: form.currentValue ? parseFloat(form.currentValue) : null,
@@ -583,7 +587,8 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
         </div>
         <div>
           <Label>Purchase Date</Label>
-          <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-purchase-date" />
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.purchaseDate)} onChange={set("purchaseDate")} data-testid="input-purchase-date" />
+          {form.purchaseDate.trim() && !purchaseDateToIso(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
           {isFuturePurchaseDate(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Future date not allowed.</p>}
         </div>
         <div>
@@ -617,7 +622,7 @@ function PropertyForm({ property, onSave }: { property?: RealEstateProperty; onS
         <Label>Notes</Label>
         <Input value={form.notes} onChange={set("notes")} data-testid="input-notes" />
       </div>
-      <Button type="submit" disabled={saving || isFuturePurchaseDate(form.purchaseDate)} className="w-full" data-testid="button-save-property">
+      <Button type="submit" disabled={saving || (!!form.purchaseDate.trim() && !purchaseDateToIso(form.purchaseDate)) || isFuturePurchaseDate(form.purchaseDate)} className="w-full" data-testid="button-save-property">
         {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
         {property ? "Update Property" : "Add Property"}
       </Button>

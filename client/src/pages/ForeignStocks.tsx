@@ -19,6 +19,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
+import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -188,7 +189,7 @@ export default function ForeignStocks() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           groups: wealthParsed.groups,
-          reportDate: wealthParsed.reportDate,
+          reportDate: assetDateToIso(wealthParsed.reportDate),
           selectedGroups: Array.from(wealthSelected),
         }),
       });
@@ -379,7 +380,7 @@ export default function ForeignStocks() {
             <div className="space-y-4">
               <div className="bg-muted/40 rounded-md px-3 py-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">Report: </span>{wealthParsed.reportTitle}
-                {wealthParsed.reportDate && <span className="ml-2">· {wealthParsed.reportDate}</span>}
+                {wealthParsed.reportDate && <span className="ml-2">· {formatAssetDate(wealthParsed.reportDate)}</span>}
               </div>
               <p className="text-sm text-muted-foreground">Select which sections to import. Each will become a separate portfolio.</p>
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
@@ -636,7 +637,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
           <span className="bg-muted px-1.5 py-0.5 rounded">{portfolio.market || "US"}</span>
           <span className="bg-muted px-1.5 py-0.5 rounded">{portfolio.currency || "USD"}</span>
           {summary?.latestSnapshot && (
-            <span className="ml-auto">as of {summary.latestSnapshot.asOfDate}</span>
+            <span className="ml-auto">as of {formatAssetDate(summary.latestSnapshot.asOfDate)}</span>
           )}
         </div>
 

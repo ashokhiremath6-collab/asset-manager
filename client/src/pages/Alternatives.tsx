@@ -21,6 +21,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AltItem {
@@ -129,7 +130,10 @@ export default function Alternatives() {
     if (selected.length === 0) return;
     setImportingWr(true);
     try {
-      const res = await api.confirmAlternativesWealthRegister({ items: selected, reportDate: wrResult.reportDate });
+      const res = await api.confirmAlternativesWealthRegister({
+        items: selected,
+        reportDate: assetDateToIso(wrResult.reportDate),
+      });
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -614,7 +618,7 @@ export default function Alternatives() {
                       </td>
 
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
-                        {alt.asOfDate || "—"}
+                        {formatAssetDate(alt.asOfDate)}
                       </td>
 
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
@@ -683,7 +687,7 @@ export default function Alternatives() {
             <div className="space-y-3 mt-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge variant="outline">{wrResult.items.length} investment{wrResult.items.length !== 1 ? "s" : ""} found</Badge>
-                {wrResult.reportDate && <Badge>Report date: {wrResult.reportDate}</Badge>}
+                {wrResult.reportDate && <Badge>Report date: {formatAssetDate(wrResult.reportDate)}</Badge>}
                 <span className="text-muted-foreground">Each selected line becomes its own investment, tagged with its category and entity.</span>
               </div>
 
@@ -848,7 +852,7 @@ function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose:
 
   const saveMutation = useMutation({
     mutationFn: () => api.addPmsStatement(alt!.id, {
-      asOfDate: form.asOfDate,
+      asOfDate: assetDateToIso(form.asOfDate)!,
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
@@ -866,7 +870,7 @@ function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose:
     onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing;
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing;
 
   return (
     <Dialog open={!!alt} onOpenChange={open => { if (!open) handleClose(); }}>
@@ -903,8 +907,9 @@ function UploadStatementDialog({ alt, onClose }: { alt: AltItem | null; onClose:
               <Label className="text-xs" htmlFor="alt-stmt-asofdate">Statement date</Label>
               <Input
                 id="alt-stmt-asofdate"
-                type="date"
-                value={form.asOfDate}
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(form.asOfDate)}
                 onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
                 data-testid="input-alt-stmt-asofdate"
               />

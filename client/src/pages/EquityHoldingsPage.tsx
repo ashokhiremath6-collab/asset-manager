@@ -16,6 +16,7 @@ import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, File
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import type { EquityLineHolding } from "@shared/schema";
+import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
@@ -517,10 +518,16 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
     purchaseDate: holding?.purchaseDate || "",
     notes: holding?.notes || "",
   });
+  const canonicalPurchaseDate = assetDateToIso(form.purchaseDate);
+  const invalidPurchaseDate = !!form.purchaseDate.trim() && !canonicalPurchaseDate;
   const futurePurchaseDate = isFuturePurchaseDate(form.purchaseDate);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invalidPurchaseDate) {
+      toast({ title: "Invalid purchase date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     if (futurePurchaseDate) {
       toast({ title: "Future purchase date", description: "Purchase date cannot be in the future.", variant: "destructive" });
       return;
@@ -537,7 +544,7 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         purchaseValue: num(form.purchaseValue),
         currentValue: num(form.currentValue),
         irrPct: num(form.irrPct),
-        purchaseDate: form.purchaseDate || null,
+        purchaseDate: canonicalPurchaseDate,
         notes: form.notes || null,
       };
       const url = holding ? `${config.apiBase}/${holding.id}` : config.apiBase;
@@ -599,7 +606,8 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         </div>
         <div className="col-span-2">
           <Label>Valuation / Purchase Date</Label>
-          <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={set("purchaseDate")} data-testid="input-holding-date" />
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.purchaseDate)} onChange={set("purchaseDate")} data-testid="input-holding-date" />
+          {invalidPurchaseDate && <p className="mt-1 text-sm text-destructive">Enter a valid date as DD-MM-YY.</p>}
           {futurePurchaseDate && <p className="mt-1 text-sm text-destructive">Purchase date cannot be in the future.</p>}
         </div>
         <div className="col-span-2">
@@ -607,7 +615,7 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
           <Input value={form.notes} onChange={set("notes")} data-testid="input-holding-notes" />
         </div>
       </div>
-      <Button type="submit" disabled={saving || futurePurchaseDate} className="w-full" data-testid="button-save-holding">
+      <Button type="submit" disabled={saving || invalidPurchaseDate || futurePurchaseDate} className="w-full" data-testid="button-save-holding">
         {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
         {holding ? "Update Holding" : "Add Holding"}
       </Button>
@@ -709,9 +717,21 @@ function AddIiflStatementDialog({
 
   const handleSave = async () => {
     if (rows.length === 0) return;
+    const defaultIso = asOfDate ? assetDateToIso(asOfDate) : null;
+    if (asOfDate && (!defaultIso || defaultIso > todayIsoInIst())) {
+      toast({ title: "Invalid statement date", description: "Use DD-MM-YY and do not enter a future date.", variant: "destructive" });
+      return;
+    }
+    const payload = rows.map((row) => {
+      const rawDate = row.asOfDate || asOfDate || "";
+      return { ...row, asOfDate: rawDate ? assetDateToIso(rawDate) : null };
+    });
+    if (payload.some((row, index) => (rows[index].asOfDate || asOfDate) && (!row.asOfDate || row.asOfDate > todayIsoInIst()))) {
+      toast({ title: "Invalid holding date", description: "Every As Of date must use DD-MM-YY and cannot be in the future.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
-      const payload = rows.map((r) => ({ ...r, asOfDate: r.asOfDate || asOfDate || null }));
       const res = await fetch("/api/iifl-investments/statement", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -792,8 +812,9 @@ function AddIiflStatementDialog({
               <div className="flex items-center gap-2">
                 <label className="text-sm font-medium">Statement Date</label>
                 <input
-                  type="date"
-                  value={asOfDate}
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(asOfDate)}
                   onChange={(e) => setAsOfDate(e.target.value)}
                   className="border rounded px-2 py-1 text-sm bg-background"
                   data-testid="input-statement-date"
@@ -842,8 +863,9 @@ function AddIiflStatementDialog({
                       ))}
                       <td className="px-2 py-1.5 text-right">
                         <input
-                          type="date"
-                          value={r.asOfDate || asOfDate || ""}
+                          type="text"
+                          placeholder="DD-MM-YY"
+                          value={assetDateInputValue(r.asOfDate || asOfDate || "")}
                           onChange={(e) => updateRow(i, "asOfDate", e.target.value)}
                           className="border-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-primary rounded text-xs"
                           data-testid={`input-date-${i}`}

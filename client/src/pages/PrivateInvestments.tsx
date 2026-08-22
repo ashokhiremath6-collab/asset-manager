@@ -19,6 +19,7 @@ import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
   Plus, Landmark, Pencil, TrendingUp, TrendingDown,
   IndianRupee, ChevronDown, ChevronRight, Building2, CircleDollarSign,
@@ -184,9 +185,21 @@ export default function PrivateInvestments() {
 
   const handleConfirmImport = () => {
     if (!importData?.investments) return;
-    const selected = importData.investments.filter((_: any, i: number) => importSelected.has(i));
+    const selectedRaw = importData.investments.filter((_: any, i: number) => importSelected.has(i));
+    const selected = selectedRaw.map((investment: any) => ({
+      ...investment,
+      investmentDate: investment.investmentDate ? assetDateToIso(investment.investmentDate) : null,
+      exitDate: investment.exitDate ? assetDateToIso(investment.exitDate) : null,
+    }));
     if (selected.length === 0) {
       toast({ title: "No investments selected", variant: "destructive" });
+      return;
+    }
+    if (selected.some((investment: any, index: number) =>
+      (selectedRaw[index].investmentDate && !investment.investmentDate) ||
+      (selectedRaw[index].exitDate && !investment.exitDate)
+    )) {
+      toast({ title: "Invalid imported date", description: "Review the investment and exit dates before saving.", variant: "destructive" });
       return;
     }
     importMutation.mutate(selected);
@@ -210,19 +223,25 @@ export default function PrivateInvestments() {
   };
 
   const handleSubmit = () => {
+    const investmentDate = form.investmentDate ? assetDateToIso(form.investmentDate) : null;
+    const exitDate = form.exitDate ? assetDateToIso(form.exitDate) : null;
+    if ((form.investmentDate && !investmentDate) || (form.exitDate && !exitDate)) {
+      toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     const payload: any = {
       companyName: form.companyName,
       entityId: form.entityId || null,
       sector: form.sector || null,
       stage: form.stage || null,
       instrumentType: form.instrumentType || null,
-      investmentDate: form.investmentDate || null,
+      investmentDate,
       amountInvested: form.amountInvested ? parseFloat(form.amountInvested) : null,
       currentValuation: form.currentValuation ? parseFloat(form.currentValuation) : null,
       stakePct: form.stakePct ? parseFloat(form.stakePct) : null,
       currency: form.currency || "INR",
       status: form.status || "Active",
-      exitDate: form.exitDate || null,
+      exitDate,
       exitAmount: form.exitAmount ? parseFloat(form.exitAmount) : null,
       notes: form.notes || null,
       contactPerson: form.contactPerson || null,
@@ -408,8 +427,9 @@ export default function PrivateInvestments() {
                 <Label>Investment Date</Label>
                 <Input
                   data-testid="input-pi-date"
-                  type="date"
-                  value={form.investmentDate}
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(form.investmentDate)}
                   onChange={(e) => setForm({ ...form, investmentDate: e.target.value })}
                 />
               </div>
@@ -476,8 +496,9 @@ export default function PrivateInvestments() {
                     <Label>Exit Date</Label>
                     <Input
                       data-testid="input-pi-exit-date"
-                      type="date"
-                      value={form.exitDate}
+                      type="text"
+                      placeholder="DD-MM-YY"
+                      value={assetDateInputValue(form.exitDate)}
                       onChange={(e) => setForm({ ...form, exitDate: e.target.value })}
                     />
                   </div>
@@ -546,7 +567,7 @@ export default function PrivateInvestments() {
               <div className="flex items-center justify-between">
                 <p className="text-sm text-muted-foreground">
                   Found <span className="font-semibold text-foreground">{importData.count}</span> private investments
-                  {importData.asOfDate && <span> as of {importData.asOfDate}</span>}
+                  {importData.asOfDate && <span> as of {formatAssetDate(importData.asOfDate)}</span>}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {importSelected.size} of {importData.count} selected
@@ -845,7 +866,7 @@ export default function PrivateInvestments() {
                                 {inv.sector && <span className="text-[10px] text-muted-foreground ml-1.5">{inv.sector}</span>}
                               </div>
                               {inv.investmentDate && (
-                                <span className="text-[10px] text-muted-foreground">{inv.investmentDate}</span>
+                                <span className="text-[10px] text-muted-foreground">{formatAssetDate(inv.investmentDate)}</span>
                               )}
                             </TableCell>
                             <TableCell>

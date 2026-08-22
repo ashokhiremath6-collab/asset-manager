@@ -17,7 +17,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
-import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
+import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
+import { assetDateInputValue, assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
 import {
   Plus, Pencil, RefreshCw, Loader2,
   IndianRupee, TrendingUp, Clock, Shield, PieChart,
@@ -305,9 +306,17 @@ export default function DebtFunds() {
 
   const handleImportConfirm = async () => {
     if (!importPreview?.funds?.length) return;
+    const fundsToImport = importPreview.funds.map((fund: any) => ({
+      ...fund,
+      purchaseDate: fund.purchaseDate ? assetDateToIso(fund.purchaseDate) : null,
+    }));
+    if (fundsToImport.some((fund: any, index: number) => importPreview.funds[index].purchaseDate && !fund.purchaseDate)) {
+      toast({ title: "Invalid purchase date", description: "Review the imported dates before saving.", variant: "destructive" });
+      return;
+    }
     setConfirming(true);
     try {
-      const confirmRes = await fetch("/api/debt-funds/import-confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ funds: importPreview.funds }) });
+      const confirmRes = await fetch("/api/debt-funds/import-confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ funds: fundsToImport }) });
       if (!confirmRes.ok) { const e = await confirmRes.json().catch(() => ({ message: "Import failed" })); throw new Error(e.message); }
       const res = await confirmRes.json();
       queryClient.invalidateQueries({ queryKey: ["debt-funds"] });
@@ -394,6 +403,11 @@ export default function DebtFunds() {
   };
 
   const handleSubmit = () => {
+    const purchaseDateIso = purchaseDateToIso(form.purchaseDate);
+    if (form.purchaseDate.trim() && !purchaseDateIso) {
+      toast({ title: "Invalid purchase date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     if (isFuturePurchaseDate(form.purchaseDate)) {
       toast({ title: "Future date not allowed", description: "Purchase date cannot be in the future.", variant: "destructive" });
       return;
@@ -410,7 +424,7 @@ export default function DebtFunds() {
       currentValue: parseFloat(form.currentValue) || 0,
       units: form.units ? parseFloat(form.units) : null,
       nav: form.nav ? parseFloat(form.nav) : null,
-      purchaseDate: form.purchaseDate || null,
+      purchaseDate: purchaseDateIso,
       ytm: form.ytm ? parseFloat(form.ytm) : null,
       modifiedDuration: form.modifiedDuration ? parseFloat(form.modifiedDuration) : null,
       averageMaturity: form.averageMaturity ? parseFloat(form.averageMaturity) : null,
@@ -497,7 +511,7 @@ export default function DebtFunds() {
       quantity: f.units ?? null,
       avgCost: null,
       marketPrice: f.nav ?? null,
-      priceDate: f.updatedAt ? new Date(f.updatedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null,
+      priceDate: f.updatedAt ? formatAssetTimestamp(f.updatedAt) : null,
       purchaseDate: f.purchaseDate ?? null,
       purchaseValue: invested,
       currentValue: f.currentValue ?? null,
@@ -686,7 +700,7 @@ export default function DebtFunds() {
                   <div className="font-semibold">CAS-Imported Debt Fund Holdings</div>
                   <div className="text-xs text-muted-foreground mt-0.5">
                     {casHoldingsList.length} funds · Total: {fmtCurrency(casTotalValue)}
-                    {casHoldings?.asOfDate && <span className="ml-2">as of {casHoldings.asOfDate}</span>}
+                    {casHoldings?.asOfDate && <span className="ml-2">as of {formatAssetDate(casHoldings.asOfDate)}</span>}
                   </div>
                 </div>
               </div>
@@ -910,7 +924,7 @@ export default function DebtFunds() {
                                   </div>
                                   <div>
                                     <div className="text-xs text-muted-foreground">Purchase Date</div>
-                                    <div className="text-sm">{f.purchaseDate || "—"}</div>
+                                    <div className="text-sm">{formatAssetDate(f.purchaseDate)}</div>
                                   </div>
                                   <div>
                                     <div className="text-xs text-muted-foreground">Exit Load</div>
@@ -1335,7 +1349,7 @@ export default function DebtFunds() {
                         <span>·</span>
                         <span>{singleFundBorrowers.holdings.length} instruments</span>
                         {singleFundBorrowers.portfolioDate && (
-                          <Badge variant="outline" className="text-[10px] ml-auto">Portfolio as of {singleFundBorrowers.portfolioDate}</Badge>
+                          <Badge variant="outline" className="text-[10px] ml-auto">Portfolio as of {formatAssetDate(singleFundBorrowers.portfolioDate)}</Badge>
                         )}
                       </div>
                       <div className="overflow-auto max-h-[calc(100vh-300px)]">
@@ -1400,7 +1414,7 @@ export default function DebtFunds() {
                       <div className="px-4 py-2 border-b border-border/40 flex items-center gap-3 text-xs text-muted-foreground">
                         <span>{allBorrowersResult.length} unique issuers across {funds.length} fund{funds.length !== 1 ? "s" : ""}</span>
                         {allBorrowersDate && (
-                          <Badge variant="outline" className="text-[10px]">Latest: {allBorrowersDate}</Badge>
+                          <Badge variant="outline" className="text-[10px]">Latest: {formatAssetDate(allBorrowersDate)}</Badge>
                         )}
                         <Button size="sm" variant="ghost" className="ml-auto h-6 text-[10px] px-2" onClick={handleFetchAllBorrowers} data-testid="button-refresh-all-borrowers">
                           <RefreshCw className="h-3 w-3 mr-1" /> Refresh
@@ -1520,7 +1534,8 @@ export default function DebtFunds() {
               </div>
               <div>
                 <Label>Purchase Date</Label>
-                <Input type="date" max={todayIsoInIst()} value={form.purchaseDate} onChange={e => setForm(f => ({ ...f, purchaseDate: e.target.value }))} data-testid="input-purchase-date" />
+                 <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.purchaseDate)} onChange={e => setForm(f => ({ ...f, purchaseDate: e.target.value }))} data-testid="input-purchase-date" />
+                 {form.purchaseDate.trim() && !purchaseDateToIso(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
                 {isFuturePurchaseDate(form.purchaseDate) && <p className="mt-1 text-xs text-destructive">Future date not allowed.</p>}
               </div>
             </div>
@@ -1604,7 +1619,7 @@ export default function DebtFunds() {
               </Button>
             )}
             <Button variant="outline" onClick={() => { setShowDialog(false); setEditId(null); setForm(EMPTY_FORM); }} data-testid="button-cancel">Cancel</Button>
-            <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || isFuturePurchaseDate(form.purchaseDate) || createMutation.isPending || updateMutation.isPending}
+             <Button onClick={handleSubmit} disabled={!form.fundName || !form.investedAmount || !form.currentValue || (!!form.purchaseDate.trim() && !purchaseDateToIso(form.purchaseDate)) || isFuturePurchaseDate(form.purchaseDate) || createMutation.isPending || updateMutation.isPending}
               data-testid="button-submit-fund">
               {(createMutation.isPending || updateMutation.isPending) && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
               {editId ? "Update" : "Add Fund"}
@@ -1654,7 +1669,7 @@ export default function DebtFunds() {
                 </div>
                 <div>
                   <Label>Date (optional)</Label>
-                  <Input type="date" value={redeemForm.tradeDate}
+                  <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(redeemForm.tradeDate)}
                     onChange={e => setRedeemForm(s => ({ ...s, tradeDate: e.target.value }))}
                     data-testid="input-redeem-date" />
                 </div>
@@ -1667,7 +1682,7 @@ export default function DebtFunds() {
           <DialogFooter>
             <Button variant="outline" onClick={() => { setRedeemFund(null); setRedeemForm({ mode: "amount", units: "", amount: "", nav: "", tradeDate: "", full: false }); }} data-testid="button-redeem-cancel">Cancel</Button>
             <Button
-              disabled={redeemMutation.isPending || (!redeemForm.full && !redeemForm.amount && !redeemForm.units)}
+              disabled={redeemMutation.isPending || (!!redeemForm.tradeDate && !assetDateToIso(redeemForm.tradeDate)) || (!redeemForm.full && !redeemForm.amount && !redeemForm.units)}
               onClick={() => redeemFund && redeemMutation.mutate({
                 id: redeemFund.id,
                 data: {
@@ -1675,7 +1690,7 @@ export default function DebtFunds() {
                   units: redeemForm.full ? undefined : (redeemForm.units || undefined),
                   amount: redeemForm.full ? undefined : (redeemForm.amount || undefined),
                   nav: redeemForm.nav || undefined,
-                  tradeDate: redeemForm.tradeDate || undefined,
+                  tradeDate: assetDateToIso(redeemForm.tradeDate) || undefined,
                 },
               })}
               data-testid="button-redeem-confirm">
@@ -1706,7 +1721,7 @@ export default function DebtFunds() {
             <div className="space-y-4">
               <div className="flex items-center gap-4 text-sm">
                 <Badge variant="outline">{importPreview.totalFunds} fund(s) found</Badge>
-                {importPreview.asOfDate && <span className="text-muted-foreground">As of: {importPreview.asOfDate}</span>}
+                {importPreview.asOfDate && <span className="text-muted-foreground">As of: {formatAssetDate(importPreview.asOfDate)}</span>}
               </div>
               {importPreview.errors?.length > 0 && (
                 <div className="bg-amber-500/10 border border-amber-500/20 rounded-md p-3 text-sm text-amber-700">

@@ -25,6 +25,7 @@ import {
   snapshotDateToIso,
   sortSnapshotsByStatementDate,
 } from "@shared/snapshot-date";
+import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -308,7 +309,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       toast({
         title: uploadMode === "historical" ? "Historical snapshot saved" : "Snapshot imported successfully",
         description: uploadMode === "historical"
-          ? `${preview.totalHoldings} holdings saved as of ${canonicalDate}. Your newer current snapshot was not replaced.`
+          ? `${preview.totalHoldings} holdings saved as of ${formatAssetDate(canonicalDate)}. Your newer current snapshot was not replaced.`
           : `${preview.totalHoldings} holdings saved`,
       });
       setShowUpload(false);
@@ -421,7 +422,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             >
               <CalendarPlus className="mr-2 h-4 w-4" />
               {suggestedHistoricalDate
-                ? `Upload as of ${suggestedHistoricalDate}`
+                ? `Upload as of ${formatAssetDate(suggestedHistoricalDate)}`
                 : "Upload Historical Snapshot"}
             </Button>
           )}
@@ -443,7 +444,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <SelectContent>
                   {orderedSnapshots.map((s: any) => (
                     <SelectItem key={s.id} value={s.id}>
-                      {s.asOfDate} — {s.sourceName || "Upload"}
+                      {formatAssetDate(s.asOfDate)} — {s.sourceName || "Upload"}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -892,7 +893,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <div className="space-y-4">
               <div className="flex items-center gap-4">
                 <Badge variant="outline">{preview.totalHoldings} holdings detected</Badge>
-                {preview.asOfDate && <Badge variant="secondary">Detected: {preview.asOfDate}</Badge>}
+                {preview.asOfDate && <Badge variant="secondary">Detected: {formatAssetDate(preview.asOfDate)}</Badge>}
                 {preview.errors?.length > 0 && (
                   <Badge variant="destructive">{preview.errors.length} warnings</Badge>
                 )}
@@ -903,14 +904,14 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 </label>
                 <Input
                   id="snapshot-as-of-date"
-                  type="date"
-                  value={snapshotDate}
-                  max={todayIso}
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(snapshotDate)}
                   onChange={(event) => setSnapshotDate(event.target.value)}
                   className="w-[220px]"
                   data-testid="input-snapshot-as-of-date"
                 />
-                {uploadMode === "historical" && snapshotDate !== latestFinancialYearEnd && (
+                {uploadMode === "historical" && snapshotDateToIso(snapshotDate) !== latestFinancialYearEnd && (
                   <Button
                     type="button"
                     variant="link"
@@ -919,7 +920,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     onClick={() => setSnapshotDate(latestFinancialYearEnd)}
                     data-testid="button-use-financial-year-end"
                   >
-                    Use latest financial year-end: {latestFinancialYearEnd}
+                    Use latest financial year-end: {formatAssetDate(latestFinancialYearEnd)}
                   </Button>
                 )}
                 <p className="text-xs text-muted-foreground">
@@ -927,7 +928,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     ? "This creates a dated historical snapshot. A newer current snapshot will remain your default view."
                     : "Confirm the statement date detected from the uploaded file."}
                 </p>
-                {(!snapshotDateToIso(snapshotDate) || snapshotDate > todayIso) && (
+                {(!snapshotDateToIso(snapshotDate) || snapshotDateToIso(snapshotDate)! > todayIso) && (
                   <p className="text-xs text-destructive flex items-center gap-1">
                     <AlertTriangle className="size-3.5" />
                     Enter a real statement date that is not in the future.
@@ -986,7 +987,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
             <Button variant="outline" onClick={() => setShowUpload(false)}>Cancel</Button>
             <Button
               onClick={handleConfirmImport}
-              disabled={uploading || !snapshotDateToIso(snapshotDate) || snapshotDate > todayIso}
+              disabled={
+                uploading ||
+                !snapshotDateToIso(snapshotDate) ||
+                snapshotDateToIso(snapshotDate)! > todayIso
+              }
               data-testid="button-confirm-import"
             >
               {uploading ? "Saving..." : "Confirm Import"}

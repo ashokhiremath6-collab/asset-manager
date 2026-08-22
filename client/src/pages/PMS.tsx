@@ -21,6 +21,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -147,7 +148,10 @@ export default function PMS() {
     if (selected.length === 0) return;
     setImportingWr(true);
     try {
-      const res = await api.confirmPmsWealthRegister({ mandates: selected, reportDate: wrResult.reportDate });
+      const res = await api.confirmPmsWealthRegister({
+        mandates: selected,
+        reportDate: assetDateToIso(wrResult.reportDate),
+      });
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -646,7 +650,7 @@ export default function PMS() {
 
                       {/* As of date */}
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
-                        {pms.asOfDate || "—"}
+                        {formatAssetDate(pms.asOfDate)}
                       </td>
 
                       {/* Actions */}
@@ -718,7 +722,7 @@ export default function PMS() {
             <div className="space-y-3 mt-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge variant="outline">{wrResult.mandates.length} PMS mandate{wrResult.mandates.length !== 1 ? "s" : ""} found</Badge>
-                {wrResult.reportDate && <Badge>Report date: {wrResult.reportDate}</Badge>}
+                {wrResult.reportDate && <Badge>Report date: {formatAssetDate(wrResult.reportDate)}</Badge>}
                 <span className="text-muted-foreground">Each selected mandate becomes its own PMS portfolio.</span>
               </div>
 
@@ -906,10 +910,15 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
 
   const handleSave = async () => {
     if (!data) return;
+    const asOfDateIso = assetDateToIso(form.asOfDate);
+    if (!asOfDateIso) {
+      toast({ title: "Invalid statement date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     setSaving(true);
     try {
       const figures = {
-        asOfDate: form.asOfDate,
+        asOfDate: asOfDateIso,
         invested: form.invested === "" ? null : Number(form.invested),
         currentValue: Number(form.currentValue),
         irrPct: form.irrPct === "" ? null : Number(form.irrPct),
@@ -932,7 +941,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
       queryClient.invalidateQueries({ queryKey: ["pms-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: "Statement saved", description: `${label} updated as on ${form.asOfDate}.` });
+      toast({ title: "Statement saved", description: `${label} updated as on ${formatAssetDate(asOfDateIso)}.` });
       onClose();
     } catch (err: any) {
       toast({ title: "Error saving statement", description: err.message, variant: "destructive" });
@@ -943,7 +952,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
 
   const canSave =
     form.currentValue !== "" && Number(form.currentValue) > 0 &&
-    /^\d{4}-\d{2}-\d{2}$/.test(form.asOfDate) &&
+    !!assetDateToIso(form.asOfDate) &&
     (targetId !== "__new__" ? !!targetId : (newName.trim() !== "" && !!newEntityId));
 
   return (
@@ -1001,7 +1010,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1 col-span-2">
               <Label className="text-xs">Statement date</Label>
-              <Input type="date" value={form.asOfDate} onChange={e => setForm({ ...form, asOfDate: e.target.value })} data-testid="input-stmt-import-asofdate" />
+              <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.asOfDate)} onChange={e => setForm({ ...form, asOfDate: e.target.value })} data-testid="input-stmt-import-asofdate" />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Invested (₹)</Label>
@@ -1078,7 +1087,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
 
   const saveMutation = useMutation({
     mutationFn: () => api.addPmsStatement(pms!.id, {
-      asOfDate: form.asOfDate,
+      asOfDate: assetDateToIso(form.asOfDate)!,
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
@@ -1096,7 +1105,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
     onError: (err: any) => toast({ title: "Error saving statement", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && form.asOfDate !== "" && !parsing;
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing;
 
   return (
     <Dialog open={!!pms} onOpenChange={open => { if (!open) handleClose(); }}>
@@ -1133,8 +1142,9 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               <Label className="text-xs" htmlFor="stmt-asofdate">Statement date</Label>
               <Input
                 id="stmt-asofdate"
-                type="date"
-                value={form.asOfDate}
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(form.asOfDate)}
                 onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
                 data-testid="input-stmt-asofdate"
               />

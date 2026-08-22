@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { useToast } from "@/hooks/use-toast";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
   Plus, Pencil, TrendingUp,
   IndianRupee, ChevronDown, ChevronRight, CircleDollarSign,
@@ -179,9 +180,21 @@ export default function PrivateEquity() {
 
   const handleConfirmImport = () => {
     if (!importData?.funds) return;
-    const selected = importData.funds.filter((_: any, i: number) => importSelected.has(i));
+    const selectedRaw = importData.funds.filter((_: any, i: number) => importSelected.has(i));
+    const selected = selectedRaw.map((fund: any) => ({
+      ...fund,
+      investmentDate: fund.investmentDate ? assetDateToIso(fund.investmentDate) : null,
+      maturityDate: fund.maturityDate ? assetDateToIso(fund.maturityDate) : null,
+    }));
     if (selected.length === 0) {
       toast({ title: "No funds selected", variant: "destructive" });
+      return;
+    }
+    if (selected.some((fund: any, index: number) =>
+      (selectedRaw[index].investmentDate && !fund.investmentDate) ||
+      (selectedRaw[index].maturityDate && !fund.maturityDate)
+    )) {
+      toast({ title: "Invalid imported date", description: "Review the investment and maturity dates before saving.", variant: "destructive" });
       return;
     }
     importMutation.mutate(selected);
@@ -247,6 +260,12 @@ export default function PrivateEquity() {
   };
 
   const handleSubmit = () => {
+    const investmentDate = form.investmentDate ? assetDateToIso(form.investmentDate) : null;
+    const maturityDate = form.maturityDate ? assetDateToIso(form.maturityDate) : null;
+    if ((form.investmentDate && !investmentDate) || (form.maturityDate && !maturityDate)) {
+      toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     const payload: any = {
       fundName: form.fundName.trim(),
       entityId: form.entityId || null,
@@ -260,8 +279,8 @@ export default function PrivateEquity() {
       irr: form.irr ? parseFloat(form.irr) : null,
       currency: form.currency,
       status: form.status,
-      investmentDate: form.investmentDate || null,
-      maturityDate: form.maturityDate || null,
+      investmentDate,
+      maturityDate,
       notes: form.notes.trim() || null,
     };
     if (!payload.fundName) {
@@ -487,8 +506,9 @@ export default function PrivateEquity() {
               <div>
                 <Label>Investment Date</Label>
                 <Input
-                  type="date"
-                  value={form.investmentDate}
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(form.investmentDate)}
                   onChange={e => setForm(f => ({ ...f, investmentDate: e.target.value }))}
                   data-testid="input-pe-invest-date"
                 />
@@ -496,8 +516,9 @@ export default function PrivateEquity() {
               <div>
                 <Label>Maturity / End Date</Label>
                 <Input
-                  type="date"
-                  value={form.maturityDate}
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(form.maturityDate)}
                   onChange={e => setForm(f => ({ ...f, maturityDate: e.target.value }))}
                   data-testid="input-pe-maturity-date"
                 />
@@ -549,7 +570,7 @@ export default function PrivateEquity() {
               <div className="flex items-center justify-between">
                 <p className="text-sm text-muted-foreground">
                   Found <span className="font-semibold text-foreground">{importData.count}</span> PE funds
-                  {importData.asOfDate && <span> as of {importData.asOfDate}</span>}
+                  {importData.asOfDate && <span> as of {formatAssetDate(importData.asOfDate)}</span>}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {importSelected.size} of {importData.count} selected
@@ -841,7 +862,7 @@ export default function PrivateEquity() {
                               {fund.fundManager && <span className="text-[10px] text-muted-foreground ml-1.5">{fund.fundManager}</span>}
                             </div>
                             {fund.investmentDate && (
-                              <span className="text-[10px] text-muted-foreground">{fund.investmentDate}</span>
+                              <span className="text-[10px] text-muted-foreground">{formatAssetDate(fund.investmentDate)}</span>
                             )}
                           </TableCell>
                           <TableCell>

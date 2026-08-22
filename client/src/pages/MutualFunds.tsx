@@ -18,6 +18,7 @@ import { Plus, Building2, ArrowRight, Trash2, Upload, Camera, CheckCircle, Users
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
 
 function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; onResolve: (item: any, action: string, entityId?: string) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -31,9 +32,9 @@ function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate 
   return <section className="space-y-4" data-testid="mf-reconciliation-workspace">
     <div className="flex items-end justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">MF Central control room</p><h2 className="text-xl font-semibold tracking-tight">Reconciliation status</h2></div><Link href="/cas-import" className="text-sm font-medium text-primary hover:underline">Import a new CAS</Link></div>
     {loading ? <Card><CardContent className="py-8 text-sm text-muted-foreground">Loading reconciliation history...</CardContent></Card> : <div className="grid gap-3 md:grid-cols-[1.2fr_1fr_1fr]">
-      <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="p-4"><p className="text-xs text-muted-foreground">Family coverage</p><div className="mt-2 flex items-baseline gap-2"><span className="text-3xl font-semibold">{counts.matched ?? counts.MATCHED ?? 0}</span><span className="text-sm text-muted-foreground">folios matched</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${(counts.total || items.length) ? Math.round(((counts.matched || counts.MATCHED || 0) / (counts.total || items.length)) * 100) : 0}%` }} /></div><p className="mt-2 text-xs text-muted-foreground">{openItems.length} open exception{openItems.length === 1 ? "" : "s"} · {latest ? new Date(latest.createdAt).toLocaleDateString("en-IN") : "No runs yet"}</p></CardContent></Card>
+      <Card className="border-primary/20 bg-primary/[0.035]"><CardContent className="p-4"><p className="text-xs text-muted-foreground">Family coverage</p><div className="mt-2 flex items-baseline gap-2"><span className="text-3xl font-semibold">{counts.matched ?? counts.MATCHED ?? 0}</span><span className="text-sm text-muted-foreground">folios matched</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${(counts.total || items.length) ? Math.round(((counts.matched || counts.MATCHED || 0) / (counts.total || items.length)) * 100) : 0}%` }} /></div><p className="mt-2 text-xs text-muted-foreground">{openItems.length} open exception{openItems.length === 1 ? "" : "s"} · {latest ? formatAssetTimestamp(latest.createdAt) : "No runs yet"}</p></CardContent></Card>
       <Card><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">Entity coverage</CardTitle></CardHeader><CardContent className="p-4 pt-1 space-y-2">{entities.map((e: any) => { const row = coverage.find((c: any) => String(c.entityId) === String(e.id)); const checked = row?.reconciled === true; return <div key={e.id} className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{e.name}</span><div className="flex items-center gap-1.5"><Badge variant={checked ? "default" : "outline"}>{checked ? "Checked" : "Never checked"}</Badge>{row?.openExceptionCount > 0 && <Badge variant="destructive">{row.openExceptionCount} open</Badge>}</div></div>; })}{!entities.length && <p className="text-xs text-muted-foreground">Add entities to track folio coverage.</p>}</CardContent></Card>
-      <Card><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">Recent runs</CardTitle></CardHeader><CardContent className="p-4 pt-1 space-y-2">{runs.slice(0, 4).map((r: any) => <div key={r.id} className="flex items-center justify-between text-sm"><div><div className="font-medium">{r.holderName || r.sourceFileName || "CAS statement"}</div><div className="text-xs text-muted-foreground">{r.statementDate || new Date(r.createdAt).toLocaleDateString("en-IN")}</div></div><Badge variant="outline">{r.status || "Complete"}</Badge></div>)}{!runs.length && <p className="text-xs text-muted-foreground">No reconciliation runs yet.</p>}</CardContent></Card>
+      <Card><CardHeader className="p-4 pb-2"><CardTitle className="text-sm">Recent runs</CardTitle></CardHeader><CardContent className="p-4 pt-1 space-y-2">{runs.slice(0, 4).map((r: any) => <div key={r.id} className="flex items-center justify-between text-sm"><div><div className="font-medium">{r.holderName || r.sourceFileName || "CAS statement"}</div><div className="text-xs text-muted-foreground">{r.statementDate ? formatAssetDate(r.statementDate) : formatAssetTimestamp(r.createdAt)}</div></div><Badge variant="outline">{r.status || "Complete"}</Badge></div>)}{!runs.length && <p className="text-xs text-muted-foreground">No reconciliation runs yet.</p>}</CardContent></Card>
     </div>}
     {openItems.length > 0 && <Card><CardHeader className="p-4 pb-3"><CardTitle className="flex items-center gap-2 text-sm"><AlertTriangle className="size-4 text-amber-600" />Open exceptions <Badge variant="secondary">{openItems.length}</Badge></CardTitle></CardHeader><CardContent className="p-0"><div className="divide-y">{openItems.slice(0, 12).map((item: any) => { const assignedId = item.assignedEntityId || item.entityId; return <div key={item.id} className="flex flex-col gap-3 p-4 md:flex-row md:items-center md:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{item.schemeName || "Unknown scheme"}</span><Badge variant="outline" className={statusClass(item.comparisonStatus)}>{statusLabel(item.comparisonStatus)}</Badge></div><p className="mt-1 truncate text-xs text-muted-foreground">{item.entityName || "Unassigned"} · Folio {item.folioNo || "—"} · {item.sourceIsin || "ISIN unavailable"}</p></div><div className="flex flex-wrap gap-2"><Select value={assignedId || "none"} onValueChange={value => value !== "none" && onResolve(item, "ASSIGN", value)}><SelectTrigger data-testid={`select-exception-entity-${item.id}`} className="h-8 w-[190px] text-xs"><SelectValue placeholder="Assign existing entity" /></SelectTrigger><SelectContent><SelectItem value="none">Assign existing entity</SelectItem>{entities.map((e: any) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select><Button data-testid={`button-create-entity-${item.id}`} size="sm" variant="outline" onClick={() => onCreate(item)}>New entity</Button><Button data-testid={`button-ignore-exception-${item.id}`} size="sm" variant="ghost" onClick={() => onResolve(item, "IGNORE")}>Ignore</Button>{(item.comparisonStatus === "MISSING" || item.comparisonStatus === "DIFFERENT") && assignedId && <Button data-testid={`button-apply-exception-${item.id}`} size="sm" onClick={() => onResolve(item, "APPLY")}>Apply to holdings</Button>}</div></div>; })}</div></CardContent></Card>}
   </section>;
@@ -254,6 +255,17 @@ export default function MutualFunds() {
 
   const handleBulkConfirm = async () => {
     if (!bulkPreview) return;
+    const canonicalAsOfDate = bulkPreview.asOfDate
+      ? assetDateToIso(bulkPreview.asOfDate)
+      : null;
+    if (bulkPreview.asOfDate && !canonicalAsOfDate) {
+      toast({
+        title: "Invalid statement date",
+        description: "The imported statement date could not be read.",
+        variant: "destructive",
+      });
+      return;
+    }
     setConfirming(true);
     try {
       const cleanedGroups: Record<string, any[]> = {};
@@ -267,7 +279,7 @@ export default function MutualFunds() {
       }
       const result = await api.bulkMfConfirm({
         entityGroups: cleanedGroups,
-        asOfDate: bulkPreview.asOfDate,
+        asOfDate: canonicalAsOfDate,
         sourceName: importSource,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
@@ -605,7 +617,7 @@ export default function MutualFunds() {
                       ? "Live AMFI NAVs are unavailable. Values marked “Statement value” remain at their last imported statement price."
                       : liveHoldings === 0
                         ? "No holdings in this view could be safely priced from the current AMFI NAV feed. Values remain at their last imported statement price."
-                        : `The newest live AMFI NAV in this view is from ${latestLiveNavDate || "an unknown date"}, which is older than expected. Statement fallbacks have not been force-matched.`}
+                        : `The newest live AMFI NAV in this view is from ${latestLiveNavDate ? formatAssetDate(latestLiveNavDate) : "an unknown date"}, which is older than expected. Statement fallbacks have not been force-matched.`}
                   </span>
                 </div>
               )}
@@ -804,7 +816,7 @@ export default function MutualFunds() {
                   {(Object.values(bulkPreview.entityGroups || {}).flat() as any[]).filter((h: any) => !h.excluded).length} fund schemes
                 </Badge>
                 {bulkPreview.asOfDate && (
-                  <Badge variant="secondary">As of {bulkPreview.asOfDate}</Badge>
+                  <Badge variant="secondary">As of {formatAssetDate(bulkPreview.asOfDate)}</Badge>
                 )}
               </div>
 
@@ -1060,7 +1072,7 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
           <span className="bg-muted px-1.5 py-0.5 rounded">{fund.market || "India"}</span>
           <span className="bg-muted px-1.5 py-0.5 rounded">{fund.currency || "INR"}</span>
           {summary?.latestSnapshot && (
-            <span className="ml-auto">as of {summary.latestSnapshot.asOfDate}</span>
+            <span className="ml-auto">as of {formatAssetDate(summary.latestSnapshot.asOfDate)}</span>
           )}
         </div>
 

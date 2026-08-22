@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Camera, Search, Save, ChevronDown, ChevronRight } from "lucide-react";
+import { assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 export default function MFConsolidated() {
   const { toast } = useToast();
@@ -85,7 +86,7 @@ export default function MFConsolidated() {
 
       await api.createMfSnapshot({
         name: snapshotName.trim(),
-        snapshotDate: consolidated?.asOfDate || new Date().toISOString().split("T")[0],
+        snapshotDate: assetDateToIso(consolidated?.asOfDate) || new Date().toISOString().split("T")[0],
         notes: `Consolidated snapshot across ${consolidated?.portfolioCount} portfolios, ${consolidated?.totalSchemes} schemes`,
         funds,
       });
@@ -133,10 +134,10 @@ export default function MFConsolidated() {
             All Mutual Funds — Consolidated
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
-            {consolidated?.portfolioCount} portfolios · {consolidated?.totalSchemes} schemes · as of {consolidated?.asOfDate}
+            {consolidated?.portfolioCount} portfolios · {consolidated?.totalSchemes} schemes · as of {formatAssetDate(consolidated?.asOfDate)}
           </p>
         </div>
-        <Button onClick={() => { setSnapshotName(`MF Snapshot ${consolidated?.asOfDate || ""}`); setShowSnapshot(true); }} data-testid="button-save-mf-snapshot">
+        <Button onClick={() => { setSnapshotName(`MF Snapshot ${formatAssetDate(consolidated?.asOfDate, "")}`); setShowSnapshot(true); }} data-testid="button-save-mf-snapshot">
           <Save className="size-4 mr-2" /> Save as Snapshot
         </Button>
       </div>

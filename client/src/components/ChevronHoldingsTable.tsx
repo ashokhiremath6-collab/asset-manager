@@ -3,7 +3,8 @@ import { ChevronDown, ChevronRight, MoreVertical, Pencil, Trash2 } from "lucide-
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
+import { isFuturePurchaseDate, purchaseDateToIso, todayIsoInIst } from "@/lib/purchaseDate";
+import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -124,9 +125,9 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
   const cur = row.currency || "INR";
   const gain = row.gainValue ?? ((row.currentValue ?? 0) - (row.purchaseValue ?? 0));
   const fields: Array<[string, React.ReactNode]> = [
-    [purchaseDateLabel, row.purchaseDate || "—"],
+    [purchaseDateLabel, formatAssetDate(row.purchaseDate)],
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
-    ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${row.priceDate})` : ""}` : "—"],
+    ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}` : "—"],
     ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
     ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
       ? <span className={posNeg(gain)}>{fmtMoneyFull(gain, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span> : "—"],
@@ -210,7 +211,7 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
               <tbody>
                 {trades.map((t: any) => (
                   <tr key={t.id} className="border-b border-border/20 last:border-0">
-                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{t.tradeDate}</td>
+                    <td className="py-1 pr-2 font-mono whitespace-nowrap">{formatAssetDate(t.tradeDate)}</td>
                     <td className="py-1 pr-2">{t.action === "BUY" ? "Purchase" : "Redemption / Sale"}</td>
                     <td className="py-1 pr-2 text-right font-mono" data-private>{t.quantity != null ? Number(t.quantity).toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</td>
                     <td className="py-1 pr-2 text-right font-mono" data-private>{t.price != null ? Number(t.price).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</td>
@@ -286,7 +287,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
     const m: Record<string, string> = {};
     for (const f of fields) {
       const v = (row as any)[f.key];
-      m[f.key] = v == null ? "" : String(v);
+      m[f.key] = f.key === "purchaseDate" ? assetDateInputValue(v) : v == null ? "" : String(v);
     }
     return m;
   }, [row, fields]);
@@ -317,6 +318,18 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
       } else if (f.key === "name") {
         if (!raw) { toast({ title: "Name cannot be empty", variant: "destructive" }); return; }
         body[f.apiKey] = raw;
+      } else if (f.key === "purchaseDate") {
+        if (!raw) { body[f.apiKey] = null; continue; }
+        const iso = purchaseDateToIso(raw);
+        if (!iso) {
+          toast({ title: "Enter a valid date", description: "Use DD-MM-YY.", variant: "destructive" });
+          return;
+        }
+        if (iso > todayIsoInIst()) {
+          toast({ title: "Future purchase date", description: "Purchase date cannot be in the future.", variant: "destructive" });
+          return;
+        }
+        body[f.apiKey] = iso;
       } else {
         body[f.apiKey] = raw || null;
       }
@@ -342,6 +355,8 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
                   inputMode={def.numeric ? "decimal" : "text"}
                   className="h-8 text-sm font-mono"
                   data-testid={`input-edit-${f.key}`}
+                   placeholder={f.key === "purchaseDate" ? "DD-MM-YY" : undefined}
+                   maxLength={f.key === "purchaseDate" ? 10 : undefined}
                 />
               </div>
             );
@@ -444,8 +459,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const startEdit = (h: ChevronRow) => {
     if (saveDateMut.isPending) return;
     cancelEditRef.current = false;
-    originalDateRef.current = h.purchaseDate || "";
-    setDateInput(h.purchaseDate || "");
+    const displayDate = assetDateInputValue(h.purchaseDate);
+    originalDateRef.current = displayDate;
+    setDateInput(displayDate);
     setEditingId(h.id);
   };
   // Single commit path: Enter/Escape just blur; blur decides save vs cancel.
@@ -454,6 +470,15 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     const trimmed = dateInput.trim();
     if (trimmed === originalDateRef.current.trim()) { setEditingId((cur) => (cur === id ? null : cur)); return; }
     if (saveDateMut.isPending) return;
+    const iso = trimmed ? purchaseDateToIso(trimmed) : null;
+    if (trimmed && !iso) {
+      toast({
+        title: "Enter a valid purchase date",
+        description: "Use DD-MM-YY.",
+        variant: "destructive",
+      });
+      return;
+    }
     if (isFuturePurchaseDate(trimmed)) {
       toast({
         title: "Future purchase date",
@@ -462,7 +487,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
       });
       return;
     }
-    saveDateMut.mutate({ id, purchaseDate: trimmed || null });
+    saveDateMut.mutate({ id, purchaseDate: iso });
   };
 
   const { groups, grand, singleCurrency } = useMemo(() => {
@@ -688,7 +713,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                               if (e.key === "Escape") { cancelEditRef.current = true; e.currentTarget.blur(); }
                             }}
                             onBlur={() => commitEdit(h.id)}
-                            placeholder="e.g. 15-Mar-2021"
+                            placeholder="DD-MM-YY"
                             disabled={saveDateMut.isPending}
                             aria-invalid={isFuturePurchaseDate(dateInput)}
                             className={`w-28 px-1 py-0.5 text-xs font-mono text-right bg-background border rounded focus:outline-none focus:ring-1 ${isFuturePurchaseDate(dateInput) ? "border-destructive focus:ring-destructive" : "border-border focus:ring-primary"}`}
@@ -705,7 +730,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                             title="Click to edit purchase date"
                             data-testid={`button-${testIdPrefix}-purchase-date-${h.id}`}
                           >
-                            {h.purchaseDate}
+                            {formatAssetDate(h.purchaseDate)}
                             <Pencil className="size-3 opacity-0 group-hover:opacity-70 transition-opacity" />
                           </button>
                         ) : (
@@ -720,7 +745,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                           </button>
                         )
                       ) : (
-                        h.purchaseDate || "—"
+                        formatAssetDate(h.purchaseDate)
                       )}
                     </td>
                     {!hide.has("quantity") && (
@@ -738,7 +763,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       <div className="font-mono text-xs tabular-nums" data-private>
                         {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                       </div>
-                      {h.priceDate && <div className="text-[10px] text-muted-foreground">({h.priceDate})</div>}
+                      {h.priceDate && <div className="text-[10px] text-muted-foreground">({formatAssetDate(h.priceDate)})</div>}
                     </td>
                     )}
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
@@ -749,7 +774,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
                       </div>
                       {h.priceDate && h.currentValue != null && (
-                        <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {h.priceDate}</div>
+                        <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {formatAssetDate(h.priceDate)}</div>
                       )}
                       {h.valuationSource && h.currentValue != null && (
                         <div className={`text-[10px] font-sans leading-tight ${h.valuationSource === "live" ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>

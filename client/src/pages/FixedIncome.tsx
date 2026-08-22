@@ -13,6 +13,7 @@ import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 interface FixedIncomeHolding {
   id: string;
@@ -239,9 +240,17 @@ export default function FixedIncome() {
 
   const handleImportConfirm = async () => {
     if (!importPreview?.holdings?.length) return;
+    const holdings = importPreview.holdings.map((holding: any) => ({
+      ...holding,
+      maturityDate: holding.maturityDate ? assetDateToIso(holding.maturityDate) : null,
+    }));
+    if (holdings.some((holding: any, index: number) => importPreview.holdings[index].maturityDate && !holding.maturityDate)) {
+      toast({ title: "Invalid maturity date", description: "Review the imported dates before saving.", variant: "destructive" });
+      return;
+    }
     setConfirming(true);
     try {
-      const res = await fetch("/api/fixed-income/import-confirm", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ holdings: importPreview.holdings }) });
+      const res = await fetch("/api/fixed-income/import-confirm", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ holdings }) });
       if (!res.ok) { const e = await res.json().catch(() => ({ message: "Import failed" })); throw new Error(e.message); }
       const result = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/fixed-income"] });
@@ -315,7 +324,7 @@ export default function FixedIncome() {
         Type: typeLabel,
         "Face Value / Unit": (h as any).faceValuePerUnit,
         "Interest Rate %": (h as any).interestRate,
-        "Maturity Date": (h as any).maturityDate,
+        "Maturity Date": formatAssetDate((h as any).maturityDate),
         Notes: (h as any).notes,
       },
       detailActions: [{ label: "Edit", onClick: () => startEdit(h) }],
@@ -323,6 +332,11 @@ export default function FixedIncome() {
   });
 
   function handleSubmit() {
+    const maturityDate = form.maturityDate ? assetDateToIso(form.maturityDate) : null;
+    if (form.maturityDate && !maturityDate) {
+      toast({ title: "Invalid maturity date", description: "Use DD-MM-YY.", variant: "destructive" });
+      return;
+    }
     const payload = {
       instrumentName: form.instrumentName,
       isin: form.isin || null,
@@ -332,7 +346,7 @@ export default function FixedIncome() {
       purchasePrice: form.purchasePrice ? parseFloat(form.purchasePrice) : null,
       currentValue: parseFloat(form.currentValue) || 0,
       couponRate: form.couponRate || null,
-      maturityDate: form.maturityDate || null,
+      maturityDate,
       issuer: form.issuer || null,
       creditRating: form.creditRating || null,
       interestFrequency: form.interestFrequency || null,
@@ -447,7 +461,8 @@ export default function FixedIncome() {
                 </div>
                 <div>
                   <Label>Maturity Date</Label>
-                  <Input value={form.maturityDate} onChange={e => setForm({ ...form, maturityDate: e.target.value })} placeholder="e.g., 15-Mar-2028" data-testid="input-fi-maturity" />
+                  <Input type="text" value={assetDateInputValue(form.maturityDate)} onChange={e => setForm({ ...form, maturityDate: e.target.value })} placeholder="DD-MM-YY" data-testid="input-fi-maturity" />
+                  {form.maturityDate && !assetDateToIso(form.maturityDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -491,7 +506,7 @@ export default function FixedIncome() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => { setShowForm(false); setEditId(null); setForm(emptyForm); }}>Cancel</Button>
-              <Button onClick={handleSubmit} disabled={!form.instrumentName || !form.quantity || !form.currentValue} data-testid="button-fi-save">
+              <Button onClick={handleSubmit} disabled={!form.instrumentName || !form.quantity || !form.currentValue || (!!form.maturityDate && !assetDateToIso(form.maturityDate))} data-testid="button-fi-save">
                 {editId ? "Update" : "Add"}
               </Button>
             </DialogFooter>
@@ -625,7 +640,7 @@ export default function FixedIncome() {
                               {h.maturityDate ? (
                                 <span className="flex items-center gap-1">
                                   <Calendar className="h-3 w-3 text-muted-foreground" />
-                                  {h.maturityDate}
+                                  {formatAssetDate(h.maturityDate)}
                                 </span>
                               ) : "—"}
                             </td>
@@ -700,7 +715,7 @@ export default function FixedIncome() {
               {importPreview.errors.map((e: string, i: number) => <div key={i}>{e}</div>)}
             </div>
           )}
-          {importPreview?.asOfDate && <p className="text-xs text-muted-foreground">As of: {importPreview.asOfDate}</p>}
+          {importPreview?.asOfDate && <p className="text-xs text-muted-foreground">As of: {formatAssetDate(importPreview.asOfDate)}</p>}
           <div className="border rounded-md overflow-x-auto md:overflow-x-visible">
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-20 bg-muted">
