@@ -33,3 +33,4 @@
 - [PMS import atomicity](pms-import-atomicity.md) — new-portfolio + first-statement must be one transaction (/api/pms/statement/import-new pattern); never let personal statement PDFs get committed.
 - [MF Central reconciliation](mf-central-reconciliation.md) — exact PAN owns, exact name only suggests; identity and apply serialization are tenant+ISIN+folio; decisions stay append-only.
 - [Historical gains valuation integrity](historical-gains-valuation-integrity.md) — historical gain statements must prefer explicit unavailable coverage over fuzzy asset pricing or guessed zero balances.
+- [Browser tests on Replit Nix](browser-tests-replit-nix.md) — use Nix Chromium explicitly; anchor tab-order assertions inside fixtures because dev overlays add focusable controls.
