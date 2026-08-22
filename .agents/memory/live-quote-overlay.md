@@ -10,4 +10,4 @@ description: Rules for daily persisted market-data refreshes and statement-value
 
 **Rule:** apply a quote only when its `currency` matches the portfolio's display currency (missing quote currency defaults to INR — NSE/BSE quotes omit-safe). See `usableQuotePrice` in server/routes.ts.
 **Why:** Yahoo returns native exchange currency; a USD quote applied to an INR-configured portfolio misvalues the holding and the dashboard's FX conversion compounds it.
-**How to apply:** New portfolio views must read persisted data only, preserve the currency guard, keep stored statement values as fallback, and never add module-load or request-time market-provider warmups.
+**How to apply:** New portfolio views must read persisted data only, preserve the currency guard, keep stored statement values as fallback, label cached/mixed/statement valuation sources, and never add module-load or request-time provider warmups.

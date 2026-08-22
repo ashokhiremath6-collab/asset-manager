@@ -6,6 +6,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { PriceFreshnessNotice, ValuationSourceLabel } from "@/components/PriceFreshness";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -56,7 +57,7 @@ export default function Dashboard() {
     queryKey: ["dashboard", idsKey],
     queryFn: () => api.getDashboard(entityIds, includeUnassigned),
     staleTime: 24 * 60 * 60 * 1000,
-    refetchInterval: 24 * 60 * 60 * 1000,
+    refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : 24 * 60 * 60 * 1000,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
@@ -154,6 +155,9 @@ export default function Dashboard() {
     date: p.snapshotDate,
     currency: p.currency || "INR",
     fxRate: p.fxRate || 1,
+    valuationSource: p.valuationSource,
+    priceDate: p.priceDate,
+    valuationStale: p.valuationStale,
   }));
 
   return (
@@ -169,6 +173,8 @@ export default function Dashboard() {
         </div>
         {entitySelect}
       </div>
+
+      <PriceFreshnessNotice freshness={data.priceFreshness} />
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
@@ -315,7 +321,8 @@ export default function Dashboard() {
                     <div className="size-2.5 rounded-full" style={{ backgroundColor: TYPE_COLORS[p.type === "DIRECT_EQUITY" ? "Direct Equity" : p.type === "PMS" ? "PMS" : p.type === "FOREIGN_STOCKS" ? "LRS" : p.type === "PROMOTER" ? "Promoter Investments" : p.type === "CASH" ? "Bank Cash" : p.type === "STF" ? "Short Term Funds" : p.type] || "#94a3b8" }} />
                     <div>
                       <p className="text-sm font-medium">{p.name}</p>
-                      {p.date && <p className="text-xs text-muted-foreground">as of {p.date}</p>}
+                      {p.date && <p className="text-xs text-muted-foreground">statement as of {p.date}</p>}
+                      <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} />
                     </div>
                   </div>
                   <div className="text-right" data-private>

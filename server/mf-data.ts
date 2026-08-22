@@ -1691,9 +1691,9 @@ export async function searchAndMatchScheme(fundName: string): Promise<MfSearchRe
   return scored[0];
 }
 
-// ============================================================
+// ------------------------------------------------------------
 // AMFI DIRECT DATA INTEGRATION
-// ============================================================
+// ------------------------------------------------------------
 
 export interface AmfiNavEntry {
   nav: number;

@@ -43,6 +43,7 @@ import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from ".
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
 import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
+import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import {
@@ -2094,7 +2095,15 @@ export async function registerRoutes(
       if (mfPortfolios.length === 0) {
         res.json({
           holdings: [], totalValue: 0, totalSchemes: 0, entityBreakdown: {}, portfolioCount: 0,
-          navFreshness: { liveHoldings: 0, statementFallbackHoldings: 0, latestLiveNavDate: null, feedAvailable: false, isStale: false },
+          navFreshness: {
+            liveHoldings: 0,
+            statementFallbackHoldings: 0,
+            latestLiveNavDate: null,
+            feedAvailable: false,
+            isStale: false,
+            refreshPending: false,
+            cacheState: "empty",
+          },
         });
         return;
       }
@@ -2112,6 +2121,7 @@ export async function registerRoutes(
       // /api/family-groups/summary (server/mfLiveNav.ts).
       const liveNavOverlay = await buildMfLiveNavOverlay();
       let pricedLive = 0;
+      let eligibleHoldings = 0;
       let liveNavDate: string | null = null;
 
       for (const p of mfPortfolios) {
@@ -2134,7 +2144,12 @@ export async function registerRoutes(
           }
 
           // ── Live NAV overlay (shared with dashboard / family summary) ──
-          const liveNav = liveNavOverlay.lookup(h);
+          if (typeof h.quantity === "number" && h.quantity > 0) eligibleHoldings++;
+          // AMFI publishes Indian mutual-fund NAVs in INR. Foreign-currency
+          // portfolios retain their imported statement values.
+          const liveNav = (p.currency || "INR").toUpperCase() === "INR"
+            ? liveNavOverlay.lookup(h)
+            : null;
 
           const currentValue = liveNav ? h.quantity * liveNav.nav : (h.currentValue ?? null);
           const marketPrice = liveNav ? liveNav.nav : (h.marketPrice ?? null);
@@ -2173,10 +2188,12 @@ export async function registerRoutes(
         pricedLive,
         navFreshness: {
           liveHoldings: pricedLive,
-          statementFallbackHoldings: allHoldings.length - pricedLive,
+          statementFallbackHoldings: Math.max(0, eligibleHoldings - pricedLive),
           latestLiveNavDate: liveNavDate,
           feedAvailable: liveNavOverlay.active,
-          isStale: allHoldings.length > 0 && (!liveNavOverlay.active || pricedLive === 0 || isAmfiNavDateStale(liveNavDate)),
+          isStale: eligibleHoldings > 0 && (!liveNavOverlay.active || pricedLive === 0 || isAmfiNavDateStale(liveNavDate)),
+          refreshPending: false,
+          cacheState: liveNavOverlay.cacheState,
         },
       });
     } catch (err: any) {
@@ -6362,7 +6379,19 @@ export async function registerRoutes(
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
-    const portfolioBreakdown: { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }[] = [];
+    const portfolioBreakdown: {
+      name: string;
+      type: string;
+      value: number;
+      valueInr: number;
+      snapshotDate: string | null;
+      currency: string;
+      market: string;
+      fxRate: number;
+      valuationSource?: PortfolioValuationSource;
+      priceDate?: string | null;
+      valuationStale?: boolean;
+    }[] = [];
     const typeBreakdown: Record<string, number> = {};
 
     const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
@@ -6374,7 +6403,7 @@ export async function registerRoutes(
     }
 
     // Phase 1: gather latest snapshot + holdings for every portfolio so listed
-    // equity holdings can be batch re-priced with live quotes before totalling.
+    // equity holdings can be batch re-priced from persisted closing quotes.
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
     const dashCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
@@ -6427,30 +6456,56 @@ export async function registerRoutes(
     const altBreakdownByCategory = new Map<string, { name: string; type: string; value: number; valueInr: number; snapshotDate: string | null; currency: string; market: string; fxRate: number }>();
 
     // Phase 2: total each portfolio. Listed equity holdings use quantity ×
-    // live price when available; anything unpriced falls back to the stored
+    // persisted close when available; anything unpriced falls back to the stored
     // snapshot value so a feed outage never zeroes out the total.
     for (const entry of portfolioEntries) {
       const { portfolio, latest, holdings } = entry;
       const isPartial = !!(entry as any).partial;
       let pValue: number;
+      let valuationSource: PortfolioValuationSource | undefined;
+      let priceDate: string | null = null;
+      let valuationStale = false;
       const usesLivePricing = LIVE_PRICED_TYPES.has(portfolio.type) && holdings.length > 0;
       if (usesLivePricing) {
-        pValue = holdings.reduce((sum, h) => {
+        let pricedHoldings = 0;
+        let eligibleHoldings = 0;
+        const cachedDates: string[] = [];
+        pValue = 0;
+        for (const h of holdings) {
+          if ((h.quantity || 0) > 0) eligibleHoldings++;
           const sym = holdingQuoteSymbol(h, portfolio);
           const livePrice = sym ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined;
           const liveValue = livePrice ? livePrice * h.quantity : null;
-          if (liveValue) h.currentValue = Math.round(liveValue * 100) / 100;
-          return sum + (liveValue ?? (h.currentValue || 0));
-        }, 0);
-      } else if (portfolio.type === "MUTUAL_FUND" && mfOverlay?.active) {
-        // Snapshot base + live AMFI NAV delta; unmatched holdings keep
+          if (liveValue) {
+            h.currentValue = Math.round(liveValue * 100) / 100;
+            pricedHoldings++;
+            const cached = sym ? liveQuoteCache.get(sym) : undefined;
+            if (cached) cachedDates.push(new Date(cached.ts).toISOString());
+          }
+          pValue += liveValue ?? (h.currentValue || 0);
+        }
+        valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
+        if (valuationSource && valuationSource !== "statement") {
+          priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
+          valuationStale = isValuationDateStale(priceDate);
+        }
+      } else if (portfolio.type === "MUTUAL_FUND" && mfOverlay) {
+        // Snapshot base + persisted AMFI NAV delta; unmatched holdings keep
         // statement values. Mutates matched holdings' currentValue so the
         // entity breakdown below stays consistent with the repriced total.
         const base = isPartial
           ? holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0)
           : (latest.totalValue || 0);
-        const { delta } = computeMfLiveDelta(mfOverlay, holdings, { mutateHoldings: true });
+        const { delta, eligibleHoldings, pricedLive, latestNavDate } = computeMfLiveDelta(mfOverlay, holdings, {
+          mutateHoldings: true,
+          portfolioCurrency: portfolio.currency,
+        });
         pValue = base + delta;
+        valuationSource = classifyValuationSource(pricedLive, eligibleHoldings);
+        if (valuationSource && valuationSource !== "statement") {
+          priceDate = latestNavDate;
+          valuationStale = isAmfiNavDateStale(latestNavDate);
+        }
       } else if (isPartial) {
         // Entity filter kept only some holdings: total those, never the full snapshot.
         pValue = holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
@@ -6487,6 +6542,9 @@ export async function registerRoutes(
           currency: portfolio.currency || "INR",
           market: portfolio.market || "India",
           fxRate,
+          valuationSource,
+          priceDate,
+          valuationStale,
         });
       }
 
@@ -6803,6 +6861,7 @@ export async function registerRoutes(
       .filter(h => h.gainPct !== null)
       .sort((a, b) => Math.abs(b.gainPct || 0) - Math.abs(a.gainPct || 0))
       .slice(0, 5);
+    const marketPricedRows = portfolioBreakdown.filter((p) => p.valuationSource);
 
     res.json({
       hasSnapshot: entityFilter
@@ -6822,6 +6881,15 @@ export async function registerRoutes(
       portfolioCount: entityFilter ? portfolioEntries.length : dashboardPortfolios.length,
       privateInvestmentsCount: piInvestments.length,
       fxRates,
+      priceFreshness: {
+        eligiblePortfolios: marketPricedRows.length,
+        cachedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "cached").length,
+        mixedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "mixed").length,
+        statementPortfolios: marketPricedRows.filter((p) => p.valuationSource === "statement").length,
+        staleCachedPortfolios: marketPricedRows.filter((p) => p.valuationStale && p.valuationSource !== "statement").length,
+        latestMarketPriceAt: latestValuationDate(marketPricedRows.map((p) => p.priceDate)),
+        refreshPending: false,
+      },
     });
   });
 
@@ -15091,6 +15159,9 @@ Respond with ONLY valid JSON:
         currentValue: number; investedValue: number; gain: number; gainPct: number;
         snapshotDate: string | null; entityName: string | null;
         irr: number | null;
+        valuationSource?: PortfolioValuationSource;
+        priceDate?: string | null;
+        valuationStale?: boolean;
       };
       // Weighted-average IRR helper — skips items with null/zero value, null irr, or
       // outlier IRR (> ±300%) which arise from short-hold annualisation artifacts.
@@ -15151,7 +15222,19 @@ Respond with ONLY valid JSON:
 
       // Collect portfolios that couldn't be matched to any family group — these
       // represent the gap between the Dashboard total and Family Summary total.
-      const unassignedPortfolios: Array<{ id: string; name: string; type: string; typeLabel: string; currentValue: number; snapshotDate: string | null; entityName: string | null }> = [];
+      const unassignedPortfolios: Array<{
+        id: string;
+        name: string;
+        type: string;
+        typeLabel: string;
+        currentValue: number;
+        snapshotDate: string | null;
+        entityName: string | null;
+        valuationSource?: PortfolioValuationSource;
+        priceDate?: string | null;
+        valuationStale?: boolean;
+        note?: string;
+      }> = [];
 
       // Live AMFI NAV overlay for MF portfolios — same repricing as the
       // Mutual Funds page and Dashboard so family totals stay in sync.
@@ -15159,43 +15242,50 @@ Respond with ONLY valid JSON:
         ? await buildMfLiveNavOverlay()
         : null;
 
-      // ── Live quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
-      // Pre-fetch all quote symbols across every live-priced portfolio in one
-      // batch so the 10-min liveQuoteCache is warmed before the per-portfolio
-      // loop runs. The same getLiveQuotes cache shared with the Dashboard means
-      // a page already loaded recently won't trigger a second Yahoo round-trip.
+      // ── Persisted quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
+      // Read every symbol from the end-of-day cache in one batch. This never
+      // contacts Yahoo during family-summary navigation.
       const familySummaryCompanyTickers = allPortfolios.some((p) => HOLDING_ENTITY_TYPES.has(p.type))
         ? buildCompanyTickerMap(await storage.getCompanies())
         : {} as Record<string, string>;
-      {
-        const familyLiveSymbolSet = new Set<string>();
-        for (const p of allPortfolios) {
-          if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
-          const snaps = await storage.getSnapshotsByPortfolio(p.id);
-          if (!snaps.length) continue;
-          const hlds = await storage.getHoldingsBySnapshot(snaps[0].id);
-          for (const h of hlds) {
-            if ((h.quantity || 0) <= 0) continue;
-            const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
-            if (sym) familyLiveSymbolSet.add(sym);
-          }
-        }
-        if (familyLiveSymbolSet.size > 0) {
-          await getLiveQuotes(Array.from(familyLiveSymbolSet)).catch((err) =>
-            console.error("[family-summary] live-quote pre-fetch failed:", err?.message || err));
+      const familyLiveSymbolSet = new Set<string>();
+      for (const p of allPortfolios) {
+        if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
+        const snaps = await storage.getSnapshotsByPortfolio(p.id);
+        if (!snaps.length) continue;
+        const hlds = await storage.getHoldingsBySnapshot(snaps[0].id);
+        for (const h of hlds) {
+          if ((h.quantity || 0) <= 0) continue;
+          const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+          if (sym) familyLiveSymbolSet.add(sym);
         }
       }
+      const familyQuoteMap = familyLiveSymbolSet.size > 0
+        ? await getLiveQuotes(Array.from(familyLiveSymbolSet))
+        : {};
 
       for (const p of allPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         if (!snaps.length) continue;
         const latest = snaps[0];
         let value = latest.totalValue ?? 0;
-        // Snapshot base + live NAV delta; unmatched holdings keep statement values.
+        let valuationSource: PortfolioValuationSource | undefined;
+        let priceDate: string | null = null;
+        let valuationStale = false;
+        // Snapshot base + persisted NAV delta; unmatched holdings keep statement values.
         let mfHoldings: any[] | null = null;
-        if (p.type === "MUTUAL_FUND" && mfOverlay?.active) {
+        if (p.type === "MUTUAL_FUND" && mfOverlay) {
           mfHoldings = await storage.getHoldingsBySnapshot(latest.id);
-          value += computeMfLiveDelta(mfOverlay, mfHoldings, { mutateHoldings: true }).delta;
+          const navResult = computeMfLiveDelta(mfOverlay, mfHoldings, {
+            mutateHoldings: true,
+            portfolioCurrency: p.currency,
+          });
+          value += navResult.delta;
+          valuationSource = classifyValuationSource(navResult.pricedLive, navResult.eligibleHoldings);
+          if (valuationSource && valuationSource !== "statement") {
+            priceDate = navResult.latestNavDate;
+            valuationStale = isAmfiNavDateStale(navResult.latestNavDate);
+          }
         }
         // For live-priced types, don't skip on zero snapshot total — holdings
         // may have quantity > 0 and the live overlay will compute a positive
@@ -15217,27 +15307,28 @@ Respond with ONLY valid JSON:
         // assigned, which rolled every member's stocks into one branch.)
         if (HOLDING_ENTITY_TYPES.has(p.type)) {
           const hlds = await storage.getHoldingsBySnapshot(latest.id);
-          // ── Apply live quote overlay (same logic as Dashboard) ──
-          // Batch-resolve all quote symbols for this portfolio's holdings, then
-          // reprice quantity × live Yahoo price (currency-matched). The pre-fetch
-          // block above already warmed the cache, so this is a cache read — no
-          // extra Yahoo round-trip. Unresolvable / currency-mismatched holdings
-          // keep their stored snapshot value; a Yahoo outage never zeroes totals.
+          // ── Apply persisted quote overlay (same logic as Dashboard) ──
+          // Unresolvable or currency-mismatched holdings keep statement values.
           if (hlds.length > 0) {
-            const portSymbols = hlds
-              .filter((h) => (h.quantity || 0) > 0)
-              .map((h) => resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market))
-              .filter((s): s is string => !!s);
-            const portQuotes = portSymbols.length > 0
-              ? await getLiveQuotes(portSymbols).catch(() => ({} as Record<string, { price: number; currency: string | null }>))
-              : {};
+            let eligibleHoldings = 0;
+            let pricedHoldings = 0;
+            const cachedDates: string[] = [];
             for (const h of hlds) {
               if ((h.quantity || 0) <= 0) continue;
+              eligibleHoldings++;
               const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
-              const livePrice = sym ? usableQuotePrice(portQuotes[sym], p.currency) : undefined;
+              const livePrice = sym ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined;
               if (livePrice && livePrice > 0) {
                 h.currentValue = Math.round(livePrice * h.quantity * 100) / 100;
+                pricedHoldings++;
+                const cached = sym ? liveQuoteCache.get(sym) : undefined;
+                if (cached) cachedDates.push(new Date(cached.ts).toISOString());
               }
+            }
+            valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
+            if (valuationSource && valuationSource !== "statement") {
+              priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
+              valuationStale = isValuationDateStale(priceDate);
             }
             // Update value to the live-priced holdings sum so the residual
             // calculation below reflects the repriced portfolio total.
@@ -15310,6 +15401,9 @@ Respond with ONLY valid JSON:
                   snapshotDate: latest.asOfDate ?? null,
                   entityName: sliceEntityName,
                   irr: portfolioIrr,
+                  valuationSource,
+                  priceDate,
+                  valuationStale,
                 });
               }
               continue; // fully handled — skip the paths below
@@ -15322,6 +15416,7 @@ Respond with ONLY valid JSON:
             id: p.id, name: p.name, type: p.type, typeLabel: TYPE_LABEL[p.type] ?? p.type,
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
+            valuationSource, priceDate, valuationStale,
           });
           continue;
         }
@@ -15337,7 +15432,8 @@ Respond with ONLY valid JSON:
             currentValue: value, snapshotDate: latest.asOfDate ?? null,
             entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
             note: resolvedGroupName ? `linked to "${resolvedGroupName}" (consolidated — not a member group)` : `linked to unknown group ${targetGroupId}`,
-          } as any);
+            valuationSource, priceDate, valuationStale,
+          });
           continue;
         }
 
@@ -15432,6 +15528,9 @@ Respond with ONLY valid JSON:
           snapshotDate: latest.asOfDate ?? null,
           entityName: p.entityId ? (entityNameMap.get(p.entityId) ?? null) : null,
           irr: portfolioIrr,
+          valuationSource,
+          priceDate,
+          valuationStale,
         });
       }
 
@@ -15612,10 +15711,23 @@ Respond with ONLY valid JSON:
       const consolidated = groups.find((g) => g.isConsolidated);
       const consolidatedTotal = result.reduce((s, r) => s + r.totalCurrent, 0);
       const consolidatedInvested = result.reduce((s, r) => s + r.totalInvested, 0);
+      const marketPricedRows = [
+        ...result.flatMap((group) => group.portfolios),
+        ...unassignedPortfolios,
+      ].filter((portfolio) => portfolio.valuationSource);
       res.json({
         groups: result,
         consolidated: consolidated ? { ...consolidated, totalInvested: consolidatedInvested, totalCurrent: consolidatedTotal, gain: consolidatedTotal - consolidatedInvested, gainPct: consolidatedInvested > 0 ? ((consolidatedTotal - consolidatedInvested) / consolidatedInvested) * 100 : 0, assets: consolidatedAssets, portfolios: [] } : null,
         unassigned: unassignedPortfolios,
+        priceFreshness: {
+          eligiblePortfolios: marketPricedRows.length,
+          cachedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "cached").length,
+          mixedPortfolios: marketPricedRows.filter((p) => p.valuationSource === "mixed").length,
+          statementPortfolios: marketPricedRows.filter((p) => p.valuationSource === "statement").length,
+          staleCachedPortfolios: marketPricedRows.filter((p) => p.valuationStale && p.valuationSource !== "statement").length,
+          latestMarketPriceAt: latestValuationDate(marketPricedRows.map((p) => p.priceDate)),
+          refreshPending: false,
+        },
       });
     } catch (e: any) { console.error("[family-summary]", e); res.status(500).json({ error: e.message }); }
   });

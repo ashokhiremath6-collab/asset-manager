@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMfName, __testMatchSchemes, isAmfiNavDateStale } from "./mfLiveNav";
+import { normalizeMfName, __testMatchSchemes, isAmfiNavDateStale, computeMfLiveDelta, type MfLiveNavOverlay } from "./mfLiveNav";
 
 // Miniature AMFI feed covering the failure modes we guard against.
 const FEED: Array<[code: string, name: string, nav: number]> = [
@@ -71,4 +71,49 @@ test("AMFI freshness allows a weekend-sized delay but flags an old or invalid NA
   assert.equal(isAmfiNavDateStale("not a date", monday), true);
   assert.equal(isAmfiNavDateStale("32-Aug-2026", monday), true);
   assert.equal(isAmfiNavDateStale("18-Aug-2026", monday), true);
+});
+
+test("AMFI INR NAVs never reprice a foreign-currency portfolio", () => {
+  const overlay: MfLiveNavOverlay = {
+    active: true,
+    cacheState: "fresh",
+    cacheUpdatedAt: Date.now(),
+    refreshPending: false,
+    lookup: () => ({ nav: 25, date: "21-Aug-2026" }),
+  };
+  const usdHolding = { quantity: 10, currentValue: 100, marketPrice: 10 };
+  const usdResult = computeMfLiveDelta(overlay, [usdHolding], {
+    mutateHoldings: true,
+    portfolioCurrency: "USD",
+  });
+  assert.deepEqual(usdResult, { delta: 0, eligibleHoldings: 1, pricedLive: 0, latestNavDate: null });
+  assert.equal(usdHolding.currentValue, 100);
+  assert.equal(usdHolding.marketPrice, 10);
+
+  const inrResult = computeMfLiveDelta(overlay, [{ quantity: 10, currentValue: 100 }], {
+    portfolioCurrency: "INR",
+  });
+  assert.equal(inrResult.delta, 150);
+  assert.equal(inrResult.eligibleHoldings, 1);
+  assert.equal(inrResult.pricedLive, 1);
+});
+
+test("zero-unit MF rows do not make a fully cached portfolio look mixed", () => {
+  const overlay: MfLiveNavOverlay = {
+    active: true,
+    cacheState: "fresh",
+    cacheUpdatedAt: Date.now(),
+    refreshPending: false,
+    lookup: (holding) => holding.quantity && holding.quantity > 0
+      ? { nav: 25, date: "21-Aug-2026" }
+      : null,
+  };
+  const result = computeMfLiveDelta(overlay, [
+    { quantity: 10, currentValue: 100 },
+    { quantity: 0, currentValue: 0 },
+  ], { portfolioCurrency: "INR" });
+
+  assert.equal(result.eligibleHoldings, 1);
+  assert.equal(result.pricedLive, 1);
+  assert.equal(result.pricedLive >= result.eligibleHoldings, true);
 });

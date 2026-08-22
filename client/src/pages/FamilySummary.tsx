@@ -11,6 +11,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { cn, formatCurrency } from "@/lib/utils";
 import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { PriceFreshnessNotice, ValuationSourceLabel, type PriceFreshness, type ValuationSource } from "@/components/PriceFreshness";
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 
@@ -35,6 +36,9 @@ interface PortfolioRow {
   currentValue: number; investedValue: number;
   snapshotDate: string | null; entityName: string | null;
   irr: number | null;
+  valuationSource?: ValuationSource;
+  priceDate?: string | null;
+  valuationStale?: boolean;
 }
 
 interface GroupSummary {
@@ -47,12 +51,16 @@ interface UnassignedRow {
   id: string; name: string; type: string; typeLabel: string;
   currentValue: number; snapshotDate: string | null; entityName: string | null;
   note?: string;
+  valuationSource?: ValuationSource;
+  priceDate?: string | null;
+  valuationStale?: boolean;
 }
 
 interface FamilySummaryData {
   groups: GroupSummary[];
   consolidated: GroupSummary | null;
   unassigned?: UnassignedRow[];
+  priceFreshness?: PriceFreshness;
 }
 
 interface FamilyGroupMember { id: string; groupId: string; entityName: string }
@@ -237,7 +245,17 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                   </td>
                   <td className="text-right px-4 py-2.5"><IrrCell irr={groupIrr} /></td>
                   <td className="text-right px-4 py-2.5 text-muted-foreground">
-                    {!hasSubs ? (rows[0].snapshotDate ?? "—") : ""}
+                    {!hasSubs ? (
+                      <div>
+                        <div>{rows[0].snapshotDate ?? "—"}</div>
+                        <ValuationSourceLabel
+                          source={rows[0].valuationSource}
+                          priceDate={rows[0].priceDate}
+                          stale={rows[0].valuationStale}
+                          className="mt-0.5"
+                        />
+                      </div>
+                    ) : ""}
                   </td>
                 </tr>
 
@@ -252,7 +270,10 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                       <PrivateSpan className="font-mono text-foreground/80" privacyMode={privacyMode}><AmountWithTooltip value={p.currentValue} /></PrivateSpan>
                     </td>
                     <td className="text-right px-4 py-2"><IrrCell irr={p.irr} /></td>
-                    <td className="text-right px-4 py-2 text-muted-foreground">{p.snapshotDate ?? "—"}</td>
+                    <td className="text-right px-4 py-2 text-muted-foreground">
+                      <div>{p.snapshotDate ?? "—"}</div>
+                      <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />
+                    </td>
                   </tr>
                 ))}
               </>
@@ -596,6 +617,7 @@ export default function FamilySummary() {
     queryKey: ["/api/family-groups/summary"],
     queryFn: () => apiFetch("/api/family-groups/summary"),
     staleTime: 60000,
+    refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : false,
   });
 
   if (isLoading) {
@@ -637,6 +659,8 @@ export default function FamilySummary() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <PriceFreshnessNotice freshness={data?.priceFreshness} />
+
         {/* Unassigned portfolios — not included in Family Summary totals */}
         {unassigned.length > 0 && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
@@ -670,7 +694,10 @@ export default function FamilySummary() {
                         {p.note && <span className="block text-[10px] text-amber-400/80 mt-0.5">{p.note}</span>}
                       </td>
                       <td className="py-1.5 text-right font-mono"><AmountWithTooltip value={p.currentValue} /></td>
-                      <td className="py-1.5 pl-3 text-right text-muted-foreground">{p.snapshotDate ?? "—"}</td>
+                      <td className="py-1.5 pl-3 text-right text-muted-foreground">
+                        <div>{p.snapshotDate ?? "—"}</div>
+                        <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

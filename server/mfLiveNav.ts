@@ -18,6 +18,9 @@ export interface LiveNavHit {
 export interface MfLiveNavOverlay {
   /** false when AMFI is unreachable — callers keep statement values */
   active: boolean;
+  cacheState: "fresh" | "stale" | "empty";
+  cacheUpdatedAt: number | null;
+  refreshPending: boolean;
   /** Live NAV for a holding, or null when the fund can't be matched. */
   lookup(h: {
     quantity?: number | null;
@@ -212,6 +215,8 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
   const isinIndex = new Map<string, LiveNavHit>();
   let amfiNavMap: Map<string, { nav: number; date: string }> = new Map();
   try {
+    // This reads only the in-memory/persisted end-of-day snapshot. The
+    // scheduled market-data job is the only caller that opts into AMFI I/O.
     amfiNavMap = await fetchAmfiCurrentNavs();
     amfiNavMap.forEach((entry: any) => {
       if (entry.isinGrowth && entry.isinGrowth !== "-") isinIndex.set(entry.isinGrowth.toUpperCase(), { nav: entry.nav, date: entry.date });
@@ -221,7 +226,13 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
     /* fall back to statement values */
   }
   if (amfiNavMap.size === 0) {
-    return { active: false, lookup: () => null };
+    return {
+      active: false,
+      cacheState: "empty",
+      cacheUpdatedAt: null,
+      refreshPending: false,
+      lookup: () => null,
+    };
   }
 
   // Name-match index over the full AMFI feed.
@@ -262,6 +273,9 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
 
   return {
     active: true,
+    cacheState: "fresh",
+    cacheUpdatedAt: null,
+    refreshPending: false,
     lookup(h) {
       const units = typeof h.quantity === "number" && h.quantity > 0 ? h.quantity : null;
       if (!units) return null;
@@ -311,6 +325,7 @@ export async function buildMfLiveNavOverlay(): Promise<MfLiveNavOverlay> {
 export interface LiveDeltaResult {
   /** Sum of (units × liveNAV − stored currentValue) across matched holdings. */
   delta: number;
+  eligibleHoldings: number;
   pricedLive: number;
   latestNavDate: string | null;
 }
@@ -324,12 +339,18 @@ export interface LiveDeltaResult {
 export function computeMfLiveDelta(
   overlay: MfLiveNavOverlay,
   holdings: any[],
-  opts: { mutateHoldings?: boolean } = {},
+  opts: { mutateHoldings?: boolean; portfolioCurrency?: string | null } = {},
 ): LiveDeltaResult {
   let delta = 0;
+  const eligibleHoldings = holdings.filter((h) => typeof h.quantity === "number" && h.quantity > 0).length;
   let pricedLive = 0;
   let latestNavDate: string | null = null;
-  if (!overlay.active) return { delta, pricedLive, latestNavDate };
+  if (!overlay.active) return { delta, eligibleHoldings, pricedLive, latestNavDate };
+  // AMFI publishes Indian mutual-fund NAVs in INR. Never apply that price to
+  // a foreign-currency portfolio and then run it through FX conversion.
+  if ((opts.portfolioCurrency || "INR").toUpperCase() !== "INR") {
+    return { delta, eligibleHoldings, pricedLive, latestNavDate };
+  }
   for (const h of holdings) {
     const hit = overlay.lookup(h);
     if (!hit) continue;
@@ -342,5 +363,5 @@ export function computeMfLiveDelta(
       h.marketPrice = hit.nav;
     }
   }
-  return { delta, pricedLive, latestNavDate };
+  return { delta, eligibleHoldings, pricedLive, latestNavDate };
 }

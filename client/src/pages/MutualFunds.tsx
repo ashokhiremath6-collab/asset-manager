@@ -109,6 +109,7 @@ export default function MutualFunds() {
     queryKey: ["mf-consolidated"],
     queryFn: () => api.getMfConsolidated(),
     staleTime: 60000,
+    refetchInterval: (query) => query.state.data?.navFreshness?.refreshPending ? 3000 : false,
   });
   const { data: reconciliationData, isLoading: reconciliationLoading } = useQuery<any>({
     queryKey: ["mf-reconciliations"],
@@ -608,7 +609,9 @@ export default function MutualFunds() {
                 <div className="basis-full flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200" data-testid="alert-mf-stale-nav">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <span>
-                    {freshness?.feedAvailable === false
+                    {freshness?.refreshPending
+                      ? "Showing imported statement values while AMFI NAVs update in the background. This page remains usable during the refresh."
+                      : freshness?.feedAvailable === false
                       ? "Live AMFI NAVs are unavailable. Values marked “Statement value” remain at their last imported statement price."
                       : liveHoldings === 0
                         ? "No holdings in this view could be safely priced from the current AMFI NAV feed. Values remain at their last imported statement price."
