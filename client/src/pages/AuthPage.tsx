@@ -73,6 +73,7 @@ export default function AuthPage() {
     staleTime: Infinity,
   });
   const googleEnabled = providers?.google ?? false;
+  const isEmbeddedPreview = window.self !== window.top;
 
   // Show error from Google OAuth redirect (e.g. ?auth-error=no-account)
   useEffect(() => {
@@ -167,10 +168,20 @@ export default function AuthPage() {
             {/* Google Sign-In — shown on login screen when configured */}
             {mode === "login" && googleEnabled && (
               <div className="mb-4 space-y-3">
-                <a href="/auth/google" className="flex items-center justify-center gap-2 w-full border rounded-md px-4 py-2 text-sm font-medium hover:bg-muted transition-colors">
+                <a
+                  href="/auth/google"
+                  target={isEmbeddedPreview ? "_blank" : undefined}
+                  rel={isEmbeddedPreview ? "noopener noreferrer" : undefined}
+                  className="flex items-center justify-center gap-2 w-full border rounded-md px-4 py-2 text-sm font-medium hover:bg-muted transition-colors"
+                >
                   <GoogleIcon />
                   Sign in with Google
                 </a>
+                {isEmbeddedPreview && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    Google sign-in opens in a new tab.
+                  </p>
+                )}
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
                     <span className="w-full border-t" />
