@@ -7,7 +7,6 @@ const GROWW_SCHEME_API = "https://groww.in/v1/api/data/mf/web/v4/scheme/search";
 // Scheme master: CSV with full catalog (AMC, category, ISIN, launch date)
 const AMFI_NAV_ALL_URL = "https://portal.amfiindia.com/spages/NAVAll.txt";
 const AMFI_SCHEME_MASTER_URL = "https://portal.amfiindia.com/DownloadSchemeData_Po.aspx?mf=0";
-const AMFI_NAV_CACHE_TTL = 5 * 60 * 1000;          // 5 min — NAVs update daily after market close
 const AMFI_MASTER_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hr — catalog changes rarely
 
 const growwCache = new Map<string, { data: GrowwFundDetails; ts: number }>();
@@ -697,10 +696,6 @@ async function fetchAllSchemes(): Promise<AllSchemeEntry[]> {
   })();
   return allSchemesFetchPromise;
 }
-
-// Warm up scheme list — deferred via setImmediate so all module-level let variables
-// (including AMFI cache vars declared later in this file) are initialized first.
-setImmediate(() => fetchAllSchemes().catch(() => {}));
 
 function localSearchSchemes(query: string, schemes: AllSchemeEntry[]): MfSearchResult[] {
   const STOP = new Set(["fund", "funds", "mf", "scheme", "plan", "option", "regular", "direct", "the", "and", "of", "in", "for", "payout", "reinvestment", "idcw", "dividend", "cumulative", "growth", "quarterly", "monthly", "annual", "half", "yearly"]);
@@ -1796,13 +1791,29 @@ export function enrichAmfiNavSchemeMetadata(
 }
 
 /**
- * Fetch current NAVs for all schemes from AMFI's NAVAll.txt.
- * Returns a Map<schemeCode, AmfiNavEntry>.  Cached for 5 minutes.
+ * Return the persisted end-of-day AMFI NAV snapshot. Normal page requests
+ * never contact AMFI; the scheduled end-of-day job opts into a live refresh.
  * Supports both AMFI's legacy six-column and current eight-column formats.
  */
-export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>> {
-  if (amfiNavCache && Date.now() - amfiNavCache.ts < AMFI_NAV_CACHE_TTL) {
-    return amfiNavCache.data;
+export async function fetchAmfiCurrentNavs(
+  options: { forceRefresh?: boolean } = {},
+): Promise<Map<string, AmfiNavEntry>> {
+  if (!options.forceRefresh) {
+    if (amfiNavCache) return amfiNavCache.data;
+    if (amfiNavPersistence) {
+      try {
+        const saved = await amfiNavPersistence.load();
+        if (saved && Object.keys(saved).length > 0) {
+          const persisted = new Map(Object.entries(saved));
+          amfiNavCache = { data: persisted, ts: Date.now() };
+          console.log(`[amfi] Serving ${persisted.size} persisted end-of-day NAVs`);
+          return persisted;
+        }
+      } catch (err: any) {
+        console.warn("[amfi] Failed to load persisted NAV cache:", err?.message || err);
+      }
+    }
+    return new Map();
   }
   if (amfiNavFetchPromise) return amfiNavFetchPromise;
 
@@ -1826,8 +1837,7 @@ export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>>
       if (navMap.size > 0 && amfiNavPersistence) {
         const obj: Record<string, AmfiNavEntry> = {};
         navMap.forEach((v, k) => { obj[k] = v; });
-        amfiNavPersistence.save(obj).catch((e: any) =>
-          console.warn("[amfi] Failed to persist NAV cache:", e?.message || e));
+        await amfiNavPersistence.save(obj);
       }
       return navMap;
     } catch (err: any) {
@@ -1836,14 +1846,15 @@ export async function fetchAmfiCurrentNavs(): Promise<Map<string, AmfiNavEntry>>
       } else {
         console.warn("[amfi] Failed to fetch NAVAll.txt:", err.message);
       }
-      // Cold start with a failed fetch: fall back to the last persisted NAVs
-      // (stale ts so the next call retries the live feed).
+      if (options.forceRefresh) throw err;
+      // A failed scheduled refresh keeps the last persisted snapshot. Page
+      // requests will not retry the external feed.
       if (!amfiNavCache && amfiNavPersistence) {
         try {
           const saved = await amfiNavPersistence.load();
           if (saved && Object.keys(saved).length > 0) {
             const m = new Map(Object.entries(saved));
-            amfiNavCache = { data: m, ts: 0 };
+            amfiNavCache = { data: m, ts: Date.now() };
             console.log(`[amfi] Serving ${m.size} NAVs from DB fallback`);
             return m;
           }
@@ -1951,6 +1962,3 @@ export async function getAmfiSchemeInfo(schemeCode: string): Promise<AmfiScheme 
   const master = await fetchAmfiSchemeMaster();
   return master.get(schemeCode) ?? null;
 }
-
-// Warm up AMFI scheme master on module load (non-blocking, best-effort)
-fetchAmfiSchemeMaster().catch(() => {});

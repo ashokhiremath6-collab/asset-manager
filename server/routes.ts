@@ -16,6 +16,7 @@ import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
+import { pool } from "./db";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
@@ -41,6 +42,7 @@ import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, 
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
+import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import {
@@ -331,86 +333,93 @@ async function parseEquityBucketFile(
   })).filter((r) => r.name);
 }
 
-// Promoter/IIFL holdings are listed stocks — re-price them from Yahoo Finance
-// (quantity × live price) instead of relying on imported snapshot values.
-// Throttled per tenant+bucket with an in-flight lock; the TTL timestamp is only
-// set after a completed cycle so a total failure retries on the next request.
-// Per-holding failures keep the stored value. Callers must gate on analyst+
-// role: viewers are read-only and must never trigger the DB write-back.
-const promoterRepriceAt = new Map<string, number>();
-const promoterRepriceInFlight = new Map<string, Promise<void>>();
-const PROMOTER_REPRICE_TTL = 15 * 60 * 1000;
-async function refreshEquityBucketHoldingValues(tenantId: string, bucket: "PROMOTER" | "IIFL"): Promise<void> {
-  const key = `${tenantId}:${bucket}`;
-  if (Date.now() - (promoterRepriceAt.get(key) || 0) < PROMOTER_REPRICE_TTL) return;
-  const inFlight = promoterRepriceInFlight.get(key);
-  if (inFlight) return inFlight;
-  const run = (async () => {
-    const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
-    // Resolve tickers per holding, then fetch quotes in ONE shared batch
-    // (getLiveQuotes cache) instead of one Yahoo call per holding.
-    const symByRow = new Map<string, string>();
-    for (const h of rows) {
-      if (!h.quantity || h.quantity <= 0) continue;
-      try {
-        const symbol = await resolveYahooTicker(h.name, h.name, "India");
-        if (!symbol) {
-          console.warn(`[promoter-reprice] Could not resolve ticker for "${h.name}" — keeping imported value`);
-          continue;
-        }
-        symByRow.set(h.id, symbol);
-      } catch (err: any) {
-        console.error(`[promoter-reprice] ${h.name}: ${err?.message || err}`);
-      }
-    }
-    if (symByRow.size > 0) {
-      const quotes = await getLiveQuotes(Array.from(new Set(symByRow.values())));
-      await Promise.all(rows.map(async (h) => {
-        const sym = symByRow.get(h.id);
-        if (!sym || !h.quantity) return;
-        const price = usableQuotePrice(quotes[sym], "INR");
-        if (!price || price <= 0) return;
-        try {
-          await storage.updateEquityLineHolding(h.id, {
-            marketPrice: price,
-            currentValue: price * h.quantity,
+type DailyQuote = { price: number; currency: string | null };
+type PersistedDailyQuotes = {
+  marketDate?: string | null;
+  attemptedMarketDate?: string | null;
+  completedMarketDate?: string | null;
+  navCompletedMarketDate?: string | null;
+  refreshedAt: string | null;
+  quotes: Record<string, DailyQuote>;
+};
+
+const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
+const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
+let liveQuoteCacheLoaded = false;
+let liveQuoteCacheLoadPromise: Promise<void> | null = null;
+let lastMarketRefreshDate: string | null = null;
+let lastCompletedQuoteDate: string | null = null;
+let lastCompletedNavDate: string | null = null;
+
+async function loadPersistedLiveQuotes(): Promise<void> {
+  if (liveQuoteCacheLoaded) return;
+  if (liveQuoteCacheLoadPromise) return liveQuoteCacheLoadPromise;
+  liveQuoteCacheLoadPromise = (async () => {
+    try {
+      const row = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
+      if (!row) return;
+      const parsed = JSON.parse(row.value) as PersistedDailyQuotes;
+      lastMarketRefreshDate = parsed.attemptedMarketDate || parsed.marketDate || null;
+      lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
+      lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+      const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
+      for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
+        if (quote?.price > 0) {
+          liveQuoteCache.set(symbol, {
+            price: quote.price,
+            currency: quote.currency || null,
+            ts: Number.isFinite(ts) ? ts : row.updatedAt.getTime(),
           });
-        } catch (err: any) {
-          console.error(`[promoter-reprice] ${h.name}: ${err?.message || err}`);
         }
-      }));
+      }
+      console.log(`[eod-market-data] Loaded ${liveQuoteCache.size} persisted closing quotes`);
+    } catch (err: any) {
+      console.warn("[eod-market-data] Could not load persisted quotes:", err?.message || err);
+    } finally {
+      liveQuoteCacheLoaded = true;
+      liveQuoteCacheLoadPromise = null;
     }
-    promoterRepriceAt.set(key, Date.now());
   })();
-  promoterRepriceInFlight.set(key, run);
-  try {
-    await run;
-  } finally {
-    promoterRepriceInFlight.delete(key);
-  }
+  return liveQuoteCacheLoadPromise;
 }
 
-// Lightweight batch live-quote fetch with a short in-memory cache. Used to
-// re-price listed equity holdings at dashboard-read time (quantity × live
-// price). Failures return no price and callers fall back to stored values.
-const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
-const LIVE_QUOTE_TTL = 10 * 60 * 1000; // 10 min — keeps pages near-live without hammering Yahoo
-async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price: number; currency: string | null }>> {
-  const prices: Record<string, { price: number; currency: string | null }> = {};
-  const missing: string[] = [];
-  const now = Date.now();
+// Page requests only read the persisted end-of-day snapshot. They never wait
+// for Yahoo Finance and fall back to statement values when no quote is saved.
+async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
+  await loadPersistedLiveQuotes();
+  const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
-    if (cached && now - cached.ts < LIVE_QUOTE_TTL) prices[s] = { price: cached.price, currency: cached.currency };
-    else missing.push(s);
+    if (cached) prices[s] = { price: cached.price, currency: cached.currency };
   }
-  if (missing.length > 0) {
+  return prices;
+}
+
+async function getClosingExchangeRate(from: string, to: string): Promise<number> {
+  const source = from.toUpperCase();
+  const target = to.toUpperCase();
+  if (source === target) return 1;
+  const symbol = `${source}${target}=X`;
+  const quote = (await getLiveQuotes([symbol]))[symbol];
+  if (quote?.price && quote.price > 0) return quote.price;
+  const fallback: Record<string, number> = {
+    USDINR: 83.5,
+    SGDINR: 62.5,
+    EURINR: 91,
+    GBPINR: 106,
+  };
+  return fallback[`${source}${target}`] || 1;
+}
+
+async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
+  const prices: Record<string, DailyQuote> = {};
+  const unique = Array.from(new Set(symbols));
+  const batchSize = 25;
+  for (let i = 0; i < unique.length; i += batchSize) {
+    const batch = unique.slice(i, i + batchSize);
     try {
-      // v3 requires an instance — bare `default.quote()` throws
-      // "Call `const yahooFinance = new YahooFinance()` first" in the bundled build.
-      const yf = yahooFinanceRoutes;
       const quotes: any = await Promise.race([
-        yf.quote(missing, {}, { validateResult: false }),
+        yahooFinanceRoutes.quote(batch, {}, { validateResult: false }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
       ]);
       const list = Array.isArray(quotes) ? quotes : [quotes];
@@ -419,14 +428,111 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, { price:
         if (q?.symbol && price && price > 0) {
           const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
           prices[q.symbol] = { price, currency };
-          liveQuoteCache.set(q.symbol, { price, currency, ts: now });
         }
       }
     } catch (err: any) {
-      console.error(`[live-quotes] batch fetch failed (${missing.length} symbols): ${err?.message || err}`);
+      console.error(`[eod-market-data] Closing quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
   }
   return prices;
+}
+
+async function refreshClosingQuoteSnapshot(): Promise<{
+  ok: true;
+  fetched: number;
+  expected: number;
+  equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
+}> {
+  await loadPersistedLiveQuotes();
+  const [portfolios, companies, promoterRows, iiflRows] = await Promise.all([
+    storage.getPortfolios(),
+    storage.getCompanies(),
+    storage.getEquityLineHoldings("PROMOTER"),
+    storage.getEquityLineHoldings("IIFL"),
+  ]);
+  const companyTickers = buildCompanyTickerMap(companies);
+  const symbolSet = new Set<string>();
+  for (const portfolio of portfolios) {
+    const currency = (portfolio.currency || "INR").toUpperCase();
+    if (currency !== "INR") symbolSet.add(`${currency}INR=X`);
+  }
+
+  await Promise.all(portfolios
+    .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
+    .map(async (portfolio: any) => {
+      const snapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const latest = snapshots[0];
+      if (!latest) return;
+      const holdings = await storage.getHoldingsBySnapshot(latest.id);
+      for (const holding of holdings) {
+        if ((holding.quantity || 0) <= 0) continue;
+        const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
+        if (symbol) symbolSet.add(symbol);
+      }
+    }));
+
+  const equityRows = [...promoterRows, ...iiflRows];
+  const equityRowSymbols = new Map<string, string>();
+  for (const row of equityRows) {
+    if (!row.quantity || row.quantity <= 0) continue;
+    const symbol = resolveQuoteSymbol(
+      { ...row, companyName: row.name, market: "India" },
+      companyTickers,
+      "India",
+    );
+    if (symbol) {
+      symbolSet.add(symbol);
+      equityRowSymbols.set(row.id, symbol);
+    }
+  }
+
+  const fetched = await fetchClosingQuotes(Array.from(symbolSet));
+  const fetchedAt = Date.now();
+  for (const [symbol, quote] of Object.entries(fetched)) {
+    liveQuoteCache.set(symbol, { ...quote, ts: fetchedAt });
+  }
+
+  const equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }> = [];
+  for (const row of equityRows) {
+    const symbol = equityRowSymbols.get(row.id);
+    const quote = symbol ? fetched[symbol] : undefined;
+    const price = usableQuotePrice(quote, "INR");
+    if (!price || !row.quantity) continue;
+    equityUpdates.push({
+      id: row.id,
+      marketPrice: price,
+      currentValue: Math.round(price * row.quantity * 100) / 100,
+    });
+  }
+
+  return {
+    ok: true,
+    fetched: Object.keys(fetched).length,
+    expected: symbolSet.size,
+    equityUpdates,
+  };
+}
+
+async function saveClosingQuoteSnapshot(
+  marketDate: string,
+  quoteCompleted: boolean,
+  navCompleted: boolean,
+): Promise<void> {
+  const quotes: Record<string, DailyQuote> = {};
+  liveQuoteCache.forEach((quote, symbol) => {
+    quotes[symbol] = { price: quote.price, currency: quote.currency };
+  });
+  const payload: PersistedDailyQuotes = {
+    attemptedMarketDate: marketDate,
+    completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
+    navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
+    refreshedAt: new Date().toISOString(),
+    quotes,
+  };
+  await storage.setSystemCache(LIVE_QUOTE_DB_CACHE_KEY, JSON.stringify(payload));
+  lastMarketRefreshDate = marketDate;
+  if (quoteCompleted) lastCompletedQuoteDate = marketDate;
+  if (navCompleted) lastCompletedNavDate = marketDate;
 }
 // Most register-imported equity holdings carry no ticker; the companies
 // reference table (filled by the classification pipeline) usually has one.
@@ -539,14 +645,6 @@ async function unlockReqPdfs(req: Request, res: Response, tenantId: string): Pro
 function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMOTER" | "IIFL" | "CASH" | "STF") {
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    if (bucket === "PROMOTER" || bucket === "IIFL") {
-      // Only analyst+ may trigger the persisted re-price; viewers are read-only.
-      const userId = (req.user as any)?.id as string | undefined;
-      if (userId && await hasRole(userId, tenantId, "analyst")) {
-        await refreshEquityBucketHoldingValues(tenantId, bucket).catch((err) =>
-          console.error("[promoter-reprice] refresh failed:", err?.message || err));
-      }
-    }
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
     res.json(rows);
   });
@@ -1680,7 +1778,7 @@ export async function registerRoutes(
         totalValue += val;
         const cur = (fp.currency || "USD").toUpperCase();
         currencies.add(cur);
-        const fxRate = cur === "INR" ? 1 : await getExchangeRate(cur, "INR");
+        const fxRate = cur === "INR" ? 1 : await getClosingExchangeRate(cur, "INR");
         totalValueInr += val * fxRate;
         totalStocks += holdings.length;
         portfolioCount++;
@@ -3708,7 +3806,9 @@ export async function registerRoutes(
     const snapId = param(req, "id");
     const snap = await storage.getSnapshot(snapId);
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    if (!snap.portfolioId) { res.status(404).json({ message: "Portfolio not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const holdings = await storage.getHoldingsBySnapshot(snapId);
     const allCompanies = await storage.getCompanies();
@@ -3778,7 +3878,9 @@ export async function registerRoutes(
     const id = param(req, "id");
     const snap = await storage.getSnapshot(id);
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
+    if (!snap.portfolioId) { res.status(404).json({ message: "Portfolio not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     await storage.deleteSnapshot(id);
     res.json({ ok: true });
@@ -3787,20 +3889,22 @@ export async function registerRoutes(
   const snapPerfCache = new Map<string, { data: any; ts: number }>();
 
   app.get("/api/snapshots/:id/performance", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const id = param(req, "id");
-    const cached = snapPerfCache.get(id);
-    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
-      return res.json(cached.data);
-    }
-
+    const snapshot = await storage.getSnapshot(id);
+    if (!snapshot) return res.status(404).json({ message: "Snapshot not found" });
+    if (!snapshot.portfolioId) return res.status(404).json({ message: "Portfolio not found" });
+    const portfolio = await storage.getPortfolio(snapshot.portfolioId);
+    if (!portfolio) return res.status(404).json({ message: "Portfolio not found" });
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const cacheKey = `${tenantId}:${id}`;
+    const cached = snapPerfCache.get(cacheKey);
+    if (cached) return res.json(cached.data);
     const holdings = await storage.getHoldingsBySnapshot(id);
     const results: Record<string, { return1y: number | null; return3y: number | null; pe: number | null; theme: string | null }> = {};
 
-    for (const h of holdings) {
-      results[h.id] = { return1y: null, return3y: null, pe: null, theme: null };
-    }
-
-    // Pre-load mutual_fund_data and companies for fast lookup
+    // Normal navigation uses only performance already persisted by the daily
+    // research refresh. It never waits for Yahoo, Groww, or mfapi.in.
     const [allCompaniesSnap, allMfData] = await Promise.all([
       storage.getCompanies(),
       storage.getAllMutualFundData(),
@@ -3814,99 +3918,20 @@ export async function registerRoutes(
       mfDataByCompanyId[d.companyId] = d;
     }
 
-    const processHolding = async (h: any) => {
-      const isin: string | undefined = h.rawRowJson?.isin;
+    for (const h of holdings) {
       const perf = { return1y: null as number | null, return3y: null as number | null, pe: null as number | null, theme: null as string | null };
-
-      if (!isin) { results[h.id] = perf; return; }
-
-      try {
-        if (isin.startsWith("INF")) {
-          // Primary: use mfapi.in via stored numeric scheme code (reliable, no name-matching needed)
-          const companyId = companyNameToId[h.companyName.toLowerCase()];
-          const mfData = companyId ? mfDataByCompanyId[companyId] : null;
-          const schemeCode = mfData?.schemeCode && !/^INF/i.test(mfData.schemeCode) ? mfData.schemeCode : null;
-
-          if (schemeCode) {
-            const { calculateMfPerformance } = await import("./mf-data");
-            const mfPerf = await calculateMfPerformance(schemeCode);
-            if (mfPerf) {
-              perf.return1y = mfPerf.return1y;
-              perf.return3y = mfPerf.return3y;
-              // Store latest nav and returns for future use
-              if (mfPerf.return1y != null) {
-                storage.upsertMutualFundData({ companyId, schemeCode, navLatest: mfPerf.navLatest ?? undefined, return1y: mfPerf.return1y, return3y: mfPerf.return3y ?? undefined, return5y: mfPerf.return5y ?? undefined }).catch(() => {});
-              }
-            }
-          }
-
-          // Fallback / theme: Groww API (also fills in theme/category)
-          if (perf.return1y == null || !perf.theme) {
-            const details = await fetchGrowwFundDetails(h.companyName);
-            if (details) {
-              if (perf.return1y == null) perf.return1y = details.fundReturn1y ?? null;
-              if (perf.return3y == null) perf.return3y = details.fundReturn3y ?? null;
-              perf.theme = details.subCategory || details.category || null;
-            }
-          }
-        } else if (isin.startsWith("INE")) {
-          const ticker = h.ticker as string | null;
-          if (ticker) {
-            try {
-              const yf = yahooFinanceRoutes;
-              const withT = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
-                Promise.race([p, new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]) as any;
-
-              const threeYearsAgo = new Date(); threeYearsAgo.setFullYear(threeYearsAgo.getFullYear() - 3);
-
-              const [chart1y, chart3y] = await Promise.allSettled([
-                withT((yf as any).chart(ticker, {
-                  period1: (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return d; })(),
-                  interval: "1mo",
-                  includeAdjustedClose: true,
-                }), 12000),
-                withT((yf as any).chart(ticker, {
-                  period1: threeYearsAgo,
-                  interval: "1mo",
-                  includeAdjustedClose: true,
-                }), 12000),
-              ]);
-
-              if (chart1y.status === "fulfilled" && chart1y.value) {
-                const quotes = (chart1y.value as any)?.quotes as any[];
-                if (quotes?.length >= 2) {
-                  const first = quotes[0]?.adjclose ?? quotes[0]?.close;
-                  const last = quotes[quotes.length - 1]?.adjclose ?? quotes[quotes.length - 1]?.close;
-                  if (first && last && first > 0) perf.return1y = ((last / first) - 1) * 100;
-                }
-              }
-
-              if (chart3y.status === "fulfilled" && chart3y.value) {
-                const quotes = (chart3y.value as any)?.quotes as any[];
-                if (quotes?.length >= 2) {
-                  const first = quotes[0]?.adjclose ?? quotes[0]?.close;
-                  const last = quotes[quotes.length - 1]?.adjclose ?? quotes[quotes.length - 1]?.close;
-                  if (first && last && first > 0) {
-                    const years = quotes.length / 12;
-                    perf.return3y = years >= 1 ? (Math.pow(last / first, 1 / Math.max(years, 1)) - 1) * 100 : ((last / first) - 1) * 100;
-                  }
-                }
-              }
-            } catch { /* skip */ }
-          }
-        }
-      } catch { /* skip */ }
-
+      const isin: string | undefined = (h.rawRowJson as any)?.isin;
+      if (isin?.startsWith("INF")) {
+        const companyId = companyNameToId[h.companyName.toLowerCase()];
+        const mfData = companyId ? mfDataByCompanyId[companyId] : null;
+        perf.return1y = mfData?.return1y ?? null;
+        perf.return3y = mfData?.return3y ?? null;
+        perf.theme = mfData?.subCategory || mfData?.category || null;
+      }
       results[h.id] = perf;
-    };
+    }
 
-    const withTimeout = (h: any) => Promise.race([
-      processHolding(h),
-      new Promise<void>(resolve => setTimeout(resolve, 8000)),
-    ]);
-    await Promise.allSettled(holdings.map(withTimeout));
-
-    snapPerfCache.set(id, { data: results, ts: Date.now() });
+    snapPerfCache.set(cacheKey, { data: results, ts: Date.now() });
     res.json(results);
   });
 
@@ -3921,6 +3946,7 @@ export async function registerRoutes(
       let portfolioMarket = "India";
       if (snapshot?.portfolioId) {
         const portfolio = await storage.getPortfolio(snapshot.portfolioId);
+        if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
         if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
         if (portfolio?.market) portfolioMarket = portfolio.market;
       }
@@ -3928,8 +3954,11 @@ export async function registerRoutes(
       const companyTickerMap = getCompanyTickerMap();
       const allCompanies = await storage.getCompanies();
       const companyDbMap: Record<string, string> = {};
+      const companyRecordMap: Record<string, any> = {};
       for (const c of allCompanies) {
+        companyRecordMap[c.name.toUpperCase()] = c;
         if (c.ticker) {
+          companyRecordMap[c.ticker.toUpperCase()] = c;
           companyDbMap[c.name.toUpperCase()] = c.ticker;
           companyDbMap[c.name.toUpperCase().replace(/\s+(LTD\.?|LIMITED|PVT\.?|PRIVATE)$/i, "")] = c.ticker;
         }
@@ -3954,66 +3983,31 @@ export async function registerRoutes(
       }
 
       const stockList = Array.from(uniqueStocks.values());
-
-      const BATCH_SIZE = 5;
-      const unresolvedStocks = stockList.filter(s => !s.ticker);
-      if (unresolvedStocks.length > 0) {
-        console.log(`[classification] Resolving ${unresolvedStocks.length} tickers via Yahoo search (market: ${portfolioMarket})...`);
-        for (let i = 0; i < unresolvedStocks.length; i += BATCH_SIZE) {
-          const batch = unresolvedStocks.slice(i, i + BATCH_SIZE);
-          await Promise.all(batch.map(async (stock) => {
-            const resolved = await resolveYahooTicker(stock.companyName, stock.companyName, portfolioMarket);
-            if (resolved) {
-              stock.ticker = resolved;
-              const company = allCompanies.find(c => c.name === stock.companyName);
-              if (company && !company.ticker) {
-                const isIN = isIndianTicker(resolved);
-                storage.updateCompany(company.id, { 
-                  ticker: resolved, 
-                  exchange: isIN ? (resolved.endsWith(".BO") ? "BSE" : "NSE") : "US",
-                  market: isIN ? "India" : "US"
-                }).catch(() => {});
-              }
-            }
-          }));
-        }
-      }
-
       const tickers = stockList.filter(s => s.ticker).map(s => s.ticker!);
-      const screenerMap = getScreenerTickerMap();
-      const companyNameMap: Record<string, string> = {};
-      stockList.forEach(s => { if (s.ticker) companyNameMap[s.ticker] = s.companyName; });
-      const [metricsMap, profilesMap] = await Promise.all([
-        tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, portfolioMarket) : Promise.resolve({} as Record<string, any>),
-        tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, portfolioMarket) : Promise.resolve({} as Record<string, any>),
-      ]);
-
+      const closingQuotes = await getLiveQuotes(tickers);
       const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
       const sectorMap = getTickerSectorMap();
 
       const result = stockList.map(stock => {
-        const metrics = stock.ticker ? metricsMap[stock.ticker] : null;
-        const profile = stock.ticker ? profilesMap[stock.ticker] : null;
-        const mcap = metrics?.marketCap || null;
-        const tickerMarket = stock.ticker ? detectMarket(stock.ticker, portfolioMarket) : portfolioMarket;
-        const classification = classifyMarketCap(mcap, tickerMarket);
-        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || profile?.sector || "Other";
-        const industry = profile?.industry || null;
+        const company = (stock.ticker ? companyRecordMap[stock.ticker.toUpperCase()] : null)
+          || companyRecordMap[stock.companyName.toUpperCase()];
+        const quote = stock.ticker ? closingQuotes[stock.ticker] : undefined;
+        const sector = (stock.ticker ? sectorMap[stock.ticker] : null) || company?.sector || "Other";
 
         return {
           companyName: stock.companyName,
           ticker: stock.ticker,
-          classification,
+          classification: "Unclassified",
           sector,
-          industry,
-          yahooSector: profile?.sector || null,
-          marketCap: mcap,
-          currentPrice: metrics?.currentPrice || null,
-          currency: metrics?.currency || null,
+          industry: null,
+          yahooSector: null,
+          marketCap: null,
+          currentPrice: quote?.price || null,
+          currency: quote?.currency || null,
           value: stock.totalValue,
           portfolioPct: totalPortfolioValue > 0 ? (stock.totalValue / totalPortfolioValue) * 100 : 0,
         };
-      }).sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
+      }).sort((a, b) => b.value - a.value);
 
       res.json(result);
     } catch (err: any) {
@@ -6128,7 +6122,12 @@ export async function registerRoutes(
 
   // ─── Dashboard Classification (aggregated) ─────────
   // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
-  async function runClassificationFetch(tenantId: string, entityFilter: Set<string> | null = null, includeUnassigned = false): Promise<any> {
+  async function runClassificationFetch(
+    tenantId: string,
+    entityFilter: Set<string> | null = null,
+    includeUnassigned = false,
+    allowExternalFetch = true,
+  ): Promise<any> {
     const allPortfoliosRaw = await storage.getPortfolios(undefined, tenantId);
     const allPortfolios = allPortfoliosRaw.filter(p => {
       const n = (p.name || "").trim().toUpperCase();
@@ -6196,10 +6195,12 @@ export async function registerRoutes(
     stockList.forEach(s => {
       if (s.ticker) dashMarketMap[s.ticker] = dbCompanyMarket[s.ticker] || dbCompanyMarket[s.companyName.toUpperCase()] || detectMarket(s.ticker);
     });
-    const [metricsMap, profilesMap] = await Promise.all([
-      tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
-      tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
-    ]);
+    const [metricsMap, profilesMap] = allowExternalFetch
+      ? await Promise.all([
+          tickers.length > 0 ? getMultipleStockMetrics(tickers, screenerMap, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
+          tickers.length > 0 ? getMultipleStockProfiles(tickers, companyNameMap, null, dashMarketMap) : Promise.resolve({} as Record<string, any>),
+        ])
+      : [{}, {}] as [Record<string, any>, Record<string, any>];
 
     const totalPortfolioValue = stockList.reduce((s, h) => s + h.totalValue, 0);
     const sectorMap = getTickerSectorMap();
@@ -6271,7 +6272,9 @@ export async function registerRoutes(
         return res.json(cached.data);
       }
       try {
-        const data = await runClassificationFetch(tenantId, idSet, includeUnassigned);
+        // Entity-filtered views use stored company classifications only. They
+        // must not trigger Yahoo/Screener traffic during navigation.
+        const data = await runClassificationFetch(tenantId, idSet, includeUnassigned, false);
         // Bounded cache: evict oldest entries beyond a small cap.
         if (classificationEntityCache.size >= 200) {
           const oldest = Array.from(classificationEntityCache.entries())
@@ -6286,26 +6289,10 @@ export async function registerRoutes(
       }
     }
 
-    function kickOffRefresh() {
-      if (classificationRefreshing) return;
-      classificationRefreshing = true;
-      runClassificationFetch(tenantId).then(async data => {
-        classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
-        classificationRefreshing = false;
-        await storage.setSystemCache(cacheKey, JSON.stringify(data)).catch(() => {});
-        console.log("[classification] Background refresh complete.");
-      }).catch(err => {
-        classificationRefreshing = false;
-        console.error("[classification] Background refresh failed:", err.message);
-      });
-    }
-
     try {
       // Warm in-memory cache
       const tenantCache = classificationCacheByTenant.get(tenantId);
       if (tenantCache) {
-        const age = now - tenantCache.timestamp;
-        if (age > CLASSIFICATION_CACHE_TTL) kickOffRefresh(); // stale → refresh in background
         return res.json(tenantCache.data);
       }
 
@@ -6315,14 +6302,12 @@ export async function registerRoutes(
         const age = now - new Date(dbCache.updatedAt).getTime();
         const parsed = JSON.parse(dbCache.value);
         classificationCacheByTenant.set(tenantId, { data: parsed, timestamp: Date.now() - age });
-        console.log(`[classification] Served from DB cache (age: ${Math.round(age / 60000)}m), refreshing in background...`);
-        kickOffRefresh(); // always refresh from DB warm-up so data stays current
+        console.log(`[classification] Served end-of-day DB cache (age: ${Math.round(age / 60000)}m)`);
         return res.json(parsed);
       }
 
-      // True cold start: return empty immediately and fetch in background
-      console.log("[classification] Cold start — returning empty, fetching in background.");
-      kickOffRefresh();
+      // True cold start: remain fast and let the scheduled EOD job populate it.
+      console.log("[classification] No end-of-day cache — returning empty.");
       return res.json({ mcapBreakdown: {}, sectorBreakdown: {}, industryBreakdown: {}, totalPortfolioValue: 0 });
     } catch (err: any) {
       console.error("[dashboard-classification] Error:", err.message);
@@ -6384,7 +6369,7 @@ export async function registerRoutes(
     const fxRates: Record<string, number> = { INR: 1 };
     for (const cur of uniqueCurrencies) {
       if (cur !== "INR" && !fxRates[cur]) {
-        fxRates[cur] = await getExchangeRate(cur, "INR");
+        fxRates[cur] = await getClosingExchangeRate(cur, "INR");
       }
     }
 
@@ -6541,7 +6526,7 @@ export async function registerRoutes(
     for (const pi of activePi) {
       const piCurrency = (pi.currency || "INR").toUpperCase();
       if (piCurrency !== "INR" && !fxRates[piCurrency]) {
-        fxRates[piCurrency] = await getExchangeRate(piCurrency, "INR");
+        fxRates[piCurrency] = await getClosingExchangeRate(piCurrency, "INR");
       }
       const piFxRate = fxRates[piCurrency] || 1;
       const valInr = (pi.currentValuation || 0) * piFxRate;
@@ -6572,7 +6557,7 @@ export async function registerRoutes(
     for (const pe of activePe) {
       const peCurrency = (pe.currency || "INR").toUpperCase();
       if (peCurrency !== "INR" && !fxRates[peCurrency]) {
-        fxRates[peCurrency] = await getExchangeRate(peCurrency, "INR");
+        fxRates[peCurrency] = await getClosingExchangeRate(peCurrency, "INR");
       }
       const peFxRate = fxRates[peCurrency] || 1;
       const valInr = (pe.nav || 0) * peFxRate;
@@ -6702,22 +6687,6 @@ export async function registerRoutes(
       });
     }
 
-    // Awaited live re-pricing (throttled to one cycle per day): the grand
-    // total reflects fresh promoter values in this same response. Only
-    // analyst+ triggers the write-back; failures fall back to stored values.
-    {
-      const dashUserId = (req.user as any)?.id as string | undefined;
-      if (dashUserId) {
-        try {
-          if (await hasRole(dashUserId, tenantId, "analyst")) {
-            await refreshEquityBucketHoldingValues(tenantId, "PROMOTER");
-            await refreshEquityBucketHoldingValues(tenantId, "IIFL");
-          }
-        } catch (err: any) {
-          console.error("[promoter-reprice] dashboard refresh failed:", err?.message || err);
-        }
-      }
-    }
     const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
@@ -8566,7 +8535,7 @@ export async function registerRoutes(
       const fxCache: Record<string, number> = { INR: 1 };
       const getFx = async (cur: string) => {
         const c = (cur || "INR").toUpperCase();
-        if (!fxCache[c]) fxCache[c] = await getExchangeRate(c, "INR");
+        if (!fxCache[c]) fxCache[c] = await getClosingExchangeRate(c, "INR");
         return fxCache[c] || 1;
       };
 
@@ -10868,7 +10837,7 @@ RULES:
       const rates: Record<string, number> = { INR: 1 };
       for (const cur of currencies) {
         if (cur !== "INR" && !rates[cur]) {
-          rates[cur] = await getExchangeRate(cur, "INR");
+          rates[cur] = await getClosingExchangeRate(cur, "INR");
         }
       }
       res.json(rates);
@@ -15714,6 +15683,107 @@ Respond with ONLY valid JSON:
 
   // ── MF Reconciliation routes (task #94) ──────────────────────────────────
   registerMfReconciliationRoutes(app, requireAuth, getUserId);
+
+  // Prices and market classifications refresh once per Indian business day at
+  // 4:15 PM IST. Normal page requests only consume the persisted result.
+  if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "development") {
+    startEndOfDayScheduler(async () => {
+      await loadPersistedLiveQuotes();
+      const now = new Date();
+      if (!shouldRunEndOfDayRefresh(now, lastMarketRefreshDate)) return;
+      const lockClient = await pool.connect();
+      let lockHeld = false;
+      try {
+        const lockResult = await lockClient.query(
+          "SELECT pg_try_advisory_lock(hashtext($1)) AS acquired",
+          [LIVE_QUOTE_DB_CACHE_KEY],
+        );
+        lockHeld = lockResult.rows[0]?.acquired === true;
+        if (!lockHeld) return;
+
+        // Re-read the durable state after acquiring the global lock. Another
+        // application instance may have completed today's run moments ago.
+        const persisted = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
+        if (persisted) {
+          try {
+            const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
+            lastMarketRefreshDate = parsed.attemptedMarketDate || parsed.marketDate || null;
+            lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
+            lastCompletedNavDate = parsed.navCompletedMarketDate || null;
+          } catch { /* malformed cache is replaced by this run */ }
+        }
+        const lockedNow = new Date();
+        if (!shouldRunEndOfDayRefresh(lockedNow, lastMarketRefreshDate)) return;
+
+        const marketDate = getMarketClock(lockedNow).dateKey;
+        console.log(`[eod-market-data] Starting closing refresh for ${marketDate}`);
+        // Claim today's one allowed attempt before any network call. A process
+        // crash or provider outage therefore cannot create a retry storm.
+        await saveClosingQuoteSnapshot(marketDate, false, false);
+
+        const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
+          console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
+          return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
+        });
+        const quotesComplete = quoteResult.ok && (
+          quoteResult.expected === 0 || quoteResult.fetched === quoteResult.expected
+        );
+        // Commit fetched prices before slower NAV/classification work so a
+        // restart cannot lose them after today's attempt was claimed.
+        await saveClosingQuoteSnapshot(marketDate, quotesComplete, false);
+
+        await Promise.all(quoteResult.equityUpdates.map(async (update) => {
+          await storage.updateEquityLineHolding(update.id, {
+            marketPrice: update.marketPrice,
+            currentValue: update.currentValue,
+          }).catch((err: any) => {
+            console.error(`[eod-market-data] Equity bucket update failed for ${update.id}:`, err?.message || err);
+          });
+        }));
+
+        let navCompleted = false;
+        const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
+          navCompleted = navs.size > 0;
+          return navs.size;
+        }).catch((err: any) => {
+            console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
+            return 0;
+          });
+
+        const allPortfolios = await storage.getPortfolios();
+        const tenantIds = Array.from(new Set(
+          allPortfolios.map((portfolio: any) => portfolio.tenantId).filter(Boolean),
+        )) as string[];
+        for (const tenantId of tenantIds) {
+          try {
+            const data = await runClassificationFetch(tenantId);
+            classificationCacheByTenant.set(tenantId, { data, timestamp: Date.now() });
+            await storage.setSystemCache(
+              `${CLASSIFICATION_DB_CACHE_KEY}:${tenantId}`,
+              JSON.stringify(data),
+            );
+          } catch (err: any) {
+            console.error(`[eod-market-data] Classification refresh failed for tenant ${tenantId}:`, err?.message || err);
+          }
+        }
+
+        // attemptedMarketDate is durable even when a provider is unavailable:
+        // one closing attempt per business day, then statement/older values.
+        await saveClosingQuoteSnapshot(marketDate, quotesComplete, navCompleted);
+        console.log(
+          `[eod-market-data] Closing refresh complete: ${quoteResult.fetched}/${quoteResult.expected} quotes, ${navCount} NAVs, ${tenantIds.length} tenant classifications`,
+        );
+      } finally {
+        if (lockHeld) {
+          await lockClient.query(
+            "SELECT pg_advisory_unlock(hashtext($1))",
+            [LIVE_QUOTE_DB_CACHE_KEY],
+          ).catch(() => {});
+        }
+        lockClient.release();
+      }
+    });
+  }
 
   return httpServer;
 }

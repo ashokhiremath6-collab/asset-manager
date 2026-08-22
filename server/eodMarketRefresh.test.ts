@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import { getMarketClock, shouldRunEndOfDayRefresh } from "./eod-market-refresh";
+
+test("end-of-day market refresh waits until 4:15 PM IST", () => {
+  const justBefore = new Date("2026-08-24T10:44:00.000Z");
+  const atCutoff = new Date("2026-08-24T10:45:00.000Z");
+
+  assert.equal(shouldRunEndOfDayRefresh(justBefore, "2026-08-21"), false);
+  assert.equal(shouldRunEndOfDayRefresh(atCutoff, "2026-08-21"), true);
+  assert.equal(getMarketClock(atCutoff).dateKey, "2026-08-24");
+});
+
+test("end-of-day market refresh runs at most once per business day", () => {
+  const afterCutoff = new Date("2026-08-24T12:00:00.000Z");
+  assert.equal(shouldRunEndOfDayRefresh(afterCutoff, "2026-08-24"), false);
+  assert.equal(shouldRunEndOfDayRefresh(afterCutoff, "2026-08-21"), true);
+});
+
+test("end-of-day market refresh does not run on weekends", () => {
+  const saturdayAfterCutoff = new Date("2026-08-22T12:00:00.000Z");
+  const sundayAfterCutoff = new Date("2026-08-23T12:00:00.000Z");
+
+  assert.equal(shouldRunEndOfDayRefresh(saturdayAfterCutoff, "2026-08-21"), false);
+  assert.equal(shouldRunEndOfDayRefresh(sundayAfterCutoff, "2026-08-21"), false);
+});
+
+test("normal holdings endpoints do not call external market-data providers", () => {
+  const source = fs.readFileSync(new URL("./routes.ts", import.meta.url), "utf8");
+  const between = (start: string, end: string) => {
+    const startAt = source.indexOf(start);
+    const endAt = source.indexOf(end, startAt + start.length);
+    assert.ok(startAt >= 0 && endAt > startAt, `Could not find route block: ${start}`);
+    return source.slice(startAt, endAt);
+  };
+
+  const performanceRoute = between(
+    'app.get("/api/snapshots/:id/performance"',
+    'app.get("/api/snapshots/:id/classification"',
+  );
+  const classificationRoute = between(
+    'app.get("/api/snapshots/:id/classification"',
+    'app.patch("/api/holdings/:id"',
+  );
+  const pageQuoteReader = between(
+    "async function getLiveQuotes",
+    "async function getClosingExchangeRate",
+  );
+  const scheduledRefresh = between(
+    "startEndOfDayScheduler(async () =>",
+    "return httpServer",
+  );
+
+  for (const block of [performanceRoute, classificationRoute, pageQuoteReader]) {
+    assert.doesNotMatch(block, /yahooFinanceRoutes|resolveYahooTicker|getMultipleStockMetrics|getMultipleStockProfiles|calculateMfPerformance|fetchGrowwFundDetails/);
+  }
+  assert.ok(
+    performanceRoute.indexOf("assertRecordBelongsToTenant") < performanceRoute.indexOf("snapPerfCache.get"),
+    "Snapshot ownership must be checked before returning cached performance",
+  );
+  assert.ok(
+    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, false, false)")
+      < scheduledRefresh.indexOf("refreshClosingQuoteSnapshot()"),
+    "The durable daily attempt must be claimed before contacting providers",
+  );
+  assert.ok(
+    scheduledRefresh.indexOf("saveClosingQuoteSnapshot(marketDate, quotesComplete, false)")
+      < scheduledRefresh.indexOf("fetchAmfiCurrentNavs({ forceRefresh: true })"),
+    "Fetched closing quotes must be persisted before slower downstream refreshes",
+  );
+  assert.match(scheduledRefresh, /quoteResult\.ok/);
+});

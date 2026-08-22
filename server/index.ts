@@ -241,10 +241,8 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     }
     tryBenchmarkWarmup().catch(() => {});
 
-    // Background: warm the AMFI live-NAV cache so the first MF page loads
-    // after a (re)deploy get live prices instead of statement fallbacks.
-    // Persist the NAV map to app settings so autoscale cold starts can serve
-    // last-known NAVs immediately even if the AMFI feed is slow.
+    // Load the persisted end-of-day AMFI NAV snapshot. The scheduled market
+    // refresh updates it once after market close; page loads never call AMFI.
     {
       const { setAmfiNavPersistence } = await import("./mf-data");
       setAmfiNavPersistence({
@@ -252,15 +250,11 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
         save: (data) => storage.setAppSetting("amfi_nav_all_cache", data),
       });
     }
-    const tryAmfiNavWarmup = async (attempt = 1): Promise<void> => {
+    const loadPersistedAmfiNavs = async (): Promise<void> => {
       const { fetchAmfiCurrentNavs } = await import("./mf-data");
-      const navs = await fetchAmfiCurrentNavs().catch(() => new Map());
-      if (navs.size === 0 && attempt < 6) {
-        console.log(`[amfi] NAV warmup empty (attempt ${attempt}), retrying in 60s...`);
-        setTimeout(() => tryAmfiNavWarmup(attempt + 1).catch(() => {}), 60 * 1000);
-      }
+      await fetchAmfiCurrentNavs().catch(() => new Map());
     };
-    tryAmfiNavWarmup().catch(() => {});
+    loadPersistedAmfiNavs().catch(() => {});
   } catch (err) {
     console.error("FATAL: Server startup failed:", err);
     process.exit(1);

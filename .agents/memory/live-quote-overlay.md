@@ -1,11 +1,13 @@
 ---
 name: Live equity quote overlay
-description: Rules for repricing listed equity holdings with Yahoo quotes at read time
+description: Rules for daily persisted market-data refreshes and statement-value fallback
 ---
-Yahoo quote overlays (dashboard, snapshot-holdings, lrs-holdings, foreign-summary) reprice DIRECT_EQUITY/FOREIGN_STOCKS holdings as units × regularMarketPrice with a shared 10-min in-memory cache; Promoter/IIFL buckets get a persisted 15-min reprice (analyst-triggered).
+**Rule:** Portfolio-facing requests must never contact Yahoo, AMFI, Groww, or mfapi.in for prices, NAVs, FX, or performance. Use the most recent persisted daily data; if it is missing, use imported statement values or explicit unavailable fields.
 
-**Rule:** batch quotes ONE getLiveQuotes call per request (collect all symbols first) — per-portfolio/per-holding Yahoo calls are an N+1 rate-limit risk at the short TTL. For aggregate totals in portfolio currency (foreign-summary), only apply deltas from holdings denominated in the portfolio currency.
+**Rule:** The only automatic provider refresh is once per business day at or after 4:15 PM Asia/Kolkata. Claim the date durably under a cross-process lock before network calls, persist successful feeds before slower enrichment, and track attempt/quote/NAV success independently.
+
+**Why:** Provider latency and outages made ordinary page navigation slow. A durable pre-network claim prevents replica/restart retry storms, while independent completion dates avoid labeling stale data as today's close.
 
 **Rule:** apply a quote only when its `currency` matches the portfolio's display currency (missing quote currency defaults to INR — NSE/BSE quotes omit-safe). See `usableQuotePrice` in server/routes.ts.
 **Why:** Yahoo returns native exchange currency; a USD quote applied to an INR-configured portfolio misvalues the holding and the dashboard's FX conversion compounds it.
-**How to apply:** any new consumer of the live-quote helper must pass the portfolio currency through the same guard, keep stored statement values as fallback, and treat `-UNLISTED` ticker sentinels case-insensitively.
+**How to apply:** New portfolio views must read persisted data only, preserve the currency guard, keep stored statement values as fallback, and never add module-load or request-time market-provider warmups.
