@@ -74,8 +74,9 @@ function fmtMoney(val: number, cur?: string | null) {
   return `${sym}${val.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
-const posNeg = (v: number) =>
-  v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
+// Keep financial figures consistently high-contrast. Direction is conveyed by
+// the gain/loss column label and the sign, rather than low-contrast color.
+const posNeg = (_v: number) => "text-foreground";
 
 /** Full (unabbreviated) money for the detail dialog, e.g. ₹1,12,16,712.82 */
 function fmtMoneyFull(val: number, cur?: string | null) {
@@ -686,7 +687,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums ${posNeg(g.gainPct ?? 0)}`}>
                     {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
                   </td>
-                  <td className="px-1.5 py-2 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                  <td className="px-1.5 py-2 text-right font-mono text-xs tabular-nums text-foreground">
                     {g.allocationPct != null ? `${g.allocationPct.toFixed(2)}%` : "—"}
                   </td>
                   {hasRowMenu && <td />}
@@ -710,7 +711,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td
-                      className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap"
+                      className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground whitespace-nowrap"
                       onClick={editablePurchaseDate ? (e) => e.stopPropagation() : undefined}
                     >
                       {editablePurchaseDate && editingId === h.id ? (
@@ -761,24 +762,24 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       )}
                     </td>
                     {!hide.has("quantity") && (
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
                       {h.quantity != null ? Math.round(h.quantity).toLocaleString("en-IN") : "—"}
                     </td>
                     )}
                     {!hide.has("avgCost") && (
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground whitespace-nowrap" data-private>
+                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground whitespace-nowrap" data-private>
                       {h.avgCost != null ? h.avgCost.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                     </td>
                     )}
                     {!hide.has("marketPrice") && (
                     <td className="px-1.5 py-1.5 text-right whitespace-nowrap">
-                      <div className="font-mono text-xs tabular-nums" data-private>
+                      <div className="font-mono text-xs tabular-nums text-foreground" data-private>
                         {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                       </div>
-                      {h.priceDate && <div className="text-[10px] text-muted-foreground">({formatAssetDate(h.priceDate)})</div>}
+                      {h.priceDate && <div className="text-[10px] text-foreground">({formatAssetDate(h.priceDate)})</div>}
                     </td>
                     )}
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
+                    <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-foreground" data-private>
                       {h.purchaseValue != null ? (
                         <AmountWithTooltip value={h.purchaseValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.purchaseValue, h.currency)} />
                       ) : "—"}
@@ -790,7 +791,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         ) : "—"}
                       </div>
                       {h.priceDate && h.currentValue != null && (
-                        <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {formatAssetDate(h.priceDate)}</div>
+                        <div className="text-[10px] font-sans text-foreground leading-tight">as on {formatAssetDate(h.priceDate)}</div>
                       )}
                       {h.valuationSource && h.currentValue != null && (
                         <div className={`text-[10px] font-sans leading-tight ${h.valuationSource === "live" ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`}>
@@ -808,7 +809,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         <span className={`font-mono text-xs tabular-nums ${posNeg(h.gainPct)}`}>{h.gainPct.toFixed(2)}%</span>
                       ) : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    <td className="px-1.5 py-1.5 text-right font-mono text-xs tabular-nums text-foreground">
                       {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
                     {hasRowMenu && (
