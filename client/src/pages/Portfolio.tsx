@@ -18,7 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { useToast } from "@/hooks/use-toast";
-import { formatCurrency, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
+import { formatCurrency, formatCurrencyExact, formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromMarket, currencySymbol, type CurrencyCode } from "@/lib/utils";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import {
@@ -1297,7 +1297,7 @@ function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[];
                   <XAxis type="number" tickFormatter={(v) => formatCurrency(v, currency)} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
                   <Tooltip
-                    formatter={(value: number) => [formatCurrencyPlain(value, currency), "Value"]}
+                    formatter={(value: number) => [formatCurrencyExact(value, currency), "Value"]}
                     labelFormatter={(label: string) => {
                       const item = barData.find(b => b.name === label);
                       return item?.fullName || label;

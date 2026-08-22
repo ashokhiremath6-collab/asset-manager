@@ -19,6 +19,8 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
+import { formatCurrency } from "@/lib/utils";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 
 function ReconciliationWorkspace({ data, entities, loading, onResolve, onCreate }: { data: any; entities: any[]; loading: boolean; onResolve: (item: any, action: string, entityId?: string) => void; onCreate: (item: any) => void }) {
   const runs = data?.runs || [];
@@ -356,13 +358,6 @@ export default function MutualFunds() {
       else next.add(name);
       return next;
     });
-  };
-
-  const formatCurrency = (val: number | null | undefined) => {
-    if (val == null) return "--";
-    if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
-    return `₹${val.toLocaleString("en-IN")}`;
   };
 
   return (
@@ -720,14 +715,14 @@ export default function MutualFunds() {
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Source Total</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-source-total">
                           {verification.sourceTotalValue != null
-                            ? formatCurrency(verification.sourceTotalValue)
+                            ? <AmountWithTooltip value={verification.sourceTotalValue} />
                             : "Not detected"}
                         </p>
                       </div>
                       <div className="bg-muted/50 rounded-lg p-2.5">
                         <p className="text-muted-foreground uppercase tracking-wider text-[10px]">Parsed Total</p>
                         <p className="font-bold text-sm mt-0.5" data-testid="text-parsed-total">
-                          {formatCurrency(verification.parsedTotalValue)}
+                          <AmountWithTooltip value={verification.parsedTotalValue} />
                         </p>
                       </div>
                       <div className="bg-muted/50 rounded-lg p-2.5">
@@ -773,7 +768,7 @@ export default function MutualFunds() {
                               <AlertTriangle className="size-3.5 shrink-0" />
                               <span>
                                 Value difference: {v.valueDifference! > 0 ? "+" : ""}
-                                {formatCurrency(Math.abs(v.valueDifference!))}
+                                <AmountWithTooltip value={Math.abs(v.valueDifference!)} />
                                 {" "}({(valuePctDiff * 100).toFixed(2)}%)
                                 {valuePctDiff > 0.05
                                   ? " — significant discrepancy, please review individual holdings below"
@@ -883,9 +878,9 @@ export default function MutualFunds() {
                           </div>
                         </div>
                         <div className="text-right" data-private>
-                          <p className="font-semibold text-sm">{formatCurrency(totalValue)}</p>
+                          <AmountWithTooltip value={totalValue} className="font-semibold text-sm" />
                           <p className={`text-xs ${totalGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                            {totalGain >= 0 ? "+" : ""}{formatCurrency(totalGain)} ({gainPct.toFixed(2)}%)
+                            {totalGain >= 0 ? "+" : ""}<AmountWithTooltip value={totalGain} /> ({gainPct.toFixed(2)}%)
                           </p>
                         </div>
                       </div>
@@ -958,10 +953,10 @@ export default function MutualFunds() {
                                       {h.marketPrice != null ? `₹${Number(h.marketPrice).toFixed(2)}` : "--"}
                                     </TableCell>
                                     <TableCell className="text-right font-mono">
-                                      {formatCurrency(h.purchaseValue)}
+                                      <AmountWithTooltip value={h.purchaseValue} />
                                     </TableCell>
                                     <TableCell className="text-right font-mono">
-                                      {formatCurrency(h.currentValue)}
+                                      <AmountWithTooltip value={h.currentValue} />
                                     </TableCell>
                                     <TableCell className={`text-right font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                                       {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${Number(h.gainPct).toFixed(2)}%` : "--"}
@@ -1020,12 +1015,6 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
     staleTime: 60000,
   });
 
-  const formatCurrency = (val: number) => {
-    if (val >= 1e7) return `${(val / 1e7).toFixed(2)} Cr`;
-    if (val >= 1e5) return `${(val / 1e5).toFixed(2)} L`;
-    return val.toLocaleString("en-IN");
-  };
-
   return (
     <Card className="group hover:border-primary/30 transition-colors" data-testid={`card-mf-${fund.id}`}>
       <CardHeader className="pb-3">
@@ -1056,9 +1045,9 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Value</p>
-            <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`} data-private>
-              {summary?.totalValue ? `₹${formatCurrency(summary.totalValue)}` : "--"}
-            </p>
+            {summary?.totalValue
+              ? <AmountWithTooltip value={summary.totalValue} className="text-sm font-semibold" testId={`text-mf-value-${fund.id}`} />
+              : <p className="text-sm font-semibold" data-testid={`text-mf-value-${fund.id}`}>--</p>}
           </div>
           <div className="bg-muted/50 rounded-md p-2">
             <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Schemes</p>

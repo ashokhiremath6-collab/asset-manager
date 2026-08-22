@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 
 /**
  * Shared "chevron" grouped holdings table (Asset Vantage style), used by all
@@ -542,6 +543,20 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     if (parts.length === 0) return "—";
     return parts.map(([c, v]) => fmtMoney(v, c)).join(" + ");
   };
+  const renderTotals = (m: Record<string, number>) => {
+    const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
+    if (parts.length === 0) return "—";
+    return parts.map(([currency, value], index) => (
+      <Fragment key={currency}>
+        {index > 0 && " + "}
+        <AmountWithTooltip
+          value={value}
+          currency={currency.toUpperCase()}
+          display={fmtMoney(value, currency)}
+        />
+      </Fragment>
+    ));
+  };
   const sumAllOf = (m: Record<string, number>) => Object.values(m).reduce((s, v) => s + v, 0);
 
   const toggle = (id: string) =>
@@ -579,7 +594,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
               >
                 <td className="px-4 py-3 font-medium">{h.name}</td>
                 <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
-                  {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                  {h.currentValue != null ? (
+                    <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
+                  ) : "—"}
                 </td>
               </tr>
             ))}
@@ -588,7 +605,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             <tr className="border-t-2 border-border/60 bg-muted/40">
               <td className="px-4 py-3 font-bold text-xs uppercase tracking-wider">Total</td>
               <td className="px-4 py-3 text-right font-mono text-sm font-bold tabular-nums whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
-                {fmtTotals(grand.current)}
+                {renderTotals(grand.current)}
               </td>
             </tr>
           </tfoot>
@@ -663,13 +680,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                   </td>
                   {Array.from({ length: 1 + midColsVisible }, (_, i) => <td key={i} />)}
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
-                    {g.investedRaw > 0 ? fmtTotals(g.invested) : "—"}
+                    {g.investedRaw > 0 ? renderTotals(g.invested) : "—"}
                   </td>
                   <td className="px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap" data-private>
-                    {fmtTotals(g.current)}
+                    {renderTotals(g.current)}
                   </td>
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold whitespace-nowrap ${posNeg(sumAllOf(g.gain))}`} data-private>
-                    {g.investedRaw > 0 ? fmtTotals(g.gain) : "—"}
+                    {g.investedRaw > 0 ? renderTotals(g.gain) : "—"}
                   </td>
                   <td className={`px-1.5 py-2 text-right font-mono text-xs font-semibold tabular-nums ${posNeg(g.gainPct ?? 0)}`}>
                     {g.gainPct != null ? `${g.gainPct.toFixed(2)}%` : "—"}
@@ -767,11 +784,15 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                     </td>
                     )}
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-muted-foreground" data-private>
-                      {h.purchaseValue != null ? fmtMoney(h.purchaseValue, h.currency) : "—"}
+                      {h.purchaseValue != null ? (
+                        <AmountWithTooltip value={h.purchaseValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.purchaseValue, h.currency)} />
+                      ) : "—"}
                     </td>
                     <td className="px-1.5 py-1.5 text-right whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-value-${h.id}`}>
                       <div className="font-mono text-xs font-semibold">
-                        {h.currentValue != null ? fmtMoney(h.currentValue, h.currency) : "—"}
+                        {h.currentValue != null ? (
+                          <AmountWithTooltip value={h.currentValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.currentValue, h.currency)} />
+                        ) : "—"}
                       </div>
                       {h.priceDate && h.currentValue != null && (
                         <div className="text-[10px] font-sans text-muted-foreground/80 leading-tight">as on {formatAssetDate(h.priceDate)}</div>
@@ -783,7 +804,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       )}
                     </td>
                     <td className={`px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap ${posNeg(h.gainValue ?? 0)}`} data-private>
-                      {h.gainValue != null ? fmtMoney(h.gainValue, h.currency) : "—"}
+                      {h.gainValue != null ? (
+                        <AmountWithTooltip value={h.gainValue} currency={(h.currency || "INR").toUpperCase()} display={fmtMoney(h.gainValue, h.currency)} />
+                      ) : "—"}
                     </td>
                     <td className="px-1.5 py-1.5 text-right">
                       {h.gainPct != null ? (

@@ -8,15 +8,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useToast } from "@/hooks/use-toast";
 import { usePrivacy } from "@/contexts/PrivacyContext";
-import { cn } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 import { ActionsMenu, DeleteActionMenu } from "@/components/ActionsMenu";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 
 // ── Formatting ────────────────────────────────────────────────────────────────
 
 function fmtCr(val: number) {
-  if (val >= 1e7) return `₹${(val / 1e7).toFixed(2)} Cr`;
-  if (val >= 1e5) return `₹${(val / 1e5).toFixed(2)} L`;
-  return `₹${Math.round(val).toLocaleString("en-IN")}`;
+  return formatCurrency(val);
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -96,7 +95,7 @@ function AssetBar({ assets, total }: { assets: AssetEntry[]; total: number }) {
   return (
     <div className="flex h-1.5 w-full rounded-full overflow-hidden gap-px">
       {assets.map((a) => (
-        <div key={a.type} style={{ width: `${(a.value / total) * 100}%`, backgroundColor: assetColor(a.type) }} title={`${a.label}: ${fmtCr(a.value)}`} />
+        <div key={a.type} style={{ width: `${(a.value / total) * 100}%`, backgroundColor: assetColor(a.type) }} title={a.label} />
       ))}
     </div>
   );
@@ -106,7 +105,7 @@ function PrivateSpan({ children, privacyMode, className }: { children: React.Rea
   return <span className={cn(className, privacyMode && "blur-sm select-none")} data-private>{children}</span>;
 }
 
-function StatCard({ label, value, positive, privacyMode }: { label: string; value: string; positive?: boolean; privacyMode: boolean }) {
+function StatCard({ label, value, positive, privacyMode }: { label: string; value: number; positive?: boolean; privacyMode: boolean }) {
   return (
     <div className="bg-muted/30 rounded-lg p-4">
       <p className="text-xs text-muted-foreground mb-1">{label}</p>
@@ -114,7 +113,7 @@ function StatCard({ label, value, positive, privacyMode }: { label: string; valu
         className={cn("text-xl font-bold font-mono block", positive === true ? "text-emerald-500" : positive === false ? "text-red-500" : "")}
         privacyMode={privacyMode}
       >
-        {value}
+        <AmountWithTooltip value={value} />
       </PrivateSpan>
     </div>
   );
@@ -129,7 +128,7 @@ function AssetBreakdownList({ assets, total, privacyMode }: { assets: AssetEntry
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between mb-0.5">
               <span className="text-xs text-muted-foreground truncate">{a.label}</span>
-              <PrivateSpan className="text-xs font-mono font-medium ml-2" privacyMode={privacyMode}>{fmtCr(a.value)}</PrivateSpan>
+              <PrivateSpan className="text-xs font-mono font-medium ml-2" privacyMode={privacyMode}><AmountWithTooltip value={a.value} /></PrivateSpan>
             </div>
             <div className="h-1 bg-muted rounded-full overflow-hidden">
               <div className="h-full rounded-full" style={{ width: total > 0 ? `${(a.value / total) * 100}%` : "0%", backgroundColor: assetColor(a.type) }} />
@@ -234,7 +233,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                     </div>
                   </td>
                   <td className="text-right px-4 py-2.5">
-                    <PrivateSpan className="font-mono font-semibold" privacyMode={privacyMode}>{fmtCr(groupTotal)}</PrivateSpan>
+                    <PrivateSpan className="font-mono font-semibold" privacyMode={privacyMode}><AmountWithTooltip value={groupTotal} /></PrivateSpan>
                   </td>
                   <td className="text-right px-4 py-2.5"><IrrCell irr={groupIrr} /></td>
                   <td className="text-right px-4 py-2.5 text-muted-foreground">
@@ -250,7 +249,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                       {p.entityName && <div className="text-muted-foreground text-[10px] mt-0.5">{p.entityName}</div>}
                     </td>
                     <td className="text-right px-4 py-2">
-                      <PrivateSpan className="font-mono text-foreground/80" privacyMode={privacyMode}>{fmtCr(p.currentValue)}</PrivateSpan>
+                      <PrivateSpan className="font-mono text-foreground/80" privacyMode={privacyMode}><AmountWithTooltip value={p.currentValue} /></PrivateSpan>
                     </td>
                     <td className="text-right px-4 py-2"><IrrCell irr={p.irr} /></td>
                     <td className="text-right px-4 py-2 text-muted-foreground">{p.snapshotDate ?? "—"}</td>
@@ -280,7 +279,7 @@ function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; 
       </div>
 
       <div>
-        <PrivateSpan className="text-2xl font-bold font-mono block" privacyMode={privacyMode}>{fmtCr(group.totalCurrent)}</PrivateSpan>
+        <PrivateSpan className="text-2xl font-bold font-mono block" privacyMode={privacyMode}><AmountWithTooltip value={group.totalCurrent} /></PrivateSpan>
         <p className="text-xs text-muted-foreground mt-0.5">{group.portfolios.length} portfolio{group.portfolios.length !== 1 ? "s" : ""} / assets</p>
       </div>
 
@@ -296,7 +295,7 @@ function BranchCard({ group, totalFamily, privacyMode }: { group: GroupSummary; 
                   <span className="text-muted-foreground">{a.label}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <PrivateSpan className="font-mono" privacyMode={privacyMode}>{fmtCr(a.value)}</PrivateSpan>
+                  <PrivateSpan className="font-mono" privacyMode={privacyMode}><AmountWithTooltip value={a.value} /></PrivateSpan>
                   <span className="text-muted-foreground w-10 text-right">{group.totalCurrent > 0 ? `${((a.value / group.totalCurrent) * 100).toFixed(0)}%` : "—"}</span>
                 </div>
               </div>
@@ -318,7 +317,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
     <div className="space-y-6">
       {/* Grand total header */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <StatCard label="Total Family Wealth" value={fmtCr(consolidated.totalCurrent)} privacyMode={privacyMode} />
+        <StatCard label="Total Family Wealth" value={consolidated.totalCurrent} privacyMode={privacyMode} />
         <div className="bg-muted/30 rounded-lg p-4">
           <p className="text-xs text-muted-foreground mb-2">Family Wealth Composition</p>
           <AssetBar assets={consolidated.assets} total={consolidated.totalCurrent} />
@@ -371,7 +370,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
                       </div>
                     </td>
                     <td className="text-right px-4 py-2.5">
-                      <PrivateSpan className="font-mono font-medium" privacyMode={privacyMode}>{fmtCr(g.totalCurrent)}</PrivateSpan>
+                      <PrivateSpan className="font-mono font-medium" privacyMode={privacyMode}><AmountWithTooltip value={g.totalCurrent} /></PrivateSpan>
                     </td>
                     <td className="text-right px-4 py-2.5 text-muted-foreground">{g.portfolios.length}</td>
                     <td className="text-right px-5 py-2.5 text-muted-foreground">{pct.toFixed(2)}%</td>
@@ -383,7 +382,7 @@ function ConsolidatedTabContent({ consolidated, groups, privacyMode }: { consoli
               <tr className="border-t-2 border-border bg-muted/20 font-semibold">
                 <td className="px-5 py-2.5 flex items-center gap-1.5"><Crown className="size-3 text-amber-500" />Total</td>
                 <td className="text-right px-4 py-2.5">
-                  <PrivateSpan className="font-mono" privacyMode={privacyMode}>{fmtCr(consolidated.totalCurrent)}</PrivateSpan>
+                  <PrivateSpan className="font-mono" privacyMode={privacyMode}><AmountWithTooltip value={consolidated.totalCurrent} /></PrivateSpan>
                 </td>
                 <td className="text-right px-4 py-2.5 text-muted-foreground">{groups.reduce((s, g) => s + g.portfolios.length, 0)}</td>
                 <td className="text-right px-5 py-2.5 text-muted-foreground">100.00%</td>
@@ -411,7 +410,7 @@ function GroupTabContent({ group, privacyMode }: { group: GroupSummary; privacyM
     <div className="space-y-6">
       {/* Current value (cost basis not available from snapshots) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <StatCard label="Current Value" value={fmtCr(group.totalCurrent)} privacyMode={privacyMode} />
+        <StatCard label="Current Value" value={group.totalCurrent} privacyMode={privacyMode} />
         <div className="bg-muted/30 rounded-lg p-4">
           <p className="text-xs text-muted-foreground mb-2">Asset Mix</p>
           {group.assets.length > 0 ? (
@@ -647,7 +646,7 @@ export default function FamilySummary() {
                 {unassigned.length} portfolio{unassigned.length > 1 ? "s" : ""} not assigned to any family group
               </span>
               <span className="text-xs text-muted-foreground ml-auto">
-                Gap total: {fmtCr(unassigned.reduce((s, p) => s + p.currentValue, 0))}
+                Gap total: <AmountWithTooltip value={unassigned.reduce((s, p) => s + p.currentValue, 0)} />
               </span>
             </div>
             <div className="overflow-x-auto md:overflow-x-visible">
@@ -670,7 +669,7 @@ export default function FamilySummary() {
                         {p.entityName ?? <span className="italic text-muted-foreground/50">none</span>}
                         {p.note && <span className="block text-[10px] text-amber-400/80 mt-0.5">{p.note}</span>}
                       </td>
-                      <td className="py-1.5 text-right font-mono">{fmtCr(p.currentValue)}</td>
+                      <td className="py-1.5 text-right font-mono"><AmountWithTooltip value={p.currentValue} /></td>
                       <td className="py-1.5 pl-3 text-right text-muted-foreground">{p.snapshotDate ?? "—"}</td>
                     </tr>
                   ))}

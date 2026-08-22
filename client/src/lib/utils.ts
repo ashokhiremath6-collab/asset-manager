@@ -7,14 +7,14 @@ export function cn(...inputs: ClassValue[]) {
 
 export type CurrencyCode = "INR" | "USD" | "EUR" | "GBP" | "SGD";
 
-export function formatCurrency(value: number | null | undefined, currency: CurrencyCode = "INR"): string {
+export function formatCurrency(value: number | null | undefined, currency: string = "INR"): string {
   if (value === null || value === undefined) return "---";
   if (currency === "INR") {
     if (Math.abs(value) >= 10000000) return `₹${(value / 10000000).toFixed(2)} Cr`;
     if (Math.abs(value) >= 100000) return `₹${(value / 100000).toFixed(2)} L`;
     return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
   }
-  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : currency === "GBP" ? "£" : `${currency} `;
   if (Math.abs(value) >= 1e9) return `${sym}${(value / 1e9).toFixed(0)}B`;
   if (Math.abs(value) >= 1e6) return `${sym}${(value / 1e6).toFixed(0)}M`;
   if (Math.abs(value) >= 1e3) return `${sym}${(value / 1e3).toFixed(0)}K`;
@@ -28,6 +28,18 @@ export function formatCurrencyPlain(value: number | null | undefined, currency: 
   }
   const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : "£";
   return `${sym}${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+
+export function formatCurrencyExact(value: number | null | undefined, currency: string = "INR"): string {
+  if (value === null || value === undefined) return "---";
+  const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "SGD" ? "S$" : currency === "GBP" ? "£" : `${currency} `;
+  const locale = currency === "INR" ? "en-IN" : "en-US";
+  return `${sym}${value.toLocaleString(locale, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+export function isAbbreviatedCurrency(value: number | null | undefined, currency: string = "INR"): boolean {
+  if (value === null || value === undefined) return false;
+  return currency === "INR" ? Math.abs(value) >= 100000 : Math.abs(value) >= 1000;
 }
 
 export function formatNumberOnly(value: number | null | undefined, currency: CurrencyCode = "INR"): string {

@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { entityShortName } from "@/lib/entity-utils";
-import { formatCurrency, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
+import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -174,7 +175,7 @@ export default function Dashboard() {
             <Briefcase className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold font-mono tracking-tight" data-testid="text-total-value" data-private>{formatCurrency(data.totalValue)}</div>
+            <AmountWithTooltip value={data.totalValue} className="text-2xl font-bold font-mono tracking-tight" testId="text-total-value" />
             <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
             <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
           </CardContent>
@@ -188,7 +189,7 @@ export default function Dashboard() {
             <div className="space-y-4">
               <div className="flex items-center justify-between py-2 border-b">
                 <span className="text-sm font-medium">Grand Total</span>
-                <span className="text-lg font-bold font-mono" data-testid="text-breakup-grand-total" data-private>{formatCurrency(data.totalValue)}</span>
+                <AmountWithTooltip value={data.totalValue} className="text-lg font-bold font-mono" testId="text-breakup-grand-total" />
               </div>
               <div className="space-y-2">
                 {Object.entries(data.typeBreakdown || {})
@@ -200,7 +201,7 @@ export default function Dashboard() {
                         <span className="text-sm">{type}</span>
                       </div>
                       <div className="text-right" data-private>
-                        <span className="text-sm font-mono font-medium">{formatCurrency(value as number)}</span>
+                        <AmountWithTooltip value={value as number} className="text-sm font-mono font-medium" />
                         <span className="text-xs text-muted-foreground ml-2">
                           ({(((value as number) / (data.totalValue || 1)) * 100).toFixed(2)}%)
                         </span>
@@ -284,7 +285,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2">
                       <div className="size-3 rounded-sm" style={{ backgroundColor: t.fill }} />
                       <span className="text-sm font-medium">{t.name}</span>
-                      <span className="text-sm font-mono text-muted-foreground" data-private>{formatCurrency(t.value)}</span>
+                      <AmountWithTooltip value={t.value} className="text-sm font-mono text-muted-foreground" />
                       <span className="text-xs text-muted-foreground" data-private>
                         ({((t.value / (data.totalValue || 1)) * 100).toFixed(2)}%)
                       </span>
@@ -319,10 +320,10 @@ export default function Dashboard() {
                     <p className="text-sm font-mono font-medium">
                       {p.currency !== "INR" ? (
                         <>
-                          {formatCurrency(p.value, p.currency as CurrencyCode)}
-                          <span className="text-xs text-muted-foreground ml-1">({formatCurrency(p.valueInr)})</span>
+                          <AmountWithTooltip value={p.value} currency={p.currency as CurrencyCode} />
+                          <span className="text-xs text-muted-foreground ml-1">(<AmountWithTooltip value={p.valueInr} />)</span>
                         </>
-                      ) : formatCurrency(p.value)}
+                      ) : <AmountWithTooltip value={p.value} />}
                     </p>
                     {p.currency !== "INR" && p.fxRate > 1 && (
                       <p className="text-[10px] text-muted-foreground font-mono">1 {p.currency} = ₹{p.fxRate.toFixed(2)}</p>
@@ -373,7 +374,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                          <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -418,7 +419,7 @@ export default function Dashboard() {
                     </div>
                   </div>
                   <div className="text-right" data-private>
-                    <p className="text-sm font-mono font-medium">{formatCurrency(h.currentValue)}</p>
+                    <AmountWithTooltip value={h.currentValue} className="text-sm font-mono font-medium" />
                     {h.gainPct !== null && (
                       <p className={`text-xs font-mono flex items-center gap-0.5 justify-end ${h.gainPct >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {h.gainPct >= 0 ? <ArrowUpRight className="size-3" /> : <ArrowDownRight className="size-3" />}
@@ -453,7 +454,7 @@ export default function Dashboard() {
                       <div className={`text-sm font-bold font-mono ${(h.gainPct || 0) >= 0 ? "text-emerald-700 dark:text-emerald-700 font-semibold" : "text-red-600 dark:text-red-400"}`}>
                         {(h.gainPct || 0) >= 0 ? "+" : ""}{h.gainPct?.toFixed(2)}%
                       </div>
-                      <p className="text-xs text-muted-foreground font-mono">{formatCurrency(h.gainValue)}</p>
+                      <AmountWithTooltip value={h.gainValue} className="text-xs text-muted-foreground font-mono" />
                     </div>
                   </div>
                 ))}
@@ -495,7 +496,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                          <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -535,7 +536,7 @@ export default function Dashboard() {
                           <Cell key={index} fill={entry.fill} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(value: number) => formatCurrency(value)} />
+                      <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
@@ -544,7 +545,7 @@ export default function Dashboard() {
                     <div key={i} className="flex items-center gap-2 text-xs">
                       <div className="size-2.5 rounded-full" style={{ backgroundColor: e.fill }} />
                       <span className="text-muted-foreground">{e.name}</span>
-                      <span className="font-mono text-muted-foreground" data-private>{formatCurrency(e.value)}</span>
+                      <AmountWithTooltip value={e.value} className="font-mono text-muted-foreground" />
                     </div>
                   ))}
                 </div>
