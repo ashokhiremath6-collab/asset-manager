@@ -44,9 +44,10 @@ export function setupAuth() {
       {
         clientID: process.env.GOOGLE_CLIENT_ID,
         clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-        callbackURL: process.env.REPLIT_APP_URL
-          ? `${process.env.REPLIT_APP_URL}/auth/google/callback`
-          : "/auth/google/callback",
+        // A relative callback preserves the origin that began sign-in. This lets
+        // published users return to the published app while Replit Preview users
+        // return to the preview domain after completing Google OAuth in a tab.
+        callbackURL: "/auth/google/callback",
       },
       async (_accessToken, _refreshToken, profile, done) => {
         try {
