@@ -74,9 +74,10 @@ function fmtMoney(val: number, cur?: string | null) {
   return `${sym}${val.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
-// Keep financial figures consistently high-contrast. Direction is conveyed by
-// the gain/loss column label and the sign, rather than low-contrast color.
-const posNeg = (_v: number) => "text-foreground";
+// Keep neutral figures high-contrast while retaining a clear positive/negative
+// signal for return and gain/loss values.
+const posNeg = (v: number) =>
+  v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400";
 
 /** Full (unabbreviated) money for the detail dialog, e.g. ₹1,12,16,712.82 */
 function fmtMoneyFull(val: number, cur?: string | null) {
