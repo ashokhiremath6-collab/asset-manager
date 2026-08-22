@@ -21,6 +21,7 @@ import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -404,7 +405,7 @@ export default function PMS() {
             <CardContent className="px-5 py-4">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total AUM</p>
               <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pms-total-value" data-private>
-                {fmtValue(totalValue)}
+                <AmountWithTooltip value={totalValue} display={fmtValue(totalValue)} />
               </p>
               <p className="text-xs text-muted-foreground mt-0.5">Across {pmsList?.length} portfolios</p>
             </CardContent>
@@ -623,7 +624,7 @@ export default function PMS() {
                       {/* Value */}
                       <td className="px-4 py-3 text-right" data-private>
                         <span className="font-mono font-semibold text-sm" data-testid={`text-pms-value-${pms.id}`}>
-                          {fmtValue(pms.latestValue, pms.currency)}
+                          <AmountWithTooltip value={pms.latestValue} currency={pms.currency} display={fmtValue(pms.latestValue, pms.currency)} />
                         </span>
                       </td>
 
@@ -702,9 +703,10 @@ export default function PMS() {
               </span>
               {totalValue > 0 && (
                 <span className="font-mono font-medium text-foreground">
-                  Total: {fmtValue(
-                    filtered.reduce((s, p) => s + p.latestValue, 0)
-                  )}
+                  Total: <AmountWithTooltip
+                    value={filtered.reduce((s, p) => s + p.latestValue, 0)}
+                    display={fmtValue(filtered.reduce((s, p) => s + p.latestValue, 0))}
+                  />
                 </span>
               )}
             </div>
@@ -759,8 +761,8 @@ export default function PMS() {
                           </td>
                           <td className="px-3 py-2 font-medium">{m.name}</td>
                           <td className="px-3 py-2 text-muted-foreground">{m.entityName || "—"}</td>
-                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.invested || 0)}</td>
-                          <td className="px-3 py-2 text-right font-mono" data-private>{fmtValue(m.currentValue || 0)}</td>
+                          <td className="px-3 py-2 text-right font-mono" data-private><AmountWithTooltip value={m.invested || 0} display={fmtValue(m.invested || 0)} /></td>
+                          <td className="px-3 py-2 text-right font-mono" data-private><AmountWithTooltip value={m.currentValue || 0} display={fmtValue(m.currentValue || 0)} /></td>
                           <td className="px-3 py-2 text-right font-mono">{m.irrPct != null ? `${m.irrPct.toFixed(2)}%` : "—"}</td>
                         </tr>
                       ))}

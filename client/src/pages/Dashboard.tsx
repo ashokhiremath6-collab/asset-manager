@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
@@ -46,6 +47,7 @@ const SECTOR_COLORS = [
 
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
+  const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
   const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
   const idsKey = (entityIds ? [...entityIds].sort().join(",") : "") + (includeUnassigned ? ":u1" : "");
@@ -374,7 +376,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
+                          {!privacyMode && <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />}
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -496,7 +498,7 @@ export default function Dashboard() {
                               <Cell key={index} fill={entry.fill} />
                             ))}
                           </Pie>
-                          <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
+                          {!privacyMode && <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />}
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -536,7 +538,7 @@ export default function Dashboard() {
                           <Cell key={index} fill={entry.fill} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />
+                      {!privacyMode && <Tooltip formatter={(value: number) => formatCurrencyExact(value)} />}
                     </PieChart>
                   </ResponsiveContainer>
                 </div>

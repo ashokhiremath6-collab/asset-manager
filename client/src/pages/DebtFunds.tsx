@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
 import { assetDateInputValue, assetDateToIso, formatAssetDate, formatAssetTimestamp } from "@shared/asset-date";
@@ -629,14 +630,14 @@ export default function DebtFunds() {
           <Card data-testid="card-total-invested" className="border-border/60">
             <CardContent className="px-4 py-3">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
-              <p className="text-lg font-bold font-mono tracking-tight mt-1">{fmtCurrency(totalInvested)}</p>
+              <p className="text-lg font-bold font-mono tracking-tight mt-1"><AmountWithTooltip value={totalInvested} display={fmtCurrency(totalInvested)} /></p>
             </CardContent>
           </Card>
         )}
         <Card data-testid="card-current-value" className="border-border/60">
           <CardContent className="px-4 py-3">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
-            <p className="text-lg font-bold font-mono tracking-tight mt-1">{fmtCurrency(totalCurrent)}</p>
+            <p className="text-lg font-bold font-mono tracking-tight mt-1"><AmountWithTooltip value={totalCurrent} display={fmtCurrency(totalCurrent)} /></p>
           </CardContent>
         </Card>
         {!noCostBasisTotal && (
@@ -644,7 +645,7 @@ export default function DebtFunds() {
             <CardContent className="px-4 py-3">
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Returns</p>
               <p className={`text-lg font-bold font-mono tracking-tight mt-1 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                {fmtCurrency(totalGain)}
+                <AmountWithTooltip value={totalGain} display={fmtCurrency(totalGain)} />
               </p>
               <p className={`text-[11px] font-medium mt-0.5 ${totalGain >= 0 ? "text-emerald-600" : "text-red-500"}`}>
                 {totalGainPct >= 0 ? "+" : ""}{totalGainPct.toFixed(2)}%
@@ -699,7 +700,7 @@ export default function DebtFunds() {
                 <div>
                   <div className="font-semibold">CAS-Imported Debt Fund Holdings</div>
                   <div className="text-xs text-muted-foreground mt-0.5">
-                    {casHoldingsList.length} funds · Total: {fmtCurrency(casTotalValue)}
+                    {casHoldingsList.length} funds · Total: <AmountWithTooltip value={casTotalValue} display={fmtCurrency(casTotalValue)} />
                     {casHoldings?.asOfDate && <span className="ml-2">as of {formatAssetDate(casHoldings.asOfDate)}</span>}
                   </div>
                 </div>
@@ -734,11 +735,11 @@ export default function DebtFunds() {
                             </TableCell>
                             <TableCell className="text-sm">{h.entityName || "—"}</TableCell>
                             <TableCell className="text-right font-mono text-sm">{h.quantity ? h.quantity.toLocaleString("en-IN", { maximumFractionDigits: 3 }) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{h.avgCost ? fmtAmt(h.avgCost) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm">{invested > 0 ? fmtAmt(invested) : "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-sm font-semibold">{fmtAmt(current)}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{h.avgCost ? <AmountWithTooltip value={h.avgCost} display={fmtAmt(h.avgCost)} /> : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">{invested > 0 ? <AmountWithTooltip value={invested} display={fmtAmt(invested)} /> : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm font-semibold"><AmountWithTooltip value={current} display={fmtAmt(current)} /></TableCell>
                             <TableCell className={`text-right font-mono text-sm ${gain >= 0 ? "text-emerald-700" : "text-red-500"}`}>
-                              {fmtAmt(gain)}
+                              <AmountWithTooltip value={gain} display={fmtAmt(gain)} />
                               <div className="text-xs">{gainPct >= 0 ? "+" : ""}{gainPct.toFixed(2)}%</div>
                             </TableCell>
                           </TableRow>
@@ -833,12 +834,20 @@ export default function DebtFunds() {
                               {f.entityId && <Badge variant="outline" className="text-[10px] mt-0.5">{entityMap.get(f.entityId) ?? f.entityId}</Badge>}
                             </TableCell>
                             <TableCell>{categoryBadge(f.category)}</TableCell>
-                            {!noCostBasisTotal && <TableCell className="text-right font-mono text-sm">{fmtAmt(f.investedAmount)}</TableCell>}
-                            <TableCell className="text-right font-mono text-sm">{fmtAmt(f.currentValue)}</TableCell>
+                            {!noCostBasisTotal && (
+                              <TableCell className="text-right font-mono text-sm">
+                                {f.investedAmount != null ? <AmountWithTooltip value={f.investedAmount} display={fmtAmt(f.investedAmount)} /> : "—"}
+                              </TableCell>
+                            )}
+                            <TableCell className="text-right font-mono text-sm">
+                              {f.currentValue != null ? <AmountWithTooltip value={f.currentValue} display={fmtAmt(f.currentValue)} /> : "—"}
+                            </TableCell>
                             {!noCostBasisTotal && (
                               <TableCell className={`text-right font-mono text-sm ${noCostBasis ? "text-muted-foreground" : gain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
                                 {noCostBasis ? <span className="text-muted-foreground">—</span> : <>
-                                  {fmtAmt(gain)}
+                                  {f.investedAmount != null && f.currentValue != null
+                                    ? <AmountWithTooltip value={gain} display={fmtAmt(gain)} />
+                                    : fmtAmt(gain)}
                                   <div className="text-xs">{gainP >= 0 ? "+" : ""}{gainP.toFixed(2)}%</div>
                                 </>}
                               </TableCell>
@@ -1119,7 +1128,10 @@ export default function DebtFunds() {
                     {weightedDuration != null && (
                       <div className="text-sm mt-1">
                         Value change: <span className={`font-mono font-bold ${rateChange > 0 ? "text-red-500" : "text-emerald-700 font-semibold"}`}>
-                          {fmtCurrency(totalCurrent * (-rateChange * weightedDuration) / 100)}
+                          <AmountWithTooltip
+                            value={totalCurrent * (-rateChange * weightedDuration) / 100}
+                            display={fmtCurrency(totalCurrent * (-rateChange * weightedDuration) / 100)}
+                          />
                         </span>
                       </div>
                     )}
@@ -1167,7 +1179,7 @@ export default function DebtFunds() {
                               {impact >= 0 ? "+" : ""}{impact.toFixed(2)}%
                             </TableCell>
                             <TableCell className={`text-right font-mono text-sm ${valueImpact >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                              {fmtCurrency(valueImpact)}
+                              <AmountWithTooltip value={valueImpact} display={fmtCurrency(valueImpact)} />
                             </TableCell>
                           </TableRow>
                         );
@@ -1213,7 +1225,7 @@ export default function DebtFunds() {
                               {pctOfTotal > 3 && <span className="text-white text-xs font-medium">{pctOfTotal.toFixed(0)}%</span>}
                             </div>
                           </div>
-                          <div className="w-24 text-right font-mono text-sm">{fmtCurrency(bucketValue)}</div>
+                          <div className="w-24 text-right font-mono text-sm"><AmountWithTooltip value={bucketValue} display={fmtCurrency(bucketValue)} /></div>
                           <div className="w-12 text-right text-xs text-muted-foreground">{bucketFunds.length} fund{bucketFunds.length !== 1 ? "s" : ""}</div>
                         </div>
                       );
@@ -1251,10 +1263,10 @@ export default function DebtFunds() {
                           <span className="text-muted-foreground font-normal">({catFunds.length} fund{catFunds.length !== 1 ? "s" : ""})</span>
                         </CardTitle>
                         <div className="flex items-center gap-4 text-sm">
-                          <span className="font-mono">{fmtCurrency(catCurrent)}</span>
+                          <span className="font-mono"><AmountWithTooltip value={catCurrent} display={fmtCurrency(catCurrent)} /></span>
                           {!catNoCostBasis && (
                             <span className={`font-mono ${catGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-500"}`}>
-                              {catGain >= 0 ? "+" : ""}{fmtCurrency(catGain)}
+                              {catGain >= 0 ? "+" : ""}<AmountWithTooltip value={catGain} display={fmtCurrency(catGain)} />
                             </span>
                           )}
                           <Badge variant="outline">{catPct.toFixed(2)}% of portfolio</Badge>
@@ -1279,8 +1291,14 @@ export default function DebtFunds() {
                           {catFunds.map((f: any) => (
                             <TableRow key={f.id}>
                               <TableCell className="text-sm">{f.fundName}</TableCell>
-                              {!catNoCostBasis && <TableCell className="text-right font-mono text-sm">{fmtAmt(f.investedAmount)}</TableCell>}
-                              <TableCell className="text-right font-mono text-sm">{fmtAmt(f.currentValue)}</TableCell>
+                              {!catNoCostBasis && (
+                                <TableCell className="text-right font-mono text-sm">
+                                  {f.investedAmount != null ? <AmountWithTooltip value={f.investedAmount} display={fmtAmt(f.investedAmount)} /> : "—"}
+                                </TableCell>
+                              )}
+                              <TableCell className="text-right font-mono text-sm">
+                                {f.currentValue != null ? <AmountWithTooltip value={f.currentValue} display={fmtAmt(f.currentValue)} /> : "—"}
+                              </TableCell>
                               <TableCell className="text-right font-mono text-sm text-blue-600">{f.ytm ? `${f.ytm.toFixed(2)}%` : "—"}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{f.modifiedDuration ? `${f.modifiedDuration.toFixed(2)}` : "—"}</TableCell>
                               <TableCell className="text-right font-mono text-sm">{f.expenseRatio ? `${f.expenseRatio.toFixed(2)}%` : "—"}</TableCell>
@@ -1747,8 +1765,8 @@ export default function DebtFunds() {
                         <div className="font-medium text-sm">{f.fundName}</div>
                         {f.entityName && <div className="text-xs text-muted-foreground">{f.entityName}{f.accountId ? ` • ${f.accountId}` : ""}</div>}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-sm">{f.investedAmount ? fmtCurrency(f.investedAmount) : "—"}</TableCell>
-                      <TableCell className="text-right font-mono text-sm">{f.currentValue ? fmtCurrency(f.currentValue) : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.investedAmount ? <AmountWithTooltip value={f.investedAmount} display={fmtCurrency(f.investedAmount)} /> : "—"}</TableCell>
+                      <TableCell className="text-right font-mono text-sm">{f.currentValue ? <AmountWithTooltip value={f.currentValue} display={fmtCurrency(f.currentValue)} /> : "—"}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{f.units ? fmtNum(f.units, 3) : "—"}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{f.nav ? fmtNum(f.nav, 4) : "—"}</TableCell>
                       <TableCell>

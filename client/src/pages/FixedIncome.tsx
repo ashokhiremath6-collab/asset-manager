@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { Scale, Plus, Pencil, Landmark, Calendar, Percent, FileSpreadsheet, Camera, Loader2, X, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
@@ -525,13 +526,13 @@ export default function FixedIncome() {
         <Card className="border-border/60">
           <CardContent className="px-5 py-3.5">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1 text-emerald-600" data-testid="text-fi-value" data-private>{fmtINR(totalValue)}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1 text-emerald-600" data-testid="text-fi-value" data-private><AmountWithTooltip value={totalValue} display={fmtINR(totalValue)} /></p>
           </CardContent>
         </Card>
         <Card className="border-border/60">
           <CardContent className="px-5 py-3.5">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Face Value</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1" data-testid="text-fi-facevalue" data-private>{totalFaceValue > 0 ? fmtINR(totalFaceValue) : "—"}</p>
+            <p className="text-2xl font-bold font-mono tracking-tight mt-1" data-testid="text-fi-facevalue" data-private>{totalFaceValue > 0 ? <AmountWithTooltip value={totalFaceValue} display={fmtINR(totalFaceValue)} /> : "—"}</p>
           </CardContent>
         </Card>
         <Card className="border-border/60">
@@ -598,7 +599,7 @@ export default function FixedIncome() {
                       <Badge className={getTypeColor(type)}>{typeLabel}</Badge>
                       <span className="text-muted-foreground font-normal text-sm">{items.length} holding{items.length > 1 ? "s" : ""}</span>
                     </CardTitle>
-                    <span className="font-semibold text-sm" data-private>{fmtINR(groupTotal)}</span>
+                    <span className="font-semibold text-sm" data-private><AmountWithTooltip value={groupTotal} display={fmtINR(groupTotal)} /></span>
                   </div>
                 </CardHeader>
                 <CardContent>
@@ -649,7 +650,7 @@ export default function FixedIncome() {
                                 <Badge variant="outline" className="text-xs">{h.creditRating}</Badge>
                               ) : "—"}
                             </td>
-                            <td className="p-2 text-right font-semibold">{fmtINR(h.currentValue)}</td>
+                            <td className="p-2 text-right font-semibold"><AmountWithTooltip value={h.currentValue} display={fmtINR(h.currentValue)} /></td>
                             <td className="p-2">
                               <div className="flex items-center gap-1">
                                 <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEdit(h)} data-testid={`button-edit-fi-${h.id}`}>
@@ -692,7 +693,7 @@ export default function FixedIncome() {
                           <div className="h-full bg-primary/60 rounded-full" style={{ width: `${pct}%` }} />
                         </div>
                         <div className="w-20 text-right text-sm font-medium">{pct.toFixed(2)}%</div>
-                        <div className="w-24 text-right text-sm text-muted-foreground">{fmtINR(groupTotal)}</div>
+                        <div className="w-24 text-right text-sm text-muted-foreground"><AmountWithTooltip value={groupTotal} display={fmtINR(groupTotal)} /></div>
                       </div>
                     );
                   })}

@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { useToast } from "@/hooks/use-toast";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
@@ -611,13 +612,13 @@ export default function PrivateEquity() {
                         <TableCell className="text-sm text-muted-foreground">{fund.fundManager || "—"}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{fund.strategy || "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.committedCapital ? fmtCurrency(fund.committedCapital, fund.currency || "INR") : "—"}
+                          {fund.committedCapital ? <AmountWithTooltip value={fund.committedCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.committedCapital, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.calledCapital ? fmtCurrency(fund.calledCapital, fund.currency || "INR") : "—"}
+                          {fund.calledCapital ? <AmountWithTooltip value={fund.calledCapital} currency={fund.currency || "INR"} display={fmtCurrency(fund.calledCapital, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {fund.nav ? fmtCurrency(fund.nav, fund.currency || "INR") : "—"}
+                          {fund.nav ? <AmountWithTooltip value={fund.nav} currency={fund.currency || "INR"} display={fmtCurrency(fund.nav, fund.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {fund.irr != null ? `${fund.irr.toFixed(2)}%` : "—"}
@@ -662,7 +663,9 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Committed</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-committed">
-                  {fmtCurrency(displaySummary?.totalCommitted)}
+                  {displaySummary?.totalCommitted != null
+                    ? <AmountWithTooltip value={displaySummary.totalCommitted} display={fmtCurrency(displaySummary.totalCommitted)} />
+                    : "—"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">{displaySummary?.totalFunds || 0} funds</p>
               </div>
@@ -678,10 +681,14 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current NAV</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-nav">
-                  {fmtCurrency(displaySummary?.totalNav)}
+                  {displaySummary?.totalNav != null
+                    ? <AmountWithTooltip value={displaySummary.totalNav} display={fmtCurrency(displaySummary.totalNav)} />
+                    : "—"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Called: {fmtCurrency(displaySummary?.totalCalled)}
+                  Called: {displaySummary?.totalCalled != null
+                    ? <AmountWithTooltip value={displaySummary.totalCalled} display={fmtCurrency(displaySummary.totalCalled)} />
+                    : "—"}
                   {calledPct > 0 && <span className="ml-1.5 text-blue-600">{calledPct.toFixed(2)}% drawn</span>}
                 </p>
               </div>
@@ -715,10 +722,14 @@ export default function PrivateEquity() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Uncalled Capital</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pe-uncalled">
-                  {fmtCurrency(displaySummary?.uncalledCapital)}
+                  {displaySummary?.uncalledCapital != null
+                    ? <AmountWithTooltip value={displaySummary.uncalledCapital} display={fmtCurrency(displaySummary.uncalledCapital)} />
+                    : "—"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Distributed: {fmtCurrency(displaySummary?.totalDistributed)}
+                  Distributed: {displaySummary?.totalDistributed != null
+                    ? <AmountWithTooltip value={displaySummary.totalDistributed} display={fmtCurrency(displaySummary.totalDistributed)} />
+                    : "—"}
                 </p>
               </div>
               <div className="size-9 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0 ml-3">
@@ -830,8 +841,8 @@ export default function PrivateEquity() {
                 <span className="font-semibold text-sm">{entityLabel}</span>
                 <Badge variant="outline" className="text-[10px]">{funds.length}</Badge>
                 <div className="ml-auto flex items-center gap-6 text-xs text-muted-foreground" data-private>
-                  <span>Committed: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityCommitted, funds[0]?.currency)}</span></span>
-                  <span>NAV: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityNav, funds[0]?.currency)}</span></span>
+                  <span>Committed: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityCommitted} currency={funds[0]?.currency} display={fmtCurrency(entityCommitted, funds[0]?.currency)} /></span></span>
+                  <span>NAV: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityNav} currency={funds[0]?.currency} display={fmtCurrency(entityNav, funds[0]?.currency)} /></span></span>
                 </div>
               </div>
               {isExpanded && (
@@ -869,10 +880,26 @@ export default function PrivateEquity() {
                             {fund.strategy && <Badge variant="outline" className="text-[10px] font-normal">{fund.strategy}</Badge>}
                           </TableCell>
                           <TableCell className="text-center text-xs text-muted-foreground">{fund.vintageYear || "—"}</TableCell>
-                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.committedCapital, fund.currency)}</TableCell>
-                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.calledCapital, fund.currency)}</TableCell>
-                          <TableCell className="text-right font-mono text-xs font-medium">{fmtCurrency(fund.nav, fund.currency)}</TableCell>
-                          <TableCell className="text-right font-mono text-xs">{fmtCurrency(fund.distributions, fund.currency)}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {fund.committedCapital != null
+                              ? <AmountWithTooltip value={fund.committedCapital} currency={fund.currency} display={fmtCurrency(fund.committedCapital, fund.currency)} />
+                              : "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {fund.calledCapital != null
+                              ? <AmountWithTooltip value={fund.calledCapital} currency={fund.currency} display={fmtCurrency(fund.calledCapital, fund.currency)} />
+                              : "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs font-medium">
+                            {fund.nav != null
+                              ? <AmountWithTooltip value={fund.nav} currency={fund.currency} display={fmtCurrency(fund.nav, fund.currency)} />
+                              : "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {fund.distributions != null
+                              ? <AmountWithTooltip value={fund.distributions} currency={fund.currency} display={fmtCurrency(fund.distributions, fund.currency)} />
+                              : "—"}
+                          </TableCell>
                           <TableCell className="text-right font-mono text-xs font-medium">
                             {fmtMultiple(fund.tvpi)}
                           </TableCell>

@@ -27,7 +27,7 @@ export function AmountWithTooltip({
   const visible = display ?? formatCurrency(value, currency);
   const visiblyAbbreviated = display == null
     ? isAbbreviatedCurrency(value, currency)
-    : typeof display === "string" && /(?:\bCr\b|\bL\b|[MK])$/.test(display.trim());
+    : typeof display === "string" && /(?:\bCr\b|\bL\b|[BMK])$/.test(display.trim());
   const base = (
     <span className={className} data-testid={testId} data-private>
       {visible}

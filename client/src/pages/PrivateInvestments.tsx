@@ -18,6 +18,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
+import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { useToast } from "@/hooks/use-toast";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import {
@@ -606,10 +607,10 @@ export default function PrivateInvestments() {
                         <TableCell className="font-medium text-sm">{inv.companyName}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{inv.entityName || "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.amountInvested ? fmtCurrency(inv.amountInvested, inv.currency || "INR") : "—"}
+                          {inv.amountInvested ? <AmountWithTooltip value={inv.amountInvested} currency={inv.currency || "INR"} display={fmtCurrency(inv.amountInvested, inv.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.currentValuation ? fmtCurrency(inv.currentValuation, inv.currency || "INR") : "—"}
+                          {inv.currentValuation ? <AmountWithTooltip value={inv.currentValuation} currency={inv.currency || "INR"} display={fmtCurrency(inv.currentValuation, inv.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {inv.moic ? `${inv.moic.toFixed(2)}x` : "—"}
@@ -657,7 +658,9 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Invested</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-total-invested">
-                  {fmtCurrency(displaySummary?.totalInvested)}
+                  {displaySummary?.totalInvested != null
+                    ? <AmountWithTooltip value={displaySummary.totalInvested} display={fmtCurrency(displaySummary.totalInvested)} />
+                    : "—"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">{displaySummary?.totalInvestments || 0} investments</p>
               </div>
@@ -673,7 +676,9 @@ export default function PrivateInvestments() {
               <div className="min-w-0">
                 <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (Active)</p>
                 <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-pi-current-value">
-                  {fmtCurrency(displaySummary?.totalCurrentValue)}
+                  {displaySummary?.totalCurrentValue != null
+                    ? <AmountWithTooltip value={displaySummary.totalCurrentValue} display={fmtCurrency(displaySummary.totalCurrentValue)} />
+                    : "—"}
                 </p>
                 {totalUnrealizedGainPct !== 0 && (
                   <p className={`text-xs mt-0.5 flex items-center gap-0.5 ${totalUnrealizedGainPct >= 0 ? "text-emerald-600 font-semibold" : "text-red-600"}`}>
@@ -714,7 +719,7 @@ export default function PrivateInvestments() {
                 </p>
                 {(displaySummary?.totalExitProceeds || 0) > 0 && (
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Proceeds: {fmtCurrency(displaySummary.totalExitProceeds)}
+                    Proceeds: <AmountWithTooltip value={displaySummary.totalExitProceeds} display={fmtCurrency(displaySummary.totalExitProceeds)} />
                   </p>
                 )}
               </div>
@@ -829,10 +834,10 @@ export default function PrivateInvestments() {
                   </div>
                   <div className="flex items-center gap-4 text-sm" data-private>
                     <span className="text-muted-foreground">
-                      Invested: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityTotal)}</span>
+                      Invested: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityTotal} display={fmtCurrency(entityTotal)} /></span>
                     </span>
                     <span className="text-muted-foreground">
-                      Current: <span className="font-mono font-medium text-foreground">{fmtCurrency(entityCurrentVal)}</span>
+                      Current: <span className="font-mono font-medium text-foreground"><AmountWithTooltip value={entityCurrentVal} display={fmtCurrency(entityCurrentVal)} /></span>
                     </span>
                   </div>
                 </div>
@@ -873,11 +878,19 @@ export default function PrivateInvestments() {
                               {inv.stage && <Badge variant="outline" className="text-[10px] font-normal">{inv.stage}</Badge>}
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground">{inv.instrumentType || "—"}</TableCell>
-                            <TableCell className="text-right font-mono text-xs">{fmtCurrency(inv.amountInvested, inv.currency)}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {inv.amountInvested != null
+                                ? <AmountWithTooltip value={inv.amountInvested} currency={inv.currency} display={fmtCurrency(inv.amountInvested, inv.currency)} />
+                                : "—"}
+                            </TableCell>
                             <TableCell className="text-right font-mono text-xs">
                               {inv.status === "Exited"
-                                ? fmtCurrency(inv.exitAmount, inv.currency)
-                                : fmtCurrency(inv.currentValuation, inv.currency)}
+                                ? inv.exitAmount != null
+                                  ? <AmountWithTooltip value={inv.exitAmount} currency={inv.currency} display={fmtCurrency(inv.exitAmount, inv.currency)} />
+                                  : "—"
+                                : inv.currentValuation != null
+                                  ? <AmountWithTooltip value={inv.currentValuation} currency={inv.currency} display={fmtCurrency(inv.currentValuation, inv.currency)} />
+                                  : "—"}
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs font-medium">
                               {fmtMoic(inv.moic)}

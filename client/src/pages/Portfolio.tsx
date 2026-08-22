@@ -1,4 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { usePrivacy } from "@/contexts/PrivacyContext";
 import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -1204,6 +1205,7 @@ const INDUSTRY_COLORS = [
 ];
 
 function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[]; currency?: CurrencyCode }) {
+  const { privacyMode } = usePrivacy();
   const totalValue = data.reduce((s, d) => s + (d.value || 0), 0);
 
   const industryGroups: Record<string, { count: number; value: number; stocks: any[] }> = {};
@@ -1296,13 +1298,15 @@ function IndustryView({ data, currency = "INR" as CurrencyCode }: { data: any[];
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                   <XAxis type="number" tickFormatter={(v) => formatCurrency(v, currency)} tick={{ fontSize: 10 }} />
                   <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 10 }} />
-                  <Tooltip
-                    formatter={(value: number) => [formatCurrencyExact(value, currency), "Value"]}
-                    labelFormatter={(label: string) => {
-                      const item = barData.find(b => b.name === label);
-                      return item?.fullName || label;
-                    }}
-                  />
+                  {!privacyMode && (
+                    <Tooltip
+                      formatter={(value: number) => [formatCurrencyExact(value, currency), "Value"]}
+                      labelFormatter={(label: string) => {
+                        const item = barData.find(b => b.name === label);
+                        return item?.fullName || label;
+                      }}
+                    />
+                  )}
                   <Bar dataKey="value" radius={[0, 4, 4, 0]}>
                     {barData.map((entry, index) => (
                       <Cell key={index} fill={entry.fill} />

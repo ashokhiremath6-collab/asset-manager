@@ -538,11 +538,6 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
     return { groups, grand, singleCurrency };
   }, [rows, rowSort]);
 
-  const fmtTotals = (m: Record<string, number>) => {
-    const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
-    if (parts.length === 0) return "—";
-    return parts.map(([c, v]) => fmtMoney(v, c)).join(" + ");
-  };
   const renderTotals = (m: Record<string, number>) => {
     const parts = Object.entries(m).filter(([, v]) => v !== 0 || Object.keys(m).length === 1);
     if (parts.length === 0) return "—";
@@ -863,13 +858,13 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             <td className="px-1.5 py-2 font-bold text-xs uppercase tracking-wider">Total</td>
             {Array.from({ length: 2 + midColsVisible }, (_, i) => <td key={i} />)}
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private>
-              {sumAllOf(grand.invested) > 0 ? fmtTotals(grand.invested) : "—"}
+              {sumAllOf(grand.invested) > 0 ? renderTotals(grand.invested) : "—"}
             </td>
             <td className="px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap" data-private data-testid={`text-${testIdPrefix}-list-total`}>
-              {fmtTotals(grand.current)}
+              {renderTotals(grand.current)}
             </td>
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold whitespace-nowrap ${posNeg(sumAllOf(grand.gain))}`} data-private>
-              {sumAllOf(grand.invested) > 0 ? fmtTotals(grand.gain) : "—"}
+              {sumAllOf(grand.invested) > 0 ? renderTotals(grand.gain) : "—"}
             </td>
             <td className={`px-1.5 py-2 text-right font-mono text-xs font-bold tabular-nums ${posNeg(grand.currentRaw - sumAllOf(grand.invested))}`}>
               {singleCurrency && sumAllOf(grand.invested) > 0 ? `${(((grand.currentRaw - sumAllOf(grand.invested)) / sumAllOf(grand.invested)) * 100).toFixed(2)}%` : "—"}
