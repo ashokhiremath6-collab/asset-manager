@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildBoundaryValuation,
   historicalHoldingValue,
+  isAcceptableQuoteCurrency,
+  pickIsinSearchSymbols,
   type GainsHolding,
   type GainsPortfolio,
   type GainsSnapshot,
@@ -209,10 +211,12 @@ test("an exact empty snapshot is an authoritative zero after a full exit", async
   assert.equal(result.sources[0].status, "empty_snapshot");
 });
 
-test("a stock without a stored ticker is unavailable instead of name-matched", async () => {
+test("a stock with neither ticker nor ISIN is unavailable instead of name-matched", async () => {
+  // Identifier-only matching: an ISIN may be resolved to a listing, but a
+  // bare company name must never be fuzzy-matched to a symbol.
   const result = await historicalHoldingValue(
     portfolio,
-    holding({ ticker: null, isin: "INE002A01018" }),
+    holding({ ticker: null, isin: null }),
     "2026-03-31",
   );
 
@@ -227,4 +231,43 @@ test("a mutual fund without a stored scheme code or ISIN is unavailable instead 
   );
 
   assert.equal(result, null);
+});
+test("pickIsinSearchSymbols prefers NSE, then BSE, then other listings", () => {
+  const symbols = pickIsinSearchSymbols([
+    { symbol: "wipro.bo" },
+    { symbol: "WIT" },            // NYSE ADR
+    { symbol: "WIPRO.NS" },
+    { symbol: "WIPRO.NS" },       // duplicate collapses
+    { symbol: null },              // malformed entries are ignored
+    {},
+  ]);
+  assert.deepEqual(symbols, ["WIPRO.NS", "WIPRO.BO", "WIT"]);
+});
+
+test("pickIsinSearchSymbols caps candidates and tolerates empty input", () => {
+  assert.deepEqual(pickIsinSearchSymbols([]), []);
+  assert.deepEqual(pickIsinSearchSymbols(undefined as any), []);
+  const many = pickIsinSearchSymbols([
+    { symbol: "A.NS" }, { symbol: "B.NS" }, { symbol: "C.BO" }, { symbol: "D" }, { symbol: "E" },
+  ]);
+  assert.equal(many.length, 3);
+  assert.deepEqual(many, ["A.NS", "B.NS", "C.BO"]);
+});
+
+test("pickIsinSearchSymbols accepts only NSE/BSE listings for Indian ISINs", () => {
+  const quotes = [{ symbol: "WIT" }, { symbol: "WIPRO.BO" }, { symbol: "WIPRO.NS" }];
+  // Indian ISIN: a fuzzy foreign-exchange hit must never be a candidate.
+  assert.deepEqual(pickIsinSearchSymbols(quotes, "INE075A01022"), ["WIPRO.NS", "WIPRO.BO"]);
+  // Non-Indian ISIN keeps other listings as a fallback.
+  assert.deepEqual(pickIsinSearchSymbols(quotes, "US97651M1099"), ["WIPRO.NS", "WIPRO.BO", "WIT"]);
+});
+
+test("isAcceptableQuoteCurrency rejects minor units and cross-currency listings", () => {
+  assert.equal(isAcceptableQuoteCurrency("INR", "INR"), true);
+  assert.equal(isAcceptableQuoteCurrency("USD", "usd"), true);
+  assert.equal(isAcceptableQuoteCurrency(undefined, "INR"), true); // no meta reported
+  assert.equal(isAcceptableQuoteCurrency("", "INR"), true);
+  assert.equal(isAcceptableQuoteCurrency("GBp", "GBP"), false); // pence ≠ pounds (100x)
+  assert.equal(isAcceptableQuoteCurrency("ZAc", "ZAR"), false);
+  assert.equal(isAcceptableQuoteCurrency("USD", "INR"), false);
 });

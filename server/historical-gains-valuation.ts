@@ -180,16 +180,78 @@ function quoteDateIso(value: unknown): string | null {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * Order Yahoo search hits for an ISIN lookup: NSE first, then BSE, then the
+ * rest. Yahoo search is not identifier-authoritative (hits do not echo the
+ * ISIN back), so for Indian ISINs (IN-prefixed) only NSE/BSE listings are
+ * accepted at all — a fuzzy hit on some other exchange must never price an
+ * Indian statement row. The currency guard downstream is the second check.
+ */
+export function pickIsinSearchSymbols(quotes: unknown[], isin?: string): string[] {
+  const symbols = (Array.isArray(quotes) ? quotes : [])
+    .map((quote: any) => (typeof quote?.symbol === "string" ? quote.symbol.trim().toUpperCase() : ""))
+    .filter(Boolean);
+  const unique = Array.from(new Set(symbols));
+  const nse = unique.filter((s) => s.endsWith(".NS"));
+  const bse = unique.filter((s) => s.endsWith(".BO"));
+  if ((isin || "").trim().toUpperCase().startsWith("IN")) {
+    return [...nse, ...bse].slice(0, 3);
+  }
+  const rest = unique.filter((s) => !s.endsWith(".NS") && !s.endsWith(".BO"));
+  return [...nse, ...bse, ...rest].slice(0, 3);
+}
+
+/**
+ * Whether a Yahoo chart's reported currency can be trusted against the
+ * holding's currency. Yahoo reports minor units in mixed case ("GBp" pence,
+ * "ZAc" cents) — a case-insensitive compare would match GBp to a GBP holding
+ * and overvalue it 100x, so any mixed-case unit is rejected outright.
+ */
+export function isAcceptableQuoteCurrency(metaCurrency: unknown, expectedCurrency: string): boolean {
+  if (typeof metaCurrency !== "string" || metaCurrency.length === 0) return true; // no meta reported
+  if (metaCurrency !== metaCurrency.toUpperCase()) return false; // minor unit (GBp, ZAc, …)
+  return metaCurrency === expectedCurrency.toUpperCase();
+}
+
+/** ISIN → Yahoo symbols. Successful lookups (even empty) are cached; errors are not. */
+const isinSymbolCache = new Map<string, string[]>();
+
+async function resolveIsinSymbols(isin: string): Promise<string[]> {
+  const key = isin.toUpperCase();
+  const cached = isinSymbolCache.get(key);
+  if (cached) return cached;
+  try {
+    const result: any = await Promise.race([
+      yahooFinance.search(key, { quotesCount: 6, newsCount: 0 } as any, { validateResult: false } as any),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("isin search timeout")), 10_000)),
+    ]);
+    const symbols = pickIsinSearchSymbols(result?.quotes || [], key);
+    isinSymbolCache.set(key, symbols);
+    return symbols;
+  } catch {
+    return []; // transient failure — do not cache as "not found"
+  }
+}
+
 async function stockValueOnDate(
   portfolio: GainsPortfolio,
   holding: GainsHolding,
   boundaryDate: string,
 ): Promise<HistoricalHoldingValue | null> {
   if (!(holding.quantity > 0)) return null;
-  if (!(holding.ticker || "").trim()) return null;
-  const direct = directTickerCandidates(holding, portfolio);
+  let candidates: string[];
+  if ((holding.ticker || "").trim()) {
+    candidates = directTickerCandidates(holding, portfolio);
+  } else {
+    // Most statement rows carry an ISIN but no ticker — resolve it.
+    const isin = rawIsin(holding);
+    candidates = isin ? await resolveIsinSymbols(isin) : [];
+  }
+  if (candidates.length === 0) return null;
+  const expectedCurrency = ((holding.currency || portfolio.currency || "INR") as string).toUpperCase();
 
-  for (const symbol of direct) {
+  for (const symbol of candidates) {
     const key = `stock:${symbol}:${boundaryDate}`;
     if (priceCache.has(key)) {
       const cached = priceCache.get(key)!;
@@ -206,6 +268,9 @@ async function stockValueOnDate(
         new Promise((_, reject) =>
           setTimeout(() => reject(new Error("historical chart timeout")), 12_000)),
       ]);
+      // A resolved listing in another currency (or a minor unit like GBp
+      // pence) would misvalue the holding — skip it.
+      if (!isAcceptableQuoteCurrency(result?.meta?.currency, expectedCurrency)) continue;
       const candidatesOnOrBefore = (result?.quotes || [])
         .map((quote: any) => ({
           date: quoteDateIso(quote?.date),
@@ -230,7 +295,8 @@ async function stockValueOnDate(
       priceCache.set(key, unitValue);
       return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
     } catch {
-      priceCache.set(key, null);
+      // Transient fetch failure — do not cache as "no price"; a later call
+      // (or the next boundary) may succeed.
     }
   }
 

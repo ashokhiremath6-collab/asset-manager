@@ -61,7 +61,7 @@ import {
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
-import { buildPeriodPerformanceReport } from "./period-performance";
+import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
   resolveSnapshotImportDate,
@@ -4778,6 +4778,59 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(500).json({ message: err.message || "Failed to build period performance report" });
+    }
+  });
+
+  // Statement-date coverage per asset class — no holdings loads, no price
+  // lookups, so this is safe to serve on page load.
+  app.get("/api/period-performance/coverage", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const rawEntityIds = typeof req.query.entityIds === "string"
+        ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+        : null;
+      const includeUnassigned = req.query.includeUnassigned === "1";
+
+      const dbData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [entities, ports, snaps] = await Promise.all([
+          storage.getEntities(undefined, tenantId, tx),
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getSnapshotsByTenantId(tenantId, tx),
+        ]);
+        return { entities, ports, snaps };
+      });
+
+      const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
+      if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
+        res.status(400).json({ message: "One or more selected entities are not in this workspace" });
+        return;
+      }
+      const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
+      const entityNameCounts = new Map<string, number>();
+      for (const entity of dbData.entities) {
+        const name = entity.name.trim().toUpperCase();
+        entityNameCounts.set(name, (entityNameCounts.get(name) || 0) + 1);
+      }
+      const selectedEntityNames = rawEntityIds
+        ? new Set(dbData.entities
+          .filter((entity) => selectedEntityIds!.has(entity.id))
+          .map((entity) => entity.name.trim().toUpperCase())
+          .filter((name) => entityNameCounts.get(name) === 1))
+        : null;
+      const matchesEntity = (entityId: string | null | undefined, entityName: string | null | undefined) =>
+        matchesIdentitySafeEntityScope(
+          { entityId, entityName },
+          {
+            entityIds: selectedEntityIds,
+            uniqueEntityNames: selectedEntityNames,
+            includeUnassigned,
+          },
+        );
+
+      res.json({ classes: computePeriodCoverage(dbData.ports, dbData.snaps, matchesEntity) });
+    } catch (err: any) {
+      console.error("[period-performance] Coverage error:", err);
+      res.status(500).json({ message: err.message || "Failed to compute data coverage" });
     }
   });
 

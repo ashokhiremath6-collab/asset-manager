@@ -190,6 +190,75 @@ type BoundaryResult =
     }
   | { status: "failed"; reason: string };
 
+// ─── Data coverage windows ───────────────────────────────────────────────────
+
+export interface AssetClassCoverageWindow {
+  assetClass: string;
+  /** Distinct investments (funds/accounts) in this class. */
+  groupCount: number;
+  /** Earliest statement date anywhere in the class. */
+  firstData: string | null;
+  /** Every investment in the class has a statement from this date on; null when some never do. */
+  fullFrom: string | null;
+  /** Latest statement date in the class. */
+  lastData: string | null;
+}
+
+/**
+ * Compute, per asset class, the date window that statements actually cover.
+ * Statement dates only — no holdings loads, no price lookups — so this is
+ * safe to serve on page load.
+ */
+export function computePeriodCoverage(
+  portfolios: GainsPortfolio[],
+  snapshots: PeriodSnapshot[],
+  matchesEntity: (entityId: string | null | undefined, entityName: string | null | undefined) => boolean,
+): AssetClassCoverageWindow[] {
+  const classes = [...SNAPSHOT_CLASSES, "PMS"] as string[];
+  const windows: AssetClassCoverageWindow[] = [];
+  for (const assetClass of classes) {
+    const ports = portfolios.filter((p) => p.type === assetClass && matchesEntity(p.entityId, null));
+    if (ports.length === 0) continue;
+    // PMS statement imports can create a new portfolio row per import; a fund
+    // is the union of same-name portfolio rows for the same entity.
+    const groups = new Map<string, Set<string>>();
+    for (const p of ports) {
+      const key = assetClass === "PMS"
+        ? `${p.name.trim().toUpperCase()}|${p.entityId || ""}`
+        : p.id;
+      if (!groups.has(key)) groups.set(key, new Set());
+      groups.get(key)!.add(p.id);
+    }
+    let firstData: string | null = null;
+    let lastData: string | null = null;
+    const groupFirsts: string[] = [];
+    let datedGroups = 0;
+    for (const ids of Array.from(groups.values())) {
+      const dates = snapshots
+        .filter((s) => s.portfolioId && ids.has(s.portfolioId))
+        .map((s) => parseSnapshotAsOf(s.asOfDate))
+        .filter((d): d is string => !!d)
+        .sort();
+      if (dates.length === 0) continue;
+      datedGroups += 1;
+      groupFirsts.push(dates[0]);
+      if (!firstData || dates[0] < firstData) firstData = dates[0];
+      const last = dates[dates.length - 1];
+      if (!lastData || last > lastData) lastData = last;
+    }
+    windows.push({
+      assetClass,
+      groupCount: groups.size,
+      firstData,
+      fullFrom: datedGroups === groups.size && groupFirsts.length > 0
+        ? groupFirsts.sort()[groupFirsts.length - 1]
+        : null,
+      lastData,
+    });
+  }
+  return windows;
+}
+
 // ─── Report builder ──────────────────────────────────────────────────────────
 
 export async function buildPeriodPerformanceReport(
@@ -273,6 +342,14 @@ export async function buildPeriodPerformanceReport(
         if (historical) {
           value = historical.marketValue;
           valuationDate = historical.priceDate;
+        } else if (holding.currentValue != null && Number.isFinite(holding.currentValue)) {
+          // No market price resolved (for example a name-only statement row),
+          // but the statement itself is inside the staleness window — its
+          // stated value is exactly as fresh as a price on the same date.
+          // (The snapshot-age check above guarantees the window; identities
+          // traded after the statement were already excluded.)
+          value = holding.currentValue;
+          valuationDate = snapshotDate;
         }
       }
       if (value == null || valuationDate == null) {
@@ -498,13 +575,38 @@ export async function buildPeriodPerformanceReport(
     void identity;
   }
 
-  // ── PMS: each portfolio is one investment, valued from statement totals ──
+  // ── PMS: each FUND is one investment, valued from statement totals.
+  // Re-imports create a new portfolio row per statement upload, so a fund is
+  // the union of same-name rows for the same entity — statements and cash
+  // flows split across those rows must be combined before valuation. ──
   const pmsPortfolios = portfolios.filter((p) => p.type === "PMS" && matchesEntity(p.entityId, null));
-  for (const portfolio of pmsPortfolios) {
+  const pmsGroups = new Map<string, GainsPortfolio[]>();
+  for (const p of pmsPortfolios) {
+    const groupKey = `${p.name.trim().toUpperCase()}|${p.entityId || ""}`;
+    if (!pmsGroups.has(groupKey)) pmsGroups.set(groupKey, []);
+    pmsGroups.get(groupKey)!.push(p);
+  }
+  for (const [groupKey, groupRows] of Array.from(pmsGroups.entries())) {
+    const portfolio = groupRows[0]; // representative row for name/currency
+    const groupIds = new Set(groupRows.map((r) => r.id));
     const currency = currencyOf(portfolio);
-    const portfolioSnaps = snapshots.filter((s) => s.portfolioId === portfolio.id);
+    // Union statements across re-import rows; when the same statement date
+    // was imported more than once, keep the most recent import.
+    const snapByDate = new Map<string, PeriodSnapshot>();
+    for (const s of snapshots) {
+      if (!s.portfolioId || !groupIds.has(s.portfolioId)) continue;
+      const date = parseSnapshotAsOf(s.asOfDate);
+      if (!date) continue;
+      const prev = snapByDate.get(date);
+      const createdMs = (snap: PeriodSnapshot) =>
+        snap.createdAt ? new Date(snap.createdAt).getTime() : 0;
+      if (!prev || createdMs(s) > createdMs(prev)) {
+        snapByDate.set(date, s);
+      }
+    }
+    const portfolioSnaps = Array.from(snapByDate.values());
     const flowsAll = pmsCashFlows
-      .filter((f) => f.portfolioId === portfolio.id)
+      .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
 
@@ -527,12 +629,21 @@ export async function buildPeriodPerformanceReport(
       startValue = startSnap.value;
       startAnchor = startSnap.date;
     } else {
-      const inceptionEvidence = [
-        ...portfolioSnaps.map((s) => parseSnapshotAsOf(s.asOfDate)).filter(Boolean) as string[],
-        ...flowsAll.map((f) => f.iso),
-      ].sort()[0];
-      if (inceptionEvidence && inceptionEvidence > openingDate) {
-        startValue = 0; // fund began inside the period
+      // Only a recorded contribution proves the fund began inside the period.
+      // Statement dates are data-coverage evidence, not inception evidence —
+      // the first statement merely marks when imports began, and treating it
+      // as inception books the fund's entire value as fabricated "gain".
+      const earliestFlow = flowsAll
+        .slice()
+        .sort((a, b) => a.iso.localeCompare(b.iso))[0];
+      if (earliestFlow && earliestFlow.iso > openingDate && earliestFlow.type === "INVESTMENT") {
+        startValue = 0; // fund verifiably began inside the period
+      } else if (!earliestFlow) {
+        status = "unavailable";
+        reasons.push(`${portfolio.name}: no statement near ${startDate} and no recorded contributions — cannot tell when this fund began`);
+      } else if (earliestFlow.iso > openingDate) {
+        status = "unavailable";
+        reasons.push(`${portfolio.name}: earliest recorded cash flow after ${startDate} is a ${earliestFlow.type.toLowerCase()}, not a contribution — inception cannot be verified`);
       } else {
         status = "unavailable";
         reasons.push(`${portfolio.name}: no PMS statement within ${maxPmsSnapshotAgeDays} days before ${startDate}`);
@@ -579,7 +690,7 @@ export async function buildPeriodPerformanceReport(
     }
 
     investments.push({
-      key: `PMS|${currency}|portfolio:${portfolio.id}`,
+      key: `PMS|${currency}|fund:${groupKey}`,
       name: portfolio.name,
       assetClass: "PMS",
       currency,

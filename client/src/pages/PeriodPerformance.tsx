@@ -73,6 +73,14 @@ interface PeriodReport {
   warnings: string[];
 }
 
+interface CoverageWindow {
+  assetClass: string;
+  groupCount: number;
+  firstData: string | null;
+  fullFrom: string | null;
+  lastData: string | null;
+}
+
 function todayIso(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
@@ -125,10 +133,36 @@ export default function PeriodPerformance() {
     retry: false,
   });
 
+  // Statement-date coverage only — cheap, no price lookups, safe on page load.
+  const { data: coverageData } = useQuery<{ classes: CoverageWindow[] }>({
+    queryKey: ["period-performance-coverage", scopeKey],
+    queryFn: () => api.getPeriodPerformanceCoverage(entityIds, includeUnassigned),
+    staleTime: 5 * 60 * 1000,
+  });
+  const coverage = coverageData?.classes || [];
+  const earliestData = coverage
+    .map((w) => w.firstData)
+    .filter((d): d is string => !!d)
+    .sort()[0] || null;
+
+  const startIsoLive = assetDateToIso(startInput);
+  // Incomplete for the chosen start: statements begin after it, or some
+  // accounts in the class have no dated statements at all (fullFrom null —
+  // those can never be fully covered, whatever the period).
+  const incompleteClasses = coverage.filter((w) =>
+    w.fullFrom == null || (startIsoLive != null && startIsoLive < w.fullFrom));
+
   const applyPreset = (preset: string) => {
     const today = todayIso();
     const year = Number(today.slice(0, 4));
     const fyStart = currentFyStartIso();
+    if (preset === "sinceData") {
+      if (!earliestData) return;
+      setStartInput(formatAssetDate(earliestData));
+      setEndInput(formatAssetDate(today));
+      setInputError(null);
+      return;
+    }
     if (preset === "fy") {
       setStartInput(formatAssetDate(fyStart));
       setEndInput(formatAssetDate(today));
@@ -222,6 +256,9 @@ export default function PeriodPerformance() {
                   <SelectValue placeholder="Presets" />
                 </SelectTrigger>
                 <SelectContent>
+                  {earliestData && (
+                    <SelectItem value="sinceData">All available history</SelectItem>
+                  )}
                   <SelectItem value="fy">Current FY</SelectItem>
                   <SelectItem value="lastFy">Last FY</SelectItem>
                   <SelectItem value="1y">Last 1 year</SelectItem>
@@ -235,6 +272,28 @@ export default function PeriodPerformance() {
             </div>
             {inputError && (
               <p className="text-sm text-red-600 mt-2" data-testid="text-input-error">{inputError}</p>
+            )}
+            {coverage.length > 0 && (
+              <p className="text-xs text-muted-foreground mt-3" data-testid="text-coverage">
+                <span className="font-medium">Data coverage:</span>{" "}
+                {coverage.map((w, index) => (
+                  <span key={w.assetClass}>
+                    {index > 0 && " · "}
+                    {TYPE_LABELS[w.assetClass] || w.assetClass}{" "}
+                    {w.firstData ? `from ${formatAssetDate(w.firstData)}` : "no dated statements"}
+                    {w.firstData && !w.fullFrom ? " (some accounts lack statements)" : ""}
+                  </span>
+                ))}
+              </p>
+            )}
+            {incompleteClasses.length > 0 && (
+              <p className="text-xs text-amber-600 mt-2" data-testid="text-coverage-warning">
+                Coverage is incomplete for{" "}
+                {incompleteClasses.map((w) => TYPE_LABELS[w.assetClass] || w.assetClass).join(", ")}{" "}
+                — statements begin after the chosen start date or are missing for some accounts,
+                so those holdings will show as unavailable. No software can reconstruct values
+                that were never captured; import older statements to extend coverage.
+              </p>
             )}
             <p className="text-xs text-muted-foreground mt-3">
               IRR counts every rupee in and out: the value at the start, buys and sells (or

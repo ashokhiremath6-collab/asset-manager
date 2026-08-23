@@ -96,6 +96,15 @@ export const api = {
     }
     return fetchAPI(`/period-performance?${query.toString()}`);
   },
+  getPeriodPerformanceCoverage: (entityIds?: string[] | null, includeUnassigned?: boolean) => {
+    const query = new URLSearchParams();
+    if (entityIds && entityIds.length) {
+      query.set("entityIds", entityIds.join(","));
+      if (includeUnassigned) query.set("includeUnassigned", "1");
+    }
+    const qs = query.toString();
+    return fetchAPI(`/period-performance/coverage${qs ? `?${qs}` : ""}`);
+  },
   manualTransaction: (portfolioId: string, body: { action: "BUY" | "SELL"; holdingId?: string; name?: string; ticker?: string; quantity: number; price?: number | null; entityId?: string | null; currency?: string | null; tradeDate?: string | null }) =>
     fetchAPI(`/portfolios/${portfolioId}/manual-transaction`, { method: "POST", body: JSON.stringify(body) }),
   updateEntityDob: (id: string, dateOfBirth: string) =>

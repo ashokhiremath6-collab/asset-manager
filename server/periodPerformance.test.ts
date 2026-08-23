@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildPeriodPerformanceReport,
+  computePeriodCoverage,
   type PeriodPerformanceOptions,
 } from "./period-performance";
 import type { GainsHolding, GainsPortfolio } from "./historical-gains-valuation";
@@ -140,11 +141,12 @@ test("unpriceable holding is unavailable, never zero, and does not poison others
     getHoldings: async (id) => id === "s1"
       ? [
         holding({ companyName: "Priceable", isin: "INE000000005", quantity: 100, currentValue: 90000 }),
-        holding({ companyName: "Unpriceable", isin: "INE000000006", quantity: 10, currentValue: 5000 }),
+        // No market price AND no stated value on the near-boundary statement.
+        holding({ companyName: "Unpriceable", isin: "INE000000006", quantity: 10, currentValue: null }),
       ]
       : [
         holding({ companyName: "Priceable", isin: "INE000000005", quantity: 100, currentValue: 99000 }),
-        holding({ companyName: "Unpriceable", isin: "INE000000006", quantity: 10, currentValue: 6000 }),
+        holding({ companyName: "Unpriceable", isin: "INE000000006", quantity: 10, currentValue: null }),
       ],
     valueHolding: async (_portfolio, h, date) => {
       if (h.companyName === "Priceable") return { marketValue: 91000, priceDate: date, source: "historical_stock_close" };
@@ -394,4 +396,160 @@ test("entity scope filters portfolios and trades", async () => {
 
   assert.equal(report.investments.length, 1);
   assert.equal(report.investments[0].name, "Acme Ltd");
+});
+
+test("PMS data beginning mid-period without recorded contributions is unavailable, never fabricated gain", async () => {
+  // Reproduces the production artifact: statements begin inside the period,
+  // no contribution history. The first statement date is data coverage, not
+  // inception — the old behavior booked the full end value as "gain".
+  const pms: GainsPortfolio = { id: "pms1", name: "Wallfort PMS", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [pms],
+    snapshots: [
+      { id: "ps1", portfolioId: "pms1", asOfDate: "2026-04-30", createdAt: new Date("2026-05-02"), totalValue: 50000000 },
+      { id: "ps2", portfolioId: "pms1", asOfDate: "2026-06-20", createdAt: new Date("2026-06-25"), totalValue: 55000000 },
+    ],
+    startDate: "2026-01-01",
+    endDate: "2026-06-30",
+  }));
+
+  const row = report.investments.find((r) => r.assetClass === "PMS")!;
+  assert.equal(row.status, "unavailable");
+  assert.equal(row.gain, null);
+  assert.ok(row.reasons.some((r) => r.includes("no recorded contributions")));
+  const total = report.totals.find((t) => t.currency === "INR")!;
+  assert.equal(total.gain, 0); // nothing measurable — never a fabricated 5.5 Cr gain
+  assert.equal(total.complete, false);
+});
+
+test("PMS earliest in-period flow that is not a contribution does not prove inception", async () => {
+  const pms: GainsPortfolio = { id: "pms1", name: "Roha PMS", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [pms],
+    snapshots: [
+      { id: "ps1", portfolioId: "pms1", asOfDate: "2026-06-20", createdAt: new Date("2026-06-25"), totalValue: 900000 },
+    ],
+    pmsCashFlows: [
+      // A withdrawal implies the fund already existed before it.
+      { portfolioId: "pms1", date: "2026-03-01", amount: 100000, type: "WITHDRAWAL" },
+    ],
+  }));
+
+  const row = report.investments.find((r) => r.assetClass === "PMS")!;
+  assert.equal(row.status, "unavailable");
+  assert.ok(row.reasons.some((r) => r.includes("inception cannot be verified")));
+});
+
+test("computePeriodCoverage reports per-class windows and unions PMS re-import rows", () => {
+  const portfolios: GainsPortfolio[] = [
+    { id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" },
+    { id: "p2", name: "HDFC Sec", type: "DIRECT_EQUITY", currency: "INR", entityId: "e2" },
+    // Same PMS fund split across two portfolio rows by repeated imports.
+    { id: "pmsA", name: "Girik PMS", type: "PMS", currency: "INR", entityId: "e1" },
+    { id: "pmsB", name: "girik pms", type: "PMS", currency: "INR", entityId: "e1" },
+    { id: "out", name: "Other Entity PMS", type: "PMS", currency: "INR", entityId: "e9" },
+  ];
+  const snapshots = [
+    { id: "s1", portfolioId: "p1", asOfDate: "28-Feb-2026", createdAt: new Date("2026-03-01") },
+    { id: "s2", portfolioId: "p1", asOfDate: "2026-08-17", createdAt: new Date("2026-08-18") },
+    { id: "s3", portfolioId: "p2", asOfDate: "2026-04-10", createdAt: new Date("2026-04-11") },
+    { id: "s4", portfolioId: "pmsA", asOfDate: "2026-05-31", createdAt: new Date("2026-06-02") },
+    { id: "s5", portfolioId: "pmsB", asOfDate: "2026-07-31", createdAt: new Date("2026-08-02") },
+    { id: "s6", portfolioId: "out", asOfDate: "2026-01-31", createdAt: new Date("2026-02-01") },
+  ];
+  const scope = (entityId: string | null | undefined) => entityId !== "e9";
+  const windows = computePeriodCoverage(portfolios, snapshots, (id) => scope(id));
+
+  const equity = windows.find((w) => w.assetClass === "DIRECT_EQUITY")!;
+  assert.equal(equity.groupCount, 2);
+  assert.equal(equity.firstData, "2026-02-28"); // dd-MMM-yyyy statement dates parse, never sort lexically
+  assert.equal(equity.fullFrom, "2026-04-10");  // both accounts covered only from the later first
+  assert.equal(equity.lastData, "2026-08-17");
+
+  const pms = windows.find((w) => w.assetClass === "PMS")!;
+  assert.equal(pms.groupCount, 1); // two rows, one fund; out-of-scope entity excluded
+  assert.equal(pms.firstData, "2026-05-31");
+  assert.equal(pms.fullFrom, "2026-05-31");
+  assert.equal(pms.lastData, "2026-07-31");
+});
+
+test("computePeriodCoverage marks a class with an undated account as never fully covered", () => {
+  const portfolios: GainsPortfolio[] = [
+    { id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" },
+    { id: "p2", name: "Empty Broker", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" },
+  ];
+  const snapshots = [
+    { id: "s1", portfolioId: "p1", asOfDate: "2026-02-28", createdAt: new Date("2026-03-01") },
+  ];
+  const windows = computePeriodCoverage(portfolios, snapshots, () => true);
+  const equity = windows.find((w) => w.assetClass === "DIRECT_EQUITY")!;
+  assert.equal(equity.firstData, "2026-02-28");
+  assert.equal(equity.fullFrom, null);
+});
+
+test("name-only holding falls back to its in-window statement value, but never a stale one", async () => {
+  // A statement 3 days before the boundary is as fresh as a price 3 days
+  // before the boundary — a name-only row (no ISIN, no ticker) must not be
+  // reported unavailable when its own statement carries the value.
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: "2025-12-28", createdAt: new Date("2025-12-29") },
+      { id: "s2", portfolioId: "p1", asOfDate: "2026-06-27", createdAt: new Date("2026-06-28") },
+    ],
+    getHoldings: async () => [
+      holding({ companyName: "Astec Crop Care", quantity: 100, currentValue: 80000 }),
+    ],
+    valueHolding: async () => null, // no identifier → no market price
+  }));
+
+  const row = report.investments.find((r) => r.name === "Astec Crop Care")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 80000);
+  assert.equal(row.endValue, 80000);
+
+  // The same holding with only a statement OUTSIDE the window stays failed at
+  // the portfolio level — the fallback never widens the staleness rules.
+  const stale = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: "2025-11-30", createdAt: new Date("2025-12-01") },
+      { id: "s2", portfolioId: "p1", asOfDate: "2026-06-27", createdAt: new Date("2026-06-28") },
+    ],
+    getHoldings: async () => [
+      holding({ companyName: "Astec Crop Care", quantity: 100, currentValue: 80000 }),
+    ],
+    valueHolding: async () => null,
+  }));
+  const staleRow = stale.investments.find((r) => r.name === "Astec Crop Care")!;
+  assert.equal(staleRow.status, "unavailable");
+});
+
+test("PMS fund split across re-import rows is one investment with unioned statements and flows", async () => {
+  // Each statement import creates a NEW portfolio row for the same fund; the
+  // report must union them (name+entity) or boundaries and flows split across
+  // rows would each look partial/unavailable.
+  const rowA: GainsPortfolio = { id: "pmsA", name: "Girik PMS", type: "PMS", currency: "INR", entityId: "e1" };
+  const rowB: GainsPortfolio = { id: "pmsB", name: "girik pms", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [rowA, rowB],
+    snapshots: [
+      { id: "sa", portfolioId: "pmsA", asOfDate: OPENING, createdAt: new Date("2026-01-02"), totalValue: 1000000 },
+      { id: "sb", portfolioId: "pmsB", asOfDate: END, createdAt: new Date("2026-07-01"), totalValue: 1150000 },
+      // Re-imported duplicate of the same statement date — newer import wins.
+      { id: "sb2", portfolioId: "pmsA", asOfDate: END, createdAt: new Date("2026-06-30"), totalValue: 999 },
+    ],
+    pmsCashFlows: [
+      { portfolioId: "pmsA", date: "2026-03-01", amount: 100000, type: "INVESTMENT" },
+    ],
+  }));
+
+  const pmsRows = report.investments.filter((r) => r.assetClass === "PMS");
+  assert.equal(pmsRows.length, 1); // one fund, not one row per import
+  const fund = pmsRows[0];
+  assert.equal(fund.status, "ok");
+  assert.equal(fund.startValue, 1000000);
+  assert.equal(fund.endValue, 1150000); // newest import of the END statement wins
+  assert.equal(fund.invested, 100000);
+  assert.equal(fund.gain, 1150000 - 1000000 - 100000);
 });
