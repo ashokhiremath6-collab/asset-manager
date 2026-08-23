@@ -61,6 +61,7 @@ import {
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
+import { buildPeriodPerformanceReport } from "./period-performance";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
   resolveSnapshotImportDate,
@@ -4661,6 +4662,123 @@ export async function registerRoutes(
         ? [`Legacy rows recorded only by the duplicate entity name${ambiguousSelectedNames.length === 1 ? "" : "s"} ${ambiguousSelectedNames.join(", ")} were excluded from this entity-scoped statement.`]
         : [],
     });
+  });
+
+  // Period performance report: money-weighted IRR (XIRR) between two dates,
+  // per investment, per asset class, and combined — with explicit
+  // unavailability instead of guessed values.
+  app.get("/api/period-performance", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const currentFy = currentIndianFy(todayIst);
+      const startDate = typeof req.query.startDate === "string" ? req.query.startDate : currentFy.start;
+      const endDate = typeof req.query.endDate === "string" ? req.query.endDate : todayIst;
+      if (!isValidIso(startDate) || !isValidIso(endDate)) {
+        res.status(400).json({ message: "startDate and endDate must be valid YYYY-MM-DD dates" });
+        return;
+      }
+      if (startDate >= endDate) {
+        res.status(400).json({ message: "startDate must be before endDate" });
+        return;
+      }
+      if (endDate > todayIst) {
+        res.status(400).json({ message: "endDate cannot be in the future" });
+        return;
+      }
+      const openingDate = addDaysIso(startDate, -1);
+      const rawEntityIds = typeof req.query.entityIds === "string"
+        ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+        : null;
+      const includeUnassigned = req.query.includeUnassigned === "1";
+
+      const dbData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [txns, entities, ports, snaps, promoterRows, iiflRows] = await Promise.all([
+          storage.getTradeTransactions(tenantId, tx),
+          storage.getEntities(undefined, tenantId, tx),
+          storage.getPortfolios(undefined, tenantId, tx),
+          storage.getSnapshotsByTenantId(tenantId, tx),
+          storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
+          storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+        ]);
+        const eligible = ports.filter((p) =>
+          ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
+        const selectedSnapshotIds = new Set<string>();
+        for (const portfolio of eligible) {
+          const portfolioSnapshots = snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id);
+          for (const boundary of [openingDate, endDate]) {
+            const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
+            if (snapshot) selectedSnapshotIds.add(snapshot.id);
+          }
+        }
+        const holdings = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
+        await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
+          holdings.set(snapshotId, await storage.getHoldingsBySnapshot(snapshotId, tx));
+        }));
+        return { txns, entities, ports, snaps, promoterRows, iiflRows, holdings };
+      });
+
+      const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
+      if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
+        res.status(400).json({ message: "One or more selected entities are not in this workspace" });
+        return;
+      }
+      const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
+      const entityNameCounts = new Map<string, number>();
+      for (const entity of dbData.entities) {
+        const name = entity.name.trim().toUpperCase();
+        entityNameCounts.set(name, (entityNameCounts.get(name) || 0) + 1);
+      }
+      const selectedEntityNames = rawEntityIds
+        ? new Set(dbData.entities
+          .filter((entity) => selectedEntityIds!.has(entity.id))
+          .map((entity) => entity.name.trim().toUpperCase())
+          .filter((name) => entityNameCounts.get(name) === 1))
+        : null;
+      const matchesEntity = (entityId: string | null | undefined, entityName: string | null | undefined) =>
+        matchesIdentitySafeEntityScope(
+          { entityId, entityName },
+          {
+            entityIds: selectedEntityIds,
+            uniqueEntityNames: selectedEntityNames,
+            includeUnassigned,
+          },
+        );
+
+      const pmsPortfolios = dbData.ports.filter((p) => p.type === "PMS");
+      const pmsCashFlows = (await Promise.all(pmsPortfolios.map(async (p) =>
+        (await storage.getPmsCashFlows(p.id)).map((flow) => ({
+          portfolioId: p.id,
+          date: flow.date,
+          amount: flow.amount,
+          type: flow.type,
+        })),
+      ))).flat();
+
+      const report = await buildPeriodPerformanceReport({
+        startDate,
+        endDate,
+        portfolios: dbData.ports,
+        snapshots: dbData.snaps,
+        getHoldings: async (snapshotId) => dbData.holdings.get(snapshotId) || [],
+        tradeTransactions: dbData.txns,
+        pmsCashFlows,
+        matchesEntity,
+      });
+
+      const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
+        .filter((row) => matchesEntity(null, row.entityName));
+      if (unsupportedRows.length > 0) {
+        report.excludedAssetClasses.push({
+          assetClass: "PROMOTER_IIFL_EQUITY_LINES",
+          reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
+        });
+      }
+      res.json(report);
+    } catch (err: any) {
+      console.error("[period-performance] Error:", err);
+      res.status(500).json({ message: err.message || "Failed to build period performance report" });
+    }
   });
 
   // ─── Contract Note Import (direct stocks) ───────────

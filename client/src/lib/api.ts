@@ -88,6 +88,14 @@ export const api = {
     if (params?.includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/trade-transactions/gains-summary?${query.toString()}`);
   },
+  getPeriodPerformance: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
+    const query = new URLSearchParams({ startDate, endDate });
+    if (entityIds && entityIds.length) {
+      query.set("entityIds", entityIds.join(","));
+      if (includeUnassigned) query.set("includeUnassigned", "1");
+    }
+    return fetchAPI(`/period-performance?${query.toString()}`);
+  },
   manualTransaction: (portfolioId: string, body: { action: "BUY" | "SELL"; holdingId?: string; name?: string; ticker?: string; quantity: number; price?: number | null; entityId?: string | null; currency?: string | null; tradeDate?: string | null }) =>
     fetchAPI(`/portfolios/${portfolioId}/manual-transaction`, { method: "POST", body: JSON.stringify(body) }),
   updateEntityDob: (id: string, dateOfBirth: string) =>
