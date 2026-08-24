@@ -28,15 +28,31 @@ async function ensureBankCashSecurity() {
         IF NOT EXISTS (
           SELECT 1 FROM pg_roles WHERE rolname = 'bank_cash_runtime'
         ) THEN
-          CREATE ROLE bank_cash_runtime
-            NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+          EXECUTE format(
+            'CREATE ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS ADMIN %I',
+            current_user
+          );
         END IF;
       END
       $$
     `);
-    await client.query(
-      `ALTER ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`
-    );
+    const roleResult = await client.query(`
+      SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls
+      FROM pg_roles
+      WHERE rolname = 'bank_cash_runtime'
+    `);
+    const role = roleResult.rows[0];
+    if (
+      !role ||
+      role.rolcanlogin ||
+      role.rolinherit ||
+      role.rolsuper ||
+      role.rolbypassrls
+    ) {
+      throw new Error(
+        "bank_cash_runtime exists with unsafe role attributes"
+      );
+    }
     await client.query(`GRANT bank_cash_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO bank_cash_runtime`);
     await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
