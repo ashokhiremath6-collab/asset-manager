@@ -9,4 +9,4 @@ Custom PostgreSQL roles created in development may not exist in the published da
 
 **How to apply:** Provision custom runtime roles, grants, policy predicates, and forced RLS through a narrow, advisory-lock-protected production bootstrap before the server starts. Request helpers must still fail closed if the role is absent and the current role can bypass RLS.
 
-On PostgreSQL 16, a `CREATEROLE` user may create a role but cannot immediately `ALTER` it without admin rights. Create the role with all safe attributes and `ADMIN current_user`; validate attributes on later starts rather than altering them.
+On PostgreSQL 16, a `CREATEROLE` user may create a role but cannot immediately `ALTER` it. Create it with all safe attributes, validate them on later starts, then explicitly grant the new role to the creator so `SET ROLE` is allowed. Do not use `ADMIN current_user`: managed grantors can reject that as granting admin back to the grantor.

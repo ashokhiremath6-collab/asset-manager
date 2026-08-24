@@ -28,10 +28,8 @@ async function ensureBankCashSecurity() {
         IF NOT EXISTS (
           SELECT 1 FROM pg_roles WHERE rolname = 'bank_cash_runtime'
         ) THEN
-          EXECUTE format(
-            'CREATE ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS ADMIN %I',
-            current_user
-          );
+          CREATE ROLE bank_cash_runtime
+            NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
         END IF;
       END
       $$
