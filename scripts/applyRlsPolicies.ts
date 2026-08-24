@@ -412,6 +412,40 @@ async function apply() {
     await client.query(`ALTER TABLE mf_reconciliation_events ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] mf_reconciliation_events: 2 policies applied (SELECT+INSERT only), RLS enabled");
 
+    // ── bank cash import records ─────────────────────────────────────────────
+    // These tables are tenant-owned and are always accessed inside
+    // withBankCashTenantDbContext. The statement file itself is never stored.
+    // The database connection may be an owner/superuser in development, so Bank
+    // Cash transactions SET LOCAL ROLE to this deliberately restricted role.
+    await client.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bank_cash_runtime') THEN
+          CREATE ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;
+        END IF;
+      END
+      $$
+    `);
+    await client.query(`ALTER ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`);
+    await client.query(`GRANT bank_cash_runtime TO CURRENT_USER`);
+    await client.query(`GRANT USAGE ON SCHEMA public TO bank_cash_runtime`);
+    await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON bank_cash_accounts, bank_cash_balances, bank_cash_statement_imports TO bank_cash_runtime`);
+    for (const table of ["bank_cash_accounts", "bank_cash_balances", "bank_cash_statement_imports"]) {
+      for (const operation of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      // The application role owns these tables. FORCE prevents the owner from
+      // bypassing the tenant policies when a query forgets its tenant context.
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+    console.log("[rls] bank cash tables: 4 policies each, RLS enabled and forced");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

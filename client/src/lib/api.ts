@@ -14,7 +14,100 @@ async function fetchAPI(path: string, options?: RequestInit) {
   return res.json();
 }
 
+export type BankCashAccount = {
+  id: string;
+  legacy: boolean;
+  entityId: string | null;
+  entityName: string | null;
+  bankName: string;
+  accountType?: string | null;
+  accountNumber: string | null;
+  accountNumberMasked?: string | null;
+  crn: string | null;
+  crnMasked?: string | null;
+  currency: string;
+  latestBalance: string | null;
+  balanceDate: string | null;
+  source?: string | null;
+  balanceHistory?: Array<{
+    id: string;
+    balanceDate: string;
+    latestBalance: string;
+    source: string;
+    createdAt: string;
+  }>;
+};
+export type BankCashAccountInput = {
+  entityId: string;
+  bankName: string;
+  accountType?: string | null;
+  accountNumber?: string | null;
+  crn?: string | null;
+  currency?: string;
+  openingBalance?: string | null;
+  latestBalance?: string;
+  balanceDate?: string | null;
+  legacyHoldingId?: string;
+};
+export type BankStatementExtracted = {
+  bankName: string | null;
+  accountHolder: string | null;
+  accountNumber: string | null;
+  crn: string | null;
+  accountType: string | null;
+  currency: string | null;
+  statementStartDate: string | null;
+  statementEndDate: string | null;
+  balanceDate: string | null;
+  latestBalance: number | null;
+  documentType: string | null;
+};
+export type BankStatementParseResponse = {
+  sessionId: string;
+  extracted: BankStatementExtracted;
+  warnings?: string[];
+  candidateAccountId?: string | null;
+  duplicate?: boolean;
+};
+export type BankStatementConfirmInput = {
+  sessionId: string;
+  accountId?: string;
+  entityId: string;
+  bankName: string;
+  accountType?: string | null;
+  accountNumber?: string | null;
+  crn?: string | null;
+  currency: string;
+  balanceDate: string;
+  latestBalance: string;
+};
+
 export const api = {
+  // Bank & cash account register
+  getBankCash: () => fetchAPI("/bank-cash"),
+  getBankCashAccount: (id: string) => fetchAPI(`/bank-cash/${encodeURIComponent(id)}`),
+  createBankCash: (data: BankCashAccountInput) =>
+    fetchAPI("/bank-cash", { method: "POST", body: JSON.stringify(data) }),
+  updateBankCash: (id: string, data: BankCashAccountInput) =>
+    fetchAPI(`/bank-cash/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteBankCash: (id: string) =>
+    fetchAPI(`/bank-cash/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  parseBankStatement: async (file: File, password?: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (password) form.append("password", password);
+    const res = await fetch(`${API_BASE}/bank-cash/statement/parse`, { method: "POST", body: form, credentials: "include" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error: any = new Error(body.message || body.error || "Could not read statement");
+      error.code = body.code;
+      throw error;
+    }
+    return body as BankStatementParseResponse;
+  },
+  confirmBankStatement: (data: BankStatementConfirmInput) =>
+    fetchAPI("/bank-cash/statement/confirm", { method: "POST", body: JSON.stringify(data) }),
+
   // Dashboard
   getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
     fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),

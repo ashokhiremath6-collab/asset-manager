@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  bankParseSessionBelongsTo,
+  findExactBankAccountCandidate,
+  latestBankBalancesByAccount,
+} from "./bank-cash-domain";
+
+const accounts = [
+  { id: "account-a", accountNumber: "00112233", crn: "CRN-A", bankName: "Alpha Bank" },
+  { id: "account-b", accountNumber: "99887766", crn: "CRN-B", bankName: "Beta Bank" },
+];
+
+test("bank account matching uses exact account number or CRN only", () => {
+  assert.equal(findExactBankAccountCandidate(accounts, "00112233", null)?.id, "account-a");
+  assert.equal(findExactBankAccountCandidate(accounts, null, "CRN-B")?.id, "account-b");
+  assert.equal(findExactBankAccountCandidate(accounts, "001122", null), null);
+  assert.equal(findExactBankAccountCandidate(accounts, "Alpha Bank", null), null);
+});
+
+test("bank account matching refuses ambiguous or conflicting identifiers", () => {
+  const duplicateCrn = [...accounts, { id: "account-c", accountNumber: "55443322", crn: "CRN-A", bankName: "Gamma Bank" }];
+  assert.equal(findExactBankAccountCandidate(duplicateCrn, null, "CRN-A"), null);
+  assert.equal(findExactBankAccountCandidate(accounts, "00112233", "CRN-B"), null);
+});
+
+test("latest bank balance is selected by balance date then insertion time", () => {
+  const latest = latestBankBalancesByAccount([
+    { id: "old", accountId: "account-a", balanceDate: "2026-07-31", createdAt: "2026-08-01T00:00:00Z" },
+    { id: "newer-date", accountId: "account-a", balanceDate: "2026-08-20", createdAt: "2026-08-20T09:00:00Z" },
+    { id: "manual-correction", accountId: "account-a", balanceDate: "2026-08-20", createdAt: "2026-08-20T10:00:00Z" },
+    { id: "other", accountId: "account-b", balanceDate: "2026-08-01", createdAt: "2026-08-02T00:00:00Z" },
+  ]);
+  assert.equal((latest.get("account-a") as any).id, "manual-correction");
+  assert.equal((latest.get("account-b") as any).id, "other");
+});
+
+test("parse sessions are bound to both tenant and user and expire", () => {
+  const session = { tenantId: "tenant-a", userId: "user-a", expiresAt: 2_000 };
+  assert.equal(bankParseSessionBelongsTo(session, "tenant-a", "user-a", 1_999), true);
+  assert.equal(bankParseSessionBelongsTo(session, "tenant-b", "user-a", 1_999), false);
+  assert.equal(bankParseSessionBelongsTo(session, "tenant-a", "user-b", 1_999), false);
+  assert.equal(bankParseSessionBelongsTo(session, "tenant-a", "user-a", 2_000), false);
+});

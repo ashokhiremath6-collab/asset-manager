@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { and, eq } from "drizzle-orm";
+import { db } from "./db";
+import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
+import { persistBankStatementConfirmation } from "./bank-cash-store";
+import {
+  bankCashAccounts,
+  bankCashBalances,
+  bankCashStatementImports,
+  entities,
+  equityLineHoldings,
+  tenantMembers,
+  tenants,
+  users,
+} from "@shared/schema";
+
+const tag = `bank-cash-store-${Date.now()}`;
+let userId = "";
+let tenantId = "";
+let entityId = "";
+let accountId = "";
+let otherUserId = "";
+let otherTenantId = "";
+let otherEntityId = "";
+let otherAccountId = "";
+
+before(async () => {
+  const [user] = await db.insert(users).values({ username: `${tag}-user`, password: "x" }).returning();
+  userId = user.id;
+  const [tenant] = await db.insert(tenants).values({ name: tag, slug: tag }).returning();
+  tenantId = tenant.id;
+  await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  await withTenantDbContext(userId, tenantId, async (tx) => {
+    const [entity] = await tx.insert(entities).values({ name: `${tag}-entity`, userId, tenantId }).returning();
+    entityId = entity.id;
+  });
+  await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    const [account] = await tx.insert(bankCashAccounts).values({
+      tenantId,
+      entityId,
+      bankName: "Test Bank",
+      accountType: "SAVINGS",
+      accountNumber: "100200300",
+      crn: "CRN-TEST",
+      currency: "INR",
+      source: "manual",
+      createdBy: userId,
+    }).returning();
+    accountId = account.id;
+  });
+
+  const [otherUser] = await db.insert(users).values({ username: `${tag}-other-user`, password: "x" }).returning();
+  otherUserId = otherUser.id;
+  const [otherTenant] = await db.insert(tenants).values({ name: `${tag}-other`, slug: `${tag}-other` }).returning();
+  otherTenantId = otherTenant.id;
+  await db.insert(tenantMembers).values({ tenantId: otherTenantId, userId: otherUserId, role: "owner", status: "active" });
+  await withTenantDbContext(otherUserId, otherTenantId, async (tx) => {
+    const [entity] = await tx.insert(entities).values({ name: `${tag}-other-entity`, userId: otherUserId, tenantId: otherTenantId }).returning();
+    otherEntityId = entity.id;
+  });
+  await withBankCashTenantDbContext(otherUserId, otherTenantId, async (tx) => {
+    const [account] = await tx.insert(bankCashAccounts).values({
+      tenantId: otherTenantId,
+      entityId: otherEntityId,
+      bankName: "Other Bank",
+      accountType: "SAVINGS",
+      accountNumber: "999888777",
+      currency: "INR",
+      source: "manual",
+      createdBy: otherUserId,
+    }).returning();
+    otherAccountId = account.id;
+  });
+});
+
+after(async () => {
+  for (const [cleanupUserId, cleanupTenantId] of [[userId, tenantId], [otherUserId, otherTenantId]]) {
+    if (!cleanupTenantId || !cleanupUserId) continue;
+    await withBankCashTenantDbContext(cleanupUserId, cleanupTenantId, async (tx) => {
+      await tx.delete(bankCashStatementImports).where(eq(bankCashStatementImports.tenantId, cleanupTenantId));
+      await tx.delete(bankCashBalances).where(eq(bankCashBalances.tenantId, cleanupTenantId));
+      await tx.delete(bankCashAccounts).where(eq(bankCashAccounts.tenantId, cleanupTenantId));
+    });
+    await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, cleanupTenantId));
+    await db.delete(entities).where(eq(entities.tenantId, cleanupTenantId));
+    await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, cleanupTenantId));
+    await db.delete(tenants).where(eq(tenants.id, cleanupTenantId));
+    await db.delete(users).where(eq(users.id, cleanupUserId));
+  }
+});
+
+test("manual balances append without overwriting exact decimal history", async () => {
+  const rows = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    await tx.insert(bankCashBalances).values([
+      { tenantId, accountId, balanceDate: "2026-07-31", latestBalance: "1234567.89", source: "manual_opening" },
+      { tenantId, accountId, balanceDate: "2026-08-20", latestBalance: "1234568.01", source: "manual_update" },
+    ]);
+    return tx.select().from(bankCashBalances).where(and(
+      eq(bankCashBalances.tenantId, tenantId),
+      eq(bankCashBalances.accountId, accountId),
+    ));
+  });
+  assert.deepEqual(rows.map(row => row.latestBalance).sort(), ["1234567.89", "1234568.01"]);
+});
+
+test("restricted runtime role hides another tenant's account without relying on a route predicate", async () => {
+  const rows = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
+    tx.select({ id: bankCashAccounts.id }).from(bankCashAccounts)
+      .where(eq(bankCashAccounts.id, accountId)));
+  assert.equal(rows.length, 0);
+});
+
+test("concurrent confirmation is idempotent for one tenant and statement hash", async () => {
+  const input = {
+    tenantId,
+    userId,
+    statementHash: `${tag}-statement`,
+    accountId,
+    entityId,
+    bankName: "Test Bank",
+    accountType: "SAVINGS",
+    accountNumber: "100200300",
+    crn: "CRN-TEST",
+    currency: "INR",
+    balanceDate: "2026-08-21",
+    latestBalance: "24680.13",
+  };
+  const results = await Promise.all([
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input)),
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, input)),
+  ]);
+  assert.deepEqual(results.map(result => result.duplicate).sort(), [false, true]);
+
+  const persisted = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    const imports = await tx.select().from(bankCashStatementImports).where(and(
+      eq(bankCashStatementImports.tenantId, tenantId),
+      eq(bankCashStatementImports.statementHash, input.statementHash),
+    ));
+    const balances = await tx.select().from(bankCashBalances).where(and(
+      eq(bankCashBalances.tenantId, tenantId),
+      eq(bankCashBalances.statementHash, input.statementHash),
+    ));
+    return { imports, balances };
+  });
+  assert.equal(persisted.imports.length, 1);
+  assert.equal(persisted.balances.length, 1);
+  assert.equal(persisted.balances[0].latestBalance, "24680.13");
+});
+
+test("foreign-tenant account IDs are rejected without writing a balance", async () => {
+  const hash = `${tag}-foreign`;
+  await assert.rejects(
+    withBankCashTenantDbContext(userId, tenantId, tx => persistBankStatementConfirmation(tx, {
+      tenantId,
+      userId,
+      statementHash: hash,
+      accountId: otherAccountId,
+      entityId,
+      bankName: "Other Bank",
+      currency: "INR",
+      balanceDate: "2026-08-22",
+      latestBalance: "100.00",
+    })),
+    /Account not found/,
+  );
+  const rows = await withBankCashTenantDbContext(userId, tenantId, tx => tx.select().from(bankCashBalances).where(and(
+    eq(bankCashBalances.tenantId, tenantId),
+    eq(bankCashBalances.statementHash, hash),
+  )));
+  assert.equal(rows.length, 0);
+});
+
+test("a legacy CASH row can be converted only once", async () => {
+  const [legacy] = await db.insert(equityLineHoldings).values({
+    tenantId,
+    userId,
+    bucket: "CASH",
+    name: "Legacy Bank",
+    entityName: `${tag}-entity`,
+    currentValue: 500,
+    source: "legacy",
+  }).returning();
+  await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+    await tx.insert(bankCashAccounts).values({
+      tenantId,
+      entityId,
+      bankName: "Legacy Bank",
+      accountType: "SAVINGS",
+      currency: "INR",
+      source: "legacy_conversion",
+      legacyHoldingId: legacy.id,
+      createdBy: userId,
+    });
+  });
+  await assert.rejects(
+    withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      await tx.insert(bankCashAccounts).values({
+        tenantId,
+        entityId,
+        bankName: "Legacy Bank Duplicate",
+        accountType: "SAVINGS",
+        currency: "INR",
+        source: "legacy_conversion",
+        legacyHoldingId: legacy.id,
+        createdBy: userId,
+      });
+    }),
+  );
+});

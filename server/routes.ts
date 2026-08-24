@@ -1,5 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withTenantDbContext } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import {
   insertSifMasterSchema,
@@ -10,13 +10,18 @@ import {
   insertStressScenarioSchema,
   insertRealEstatePropertySchema,
   insertEquityLineHoldingSchema,
+  bankCashAccounts,
+  bankCashBalances,
+  bankCashStatementImports,
+  entities,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Server } from "http";
 import multer from "multer";
 import passport from "passport";
 import { storage } from "./storage";
-import { pool } from "./db";
+import { db, pool } from "./db";
 import { hashPassword } from "./auth";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "./email";
@@ -29,6 +34,13 @@ import { generateAiForecast, type AiForecastContext, type ForensicSummary } from
 import { fetchExchangePdf } from "./exchange-pdf";
 import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
+import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
+import {
+  bankParseSessionBelongsTo,
+  findExactBankAccountCandidate,
+  latestBankBalancesByAccount,
+} from "./bank-cash-domain";
+import { persistBankStatementConfirmation } from "./bank-cash-store";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { acquirePortfolioWriteLock, getLatestPortfolioSnapshot } from "./portfolio-write-lock";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
@@ -768,6 +780,299 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     } catch (err: any) {
       res.status(400).json({ message: err.message || "Could not parse file" });
     }
+  });
+}
+
+type BankParseSession = {
+  tenantId: string;
+  userId: string;
+  statementHash: string;
+  extracted: BankStatementExtracted;
+  warnings: string[];
+  expiresAt: number;
+};
+const bankParseSessions = new Map<string, BankParseSession>();
+const BANK_PARSE_SESSION_TTL_MS = 30 * 60 * 1000;
+
+function cacheBankParseSession(session: Omit<BankParseSession, "expiresAt">): string {
+  const now = Date.now();
+  bankParseSessions.forEach((cached, id) => { if (cached.expiresAt <= now) bankParseSessions.delete(id); });
+  while (bankParseSessions.size >= 200) {
+    const oldest = bankParseSessions.keys().next().value;
+    if (!oldest) break;
+    bankParseSessions.delete(oldest);
+  }
+  const id = crypto.randomUUID();
+  bankParseSessions.set(id, { ...session, expiresAt: now + BANK_PARSE_SESSION_TTL_MS });
+  return id;
+}
+
+function getBankParseSession(id: string): BankParseSession | null {
+  const session = bankParseSessions.get(id);
+  if (!session || session.expiresAt <= Date.now()) {
+    if (session) bankParseSessions.delete(id);
+    return null;
+  }
+  return session;
+}
+
+const isoDate = sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const bankMoney = sifZ.union([sifZ.string(), sifZ.number().finite()])
+  .superRefine((value, context) => {
+    if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER / 100) {
+      context.addIssue({
+        code: sifZ.ZodIssueCode.custom,
+        message: "Numeric balance is outside the exact two-decimal range; submit it as a decimal string",
+      });
+    }
+  })
+  .transform((value) => String(value).trim())
+  .pipe(sifZ.string().regex(/^-?(?:0|[1-9]\d{0,17})(?:\.\d{1,2})?$/, "Balance must be an exact decimal with at most two fractional digits"));
+const bankAccountBodySchema = sifZ.object({
+  entityId: sifZ.string().min(1),
+  bankName: sifZ.string().trim().min(1).max(250),
+  accountType: sifZ.string().trim().min(1).max(100).optional(),
+  accountNumber: sifZ.string().trim().min(1).max(200).nullable().optional(),
+  crn: sifZ.string().trim().min(1).max(200).nullable().optional(),
+  currency: sifZ.string().trim().length(3).optional(),
+});
+const bankAccountCreateSchema = bankAccountBodySchema.extend({
+  openingBalance: bankMoney.optional(),
+  balanceDate: isoDate.optional(),
+  legacyHoldingId: sifZ.string().min(1).optional(),
+});
+const bankAccountPatchSchema = bankAccountBodySchema.partial().extend({
+  latestBalance: bankMoney.optional(),
+  balanceDate: isoDate.optional(),
+}).superRefine((data, context) => {
+  if ((data.latestBalance == null) !== (data.balanceDate == null)) {
+    context.addIssue({
+      code: sifZ.ZodIssueCode.custom,
+      message: "Latest balance and balance date must be supplied together",
+      path: data.latestBalance == null ? ["latestBalance"] : ["balanceDate"],
+    });
+  }
+});
+const bankConfirmSchema = bankAccountBodySchema.extend({
+  sessionId: sifZ.string().uuid(),
+  accountId: sifZ.string().uuid().optional(),
+  accountType: sifZ.string().trim().min(1).max(100).nullable().optional(),
+  currency: sifZ.string().trim().length(3),
+  balanceDate: isoDate,
+  latestBalance: bankMoney,
+});
+
+function maskIdentifier(value: string | null): string | null {
+  if (!value) return null;
+  return value.length <= 4 ? "•".repeat(value.length) : `${"•".repeat(Math.max(4, value.length - 4))}${value.slice(-4)}`;
+}
+
+async function tenantEntity(entityId: string, tenantId: string, client: any = db) {
+  const [entity] = await client.select().from(entities).where(and(eq(entities.id, entityId), eq(entities.tenantId, tenantId)));
+  return entity;
+}
+
+async function bankAccountSummaries(tenantId: string, includeLegacy: boolean, client: any) {
+  const accounts = await client.select().from(bankCashAccounts)
+    .where(eq(bankCashAccounts.tenantId, tenantId)).orderBy(desc(bankCashAccounts.updatedAt));
+  const accountIds = accounts.map((a: any) => a.id);
+  const balances = accountIds.length
+    ? await client.select().from(bankCashBalances).where(and(eq(bankCashBalances.tenantId, tenantId), inArray(bankCashBalances.accountId, accountIds))).orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt))
+    : [];
+  const latest = latestBankBalancesByAccount(balances);
+  const entityIds = Array.from(new Set<string>(accounts.map((a: any) => a.entityId)));
+  const accountEntities = entityIds.length ? await client.select().from(entities).where(and(eq(entities.tenantId, tenantId), inArray(entities.id, entityIds))) : [];
+  const names = new Map(accountEntities.map((e: any) => [e.id, e.name]));
+  const rows = accounts.map((a: any) => {
+    const balance = latest.get(a.id);
+    return {
+      id: a.id, legacy: false, entityId: a.entityId, entityName: names.get(a.entityId) || null,
+      bankName: a.bankName, accountType: a.accountType, accountNumber: a.accountNumber,
+      accountNumberMasked: maskIdentifier(a.accountNumber), crn: a.crn, crnMasked: maskIdentifier(a.crn),
+      currency: a.currency, latestBalance: balance?.latestBalance ?? null, balanceDate: balance?.balanceDate ?? null,
+      source: balance?.source || a.source,
+    };
+  });
+  if (!includeLegacy) return rows;
+  const converted = new Set(accounts.map((a: any) => a.legacyHoldingId).filter(Boolean));
+  const holdings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
+  const tenantEntities = await client.select().from(entities).where(eq(entities.tenantId, tenantId));
+  const byExactName = new Map<string, any>();
+  for (const entity of tenantEntities) {
+    const key = entity.name.trim().toLowerCase();
+    if (byExactName.has(key)) byExactName.set(key, null); else byExactName.set(key, entity);
+  }
+  for (const holding of holdings) {
+    if (converted.has(holding.id)) continue;
+    const resolved = holding.entityName ? byExactName.get(holding.entityName.trim().toLowerCase()) : null;
+    rows.push({
+      id: `legacy:${holding.id}`, legacy: true, entityId: resolved?.id || null, entityName: holding.entityName || null,
+      bankName: holding.name, accountType: null, accountNumber: null, accountNumberMasked: null, crn: null, crnMasked: null,
+      currency: holding.rawRowJson && typeof holding.rawRowJson === "object" ? (holding.rawRowJson as any).currency || "INR" : "INR",
+      latestBalance: holding.currentValue == null ? null : Number(holding.currentValue).toFixed(2), balanceDate: holding.purchaseDate, source: holding.source || "legacy CASH",
+    });
+  }
+  return rows;
+}
+
+function registerBankCashRoutes(app: Express) {
+  app.get("/api/bank-cash", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = (req.user as any).id;
+    res.json(await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, true, tx)));
+  });
+  app.get("/api/bank-cash/:id", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const userId = (req.user as any).id;
+    const id = param(req, "id");
+    if (id.startsWith("legacy:")) {
+      const row = (await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, true, tx)))
+        .find((item: any) => item.id === id);
+      return row ? res.json(row) : res.status(404).json({ message: "Not found" });
+    }
+    const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      const [account] = await tx.select().from(bankCashAccounts)
+        .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)));
+      if (!account) return null;
+      const item = (await bankAccountSummaries(tenantId, false, tx)).find((row: any) => row.id === id);
+      if (!item) return null;
+      const balanceHistory = await tx.select({
+        id: bankCashBalances.id,
+        balanceDate: bankCashBalances.balanceDate,
+        latestBalance: bankCashBalances.latestBalance,
+        source: bankCashBalances.source,
+        createdAt: bankCashBalances.createdAt,
+      }).from(bankCashBalances)
+        .where(and(eq(bankCashBalances.accountId, id), eq(bankCashBalances.tenantId, tenantId)))
+        .orderBy(desc(bankCashBalances.balanceDate), desc(bankCashBalances.createdAt));
+      return {
+        ...item,
+        balanceHistory,
+      };
+    });
+    if (!summary) return res.status(404).json({ message: "Not found" });
+    res.json(summary);
+  });
+  app.post("/api/bank-cash", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = bankAccountCreateSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid bank account", errors: parsed.error.flatten() });
+      const data = parsed.data; const userId = (req.user as any).id;
+      if (data.legacyHoldingId) {
+        const legacy = await storage.getEquityLineHolding(data.legacyHoldingId);
+        if (!legacy || legacy.bucket !== "CASH" || legacy.tenantId !== tenantId) return res.status(400).json({ message: "Legacy cash holding not found" });
+      }
+      const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+        if (!await tenantEntity(data.entityId, tenantId, tx)) throw new Error("Entity is not in the active tenant");
+        const [created] = await tx.insert(bankCashAccounts).values({
+          tenantId, entityId: data.entityId, bankName: data.bankName, accountType: data.accountType || "SAVINGS",
+          accountNumber: data.accountNumber ?? null, crn: data.crn ?? null, currency: (data.currency || "INR").toUpperCase(),
+          source: data.legacyHoldingId ? "legacy_conversion" : "manual", legacyHoldingId: data.legacyHoldingId ?? null, createdBy: userId,
+        }).returning();
+        if (data.openingBalance != null) await tx.insert(bankCashBalances).values({
+          tenantId, accountId: created.id, balanceDate: data.balanceDate || new Date().toISOString().slice(0, 10),
+          latestBalance: data.openingBalance, source: "manual_opening",
+        });
+        return (await bankAccountSummaries(tenantId, false, tx)).find((row: any) => row.id === created.id);
+      });
+      res.status(201).json(summary);
+    } catch (err: any) { res.status(400).json({ message: err.message }); }
+  });
+  app.patch("/api/bank-cash/:id", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const id = param(req, "id"); if (id.startsWith("legacy:")) return res.status(400).json({ message: "Convert legacy cash holdings before editing" });
+      const parsed = bankAccountPatchSchema.safeParse(req.body);
+      if (!parsed.success || Object.keys(parsed.data).length === 0) return res.status(400).json({ message: "Invalid bank account", errors: parsed.success ? undefined : parsed.error.flatten() });
+      const userId = (req.user as any).id;
+      const summary = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+        const { latestBalance, balanceDate, ...identityFields } = parsed.data;
+        if (identityFields.entityId && !await tenantEntity(identityFields.entityId, tenantId, tx)) {
+          throw new Error("Entity is not in the active tenant");
+        }
+        const accountPatch = {
+          ...identityFields,
+          ...(identityFields.currency ? { currency: identityFields.currency.toUpperCase() } : {}),
+          updatedAt: new Date(),
+        };
+        const [updated] = await tx.update(bankCashAccounts).set(accountPatch)
+          .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId))).returning();
+        if (!updated) return null;
+        if (latestBalance != null && balanceDate) {
+          await tx.insert(bankCashBalances).values({
+            tenantId,
+            accountId: id,
+            latestBalance,
+            balanceDate,
+            source: "manual_update",
+          });
+        }
+        return (await bankAccountSummaries(tenantId, false, tx)).find((row: any) => row.id === id) || null;
+      });
+      if (!summary) return res.status(404).json({ message: "Not found" });
+      res.json(summary);
+    } catch (err: any) { res.status(400).json({ message: err.message }); }
+  });
+  app.delete("/api/bank-cash/:id", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const id = param(req, "id"); if (id.startsWith("legacy:")) return res.status(400).json({ message: "Legacy cash holdings cannot be deleted here" });
+    const userId = (req.user as any).id;
+    const deleted = await withBankCashTenantDbContext(userId, tenantId, (tx) => tx.delete(bankCashAccounts)
+      .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
+      .returning({ id: bankCashAccounts.id }));
+    if (!deleted.length) return res.status(404).json({ message: "Not found" });
+    res.json({ success: true });
+  });
+  app.post("/api/bank-cash/statement/parse", upload.single("file"), async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+      // Hash the received bytes before a password-unlock transformation so the
+      // same uploaded statement remains idempotent regardless of unlock path.
+      const statementHash = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
+      if (!await unlockReqPdfs(req, res, tenantId)) return;
+      const file = req.file; const parsed = await parseBankStatement(file.buffer, file.mimetype, file.originalname);
+      const userId = (req.user as any).id;
+      const { prior, candidateAccountId } = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+        const [priorImport] = await tx.select().from(bankCashStatementImports)
+          .where(and(eq(bankCashStatementImports.tenantId, tenantId), eq(bankCashStatementImports.statementHash, statementHash)));
+        if (priorImport) return { prior: priorImport, candidateAccountId: priorImport.accountId };
+        const accounts = await tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId));
+        const candidate = findExactBankAccountCandidate(accounts, parsed.extracted.accountNumber, parsed.extracted.crn);
+        return { prior: null, candidateAccountId: candidate?.id || null };
+      });
+      const sessionId = cacheBankParseSession({ tenantId, userId, statementHash, extracted: parsed.extracted, warnings: parsed.warnings });
+      res.json({ sessionId, extracted: parsed.extracted, warnings: parsed.warnings, candidateAccountId, duplicate: Boolean(prior) });
+    } catch (err: any) { res.status(400).json({ message: err.message || "Could not parse statement" }); }
+  });
+  app.post("/api/bank-cash/statement/confirm", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = bankConfirmSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid statement confirmation", errors: parsed.error.flatten() });
+      const data = parsed.data; const userId = (req.user as any).id; const session = getBankParseSession(data.sessionId);
+      if (!bankParseSessionBelongsTo(session, tenantId, userId)) return res.status(400).json({ message: "Statement parse session is missing, expired, or unavailable" });
+      const result = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+        if (!await tenantEntity(data.entityId, tenantId, tx)) throw new Error("Entity is not in the active tenant");
+        // A parse-time exact match is only a suggestion. The reviewed client
+        // must explicitly send accountId before an existing account is updated.
+        return persistBankStatementConfirmation(tx, {
+          ...data,
+          tenantId,
+          userId,
+          statementHash: session.statementHash,
+        });
+      });
+      const summary = (await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, false, tx)))
+        .find((row: any) => row.id === result.accountId);
+      res.json({ ...summary, duplicate: result.duplicate });
+    } catch (err: any) { res.status(400).json({ message: err.message || "Could not confirm statement" }); }
   });
 }
 
@@ -11695,7 +12000,7 @@ Respond with ONLY valid JSON:
   // ─── Equity buckets: Promoter Investments & IIFL ───────
   registerEquityBucketRoutes(app, "/api/promoter-investments", "PROMOTER");
   registerEquityBucketRoutes(app, "/api/iifl-investments", "IIFL");
-  registerEquityBucketRoutes(app, "/api/bank-cash", "CASH");
+  registerBankCashRoutes(app);
   registerEquityBucketRoutes(app, "/api/short-term-funds", "STF");
 
   // ─── IIFL Statement Parse + Confirm ─────────────────────

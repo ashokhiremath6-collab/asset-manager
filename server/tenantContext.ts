@@ -167,6 +167,22 @@ export async function withTenantDbContext<T>(
 }
 
 /**
+ * Bank Cash carries account identifiers and statement-derived balances, so its
+ * queries run as a non-owner role that cannot bypass RLS even when the shared
+ * application connection is an owner or superuser.
+ */
+export async function withBankCashTenantDbContext<T>(
+  userId: string,
+  tenantId: string,
+  callback: (tx: TenantDbTx) => Promise<T>
+): Promise<T> {
+  return withTenantDbContext(userId, tenantId, async (tx) => {
+    await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
+    return callback(tx);
+  });
+}
+
+/**
  * Check that the authenticated user has at least `minRole` in `tenantId`.
  * Sends a 403 and returns false if the check fails.
  */

@@ -5,6 +5,7 @@ import {
   varchar,
   integer,
   real,
+  numeric,
   boolean,
   timestamp,
   jsonb,
@@ -1087,6 +1088,63 @@ export const equityLineHoldings = pgTable("equity_line_holdings", {
 export const insertEquityLineHoldingSchema = createInsertSchema(equityLineHoldings).omit({ id: true, createdAt: true, updatedAt: true });
 export type EquityLineHolding = typeof equityLineHoldings.$inferSelect;
 export type InsertEquityLineHolding = z.infer<typeof insertEquityLineHoldingSchema>;
+
+// ─── Bank & Cash Accounts ──────────────────────────────────────────────────
+// Account identifiers are retained only for the reviewed account record. Statement
+// files and extracted text are deliberately never persisted.
+export const bankCashAccounts = pgTable("bank_cash_accounts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  entityId: varchar("entity_id").notNull().references(() => entities.id),
+  bankName: text("bank_name").notNull(),
+  accountType: text("account_type").notNull().default("SAVINGS"),
+  accountNumber: text("account_number"),
+  crn: text("crn"),
+  currency: text("currency").notNull().default("INR"),
+  source: text("source").notNull().default("manual"),
+  legacyHoldingId: varchar("legacy_holding_id").references(() => equityLineHoldings.id, { onDelete: "set null" }),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_bank_cash_accounts_tenant").on(t.tenantId),
+  index("idx_bank_cash_accounts_tenant_entity").on(t.tenantId, t.entityId),
+  uniqueIndex("uq_bank_cash_accounts_legacy_holding").on(t.legacyHoldingId),
+]);
+
+export const bankCashBalances = pgTable("bank_cash_balances", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  accountId: varchar("account_id").notNull().references(() => bankCashAccounts.id, { onDelete: "cascade" }),
+  balanceDate: text("balance_date").notNull(),
+  latestBalance: numeric("latest_balance", { precision: 20, scale: 2 }).notNull(),
+  source: text("source").notNull(),
+  statementHash: text("statement_hash"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_bank_cash_balances_tenant_account").on(t.tenantId, t.accountId),
+  uniqueIndex("uq_bank_cash_balance_statement_hash").on(t.tenantId, t.statementHash),
+]);
+
+// A durable hash-only import ledger makes confirm idempotent without retaining
+// the uploaded statement or its extracted sensitive contents.
+export const bankCashStatementImports = pgTable("bank_cash_statement_imports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id),
+  statementHash: text("statement_hash").notNull(),
+  accountId: varchar("account_id").notNull().references(() => bankCashAccounts.id, { onDelete: "cascade" }),
+  balanceId: varchar("balance_id").notNull().references(() => bankCashBalances.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_bank_cash_import_tenant_hash").on(t.tenantId, t.statementHash),
+  index("idx_bank_cash_imports_tenant").on(t.tenantId),
+]);
+
+export const insertBankCashAccountSchema = createInsertSchema(bankCashAccounts).omit({ id: true, tenantId: true, createdBy: true, createdAt: true, updatedAt: true });
+export const insertBankCashBalanceSchema = createInsertSchema(bankCashBalances).omit({ id: true, tenantId: true, createdAt: true });
+export type BankCashAccount = typeof bankCashAccounts.$inferSelect;
+export type BankCashBalance = typeof bankCashBalances.$inferSelect;
+export type BankCashStatementImport = typeof bankCashStatementImports.$inferSelect;
 
 // ─── Fixed Income Holdings ───────────────────────────────
 export const fixedIncomeHoldings = pgTable("fixed_income_holdings", {
