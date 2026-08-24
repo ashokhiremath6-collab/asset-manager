@@ -279,6 +279,13 @@ export async function parseScreenshot(imageBuffer: Buffer, mimeType: string): Pr
   };
 }
 
+export interface PmsStatementCapitalFlow {
+  date: string;
+  type: string;
+  amount: number;
+  description: string | null;
+}
+
 export interface PmsStatementParseResult {
   fundName: string | null;
   asOfDate: string | null;
@@ -291,6 +298,7 @@ export interface PmsStatementParseResult {
   r3y: number | null;
   r5y: number | null;
   rSI: number | null;
+  capitalFlows: PmsStatementCapitalFlow[];
   documentType: string | null;
   errors: string[];
 }
@@ -316,10 +324,20 @@ PERFORMANCE TABLE — Most PMS statements include a returns table comparing Port
 
 IMPORTANT: When a PDF table is flattened into text, rows appear concatenated. Pattern: [period label] [portfolio %] [benchmark %] [alpha %] — always take the FIRST % value (portfolio), not the second (benchmark).
 
+CAPITAL FLOWS — Many PMS statements include a capital account / capital movement / contribution history section listing DATED money movements in and out of the account (labels: "Capital Contribution", "Capital Inflow", "Funds Introduced", "Additional Investment", "Capital Withdrawal", "Redemption", "Payout", "Distribution", "Dividend Paid Out"). Extract EVERY dated row from that section:
+- capitalFlows: array of {"date":"YYYY-MM-DD","type":"INVESTMENT"|"WITHDRAWAL"|"DISTRIBUTION","amount":number,"description":string|null}
+  - type INVESTMENT = money the client put IN (contribution / inflow / funds introduced / initial corpus with a date)
+  - type WITHDRAWAL = money the client took OUT (withdrawal / redemption / capital returned)
+  - type DISTRIBUTION = income paid out to the client (dividend payout / income distribution)
+  - amount is the absolute rupee amount (positive number, convert Lakhs/Crores to absolute rupees)
+  - description: the row's label/narration from the statement, or null
+  - Do NOT include fees, taxes, brokerage, or intra-portfolio trades — only money moving between the client and the PMS account.
+  - Use [] if the statement has no dated capital-flow rows. Never invent dates: skip rows without a readable date.
+
 Rules:
 - All return values are percentage numbers (e.g. 18.42, NOT 0.1842).
 - Amounts are absolute rupees; if stated in Lakhs/Crores, convert to absolute rupees.
-- Return STRICT JSON: {"isPmsDocument":boolean,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null}. No commentary.`;
+- Return STRICT JSON: {"isPmsDocument":boolean,"fundName":string|null,"asOfDate":string|null,"invested":number|null,"currentValue":number|null,"irrPct":number|null,"r1m":number|null,"r3m":number|null,"r1y":number|null,"r3y":number|null,"r5y":number|null,"rSI":number|null,"capitalFlows":[{"date":"YYYY-MM-DD","type":"INVESTMENT","amount":number,"description":string|null}]}. No commentary.`;
 
 function coerceNum(v: any): number | null {
   if (v == null) return null;
@@ -351,7 +369,8 @@ export async function parsePmsStatement(
 ): Promise<PmsStatementParseResult> {
   const empty = (errors: string[], documentType: string | null = null): PmsStatementParseResult => ({
     fundName: null, asOfDate: null, invested: null, currentValue: null, irrPct: null,
-    r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null, documentType, errors,
+    r1m: null, r3m: null, r1y: null, r3y: null, r5y: null, rSI: null,
+    capitalFlows: [], documentType, errors,
   });
 
   const isPdf = mimeType === "application/pdf" || /\.pdf$/i.test(originalName || "");
@@ -452,6 +471,9 @@ export async function parsePmsStatement(
                   r5y:  textParsed.r5y  ?? visionParsed.r5y,
                   rSI:  textParsed.rSI  ?? visionParsed.rSI,
                   irrPct: textParsed.irrPct ?? visionParsed.irrPct,
+                  capitalFlows: Array.isArray(textParsed.capitalFlows) && textParsed.capitalFlows.length > 0
+                    ? textParsed.capitalFlows
+                    : visionParsed.capitalFlows,
                 };
               }
             } else {
@@ -514,6 +536,10 @@ export async function parsePmsStatement(
 
   const rSI = normPct(parsed?.rSI) ?? irrPct;
 
+  // Normalize + validate any extracted capital-flow rows (drops unusable ones).
+  const { normalizeExtractedCapitalFlows } = await import("./pms-capital-flows");
+  const capitalFlows = normalizeExtractedCapitalFlows(parsed?.capitalFlows).flows;
+
   return {
     fundName: extractedFundName,
     asOfDate: parsed?.asOfDate ? String(parsed.asOfDate).trim() : null,
@@ -526,6 +552,7 @@ export async function parsePmsStatement(
     r3y: normPct(parsed?.r3y),
     r5y: normPct(parsed?.r5y),
     rSI,
+    capitalFlows,
     documentType: "pms_statement",
     errors,
   };

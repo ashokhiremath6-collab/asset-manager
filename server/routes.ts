@@ -3205,6 +3205,33 @@ export async function registerRoutes(
       const r5y = toNumOrNull(req.body?.r5y);
       const rSI = toNumOrNull(req.body?.rSI);
 
+      // Capital flows extracted from the statement (optional). Even for a
+      // "new" portfolio, the same fund may already exist as earlier re-import
+      // rows — dedupe against the whole name+entity group before inserting.
+      const { normalizeExtractedCapitalFlows, dedupeCapitalFlows, financialYearOf } =
+        await import("./pms-capital-flows");
+      let flowsToInsert: import("./pms-capital-flows").ExtractedCapitalFlow[] = [];
+      let flowsSkipped = 0;
+      if (typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()) {
+        let rawFlows: unknown = null;
+        try { rawFlows = JSON.parse(req.body.capitalFlows); } catch {
+          res.status(400).json({ message: "capitalFlows must be valid JSON" }); return;
+        }
+        const { flows: candidates } = normalizeExtractedCapitalFlows(rawFlows);
+        if (candidates.length > 0) {
+          const allPortfolios = await storage.getPortfolios(undefined, tenantId);
+          const groupIds = allPortfolios
+            .filter((p: any) => p.type === "PMS"
+              && p.name.trim().toUpperCase() === name.trim().toUpperCase()
+              && (p.entityId || "") === (entityId || ""))
+            .map((p: any) => p.id);
+          const existing = (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id)))).flat();
+          const deduped = dedupeCapitalFlows(candidates, existing);
+          flowsToInsert = deduped.toInsert;
+          flowsSkipped = deduped.skipped.length;
+        }
+      }
+
       const schema = await import("@shared/schema");
       const result = await withTenantDbContext(userId, tenantId, async (tx) => {
         const [portfolio] = await tx.insert(schema.portfolios).values({
@@ -3265,6 +3292,20 @@ export async function registerRoutes(
           });
         }
 
+        // Capital flows land in the same transaction — a failure rolls back
+        // the portfolio, snapshot, holding, attachment, and flows together.
+        const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
+        for (const f of flowsToInsert) {
+          await tx.insert(schema.pmsCashFlows).values({
+            portfolioId: portfolio.id,
+            date: f.date,
+            amount: f.amount,
+            type: f.type,
+            financialYear: financialYearOf(f.date),
+            description: (f.description ? `${f.description} ${evidence}` : evidence).slice(0, 400),
+          });
+        }
+
         return { portfolio, snapshot };
       });
 
@@ -3275,6 +3316,7 @@ export async function registerRoutes(
         portfolioName: result.portfolio.name,
         snapshotId: result.snapshot.id,
         asOfDate, currentValue, invested, irrPct,
+        flowsAdded: flowsToInsert.length, flowsSkipped,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to import statement" });
@@ -3387,9 +3429,49 @@ export async function registerRoutes(
         await storage.saveStatementAttachment(snapshot.id, fileName, mimeType, req.file.buffer);
       }
 
+      // Record extracted/confirmed capital flows (contributions, withdrawals,
+      // distributions) with per-row statement evidence. Statements usually
+      // repeat the full flow history, so rows already recorded anywhere in
+      // this fund's group (same name + entity across re-import rows) are
+      // skipped — never double-counted.
+      let flowsAdded = 0;
+      let flowsSkipped = 0;
+      if (typeof req.body?.capitalFlows === "string" && req.body.capitalFlows.trim()) {
+        const { normalizeExtractedCapitalFlows, dedupeCapitalFlows, financialYearOf } =
+          await import("./pms-capital-flows");
+        let rawFlows: unknown = null;
+        try { rawFlows = JSON.parse(req.body.capitalFlows); } catch {
+          res.status(400).json({ message: "capitalFlows must be valid JSON" }); return;
+        }
+        const { flows: candidates } = normalizeExtractedCapitalFlows(rawFlows);
+        if (candidates.length > 0) {
+          const allPortfolios = await storage.getPortfolios(undefined, tenantId);
+          const groupIds = allPortfolios
+            .filter((p: any) => p.type === "PMS"
+              && p.name.trim().toUpperCase() === portfolio.name.trim().toUpperCase()
+              && (p.entityId || "") === (portfolio.entityId || ""))
+            .map((p: any) => p.id);
+          const existing = (await Promise.all(groupIds.map((id: string) => storage.getPmsCashFlows(id)))).flat();
+          const { toInsert, skipped } = dedupeCapitalFlows(candidates, existing);
+          const evidence = `[from statement dated ${asOfDate}${req.file?.originalname ? `: ${req.file.originalname}` : ""}]`;
+          for (const f of toInsert) {
+            await storage.createPmsCashFlow({
+              portfolioId: portfolio.id,
+              date: f.date,
+              amount: f.amount,
+              type: f.type,
+              financialYear: financialYearOf(f.date),
+              description: (f.description ? `${f.description} ${evidence}` : evidence).slice(0, 400),
+            });
+          }
+          flowsAdded = toInsert.length;
+          flowsSkipped = skipped.length;
+        }
+      }
+
       invalidateScorecardCache(tenantId);
 
-      res.json({ ok: true, snapshotId: snapshot.id, asOfDate, currentValue, invested, irrPct });
+      res.json({ ok: true, snapshotId: snapshot.id, asOfDate, currentValue, invested, irrPct, flowsAdded, flowsSkipped });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to save statement" });
     }
@@ -10086,6 +10168,18 @@ RULES:
     const portfolio = await storage.getPortfolio(existing.portfolioId);
     if (!portfolio || !assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const { tenantId: _t, tenant_id: _t2, portfolioId: _p, ...body } = req.body;
+    if ("date" in body && (typeof body.date !== "string" || !body.date.trim())) {
+      return res.status(400).json({ message: "date must be a non-empty string" });
+    }
+    if ("amount" in body) {
+      const numAmount = Number(body.amount);
+      if (isNaN(numAmount) || numAmount <= 0) return res.status(400).json({ message: "amount must be a positive number" });
+      body.amount = numAmount;
+    }
+    if ("type" in body) {
+      const validTypes = ["INVESTMENT", "TAX_PAYMENT", "WITHDRAWAL", "DISTRIBUTION"];
+      if (!validTypes.includes(body.type)) return res.status(400).json({ message: `type must be one of: ${validTypes.join(", ")}` });
+    }
     try {
       const updated = await storage.updatePmsCashFlow(id, body);
       if (!updated) return res.status(404).json({ message: "Not found" });

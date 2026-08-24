@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
 export default function PMSDetail() {
@@ -153,6 +154,31 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
       toast({ title: "Cash flow deleted" });
     },
   });
+
+  const [editFlow, setEditFlow] = useState<any | null>(null);
+  const [editForm, setEditForm] = useState({ date: "", amount: "", type: "INVESTMENT", financialYear: "", description: "" });
+
+  const updateMutation = useMutation({
+    mutationFn: (vars: { id: string; data: any }) => api.updatePmsCashFlow(vars.id, vars.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
+      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
+      setEditFlow(null);
+      toast({ title: "Cash flow updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const startEditFlow = (flow: any) => {
+    setEditForm({
+      date: flow.date || "",
+      amount: flow.amount != null ? String(flow.amount) : "",
+      type: flow.type || "INVESTMENT",
+      financialYear: flow.financialYear || "",
+      description: flow.description || "",
+    });
+    setEditFlow(flow);
+  };
 
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
@@ -338,13 +364,23 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                       <TableCell className="text-xs text-muted-foreground">{flow.financialYear || "--"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">{flow.description || "--"}</TableCell>
                       <TableCell>
-                        <DeleteActionMenu
-                          itemLabel="cash flow"
-                          triggerLabel="Cash flow actions"
-                          triggerTestId={`button-actions-flow-${flow.id}`}
-                          menuItemTestId={`button-delete-flow-${flow.id}`}
-                          onDelete={() => setConfirmDeleteId(flow.id)}
-                        />
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => startEditFlow(flow)}
+                            className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                            title="Edit cash flow"
+                            data-testid={`button-edit-flow-${flow.id}`}
+                          >
+                            <Pencil className="size-3.5" />
+                          </button>
+                          <DeleteActionMenu
+                            itemLabel="cash flow"
+                            triggerLabel="Cash flow actions"
+                            triggerTestId={`button-actions-flow-${flow.id}`}
+                            menuItemTestId={`button-delete-flow-${flow.id}`}
+                            onDelete={() => setConfirmDeleteId(flow.id)}
+                          />
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -382,6 +418,90 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         confirmLabel="Delete"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
+
+      <Dialog open={!!editFlow} onOpenChange={(o) => { if (!o) setEditFlow(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Cash Flow</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-4">
+            <div>
+              <Label>Type</Label>
+              <Select value={editForm.type} onValueChange={(v) => setEditForm({ ...editForm, type: v })}>
+                <SelectTrigger data-testid="select-edit-flow-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FLOW_TYPES.map(t => (
+                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Date</Label>
+                <Input
+                  type="text"
+                  placeholder="DD-MM-YY"
+                  value={assetDateInputValue(editForm.date)}
+                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
+                  data-testid="input-edit-flow-date"
+                />
+              </div>
+              <div>
+                <Label>Amount ({sym})</Label>
+                <Input
+                  type="number"
+                  placeholder="e.g. 1000000"
+                  value={editForm.amount}
+                  onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })}
+                  data-testid="input-edit-flow-amount"
+                />
+              </div>
+            </div>
+            <div>
+              <Label>Financial Year</Label>
+              <Select value={editForm.financialYear} onValueChange={(v) => setEditForm({ ...editForm, financialYear: v })}>
+                <SelectTrigger data-testid="select-edit-flow-fy">
+                  <SelectValue placeholder="Select FY (optional)" />
+                </SelectTrigger>
+                <SelectContent>
+                  {FY_OPTIONS.map(fy => (
+                    <SelectItem key={fy} value={fy}>{fy}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>Description (optional)</Label>
+              <Input
+                placeholder="e.g. Initial investment, LTCG tax paid"
+                value={editForm.description}
+                onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                data-testid="input-edit-flow-description"
+              />
+            </div>
+            <Button
+              className="w-full"
+              disabled={!assetDateToIso(editForm.date) || !editForm.amount || Number(editForm.amount) <= 0 || updateMutation.isPending}
+              onClick={() => editFlow && updateMutation.mutate({
+                id: editFlow.id,
+                data: {
+                  date: assetDateToIso(editForm.date)!,
+                  amount: Number(editForm.amount),
+                  type: editForm.type,
+                  financialYear: editForm.financialYear || null,
+                  description: editForm.description || null,
+                },
+              })}
+              data-testid="button-update-cash-flow"
+            >
+              {updateMutation.isPending ? "Saving..." : "Save Changes"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
@@ -413,6 +533,8 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [parseWarning, setParseWarning] = useState<{ type: "wrong_doc" | "partial"; message: string } | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
+  const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
+  const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
 
   const sym = currency === "INR" ? "₹" : currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : currency;
 
@@ -422,6 +544,8 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
     setParsing(false);
     setParseWarning(null);
     setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
+    setCapitalFlows([]);
+    setFlowsSelected([]);
   };
 
   const handleFile = async (file: File | undefined | null) => {
@@ -454,6 +578,9 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
         r5y: r.r5y != null ? String(r.r5y) : "",
         rSI: r.rSI != null ? String(r.rSI) : "",
       });
+      const flows: ExtractedCapitalFlow[] = Array.isArray(r.capitalFlows) ? r.capitalFlows : [];
+      setCapitalFlows(flows);
+      setFlowsSelected(flows.map(() => true));
 
       if (r.errors && r.errors.length > 0) {
         setParseWarning({ type: "partial", message: r.errors.join(" ") });
@@ -479,16 +606,22 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
       r3y: form.r3y === "" ? null : Number(form.r3y),
       r5y: form.r5y === "" ? null : Number(form.r5y),
       rSI: form.rSI === "" ? null : Number(form.rSI),
+      capitalFlows: capitalFlows.filter((_, i) => flowsSelected[i]),
       file: uploadedFile,
     }),
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["portfolio", portfolioId] });
       queryClient.invalidateQueries({ predicate: (q) => {
         const k = q.queryKey?.[0];
         return typeof k === "string" && (k.includes("snapshot") || k.includes("scorecard") || k.includes("portfolio") || k.includes("pms"));
       }});
-      toast({ title: "Statement added" });
+      const flowsNote = data?.flowsAdded
+        ? `${data.flowsAdded} capital flow${data.flowsAdded === 1 ? "" : "s"} recorded${data.flowsSkipped ? `, ${data.flowsSkipped} duplicate${data.flowsSkipped === 1 ? "" : "s"} skipped` : ""}.`
+        : data?.flowsSkipped
+          ? `All ${data.flowsSkipped} capital flow${data.flowsSkipped === 1 ? " was" : "s were"} already on file — nothing double-counted.`
+          : undefined;
+      toast({ title: "Statement added", description: flowsNote });
       setOpen(false);
       reset();
     },
@@ -610,6 +743,13 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               </div>
             ))}
           </div>
+
+          <PmsCapitalFlowsReview
+            flows={capitalFlows}
+            selected={flowsSelected}
+            onToggle={(i, checked) => setFlowsSelected(prev => prev.map((v, idx) => idx === i ? checked : v))}
+            currencySymbol={sym}
+          />
 
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" onClick={() => { setOpen(false); reset(); }} data-testid="button-cancel-pms-statement">Cancel</Button>

@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -881,6 +882,8 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
   const [newName, setNewName] = useState("");
   const [newEntityId, setNewEntityId] = useState("");
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
+  const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
   const [saving, setSaving] = useState(false);
   const userTouchedTarget = useRef(false);
 
@@ -898,6 +901,9 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
       currentValue: p.currentValue != null ? String(p.currentValue) : "",
       irrPct: p.irrPct != null ? String(p.irrPct) : "",
     });
+    const flows: ExtractedCapitalFlow[] = Array.isArray(p.capitalFlows) ? p.capitalFlows : [];
+    setCapitalFlows(flows);
+    setFlowsSelected(flows.map(() => true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.file]);
 
@@ -925,6 +931,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
         currentValue: Number(form.currentValue),
         irrPct: form.irrPct === "" ? null : Number(form.irrPct),
         rSI: data.parsed?.rSI ?? null,
+        capitalFlows: capitalFlows.filter((_, i) => flowsSelected[i]),
         file: data.file,
       };
       let label = pmsList.find(p => p.id === targetId)?.name || "";
@@ -1028,6 +1035,13 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
             </div>
           </div>
 
+          <PmsCapitalFlowsReview
+            flows={capitalFlows}
+            selected={flowsSelected}
+            onToggle={(i, checked) => setFlowsSelected(prev => prev.map((v, idx) => idx === i ? checked : v))}
+            currencySymbol="₹"
+          />
+
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" onClick={onClose} data-testid="button-cancel-stmt-import">Cancel</Button>
             <Button size="sm" disabled={!canSave || saving} onClick={handleSave} data-testid="button-save-stmt-import">
@@ -1050,6 +1064,8 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+  const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
+  const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
 
   const sym = !pms ? "₹" : pms.currency === "USD" ? "$" : pms.currency === "EUR" ? "€" : pms.currency === "GBP" ? "£" : "₹";
 
@@ -1058,6 +1074,8 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
     setUploadedFile(null);
     setParsing(false);
     setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "" });
+    setCapitalFlows([]);
+    setFlowsSelected([]);
   };
 
   const handleClose = () => { onClose(); reset(); };
@@ -1075,6 +1093,9 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
         currentValue: r.currentValue != null ? String(r.currentValue) : "",
         irrPct: r.irrPct != null ? String(r.irrPct) : "",
       });
+      const flows: ExtractedCapitalFlow[] = Array.isArray(r.capitalFlows) ? r.capitalFlows : [];
+      setCapitalFlows(flows);
+      setFlowsSelected(flows.map(() => true));
       if (r.errors?.length) {
         toast({ title: "Review needed", description: r.errors.join(" "), variant: "destructive" });
       } else {
@@ -1093,6 +1114,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
       invested: form.invested === "" ? null : Number(form.invested),
       currentValue: Number(form.currentValue),
       irrPct: form.irrPct === "" ? null : Number(form.irrPct),
+      capitalFlows: capitalFlows.filter((_, i) => flowsSelected[i]),
       file: uploadedFile,
     }),
     onSuccess: () => {
@@ -1185,6 +1207,13 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               />
             </div>
           </div>
+
+          <PmsCapitalFlowsReview
+            flows={capitalFlows}
+            selected={flowsSelected}
+            onToggle={(i, checked) => setFlowsSelected(prev => prev.map((v, idx) => idx === i ? checked : v))}
+            currencySymbol={sym}
+          />
 
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" size="sm" onClick={handleClose} data-testid="button-cancel-stmt">Cancel</Button>
