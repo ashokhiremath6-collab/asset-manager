@@ -37,3 +37,4 @@
 - [Browser tests on Replit Nix](browser-tests-replit-nix.md) — use Nix Chromium explicitly; anchor tab-order assertions inside fixtures because dev overlays add focusable controls.
 - [Period performance report](period-performance-report.md) — reversal ledger rows need the NEGATED forward cash-flow formula; absence from a statement is only zero with evidence; PMS gap flows → unavailable.
 - [Dev auth session cookie](dev-auth-session-cookie.md) — session cookie is secure-only; browser/curl auth checks must use the https dev domain, http://127.0.0.1 silently drops the session.
+- [Published database roles](published-database-roles.md) — custom PostgreSQL roles may not exist after publish; RLS helpers must safely support the non-bypass production role.

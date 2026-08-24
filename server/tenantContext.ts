@@ -177,7 +177,36 @@ export async function withBankCashTenantDbContext<T>(
   callback: (tx: TenantDbTx) => Promise<T>
 ): Promise<T> {
   return withTenantDbContext(userId, tenantId, async (tx) => {
-    await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
+    const roleStatus = await tx.execute(sql`
+      SELECT
+        EXISTS (
+          SELECT 1
+          FROM pg_roles
+          WHERE rolname = 'bank_cash_runtime'
+        ) AS bank_cash_role_exists,
+        current_role_status.rolsuper AS current_role_is_superuser,
+        current_role_status.rolbypassrls AS current_role_bypasses_rls
+      FROM pg_roles AS current_role_status
+      WHERE current_role_status.rolname = current_user
+    `);
+    const status = roleStatus.rows[0] as {
+      bank_cash_role_exists?: boolean;
+      current_role_is_superuser?: boolean;
+      current_role_bypasses_rls?: boolean;
+    } | undefined;
+
+    if (status?.bank_cash_role_exists) {
+      await tx.execute(sql`SET LOCAL ROLE bank_cash_runtime`);
+    } else if (
+      !status ||
+      status.current_role_is_superuser ||
+      status.current_role_bypasses_rls
+    ) {
+      throw new Error(
+        "Bank Cash database isolation is not configured for this environment"
+      );
+    }
+
     return callback(tx);
   });
 }
