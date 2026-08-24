@@ -23,6 +23,14 @@ import {
   type HistoricalHoldingValue,
 } from "./historical-gains-valuation";
 import { calculateXIRR, normalizeDateToIso } from "./xirr";
+import {
+  aggregatePeriodRows,
+  type PeriodAggregateRow,
+  type PeriodCashFlow,
+  type PeriodInvestmentRow,
+} from "@shared/period-report";
+
+export type { PeriodAggregateRow, PeriodCashFlow, PeriodInvestmentRow };
 
 // ─── Inputs ──────────────────────────────────────────────────────────────────
 
@@ -76,44 +84,13 @@ export interface PeriodPerformanceOptions {
   /** PMS statements are monthly; allow an older boundary statement, disclosed. */
   maxPmsSnapshotAgeDays?: number;
   maxSnapshotAgeDays?: number;
+  /** Workspace entities, used to attach display names to per-entity rows. */
+  entities?: Array<{ id: string; name: string }>;
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
-
-export interface PeriodCashFlow { date: string; amount: number }
-
-export interface PeriodInvestmentRow {
-  key: string;
-  name: string;
-  assetClass: string;
-  currency: string;
-  status: "ok" | "unavailable";
-  reasons: string[];
-  startValue: number | null;
-  endValue: number | null;
-  /** Actual dates the boundary values are as of (statement or price date). */
-  startValuationDate: string | null;
-  endValuationDate: string | null;
-  invested: number;   // money put in during the period
-  withdrawn: number;  // money taken out during the period
-  gain: number | null;
-  irrPct: number | null;
-  flows: PeriodCashFlow[];
-}
-
-export interface PeriodAggregateRow {
-  assetClass: string; // "ALL" for the combined row
-  currency: string;
-  startValue: number;
-  endValue: number;
-  invested: number;
-  withdrawn: number;
-  gain: number;
-  irrPct: number | null;
-  investmentCount: number;
-  excludedCount: number;
-  complete: boolean;
-}
+// Row and aggregate shapes live in @shared/period-report so the client can
+// recompute drill-down aggregates from exactly the filtered rows.
 
 export interface PeriodPerformanceReport {
   startDate: string;
@@ -182,13 +159,27 @@ interface BoundaryHoldingValue {
 type BoundaryResult =
   | {
       status: "ok";
+      /**
+       * All maps are keyed by entity+identity (see boundaryKeyOf) — never by
+       * identity alone. The same ISIN held by two entities in one account is
+       * two separate positions; collapsing them would sum both owners' values
+       * under whichever entity tag came first.
+       */
       values: Map<string, BoundaryHoldingValue>;
       names: Map<string, string>;
       currencies: Map<string, string>;
-      /** Identities present in the statement that could not be valued. */
+      /** Entity+identity keys present in the statement that could not be valued. */
       failed: Map<string, string>;
     }
   | { status: "failed"; reason: string };
+
+/** Boundary map key: owning entity (holding tag → portfolio fallback) + identity. */
+const boundaryKeyOf = (entityId: string | null, identity: string) =>
+  `${entityId ?? ""}\u0000${identity}`;
+const parseBoundaryKey = (bkey: string): { entityId: string | null; identity: string } => {
+  const sep = bkey.indexOf("\u0000");
+  return { entityId: bkey.slice(0, sep) || null, identity: bkey.slice(sep + 1) };
+};
 
 // ─── Data coverage windows ───────────────────────────────────────────────────
 
@@ -276,10 +267,15 @@ export async function buildPeriodPerformanceReport(
     valueHolding = historicalHoldingValue,
     maxSnapshotAgeDays = 7,
     maxPmsSnapshotAgeDays = 60,
+    entities = [],
   } = options;
   const openingDate = addDaysIso(startDate, -1);
   const warnings = new Set<string>();
   const investments: PeriodInvestmentRow[] = [];
+  const entityNameById = new Map(entities.map((e) => [e.id, e.name]));
+  const entityDisplayName = (entityId: string | null | undefined, fallback?: string | null): string | null =>
+    (entityId ? entityNameById.get(entityId) ?? null : null) ?? (fallback || null);
+  const portfolioNameById = new Map(options.portfolios.map((p) => [p.id, p.name]));
 
   const scopedTxns = tradeTransactions.filter((txn) => matchesEntity(txn.entityId, txn.entityName));
 
@@ -311,13 +307,18 @@ export async function buildPeriodPerformanceReport(
     const holdings = (await getHoldings(snapshot.id)).filter((h) =>
       matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
     // A recorded trade between the statement date and the boundary means the
-    // statement quantity is stale for that identity only.
-    const tradedAfter = new Map<string, string>();
+    // statement quantity is stale for that identity. An entity-tagged trade
+    // only stales that entity's position; an untagged trade could belong to
+    // any owner of the identity, so it stales every variant (null = wildcard).
+    const tradedAfter = new Map<string, { name: string; entityIds: Set<string | null> }>();
     for (const txn of scopedTxns) {
       if (txn.portfolioId !== portfolio.id) continue;
       const iso = isoTradeDate(txn.tradeDate) || "";
       if (iso > snapshotDate && iso <= boundary) {
-        tradedAfter.set(identityOf(txn), txn.name);
+        const identity = identityOf(txn);
+        const entry = tradedAfter.get(identity) ?? { name: txn.name, entityIds: new Set<string | null>() };
+        entry.entityIds.add(txn.entityId ?? null);
+        tradedAfter.set(identity, entry);
       }
     }
     const values = new Map<string, BoundaryHoldingValue>();
@@ -326,10 +327,13 @@ export async function buildPeriodPerformanceReport(
     const failed = new Map<string, string>();
     for (const holding of holdings) {
       const identity = identityOf(holding);
-      names.set(identity, holding.companyName);
-      currencies.set(identity, currencyOf(portfolio, holding));
-      if (tradedAfter.has(identity)) {
-        failed.set(identity, `${holding.companyName}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
+      const holdingEntityId = holding.entityId ?? portfolio.entityId ?? null;
+      const bkey = boundaryKeyOf(holdingEntityId, identity);
+      names.set(bkey, holding.companyName);
+      currencies.set(bkey, currencyOf(portfolio, holding));
+      const traded = tradedAfter.get(identity);
+      if (traded && (traded.entityIds.has(null) || traded.entityIds.has(holdingEntityId))) {
+        failed.set(bkey, `${holding.companyName}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
         continue;
       }
       let value: number | null = null;
@@ -353,49 +357,75 @@ export async function buildPeriodPerformanceReport(
         }
       }
       if (value == null || valuationDate == null) {
-        failed.set(identity, `${holding.companyName}: no price available near ${boundary}`);
+        failed.set(bkey, `${holding.companyName}: no price available near ${boundary}`);
         continue;
       }
-      if (failed.has(identity)) continue; // one unpriceable lot poisons the identity
-      const existing = values.get(identity);
-      values.set(identity, {
+      if (failed.has(bkey)) continue; // one unpriceable lot poisons the position
+      const existing = values.get(bkey);
+      values.set(bkey, {
         value: (existing?.value || 0) + value,
         valuationDate: existing && existing.valuationDate < valuationDate ? existing.valuationDate : valuationDate,
       });
     }
-    // Identities traded after the statement but absent from it (for example a
-    // position opened between the statement date and the boundary) are also
-    // unknown at this boundary — never assumed to be zero.
-    for (const [identity, txnName] of Array.from(tradedAfter.entries())) {
-      if (failed.has(identity)) continue;
-      if (!names.has(identity)) {
-        names.set(identity, txnName);
-        currencies.set(identity, currencyOf(portfolio));
-        failed.set(identity, `${txnName}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
+    // Positions traded after the statement but absent from it (for example
+    // opened between the statement date and the boundary) are also unknown at
+    // this boundary — never assumed to be zero. Untagged trades attribute to
+    // the portfolio's owner, matching how their flows would attach.
+    for (const [identity, txnInfo] of Array.from(tradedAfter.entries())) {
+      for (const rawEntityId of Array.from(txnInfo.entityIds)) {
+        const bkey = boundaryKeyOf(rawEntityId ?? portfolio.entityId ?? null, identity);
+        if (names.has(bkey)) continue; // present in the statement — handled above
+        names.set(bkey, txnInfo.name);
+        currencies.set(bkey, currencyOf(portfolio));
+        failed.set(bkey, `${txnInfo.name}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
       }
     }
-    for (const identity of Array.from(failed.keys())) values.delete(identity);
+    for (const bkey of Array.from(failed.keys())) values.delete(bkey);
     return { status: "ok", values, names, currencies, failed };
   };
 
-  // Collect boundary values per identity per asset class.
+  // Collect boundary values per identity per entity per account per asset
+  // class — the entity/account split is what makes drill-down filters honest:
+  // every row belongs to exactly one entity and one account.
   interface IdentityState {
     name: string;
     assetClass: string;
     currency: string;
+    identity: string;
+    entityId: string | null;
+    entityName: string | null;
+    accountId: string | null;
+    accountName: string | null;
     start: BoundaryHoldingValue | null;
     end: BoundaryHoldingValue | null;
     startKnown: boolean; // start boundary had a usable statement for its portfolios
     endKnown: boolean;
     reasons: Set<string>;
+    /** Set by the entity re-tag guard; forces the row unavailable. */
+    forcedUnavailable?: string;
   }
   const identityStates = new Map<string, IdentityState>();
-  const stateOf = (assetClass: string, identity: string, name: string, currency: string): IdentityState => {
-    const key = `${assetClass}|${currency}|${identity}`;
+  const stateKeyOf = (assetClass: string, currency: string, entityId: string | null, accountId: string | null, identity: string) =>
+    `${assetClass}|${currency}|${entityId || ""}|${accountId || ""}|${identity}`;
+  const stateOf = (
+    assetClass: string,
+    identity: string,
+    name: string,
+    currency: string,
+    entityId: string | null,
+    accountId: string | null,
+    accountName: string | null,
+    entityNameFallback?: string | null,
+  ): IdentityState => {
+    const key = stateKeyOf(assetClass, currency, entityId, accountId, identity);
     let state = identityStates.get(key);
     if (!state) {
       state = {
-        name, assetClass, currency,
+        name, assetClass, currency, identity,
+        entityId,
+        entityName: entityDisplayName(entityId, entityNameFallback),
+        accountId,
+        accountName,
         start: null, end: null,
         startKnown: true, endKnown: true,
         reasons: new Set(),
@@ -413,26 +443,34 @@ export async function buildPeriodPerformanceReport(
 
     const applyBoundary = (result: BoundaryResult, which: "start" | "end") => {
       if (result.status === "failed") return;
-      // Identities present in the statement but unpriceable are unknown at
+      // Positions present in the statement but unpriceable are unknown at
       // this boundary — never treated as zero.
-      for (const [identity, reason] of Array.from(result.failed.entries())) {
+      for (const [bkey, reason] of Array.from(result.failed.entries())) {
+        const { entityId, identity } = parseBoundaryKey(bkey);
         const state = stateOf(
           portfolio.type,
           identity,
-          result.names.get(identity) || identity,
-          result.currencies.get(identity) || currencyOf(portfolio),
+          result.names.get(bkey) || identity,
+          result.currencies.get(bkey) || currencyOf(portfolio),
+          entityId,
+          portfolio.id,
+          portfolio.name,
         );
         if (which === "start") state.startKnown = false;
         else state.endKnown = false;
         state.reasons.add(reason);
         warnings.add(`${portfolio.name}: ${reason}`);
       }
-      for (const [identity, boundaryValue] of Array.from(result.values.entries())) {
+      for (const [bkey, boundaryValue] of Array.from(result.values.entries())) {
+        const { entityId, identity } = parseBoundaryKey(bkey);
         const state = stateOf(
           portfolio.type,
           identity,
-          result.names.get(identity) || identity,
-          result.currencies.get(identity) || currencyOf(portfolio),
+          result.names.get(bkey) || identity,
+          result.currencies.get(bkey) || currencyOf(portfolio),
+          entityId,
+          portfolio.id,
+          portfolio.name,
         );
         if (which === "start") {
           state.start = {
@@ -460,16 +498,40 @@ export async function buildPeriodPerformanceReport(
       if (result.status !== "failed") return;
       warnings.add(result.reason);
       const other = which === "start" ? endResult : startResult;
-      const identities = other.status === "ok" ? Array.from(other.values.keys()) : [];
-      const txnIdentities = scopedTxns
-        .filter((txn) => txn.portfolioId === portfolio.id)
-        .map((txn) => identityOf(txn));
-      for (const identity of [...identities, ...txnIdentities]) {
-        const name = other.status === "ok" ? (other.names.get(identity) || identity) : identity;
-        const currency = other.status === "ok"
-          ? (other.currencies.get(identity) || currencyOf(portfolio))
-          : currencyOf(portfolio);
-        const state = stateOf(portfolio.type, identity, name, currency);
+      // The other boundary's statement attribution wins over trade-row tags
+      // for the same identity, so both land on the same state instead of a
+      // phantom trade-tagged twin. Statement entries are already per-entity.
+      const txnAffected = new Map<string, { name: string; currency: string; entityId: string | null; entityName?: string | null }>();
+      for (const txn of scopedTxns) {
+        if (txn.portfolioId !== portfolio.id) continue;
+        txnAffected.set(identityOf(txn), {
+          name: txn.name,
+          currency: currencyOf(portfolio),
+          entityId: txn.entityId ?? portfolio.entityId ?? null,
+          entityName: txn.entityName ?? null,
+        });
+      }
+      const affected = new Map<string, { identity: string; name: string; currency: string; entityId: string | null; entityName?: string | null }>();
+      if (other.status === "ok") {
+        for (const bkey of Array.from(other.values.keys())) {
+          const { entityId, identity } = parseBoundaryKey(bkey);
+          affected.set(bkey, {
+            identity,
+            name: other.names.get(bkey) || identity,
+            currency: other.currencies.get(bkey) || currencyOf(portfolio),
+            entityId,
+          });
+          txnAffected.delete(identity);
+        }
+      }
+      for (const [identity, info] of Array.from(txnAffected.entries())) {
+        affected.set(boundaryKeyOf(info.entityId, identity), { identity, ...info });
+      }
+      for (const info of Array.from(affected.values())) {
+        const state = stateOf(
+          portfolio.type, info.identity, info.name, info.currency,
+          info.entityId, portfolio.id, portfolio.name, info.entityName,
+        );
         if (which === "start") state.startKnown = false;
         else state.endKnown = false;
         state.reasons.add(result.reason);
@@ -479,8 +541,19 @@ export async function buildPeriodPerformanceReport(
     markUnknown(endResult, "end");
   }
 
-  // Period trade flows per identity (buys negative, sells positive).
-  const flowsByIdentity = new Map<string, PeriodCashFlow[]>();
+  // Period trade flows per identity (buys negative, sells positive). Trade
+  // rows may lack the entity tag that statement holdings carry, so a flow is
+  // attached to an existing state when the identity resolves unambiguously
+  // within the trade's account; otherwise it opens its own row.
+  const statesByIdentity = new Map<string, IdentityState[]>();
+  const indexState = (state: IdentityState) => {
+    const indexKey = `${state.assetClass}|${state.currency}|${state.identity}`;
+    if (!statesByIdentity.has(indexKey)) statesByIdentity.set(indexKey, []);
+    statesByIdentity.get(indexKey)!.push(state);
+  };
+  for (const state of Array.from(identityStates.values())) indexState(state);
+
+  const flowsByStateKey = new Map<string, PeriodCashFlow[]>();
   for (const txn of scopedTxns) {
     const assetClass = TRADE_ASSET_CLASS[(txn.assetType || "").toLowerCase()] || null;
     if (!assetClass) continue;
@@ -489,7 +562,6 @@ export async function buildPeriodPerformanceReport(
     if (txn.amount == null || !Number.isFinite(txn.amount)) continue;
     const currency = (txn.currency || "INR").toUpperCase();
     const identity = identityOf(txn);
-    const key = `${assetClass}|${currency}|${identity}`;
     const charges = txn.charges != null && Number.isFinite(txn.charges) ? txn.charges : 0;
     // Forward rows: SELL = cash received net of charges, BUY = cash paid with
     // charges. Undo rows carry the inverse action with a negated amount and
@@ -499,17 +571,78 @@ export async function buildPeriodPerformanceReport(
       ? txn.amount - charges
       : -(txn.amount + charges);
     const amount = txn.reversalOfTransactionId ? -forward : forward;
-    if (!flowsByIdentity.has(key)) flowsByIdentity.set(key, []);
-    flowsByIdentity.get(key)!.push({ date: iso, amount });
-    // Trades on identities never seen in snapshots still deserve a row.
-    if (!identityStates.has(key)) {
-      stateOf(assetClass, identity, txn.name, currency);
+
+    const accountId = txn.portfolioId ?? null;
+    const txnEntityId = txn.entityId ?? null;
+    const candidates = statesByIdentity.get(`${assetClass}|${currency}|${identity}`) || [];
+    let state = identityStates.get(stateKeyOf(assetClass, currency, txnEntityId, accountId, identity)) ?? null;
+    if (!state && accountId) {
+      // Same account, unique entity attribution → the statement's tag wins.
+      const sameAccount = candidates.filter((s) => s.accountId === accountId);
+      if (sameAccount.length === 1) {
+        state = sameAccount[0];
+      } else if (sameAccount.length > 1 && !txnEntityId) {
+        // Multiple entities hold this identity in the account and the trade
+        // carries no entity tag — attributing its cash flow to either owner
+        // would be a guess that corrupts both entities' returns. Every
+        // variant goes explicitly unavailable instead.
+        for (const s of sameAccount) {
+          s.forcedUnavailable =
+            `${s.name}: a trade in ${s.accountName || "this account"} has no entity attribution while multiple entities hold it; per-entity period return cannot be measured`;
+        }
+        continue;
+      }
+    } else if (!state && !accountId && candidates.length === 1) {
+      // Legacy trade rows without an account: unambiguous identity only.
+      state = candidates[0];
+    }
+    if (!state) {
+      // Trades on identities never seen in snapshots still deserve a row.
+      state = stateOf(
+        assetClass, identity, txn.name, currency,
+        txnEntityId ?? (accountId ? portfolios.find((p) => p.id === accountId)?.entityId ?? null : null),
+        accountId,
+        accountId ? portfolioNameById.get(accountId) ?? null : null,
+        txn.entityName ?? null,
+      );
+      indexState(state);
+    }
+    const stateKey = stateKeyOf(state.assetClass, state.currency, state.entityId, state.accountId, state.identity);
+    if (!flowsByStateKey.has(stateKey)) flowsByStateKey.set(stateKey, []);
+    flowsByStateKey.get(stateKey)!.push({ date: iso, amount });
+  }
+
+  // Entity re-tag guard: when the same identity in the same account shows a
+  // start value under one entity and an end value under another — with no
+  // trades explaining either side — the value moved between entity tags, not
+  // between owners. Booking the re-tagged side from zero would fabricate its
+  // whole value as gain, so both sides are explicitly unavailable.
+  const retagGroups = new Map<string, IdentityState[]>();
+  for (const [key, state] of Array.from(identityStates.entries())) {
+    const groupKey = `${state.assetClass}|${state.currency}|${state.accountId || ""}|${state.identity}`;
+    if (!retagGroups.has(groupKey)) retagGroups.set(groupKey, []);
+    retagGroups.get(groupKey)!.push(state);
+    void key;
+  }
+  for (const group of Array.from(retagGroups.values())) {
+    if (group.length < 2) continue;
+    const flowsOf = (s: IdentityState) =>
+      flowsByStateKey.get(stateKeyOf(s.assetClass, s.currency, s.entityId, s.accountId, s.identity)) || [];
+    const vanished = group.filter((s) =>
+      s.startKnown && s.endKnown && s.start != null && s.end == null &&
+      !flowsOf(s).some((f) => f.amount > 0));
+    const appeared = group.filter((s) =>
+      s.startKnown && s.endKnown && s.start == null && s.end != null &&
+      !flowsOf(s).some((f) => f.amount < 0));
+    if (vanished.length === 0 || appeared.length === 0) continue;
+    for (const state of [...vanished, ...appeared]) {
+      state.forcedUnavailable =
+        `${state.name}: entity attribution changed between the boundary statements in ${state.accountName || "this account"}; per-entity period return cannot be measured`;
     }
   }
 
   for (const [key, state] of Array.from(identityStates.entries())) {
-    const identity = key.split("|").slice(2).join("|");
-    const flows = (flowsByIdentity.get(key) || []).sort((a, b) => a.date.localeCompare(b.date));
+    const flows = (flowsByStateKey.get(key) || []).sort((a, b) => a.date.localeCompare(b.date));
     const invested = flows.reduce((sum, f) => sum + (f.amount < 0 ? -f.amount : 0), 0);
     const withdrawn = flows.reduce((sum, f) => sum + (f.amount > 0 ? f.amount : 0), 0);
     const reasons = Array.from(state.reasons);
@@ -517,7 +650,11 @@ export async function buildPeriodPerformanceReport(
     let startValue: number | null = null;
     let endValue: number | null = null;
 
-    if (!state.startKnown) {
+    if (state.forcedUnavailable) {
+      status = "unavailable";
+      reasons.push(state.forcedUnavailable);
+      warnings.add(state.forcedUnavailable);
+    } else if (!state.startKnown) {
       status = "unavailable";
     } else {
       // Absent from every valid start statement = position did not exist yet.
@@ -560,6 +697,10 @@ export async function buildPeriodPerformanceReport(
       name: state.name,
       assetClass: state.assetClass,
       currency: state.currency,
+      entityId: state.entityId,
+      entityName: state.entityName,
+      accountId: state.accountId,
+      accountName: state.accountName,
       status,
       reasons,
       startValue: status === "ok" ? startValue : null,
@@ -572,7 +713,6 @@ export async function buildPeriodPerformanceReport(
       irrPct,
       flows,
     });
-    void identity;
   }
 
   // ── PMS: each FUND is one investment, valued from statement totals.
@@ -694,6 +834,10 @@ export async function buildPeriodPerformanceReport(
       name: portfolio.name,
       assetClass: "PMS",
       currency,
+      entityId: portfolio.entityId ?? null,
+      entityName: entityDisplayName(portfolio.entityId),
+      accountId: portfolio.id,
+      accountName: portfolio.name,
       status,
       reasons,
       startValue: status === "ok" ? startValue : null,
@@ -710,65 +854,24 @@ export async function buildPeriodPerformanceReport(
     });
   }
 
-  // ── Aggregates ──
-  const aggregate = (rows: PeriodInvestmentRow[], assetClass: string, currency: string): PeriodAggregateRow => {
-    const ok = rows.filter((r) => r.status === "ok");
-    const startValue = ok.reduce((sum, r) => sum + (r.startValue || 0), 0);
-    const endValue = ok.reduce((sum, r) => sum + (r.endValue || 0), 0);
-    const invested = ok.reduce((sum, r) => sum + r.invested, 0);
-    const withdrawn = ok.reduce((sum, r) => sum + r.withdrawn, 0);
-    const gain = ok.reduce((sum, r) => sum + (r.gain || 0), 0);
-    const cashFlows: { date: Date; amount: number }[] = [];
-    for (const row of ok) {
-      if ((row.startValue || 0) > 0) {
-        cashFlows.push({ date: new Date(`${row.startValuationDate || openingDate}T00:00:00Z`), amount: -(row.startValue || 0) });
-      }
-      for (const flow of row.flows) {
-        if (flow.amount !== 0) cashFlows.push({ date: new Date(`${flow.date}T00:00:00Z`), amount: flow.amount });
-      }
-      if ((row.endValue || 0) > 0) {
-        cashFlows.push({ date: new Date(`${row.endValuationDate || endDate}T00:00:00Z`), amount: row.endValue || 0 });
-      }
-    }
-    let irrPct: number | null = null;
-    if (cashFlows.length >= 2) {
-      const first = Math.min(...cashFlows.map((f) => f.date.getTime()));
-      const last = Math.max(...cashFlows.map((f) => f.date.getTime()));
-      if (last - first >= 24 * 3600 * 1000) {
-        const rate = calculateXIRR(cashFlows);
-        irrPct = rate == null || !isFinite(rate) ? null : rate * 100;
-      }
-    }
-    return {
-      assetClass,
-      currency,
-      startValue,
-      endValue,
-      invested,
-      withdrawn,
-      gain,
-      irrPct,
-      investmentCount: ok.length,
-      excludedCount: rows.length - ok.length,
-      complete: rows.length > 0 && ok.length === rows.length,
-    };
-  };
-
+  // ── Aggregates (shared with the client's drill-down recomputation) ──
   const classKeys = Array.from(new Set(investments.map((r) => `${r.assetClass}|${r.currency}`)));
   const assetClasses = classKeys
     .map((key) => {
       const [assetClass, currency] = key.split("|");
-      return aggregate(
+      return aggregatePeriodRows(
         investments.filter((r) => r.assetClass === assetClass && r.currency === currency),
         assetClass,
         currency,
+        openingDate,
+        endDate,
       );
     })
     .sort((a, b) => a.assetClass.localeCompare(b.assetClass) || a.currency.localeCompare(b.currency));
 
   const currencyKeys = Array.from(new Set(investments.map((r) => r.currency)));
   const totals = currencyKeys
-    .map((currency) => aggregate(investments.filter((r) => r.currency === currency), "ALL", currency))
+    .map((currency) => aggregatePeriodRows(investments.filter((r) => r.currency === currency), "ALL", currency, openingDate, endDate))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 
   // Asset classes present in the workspace that this report cannot cover.

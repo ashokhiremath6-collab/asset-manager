@@ -4764,6 +4764,7 @@ export async function registerRoutes(
         tradeTransactions: dbData.txns,
         pmsCashFlows,
         matchesEntity,
+        entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
       });
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]

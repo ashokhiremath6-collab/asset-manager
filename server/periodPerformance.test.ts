@@ -5,6 +5,7 @@ import {
   computePeriodCoverage,
   type PeriodPerformanceOptions,
 } from "./period-performance";
+import { aggregatePeriodRows } from "@shared/period-report";
 import type { GainsHolding, GainsPortfolio } from "./historical-gains-valuation";
 
 const START = "2026-01-01";
@@ -552,4 +553,324 @@ test("PMS fund split across re-import rows is one investment with unioned statem
   assert.equal(fund.endValue, 1150000); // newest import of the END statement wins
   assert.equal(fund.invested, 100000);
   assert.equal(fund.gain, 1150000 - 1000000 - 100000);
+});
+
+// ─── Drill-down dimensions: per-entity and per-account rows ─────────────────
+
+test("rows carry entity and account dimensions with resolved names", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    entities: [{ id: "e1", name: "Ramesh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "p1", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000 })]
+      : [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 120000 })],
+  }));
+
+  const row = report.investments[0];
+  assert.equal(row.entityId, "e1");        // falls back to the portfolio's entity
+  assert.equal(row.entityName, "Ramesh");
+  assert.equal(row.accountId, "p1");
+  assert.equal(row.accountName, "Zerodha");
+});
+
+test("holding-level entity tags split one account's rows per entity, and subset aggregates match", async () => {
+  // One joint broker account; the statement tags each holding with its owner.
+  const joint: GainsPortfolio = { id: "pj", name: "Joint Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    entities: [{ id: "e1", name: "Ramesh" }, { id: "e2", name: "Suresh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e1" }),
+        holding({ companyName: "Bharat Co", isin: "INE000000002", quantity: 10, currentValue: 50000, entityId: "e2" }),
+      ]
+      : [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 120000, entityId: "e1" }),
+        holding({ companyName: "Bharat Co", isin: "INE000000002", quantity: 10, currentValue: 56000, entityId: "e2" }),
+      ],
+  }));
+
+  assert.equal(report.investments.length, 2);
+  const ramesh = report.investments.filter((r) => r.entityId === "e1");
+  const suresh = report.investments.filter((r) => r.entityId === "e2");
+  assert.equal(ramesh.length, 1);
+  assert.equal(suresh.length, 1);
+  assert.equal(ramesh[0].entityName, "Ramesh");
+  assert.equal(suresh[0].gain, 6000);
+
+  // Same-rows rule: a per-entity aggregate over exactly the filtered rows.
+  const rameshAgg = aggregatePeriodRows(ramesh, "DIRECT_EQUITY", "INR", report.openingDate, report.endDate);
+  assert.equal(rameshAgg.gain, 20000);
+  assert.equal(rameshAgg.startValue, 100000);
+  assert.equal(rameshAgg.investmentCount, 1);
+  assert.equal(rameshAgg.complete, true);
+  // Class aggregate equals the sum of the per-entity aggregates.
+  const classAgg = report.assetClasses.find((c) => c.assetClass === "DIRECT_EQUITY")!;
+  const sureshAgg = aggregatePeriodRows(suresh, "DIRECT_EQUITY", "INR", report.openingDate, report.endDate);
+  assert.equal(classAgg.gain, rameshAgg.gain + sureshAgg.gain);
+  assert.equal(classAgg.startValue, rameshAgg.startValue + sureshAgg.startValue);
+});
+
+test("same stock in two accounts yields one row per account; flows attach by account", async () => {
+  const acctA: GainsPortfolio = { id: "pa", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const acctB: GainsPortfolio = { id: "pb", name: "HDFC Sec", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [acctA, acctB],
+    snapshots: [
+      { id: "sa1", portfolioId: "pa", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "sa2", portfolioId: "pa", asOfDate: END, createdAt: new Date("2026-07-01") },
+      { id: "sb1", portfolioId: "pb", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "sb2", portfolioId: "pb", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => {
+      if (id === "sa1") return [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000 })];
+      if (id === "sa2") return [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 110000 })];
+      if (id === "sb1") return [];
+      return [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 50, currentValue: 60000 })];
+    },
+    // Buy happened in account B only — it must not touch account A's row.
+    tradeTransactions: [{
+      portfolioId: "pb", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", amount: 55000, charges: 0, currency: "INR", tradeDate: "2026-03-01",
+    }],
+  }));
+
+  const rows = report.investments.filter((r) => r.name === "Acme Ltd");
+  assert.equal(rows.length, 2);
+  const rowA = rows.find((r) => r.accountId === "pa")!;
+  const rowB = rows.find((r) => r.accountId === "pb")!;
+  assert.equal(rowA.invested, 0);
+  assert.equal(rowA.gain, 10000);
+  assert.equal(rowB.invested, 55000);
+  assert.equal(rowB.gain, 60000 - 55000);
+  assert.equal(rowA.accountName, "Zerodha");
+  assert.equal(rowB.accountName, "HDFC Sec");
+});
+
+test("trade without an entity tag attaches to the account's unique statement row", async () => {
+  // The statement tags the holding with e2, but the trade row carries no
+  // entity — the flow must still land on the same investment row.
+  const joint: GainsPortfolio = { id: "pj", name: "Joint", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e2" })]
+      : [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 120, currentValue: 130000, entityId: "e2" })],
+    tradeTransactions: [{
+      portfolioId: "pj", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", amount: 10000, charges: 0, currency: "INR", tradeDate: "2026-03-01",
+    }],
+  }));
+
+  assert.equal(report.investments.length, 1);
+  const row = report.investments[0];
+  assert.equal(row.entityId, "e2");
+  assert.equal(row.invested, 10000);
+  assert.equal(row.gain, 130000 - 100000 - 10000);
+});
+
+test("entity re-tag between boundary statements never fabricates gain", async () => {
+  // Same stock, same account: tagged e1 at the start, e2 at the end, no
+  // trades. Neither side is measurable — the e2 row starting from zero would
+  // otherwise book the entire value as gain.
+  const joint: GainsPortfolio = { id: "pj", name: "Joint", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    entities: [{ id: "e1", name: "Ramesh" }, { id: "e2", name: "Suresh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e1" })]
+      : [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 120000, entityId: "e2" })],
+  }));
+
+  const rows = report.investments.filter((r) => r.name === "Acme Ltd");
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.status, "unavailable");
+    assert.ok(row.reasons.some((r) => r.includes("entity attribution changed")));
+  }
+  const total = report.totals.find((t) => t.currency === "INR")!;
+  assert.equal(total.gain, 0); // never a fabricated 1.2L gain
+  assert.equal(total.complete, false);
+});
+
+test("PMS rows carry the fund as account and the owning entity", async () => {
+  const pms: GainsPortfolio = { id: "pms1", name: "Marcellus", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [pms],
+    entities: [{ id: "e1", name: "Ramesh" }],
+    snapshots: [
+      { id: "ps1", portfolioId: "pms1", asOfDate: OPENING, createdAt: new Date("2026-01-02"), totalValue: 1000000 },
+      { id: "ps2", portfolioId: "pms1", asOfDate: END, createdAt: new Date("2026-07-01"), totalValue: 1100000 },
+    ],
+  }));
+
+  const row = report.investments.find((r) => r.assetClass === "PMS")!;
+  assert.equal(row.entityId, "e1");
+  assert.equal(row.entityName, "Ramesh");
+  assert.equal(row.accountId, "pms1");
+  assert.equal(row.accountName, "Marcellus");
+});
+
+test("unavailable rows keep their dimensions so no filter can hide incompleteness", async () => {
+  const acctA: GainsPortfolio = { id: "pa", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [acctA],
+    entities: [{ id: "e1", name: "Ramesh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pa", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pa", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [holding({ companyName: "Ghost Ltd", isin: "INE000000004", quantity: 10, currentValue: 10000 })]
+      : [],
+  }));
+
+  const row = report.investments.find((r) => r.name === "Ghost Ltd")!;
+  assert.equal(row.status, "unavailable");
+  assert.equal(row.entityId, "e1");
+  assert.equal(row.accountId, "pa");
+  // Aggregating the entity's filtered rows still counts the unavailable one.
+  const agg = aggregatePeriodRows(
+    report.investments.filter((r) => r.entityId === "e1"),
+    "DIRECT_EQUITY", "INR", report.openingDate, report.endDate,
+  );
+  assert.equal(agg.excludedCount, 1);
+  assert.equal(agg.complete, false);
+});
+
+test("same ISIN held by two entities in one account stays two positions with per-entity values", async () => {
+  // The essential shared-account case: identical security, two owners, one
+  // broker account. Boundary collection must never sum the owners' values
+  // under whichever entity tag came first.
+  const joint: GainsPortfolio = { id: "pj", name: "Joint Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    entities: [{ id: "e1", name: "Ramesh" }, { id: "e2", name: "Suresh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 40, currentValue: 40000, entityId: "e2" }),
+      ]
+      : [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 120000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 40, currentValue: 44000, entityId: "e2" }),
+      ],
+  }));
+
+  const rows = report.investments.filter((r) => r.name === "Acme Ltd");
+  assert.equal(rows.length, 2);
+  const ramesh = rows.find((r) => r.entityId === "e1")!;
+  const suresh = rows.find((r) => r.entityId === "e2")!;
+  assert.equal(ramesh.startValue, 100000);
+  assert.equal(ramesh.endValue, 120000);
+  assert.equal(ramesh.gain, 20000);
+  assert.equal(suresh.startValue, 40000);
+  assert.equal(suresh.endValue, 44000);
+  assert.equal(suresh.gain, 4000);
+  // Per-entity aggregates and the class total agree with the split.
+  const rameshAgg = aggregatePeriodRows(
+    report.investments.filter((r) => r.entityId === "e1"),
+    "DIRECT_EQUITY", "INR", report.openingDate, report.endDate,
+  );
+  assert.equal(rameshAgg.gain, 20000);
+  const classAgg = report.assetClasses.find((c) => c.assetClass === "DIRECT_EQUITY")!;
+  assert.equal(classAgg.gain, 24000);
+  assert.equal(classAgg.startValue, 140000);
+  assert.equal(classAgg.investmentCount, 2);
+});
+
+test("entity-tagged trade on a shared-ISIN joint holding attaches to the right owner only", async () => {
+  const joint: GainsPortfolio = { id: "pj", name: "Joint Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    entities: [{ id: "e1", name: "Ramesh" }, { id: "e2", name: "Suresh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 40, currentValue: 40000, entityId: "e2" }),
+      ]
+      : [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 110000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 60, currentValue: 66000, entityId: "e2" }),
+      ],
+    tradeTransactions: [{
+      portfolioId: "pj", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", amount: 20000, charges: 0, currency: "INR",
+      tradeDate: "2026-03-01", entityId: "e2",
+    }],
+  }));
+
+  const rows = report.investments.filter((r) => r.name === "Acme Ltd");
+  assert.equal(rows.length, 2);
+  const ramesh = rows.find((r) => r.entityId === "e1")!;
+  const suresh = rows.find((r) => r.entityId === "e2")!;
+  assert.equal(ramesh.invested, 0);
+  assert.equal(ramesh.gain, 10000);
+  assert.equal(suresh.invested, 20000);
+  assert.equal(suresh.gain, 66000 - 40000 - 20000);
+});
+
+test("untagged trade while two entities hold the same ISIN forces both positions unavailable", async () => {
+  // Attributing the flow to either owner would be a guess: one row would
+  // show a value jump with no flow (fake gain), the other a flow with no
+  // value change (fake loss). Both go explicitly unavailable instead.
+  const joint: GainsPortfolio = { id: "pj", name: "Joint Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [joint],
+    entities: [{ id: "e1", name: "Ramesh" }, { id: "e2", name: "Suresh" }],
+    snapshots: [
+      { id: "s1", portfolioId: "pj", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "s2", portfolioId: "pj", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 40, currentValue: 40000, entityId: "e2" }),
+      ]
+      : [
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 120, currentValue: 132000, entityId: "e1" }),
+        holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 40, currentValue: 44000, entityId: "e2" }),
+      ],
+    tradeTransactions: [{
+      portfolioId: "pj", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", amount: 20000, charges: 0, currency: "INR", tradeDate: "2026-03-01",
+    }],
+  }));
+
+  const rows = report.investments.filter((r) => r.name === "Acme Ltd");
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.status, "unavailable");
+    assert.ok(row.reasons.some((r) => r.includes("no entity attribution")));
+  }
+  const total = report.totals.find((t) => t.currency === "INR");
+  // Nothing measurable → no fabricated gain anywhere.
+  if (total) {
+    assert.equal(total.gain, 0);
+    assert.equal(total.complete, false);
+  }
 });
