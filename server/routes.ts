@@ -58,6 +58,7 @@ import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
+import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import {
   addDaysIso,
@@ -6733,10 +6734,17 @@ export async function registerRoutes(
     const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     for (const portfolio of allPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const latest = snaps[0];
-      if (!latest) continue;
-      const holdings = await storage.getHoldingsBySnapshot(latest.id);
-      classEntriesRaw.push({ portfolio, latest, holdings });
+      const snapshotEntries = await Promise.all(snaps.map(async (latest) => ({
+        latest,
+        holdings: await storage.getHoldingsBySnapshot(latest.id),
+      })));
+      const selected = selectDashboardSnapshotForScope(
+        portfolio,
+        snapshotEntries,
+        entityFilter,
+        includeUnassigned,
+      );
+      if (selected) classEntriesRaw.push({ portfolio, ...selected });
     }
     for (const { portfolio, holdings } of dedupePortfolioEntries(classEntriesRaw)) {
       for (const h of holdings) {
@@ -6980,10 +6988,17 @@ export async function registerRoutes(
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     for (const portfolio of dashboardPortfolios) {
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const latest = snaps[0];
-      if (!latest) continue;
-      const holdings = await storage.getHoldingsBySnapshot(latest.id);
-      portfolioEntriesRaw.push({ portfolio, latest, holdings });
+      const snapshotEntries = await Promise.all(snaps.map(async (latest) => ({
+        latest,
+        holdings: await storage.getHoldingsBySnapshot(latest.id),
+      })));
+      const selected = selectDashboardSnapshotForScope(
+        portfolio,
+        snapshotEntries,
+        entityFilter,
+        includeUnassigned,
+      );
+      if (selected) portfolioEntriesRaw.push({ portfolio, ...selected });
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.

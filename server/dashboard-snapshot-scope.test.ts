@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+
+const portfolio = { entityId: null };
+const entries = [
+  {
+    latest: { id: "varun-newer", asOfDate: "2026-08-25", createdAt: "2026-08-25T10:00:00Z" },
+    holdings: [{ entityId: "varun", value: 54 }],
+  },
+  {
+    latest: { id: "family-current", asOfDate: "2026-08-20", createdAt: "2026-08-21T10:00:00Z" },
+    holdings: [{ entityId: "ashok", value: 20 }, { entityId: "chitra", value: 9 }],
+  },
+];
+
+test("dashboard selects the newest snapshot containing the active family scope", () => {
+  const selected = selectDashboardSnapshotForScope(
+    portfolio,
+    entries,
+    new Set(["ashok", "chitra"]),
+    true,
+  );
+  assert.equal(selected?.latest.id, "family-current");
+  assert.deepEqual(selected?.holdings.map((holding) => holding.entityId), ["ashok", "chitra"]);
+});
+
+test("holding entity tags override a portfolio-level entity", () => {
+  const selected = selectDashboardSnapshotForScope(
+    { entityId: "ashok" },
+    [{
+      latest: { id: "mixed", asOfDate: "2026-08-20" },
+      holdings: [{ entityId: "varun" }, { entityId: null }],
+    }],
+    new Set(["ashok"]),
+    false,
+  );
+  assert.equal(selected?.holdings.length, 1);
+  assert.equal(selected?.holdings[0].entityId, null);
+  assert.equal(selected?.partial, true);
+});
+
+test("unassigned holdings are included only when the selected group owns them", () => {
+  const unassignedEntry = [{
+    latest: { id: "unassigned", asOfDate: "2026-08-20" },
+    holdings: [{ entityId: null }],
+  }];
+  assert.equal(
+    selectDashboardSnapshotForScope(portfolio, unassignedEntry, new Set(["ashok"]), false),
+    null,
+  );
+  assert.equal(
+    selectDashboardSnapshotForScope(portfolio, unassignedEntry, new Set(["ashok"]), true)?.latest.id,
+    "unassigned",
+  );
+});
+
+test("unfiltered dashboard uses statement date rather than upload order", () => {
+  const selected = selectDashboardSnapshotForScope(portfolio, [
+    {
+      latest: { id: "historical-uploaded-later", asOfDate: "2025-03-31", createdAt: "2026-08-25T10:00:00Z" },
+      holdings: [{ entityId: "ashok" }],
+    },
+    {
+      latest: { id: "current", asOfDate: "2026-08-20", createdAt: "2026-08-21T10:00:00Z" },
+      holdings: [{ entityId: "ashok" }],
+    },
+  ], null, false);
+  assert.equal(selected?.latest.id, "current");
+});
