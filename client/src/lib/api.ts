@@ -82,6 +82,25 @@ export type BankStatementConfirmInput = {
   latestBalance: string;
 };
 
+export type ResearchReport = {
+  id: string;
+  companyId: string;
+  kind: "PUBLIC_LINK" | "PROPRIETARY_PDF";
+  title: string;
+  publisher: string | null;
+  analyst: string | null;
+  reportDate: string | null;
+  notes: string | null;
+  sourceUrl: string | null;
+  sourceDomain: string | null;
+  accessStatus: string | null;
+  fileName: string | null;
+  fileSize: number | null;
+  uploadedByUsername: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export const api = {
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
@@ -324,6 +343,59 @@ export const api = {
     fetchAPI("/companies", { method: "POST", body: JSON.stringify(data) }),
   updateCompany: (id: string, data: any) =>
     fetchAPI(`/companies/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+
+  // Research reports
+  getCompanyResearchReports: (companyId: string): Promise<ResearchReport[]> =>
+    fetchAPI(`/companies/${companyId}/research-reports`),
+  getCompanyResearchReportAccess: (companyId: string): Promise<{ canManage: boolean }> =>
+    fetchAPI(`/companies/${companyId}/research-reports/access`),
+  discoverCompanyResearchReports: (companyId: string) =>
+    fetchAPI(`/companies/${companyId}/research-reports/discover`, { method: "POST" }),
+  addPublicResearchReport: (companyId: string, data: {
+    url: string;
+    title?: string;
+    publisher?: string;
+    reportDate?: string;
+    notes?: string;
+  }) => fetchAPI(`/companies/${companyId}/research-reports/public-link`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  }),
+  uploadResearchReport: async (companyId: string, data: {
+    file: File;
+    title: string;
+    publisher?: string;
+    analyst?: string;
+    reportDate?: string;
+    notes?: string;
+  }) => {
+    const form = new FormData();
+    form.append("file", data.file);
+    form.append("title", data.title);
+    if (data.publisher) form.append("publisher", data.publisher);
+    if (data.analyst) form.append("analyst", data.analyst);
+    if (data.reportDate) form.append("reportDate", data.reportDate);
+    if (data.notes) form.append("notes", data.notes);
+    const res = await fetch(`${API_BASE}/companies/${companyId}/research-reports/upload`, {
+      method: "POST",
+      body: form,
+      credentials: "include",
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.message || body.error || "Failed to upload research report");
+    return body;
+  },
+  updateResearchReport: (id: string, data: {
+    title?: string;
+    publisher?: string | null;
+    analyst?: string | null;
+    reportDate?: string | null;
+    notes?: string | null;
+  }) => fetchAPI(`/research-reports/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteResearchReport: (id: string) =>
+    fetchAPI(`/research-reports/${id}`, { method: "DELETE" }),
+  researchReportDownloadUrl: (id: string) =>
+    `${API_BASE}/research-reports/${encodeURIComponent(id)}/download`,
 
   // Notes
   getCompanyNotes: (companyId: string) => fetchAPI(`/companies/${companyId}/notes`),

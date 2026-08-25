@@ -412,6 +412,31 @@ async function apply() {
     await client.query(`ALTER TABLE mf_reconciliation_events ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] mf_reconciliation_events: 2 policies applied (SELECT+INSERT only), RLS enabled");
 
+    // ── company research reports ────────────────────────────────────────────
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS company_research_reports_${operation}_policy ON company_research_reports`);
+    }
+    await client.query(`
+      CREATE POLICY company_research_reports_select_policy ON company_research_reports
+        FOR SELECT USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY company_research_reports_insert_policy ON company_research_reports
+        FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY company_research_reports_update_policy ON company_research_reports
+        FOR UPDATE USING (tenant_id = current_app_tenant_id())
+        WITH CHECK (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY company_research_reports_delete_policy ON company_research_reports
+        FOR DELETE USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`ALTER TABLE company_research_reports ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE company_research_reports FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] company_research_reports: 4 policies applied, RLS enabled and forced");
+
     // ── bank cash import records ─────────────────────────────────────────────
     // These tables are tenant-owned and are always accessed inside
     // withBankCashTenantDbContext. The statement file itself is never stored.

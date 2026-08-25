@@ -57,6 +57,7 @@ import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmf
 import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from "./eod-market-refresh";
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
+import { registerResearchReportRoutes } from "./research-reports-routes";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import {
   addDaysIso,
@@ -16366,6 +16367,7 @@ Respond with ONLY valid JSON:
 
   // ── MF Reconciliation routes (task #94) ──────────────────────────────────
   registerMfReconciliationRoutes(app, requireAuth, getUserId);
+  registerResearchReportRoutes(app);
 
   // Prices and market classifications refresh once per Indian business day at
   // 4:15 PM IST. Normal page requests only consume the persisted result.

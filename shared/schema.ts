@@ -1813,6 +1813,46 @@ export const insertMfReconciliationEventSchema = createInsertSchema(mfReconcilia
 export type MfReconciliationEvent = typeof mfReconciliationEvents.$inferSelect;
 export type InsertMfReconciliationEvent = z.infer<typeof insertMfReconciliationEventSchema>;
 
+// ─── Company Research Reports ───────────────────────────
+// Public reports retain only metadata + source URL. Proprietary reports retain
+// the original PDF inside the tenant boundary and are never processed by AI.
+export const companyResearchReports = pgTable("company_research_reports", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  companyId: varchar("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(), // PUBLIC_LINK | PROPRIETARY_PDF
+  title: text("title").notNull(),
+  publisher: text("publisher"),
+  analyst: text("analyst"),
+  reportDate: text("report_date"), // ISO YYYY-MM-DD
+  notes: text("notes"),
+  sourceUrl: text("source_url"),
+  sourceUrlSha256: text("source_url_sha256"),
+  sourceDomain: text("source_domain"),
+  accessStatus: text("access_status"), // PUBLIC for verified links
+  uploadedByUserId: varchar("uploaded_by_user_id").notNull().references(() => users.id),
+  fileName: text("file_name"),
+  mimeType: text("mime_type"),
+  fileSize: integer("file_size"),
+  fileSha256: text("file_sha256"),
+  fileData: bytea("file_data"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_company_research_reports_tenant_company").on(t.tenantId, t.companyId),
+  index("idx_company_research_reports_report_date").on(t.reportDate),
+  uniqueIndex("uq_company_research_reports_private_hash").on(t.tenantId, t.fileSha256),
+  uniqueIndex("uq_company_research_reports_public_url").on(t.tenantId, t.companyId, t.sourceUrlSha256),
+]);
+
+export const insertCompanyResearchReportSchema = createInsertSchema(companyResearchReports).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type CompanyResearchReport = typeof companyResearchReports.$inferSelect;
+export type InsertCompanyResearchReport = z.infer<typeof insertCompanyResearchReportSchema>;
+
 // ─── PMS Statement Attachments ──────────────────────────
 export const statementAttachments = pgTable("statement_attachments", {
   id: integer("id").primaryKey().generatedAlwaysAsIdentity(),

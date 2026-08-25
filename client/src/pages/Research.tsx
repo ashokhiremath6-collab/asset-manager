@@ -25,6 +25,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrencyPlain, formatNumberOnly, formatMarketCap, detectCurrencyFromTicker, type CurrencyCode } from "@/lib/utils";
 import MutualFundDossier from "@/components/MutualFundDossier";
+import ResearchReportsTab from "@/components/ResearchReportsTab";
 
 function fmt(val: number | null | undefined, opts?: { pct?: boolean; crore?: boolean; decimals?: number; compact?: boolean; currency?: CurrencyCode }) {
   if (val === null || val === undefined || isNaN(val)) return "—";
@@ -1713,11 +1714,12 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
       </div>
 
       <Tabs defaultValue={isFundLike ? "holdings" : "metrics"} className="w-full">
-        <TabsList className={`w-full overflow-x-auto justify-start md:grid ${isFundLike ? "md:grid-cols-8" : "md:grid-cols-7"}`}>
+        <TabsList className={`w-full overflow-x-auto justify-start md:grid ${isFundLike ? "md:grid-cols-9" : "md:grid-cols-8"}`}>
           {isFundLike && <TabsTrigger value="holdings"><LayoutGrid className="size-3.5 mr-1.5" />Holdings</TabsTrigger>}
           <TabsTrigger value="metrics"><BarChart3 className="size-3.5 mr-1.5" />Metrics</TabsTrigger>
           <TabsTrigger value="peers"><Users className="size-3.5 mr-1.5" />Peers</TabsTrigger>
           <TabsTrigger value="news"><Newspaper className="size-3.5 mr-1.5" />News</TabsTrigger>
+          <TabsTrigger value="research-reports"><FolderOpen className="size-3.5 mr-1.5" />Research Reports</TabsTrigger>
           <TabsTrigger value="transactions" data-testid="tab-transactions"><History className="size-3.5 mr-1.5" />Transactions</TabsTrigger>
           <TabsTrigger value="thesis"><FileText className="size-3.5 mr-1.5" />Notes</TabsTrigger>
           <TabsTrigger value="catalysts"><Target className="size-3.5 mr-1.5" />Catalysts</TabsTrigger>
@@ -2107,6 +2109,10 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
               </Card>
             </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="research-reports" className="mt-4">
+          <ResearchReportsTab companyId={company.id} />
         </TabsContent>
 
         <TabsContent value="thesis" className="mt-4">
