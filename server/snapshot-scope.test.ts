@@ -4,6 +4,7 @@ import { filterSnapshotsForEntityScope } from "../client/src/lib/snapshot-scope"
 
 const snapshots = [
   { id: "new-varun", entityNames: ["Varun Hiremath"] },
+  { id: "mixed-varun", entityNames: ["Varun Hiremath", null] },
   { id: "older-family", entityNames: ["Ashok Hiremath", "Chitra Hiremath"] },
   { id: "unassigned", entityNames: [null] },
 ];
@@ -22,6 +23,6 @@ test("an active family scope excludes newer snapshots owned by another branch", 
 test("all-entity scope preserves the complete snapshot history", () => {
   assert.deepEqual(
     filterSnapshotsForEntityScope(snapshots, false, () => true).map((snapshot) => snapshot.id),
-    ["new-varun", "older-family", "unassigned"],
+    ["new-varun", "mixed-varun", "older-family", "unassigned"],
   );
 });

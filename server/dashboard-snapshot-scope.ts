@@ -39,6 +39,22 @@ export function selectDashboardSnapshotForScope<
     if (!entry) continue;
     if (!entityIds) return entry;
 
+    const portfolioMatches = !!portfolio.entityId && entityIds.has(portfolio.entityId);
+    const hasExplicitEntity = entry.holdings.some((holding) => !!holding.entityId);
+    const hasSelectedExplicitEntity = entry.holdings.some(
+      (holding) => !!holding.entityId && entityIds.has(holding.entityId),
+    );
+    // A mixed snapshot owned by another branch must not become the primary
+    // family's active snapshot merely because one row is still unassigned.
+    // Fully unassigned snapshots remain in the branch that owns that bucket.
+    if (
+      !portfolioMatches &&
+      !hasSelectedExplicitEntity &&
+      !(includeUnassigned && !hasExplicitEntity)
+    ) {
+      continue;
+    }
+
     const holdings = entry.holdings.filter((holding) => {
       const rowEntityId = holding.entityId || portfolio.entityId || "";
       return rowEntityId ? entityIds.has(rowEntityId) : includeUnassigned;
