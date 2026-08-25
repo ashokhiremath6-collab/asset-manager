@@ -27,6 +27,7 @@ import {
   sortSnapshotsByStatementDate,
 } from "@shared/snapshot-date";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
+import { filterSnapshotsForEntityScope } from "@/lib/snapshot-scope";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -110,7 +111,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   });
 
   const orderedSnapshots = sortSnapshotsByStatementDate((snapshots || []) as any[]);
-  const activeSnapshotId = selectedSnapshotId || (orderedSnapshots[0]?.id ?? null);
+  const scopedSnapshots = filterSnapshotsForEntityScope(
+    orderedSnapshots,
+    globalEntityFilter.isActive,
+    globalEntityFilter.matchesName,
+  );
+  const selectableSnapshots = globalEntityFilter.isActive ? scopedSnapshots : orderedSnapshots;
+  const activeSnapshotId = selectedSnapshotId && selectableSnapshots.some((snapshot: any) => snapshot.id === selectedSnapshotId)
+    ? selectedSnapshotId
+    : (selectableSnapshots[0]?.id ?? null);
 
   const { data: holdings, isLoading: loadingHoldings } = useQuery({
     queryKey: ["holdings", activeSnapshotId],
@@ -443,7 +452,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <SelectValue placeholder="Select snapshot" />
                 </SelectTrigger>
                 <SelectContent>
-                  {orderedSnapshots.map((s: any) => (
+                  {selectableSnapshots.map((s: any) => (
                     <SelectItem key={s.id} value={s.id}>
                       {formatAssetDate(s.asOfDate)} — {s.sourceName || "Upload"}
                     </SelectItem>

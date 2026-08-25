@@ -2584,7 +2584,16 @@ export async function registerRoutes(
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const data = await storage.getSnapshotsByPortfolio(portfolio.id);
-    res.json(data);
+    const allEntities = await storage.getEntities(undefined, tenantId);
+    const entityNamesById = new Map(allEntities.map((entity) => [entity.id, entity.name]));
+    const scopedData = await Promise.all(data.map(async (snapshot) => {
+      const snapshotHoldings = await storage.getHoldingsBySnapshot(snapshot.id);
+      const entityNames = Array.from(new Set(snapshotHoldings.map((holding) =>
+        holding.entityId ? entityNamesById.get(holding.entityId) || null : null
+      )));
+      return { ...snapshot, entityNames };
+    }));
+    res.json(scopedData);
   });
 
   app.get("/api/portfolios/:id/summary", async (req: Request, res: Response) => {
