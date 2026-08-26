@@ -11814,6 +11814,9 @@ Respond with ONLY valid JSON:
       for (const fund of funds) {
         const dateError = purchaseDateValidationError(fund?.purchaseDate);
         if (dateError) return res.status(400).json({ message: dateError });
+        if (fund?.entityId && !await tenantEntity(String(fund.entityId), tenantId)) {
+          return res.status(400).json({ message: "Invalid entity owner" });
+        }
       }
 
       const created: any[] = [];
@@ -11838,6 +11841,7 @@ Respond with ONLY valid JSON:
             creditQualityBBB: null, creditQualityBelowBBB: null, creditQualitySovereign: null, creditQualityCash: null,
             riskLevel: null, notes: null,
             return1m: null, return3m: null, return6m: null, return1y: null, return3y: null, return5y: null,
+            entityId: f.entityId || null,
             userId: getUserId(req), tenantId,
           });
           created.push(fund);
@@ -12580,6 +12584,9 @@ Respond with ONLY valid JSON:
       const { tenantId: _t, ...body } = req.body;
       const dateError = purchaseDateValidationError(body.purchaseDate);
       if (dateError) return res.status(400).json({ message: dateError });
+      if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
+        return res.status(400).json({ message: "Invalid entity owner" });
+      }
       const parsed = insertDebtFundSchema.parse(body);
       const created = await storage.createDebtFund({ ...parsed, userId: getUserId(req), tenantId });
       res.json(created);
@@ -12600,6 +12607,9 @@ Respond with ONLY valid JSON:
       const { tenantId: _t, ...body } = req.body;
       const dateError = purchaseDateValidationError(body.purchaseDate);
       if (dateError) return res.status(400).json({ message: dateError });
+      if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
+        return res.status(400).json({ message: "Invalid entity owner" });
+      }
       const parsed = insertDebtFundSchema.partial().parse(body);
       const updated = await storage.updateDebtFund(id, parsed);
       if (!updated) return res.status(404).json({ message: "Not found" });

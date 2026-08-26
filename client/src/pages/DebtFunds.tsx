@@ -59,6 +59,24 @@ const EMPTY_FORM = {
   creditQualityCash: "", riskLevel: "", notes: "", entityId: "",
 };
 
+function suggestedDebtFundOwnerName(fund: any): string | null {
+  const name = String(fund.fundName || "").toLowerCase();
+  if (name.includes("bandhan corp bond")) return "Cosmos Family Trust";
+  if (name.includes("aditya birla sl medium term")) {
+    return Number(fund.investedAmount || 0) < 1_000_000 ? "Chitra Hiremath" : "Ashok Hiremath";
+  }
+  if (name.includes("kotak nifty 1d rate liquid")) return "Cellular Family Trust";
+  if (
+    name.includes("aditya birla sl short term") ||
+    name.includes("icici pru medium term") ||
+    name.includes("nippon india dynamic bond") ||
+    name.includes("nippon india etf nifty 1d rate") ||
+    name.includes("sbi credit risk") ||
+    name.includes("sbi magnum gilt")
+  ) return "Ashok Hiremath";
+  return null;
+}
+
 function fmtCurrency(val: number | null | undefined) {
   if (val == null) return "—";
   return formatCurrency(val, "INR" as CurrencyCode);
@@ -153,6 +171,8 @@ export default function DebtFunds() {
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
   const entityMap = new Map(entities.map((e) => [e.id, e.name]));
+  const entityIdByName = new Map(entities.map((e) => [e.name.trim().toLowerCase(), e.id]));
+  const unassignedFunds = allDebtFunds.filter((f: any) => !f.entityId);
 
   const autoPopulatedRef = useRef(false);
   useEffect(() => {
@@ -212,6 +232,39 @@ export default function DebtFunds() {
     },
     onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
+
+  const assignEntityMutation = useMutation({
+    mutationFn: async ({ id, entityId }: { id: string; entityId: string | null }) => {
+      const r = await fetch(`/api/debt-funds/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entityId }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || "Assignment failed");
+      return r.json();
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["debt-funds"] }),
+    onError: (e: any) => toast({ title: "Assignment failed", description: e.message, variant: "destructive" }),
+  });
+
+  const applyRegisterAssignments = async () => {
+    const assignments = unassignedFunds.map((fund: any) => {
+      const owner = suggestedDebtFundOwnerName(fund);
+      return { fund, entityId: owner ? entityIdByName.get(owner.toLowerCase()) : null };
+    });
+    if (assignments.some(({ entityId }: any) => !entityId)) {
+      toast({ title: "Could not map every fund", description: "Assign the remaining funds individually.", variant: "destructive" });
+      return;
+    }
+    try {
+      await Promise.all(assignments.map(({ fund, entityId }: any) =>
+        assignEntityMutation.mutateAsync({ id: fund.id, entityId }),
+      ));
+      toast({ title: "Owners assigned", description: `Assigned ${assignments.length} funds from the uploaded Wealth Register.` });
+    } catch {
+      // Per-request error is surfaced by the mutation.
+    }
+  };
 
   const redeemMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: any }) => {
@@ -624,6 +677,55 @@ export default function DebtFunds() {
           <DeleteAllButton endpoint="/api/debt-funds" queryKey="debt-funds" count={allDebtFunds.length} itemLabel="fund" />
         </div>
       </div>
+
+      {unassignedFunds.length > 0 && (
+        <Card className="border-amber-300 bg-amber-50/40" data-testid="card-debt-owner-assignments">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="font-semibold text-sm">Assign debt fund owners</div>
+                <div className="text-xs text-muted-foreground">
+                  {unassignedFunds.length} fund{unassignedFunds.length === 1 ? "" : "s"} currently appear under the primary family as unassigned.
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={applyRegisterAssignments}
+                disabled={assignEntityMutation.isPending}
+                data-testid="button-apply-register-owners"
+              >
+                Apply Wealth Register assignments
+              </Button>
+            </div>
+            <div className="grid gap-2">
+              {unassignedFunds.map((fund: any) => {
+                const suggestedName = suggestedDebtFundOwnerName(fund);
+                const suggestedId = suggestedName ? entityIdByName.get(suggestedName.toLowerCase()) : undefined;
+                return (
+                  <div key={fund.id} className="grid grid-cols-[1fr_240px] gap-3 items-center">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium truncate">{fund.fundName}</div>
+                      {suggestedName && <div className="text-xs text-muted-foreground">Register owner: {suggestedName}</div>}
+                    </div>
+                    <Select
+                      value=""
+                      onValueChange={(entityId) => assignEntityMutation.mutate({ id: fund.id, entityId })}
+                    >
+                      <SelectTrigger data-testid={`select-debt-owner-${fund.id}`}>
+                        <SelectValue placeholder={suggestedId ? `Assign ${suggestedName}` : "Select owner"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {entities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-3 md:grid-cols-6 gap-3" data-private>
         {!noCostBasisTotal && (
@@ -1751,6 +1853,7 @@ export default function DebtFunds() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Fund Name</TableHead>
+                    <TableHead>Entity / Owner</TableHead>
                     <TableHead className="text-right">Invested</TableHead>
                     <TableHead className="text-right">Current Value</TableHead>
                     <TableHead className="text-right">Units</TableHead>
@@ -1764,6 +1867,24 @@ export default function DebtFunds() {
                       <TableCell>
                         <div className="font-medium text-sm">{f.fundName}</div>
                         {f.entityName && <div className="text-xs text-muted-foreground">{f.entityName}{f.accountId ? ` • ${f.accountId}` : ""}</div>}
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={f.entityId || entityIdByName.get(String(f.entityName || "").trim().toLowerCase()) || "__none__"}
+                          onValueChange={(value) => {
+                            const newFunds = [...importPreview.funds];
+                            newFunds[i] = { ...newFunds[i], entityId: value === "__none__" ? null : value };
+                            setImportPreview({ ...importPreview, funds: newFunds });
+                          }}
+                        >
+                          <SelectTrigger className="w-[190px]" data-testid={`select-import-owner-${i}`}>
+                            <SelectValue placeholder="Select owner" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__none__">— Unassigned —</SelectItem>
+                            {entities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
                       </TableCell>
                       <TableCell className="text-right font-mono text-sm">{f.investedAmount ? <AmountWithTooltip value={f.investedAmount} display={fmtCurrency(f.investedAmount)} /> : "—"}</TableCell>
                       <TableCell className="text-right font-mono text-sm">{f.currentValue ? <AmountWithTooltip value={f.currentValue} display={fmtCurrency(f.currentValue)} /> : "—"}</TableCell>
