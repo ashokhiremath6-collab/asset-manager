@@ -18,6 +18,7 @@ import { ActionsMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditTradeTransactionDialog } from "@/components/EditTradeTransactionDialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+import { transactionMatchesCompany } from "@shared/transaction-company-match";
 import { ContractNotePanel, type ContractNoteTarget } from "@/components/ContractNotePanel";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -1340,30 +1341,6 @@ function MetricRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function normalizeHoldingName(s: string): string {
-  return (s || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\b(ltd|limited|pvt|private|india|co|company|corp|corporation|inc)\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function normalizeTicker(s: string): string {
-  // Strip only known Indian exchange suffixes; keep everything else (share classes etc.) intact
-  return (s || "").toUpperCase().trim().replace(/\.(NS|BO|NSE|BSE)$/, "");
-}
-
-function txnMatchesCompany(t: any, company: any): boolean {
-  const cTicker = normalizeTicker(company.ticker);
-  const tTicker = normalizeTicker(t.ticker);
-  if (cTicker && tTicker) return cTicker === tTicker; // both present: ticker is the identity
-  // Name fallback only when a ticker is missing on either side: exact match after normalization
-  const cName = normalizeHoldingName(company.name);
-  const tName = normalizeHoldingName(t.name);
-  return !!cName && cName === tName;
-}
-
 function fmtTxnMoney(v: number | null | undefined, cur: string) {
   if (v == null) return "—";
   const sym = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : "₹";
@@ -1494,7 +1471,7 @@ function CompanyDossier({ company: initialCompany, onBack }: { company: any; onB
     queryKey: ["trade-transactions"],
     queryFn: api.getTradeTransactions,
   });
-  const companyTxns = (allTxns || []).filter((t: any) => txnMatchesCompany(t, company));
+  const companyTxns = (allTxns || []).filter((t: any) => transactionMatchesCompany(t, company));
   const reversedTransactionIds = new Set(
     (allTxns || [])
       .map((t: any) => t.reversalOfTransactionId)
