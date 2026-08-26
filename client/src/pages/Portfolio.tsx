@@ -129,15 +129,19 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const effectiveLocalScope = localScope === "all" && consolidatedFamilyGroup
     ? `group:${consolidatedFamilyGroup.id}`
     : localScope;
-  const isLocalConsolidatedScope = !!consolidatedFamilyGroup &&
-    effectiveLocalScope === `group:${consolidatedFamilyGroup.id}`;
   const localEntityFilter = useMemo(
     () => resolveEntitySelection(effectiveLocalScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
     [effectiveLocalScope, entitiesList, familyGroups, familyGroupData],
   );
   const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
   const matchesSelectedName = (name: string | null | undefined) =>
-    globalEntityFilter.matchesName(name) && (!localScopeActive || localEntityFilter.matchesName(name));
+    localScopeActive
+      ? localEntityFilter.matchesName(name)
+      : globalEntityFilter.matchesName(name);
+  const matchesSelectedHolding = (holding: any) =>
+    localScopeActive
+      ? localEntityFilter.matchesId(holding.entityId) || localEntityFilter.matchesName(holding.entityName)
+      : globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName);
 
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
@@ -198,10 +202,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         const inLocalScope = !localScopeActive ||
           localEntityFilter.matchesId(holding.entityId) ||
           localEntityFilter.matchesName(holding.entityName);
-        // An explicit consolidated selection is the all-branches view. Do not
-        // intersect it with the sidebar's current branch, or it collapses back
-        // to the same result as that branch.
-        const inGlobalScope = isLocalConsolidatedScope ||
+        // The page-level selector is authoritative whenever a branch, entity,
+        // or consolidated group is explicitly selected. Intersecting Varun
+        // with the sidebar's Hiremath Family branch produces an empty view.
+        const inGlobalScope = localScopeActive ||
           globalEntityFilter.matchesId(holding.entityId) ||
           globalEntityFilter.matchesName(holding.entityName);
         return inLocalScope && inGlobalScope;
@@ -418,9 +422,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   };
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
-    const matchesGlobal = globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName);
-    const matchesLocal = !localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName);
-    if (!matchesGlobal || !matchesLocal) return false;
+    if (!matchesSelectedHolding(h)) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
@@ -459,8 +461,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
 
   const totalCurrentValue = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
     .filter((h: any) => !isDirectEquity || !isSubPortfolio ||
-      ((globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
-      (!localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName))))
+      matchesSelectedHolding(h))
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   // The server classification covers the whole snapshot. When the sidebar
@@ -478,9 +479,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       values.set(row, 0);
     }
     for (const h of holdings || []) {
-      const matchesGlobal = globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName);
-      const matchesLocal = !localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName);
-      if (!matchesGlobal || !matchesLocal) continue;
+      if (!matchesSelectedHolding(h)) continue;
       const row =
         (h.ticker && byTicker.get(String(h.ticker).toUpperCase())) ||
         (h.companyName && byName.get(String(h.companyName).toUpperCase()));
