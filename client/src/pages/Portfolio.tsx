@@ -1,6 +1,6 @@
-import { useEntityFilter } from "@/contexts/EntityFilterContext";
+import { resolveEntitySelection, useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { api } from "@/lib/api";
@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -77,7 +77,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const [sectorFilter, setSectorFilter] = useState("all");
   const globalEntityFilter = useEntityFilter();
   const [showNeedsReview, setShowNeedsReview] = useState(false);
-  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [localScope, setLocalScope] = useState("all");
+  const [viewMode, setViewMode] = useState<"list" | "portfolios">("list");
   const [showContractNote, setShowContractNote] = useState(false);
   const [pendingContractNoteFile, setPendingContractNoteFile] = useState<File | null>(null);
   const [uploadMode, setUploadMode] = useState<"current" | "historical">("current");
@@ -104,6 +105,33 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     new URLSearchParams(currentPath.split("?")[1] || "").get("historicalDate"),
   );
 
+  const { data: entitiesList } = useQuery({
+    queryKey: ["/api/entities"],
+    queryFn: api.getEntities,
+    staleTime: 5 * 60 * 1000,
+  });
+  const { data: familyGroupData } = useQuery<{ groups: any[]; members: any[] }>({
+    queryKey: ["/api/family-groups"],
+    queryFn: async () => {
+      const response = await fetch("/api/family-groups", { credentials: "include" });
+      if (!response.ok) return { groups: [], members: [] };
+      return response.json();
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: isDirectEquity,
+  });
+  const familyGroups = useMemo(
+    () => (familyGroupData?.groups || []).slice().sort((a: any, b: any) => a.displayOrder - b.displayOrder),
+    [familyGroupData],
+  );
+  const localEntityFilter = useMemo(
+    () => resolveEntitySelection(localScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
+    [localScope, entitiesList, familyGroups, familyGroupData],
+  );
+  const localScopeActive = isDirectEquity && localScope !== "all";
+  const matchesSelectedName = (name: string | null | undefined) =>
+    globalEntityFilter.matchesName(name) && (!localScopeActive || localEntityFilter.matchesName(name));
+
   const { data: snapshots, isLoading: loadingSnapshots } = useQuery({
     queryKey: portfolioId ? ["portfolio-snapshots", portfolioId] : ["snapshots-none"],
     queryFn: portfolioId ? () => api.getPortfolioSnapshots(portfolioId) : async () => [],
@@ -113,10 +141,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const orderedSnapshots = sortSnapshotsByStatementDate((snapshots || []) as any[]);
   const scopedSnapshots = filterSnapshotsForEntityScope(
     orderedSnapshots,
-    globalEntityFilter.isActive,
-    globalEntityFilter.matchesName,
+    globalEntityFilter.isActive || localScopeActive,
+    matchesSelectedName,
   );
-  const selectableSnapshots = globalEntityFilter.isActive ? scopedSnapshots : orderedSnapshots;
+  const selectableSnapshots = globalEntityFilter.isActive || localScopeActive ? scopedSnapshots : orderedSnapshots;
   const activeSnapshotId = selectedSnapshotId && selectableSnapshots.some((snapshot: any) => snapshot.id === selectedSnapshotId)
     ? selectedSnapshotId
     : (selectableSnapshots[0]?.id ?? null);
@@ -125,12 +153,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     queryKey: ["holdings", activeSnapshotId],
     queryFn: () => api.getSnapshotHoldings(activeSnapshotId!),
     enabled: !!activeSnapshotId,
-  });
-
-  const { data: entitiesList } = useQuery({
-    queryKey: ["/api/entities"],
-    queryFn: api.getEntities,
-    staleTime: 5 * 60 * 1000,
   });
 
   const { data: classification, isLoading: loadingClassification } = useQuery({
@@ -340,7 +362,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   };
 
   const filteredHoldings = (holdings || []).filter((h: any) => {
-    if (!globalEntityFilter.matchesName(h.entityName)) return false;
+    const matchesGlobal = globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName);
+    const matchesLocal = !localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName);
+    if (!matchesGlobal || !matchesLocal) return false;
     if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
     if (showNeedsReview && !h.needsReview) return false;
@@ -352,7 +376,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const showEntityColumn = (holdings?.length ?? 0) > 0 && (entityChoices.length > 0 || entityOptions.length > 0);
 
   const totalCurrentValue = (holdings || [])
-    .filter((h: any) => globalEntityFilter.matchesName(h.entityName))
+    .filter((h: any) =>
+      (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
+      (!localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName)))
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   // The server classification covers the whole snapshot. When the sidebar
@@ -360,7 +386,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   // to only the filtered holdings (joined by ticker/company name) and drop
   // rows that have no value in scope, recomputing percentages.
   const scopedClassification = (() => {
-    if (!classification || !globalEntityFilter.isActive) return classification;
+    if (!classification || (!globalEntityFilter.isActive && !localScopeActive)) return classification;
     const byTicker = new Map<string, any>();
     const byName = new Map<string, any>();
     const values = new Map<any, number>();
@@ -370,7 +396,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       values.set(row, 0);
     }
     for (const h of holdings || []) {
-      if (!globalEntityFilter.matchesName(h.entityName)) continue;
+      const matchesGlobal = globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName);
+      const matchesLocal = !localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName);
+      if (!matchesGlobal || !matchesLocal) continue;
       const row =
         (h.ticker && byTicker.get(String(h.ticker).toUpperCase())) ||
         (h.companyName && byName.get(String(h.companyName).toUpperCase()));
@@ -442,6 +470,48 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         </div>
       </div>
 
+      {isDirectEquity && !isSubPortfolio && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Users className="size-4 text-muted-foreground" />
+            <Select value={localScope} onValueChange={(value) => {
+              setLocalScope(value);
+              setSelectedSnapshotId(null);
+              setSectorFilter("all");
+            }}>
+              <SelectTrigger className="w-[240px]" data-testid="select-direct-stocks-scope">
+                <SelectValue placeholder="View as..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Whole family — everything</SelectItem>
+                {familyGroups.map((group: any) => (
+                  <SelectItem key={group.id} value={`group:${group.id}`}>{group.name}</SelectItem>
+                ))}
+                {(entitiesList || []).map((entity: any) => (
+                  <SelectItem key={entity.id} value={`entity:${entity.id}`}>{entity.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="ml-auto flex items-center rounded-md border border-border overflow-hidden">
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("list")}
+              data-testid="button-direct-stocks-view-list"
+            >
+              <List className="size-3.5" /> List
+            </button>
+            <button
+              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "portfolios" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              onClick={() => setViewMode("portfolios")}
+              data-testid="button-direct-stocks-view-portfolios"
+            >
+              <LayoutGrid className="size-3.5" /> Portfolios
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Snapshot Selector */}
       {(snapshots || []).length > 0 && (
         <Card>
@@ -462,7 +532,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               {activeSnapshot && (
                 <>
                   <Badge variant="outline" className="font-mono text-xs" data-private>
-                    {formatCurrencyPlain(totalCurrentValue, portfolioCurrency)}{globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
+                    {formatCurrencyPlain(totalCurrentValue, portfolioCurrency)}
+                    {localScopeActive ? ` — ${localEntityFilter.label}` : globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
                   {(() => {
                     const live = (holdings || []).filter((h: any) => h.livePriced).length;
@@ -543,27 +614,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   <AlertTriangle className="mr-1 h-3.5 w-3.5" /> Needs Review
                 </Button>
               )}
-              <div className="ml-auto flex rounded-md border border-border overflow-hidden">
-                <button
-                  className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                  onClick={() => setViewMode("chevron")}
-                  data-testid="button-de-view-chevron"
-                >
-                  <List className="size-3.5" /> Sections
-                </button>
-                <button
-                  className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-                  onClick={() => setViewMode("flat")}
-                  data-testid="button-de-view-flat"
-                >
-                  <LayoutGrid className="size-3.5" /> Detailed
-                </button>
-              </div>
             </div>
 
             {loadingHoldings ? (
               <Skeleton className="h-[400px] w-full rounded-lg" />
-            ) : filteredHoldings.length > 0 && viewMode === "chevron" ? (
+            ) : filteredHoldings.length > 0 && viewMode === "list" ? (
               <Card>
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
