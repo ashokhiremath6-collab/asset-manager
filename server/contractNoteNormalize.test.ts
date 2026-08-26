@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   chunkPdfPages,
   extractKotakDetailedTrades,
+  extractKotakEquitySummary,
   mergeParsedChunks,
   normalizeParsedTrades,
   reconcileTradesWithEquitySummary,
@@ -34,6 +35,38 @@ test("Kotak detail rows are extracted one physical fill at a time", () => {
   assert.equal(rows[0].isin, "INF174KA1LV5");
   assert.equal(rows[1].isin, "INE256C01024");
   assert.equal(rows[1].netAmount, 7052.54);
+});
+
+test("Kotak Equity Segment Summary is read from printed rows, not duplicate model variants", () => {
+  const text = [
+    "KOTAK SECURITIES LTD.",
+    "Equity Segment Summary",
+    "Security Description BUY SELL",
+    "KOTAKMAMC - KO 2,580 1,119.8700 0.0112 1,119.8812 28,89,293.50 2,580 28,89,293.50",
+    "TRIVENI ENGINEE 10,000 294.0305 0.2940 293.7365 29,37,364.61 -10,000 -29,37,364.61",
+    "Exch Order",
+    "NSE 1200000067925964 15:29:15408034651 15:29:15 KOTAKMAMC - KOTAKLIQ B 2,580 1,119.8700 0.0112 1,119.8812 28,89,293.50",
+    "NSE 1300000067808020 15:06:49607695726 15:06:49 TRIVENI ENGINEERING S 4,000 294.1500 0.2941 293.8559 -11,75,423.60",
+    "NSE 1300000067808020 15:06:49607695727 15:06:49 TRIVENI ENGINEERING S 6,000 294.1500 0.2941 293.8559 -17,63,135.40",
+    "INF174KA1LV5",
+    "INE256C01024",
+  ].join("\n");
+  const summary = extractKotakEquitySummary(text);
+
+  assert.equal(summary.length, 2);
+  assert.deepEqual(
+    summary.map((row) => [row.buyQuantity, row.sellQuantity, row.isin]),
+    [
+      [2580, 0, "INF174KA1LV5"],
+      [0, 10000, "INE256C01024"],
+    ],
+  );
+  const detail = normalizeParsedTrades(extractKotakDetailedTrades(text, { equitySummary: summary }));
+  const reconciled = reconcileTradesWithEquitySummary(detail.trades, summary);
+  assert.equal(reconciled.trades.length, 3);
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(reconciled.verifiedTradeCount, 3);
+  assert.ok(reconciled.trades.every((trade) => trade.needsReview !== true));
 });
 
 test("large PDF text is split into bounded chunks", () => {

@@ -1284,6 +1284,43 @@ function contractSecurityKey(value: unknown): string {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 }
 
+export function extractKotakEquitySummary(text: string): Record<string, unknown>[] {
+  if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
+  const start = text.indexOf("Equity Segment Summary");
+  const end = text.indexOf("Exch Order", start);
+  if (start < 0 || end <= start) return [];
+  const summaryBlock = text.slice(start, end);
+  const rowPattern =
+    /^(.+?)\s+([\d,]+)\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d{2})\s+(-?[\d,]+)\s+(-?[\d,]+\.\d{2})$/gm;
+  const rows = [...summaryBlock.matchAll(rowPattern)].map((match) => {
+    const [, name, quantity, , , , , netQuantity, netObligation] = match;
+    const absoluteQuantity = parseContractNumber(quantity);
+    const signedNetQuantity = parseContractNumber(netQuantity);
+    return {
+      name: name.trim(),
+      originalName: name.trim(),
+      symbol: contractSecurityKey(name).split(" ")[0] || null,
+      buyQuantity: signedNetQuantity > 0 ? absoluteQuantity : 0,
+      sellQuantity: signedNetQuantity < 0 ? absoluteQuantity : 0,
+      rawSourceText: match[0],
+      rawIdentifiers: {
+        netQuantity: signedNetQuantity,
+        netObligation: parseContractNumber(netObligation),
+        deterministicExtractor: "KOTAK_EQUITY_SUMMARY_V1",
+      },
+    };
+  });
+  const standaloneIsins = Array.from(new Set(
+    (text.slice(end).match(/(?:^|\s)(IN[EF][A-Z0-9]{9})(?=\s|$)/gm) || [])
+      .map((value) => value.trim().toUpperCase())
+      .filter(isValidIsin),
+  ));
+  return rows.map((row, index) => ({
+    ...row,
+    isin: standaloneIsins[index] || null,
+  }));
+}
+
 /**
  * Kotak's text PDF has one physical fill per line with stable order/trade IDs.
  * Prefer these deterministic rows over a shorter AI response; never construct
@@ -1540,6 +1577,13 @@ export async function parseContractNoteFile(
     throw new Error("The document had no readable pages or rows. Nothing was imported.");
   }
   const parsed = mergeParsedChunks(parsedChunks);
+  const deterministicKotakSummary = sourceFormat === "pdf"
+    ? extractKotakEquitySummary(extractedPdfText)
+    : [];
+  if (deterministicKotakSummary.length > 0) {
+    parsed.equitySummary = deterministicKotakSummary;
+    sourceMetadata.deterministicSummaryRows = deterministicKotakSummary.length;
+  }
   const deterministicPdfTrades = sourceFormat === "pdf"
     ? extractKotakDetailedTrades(extractedPdfText, parsed)
     : [];

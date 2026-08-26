@@ -49,7 +49,7 @@ When a broker PDF exposes deterministic physical fill rows with stable order/tra
 
 **Why:** Kotak multi-page notes can contain dozens of clean detail rows while the model returns only the first few without signaling truncation.
 
-**How to apply:** Parse and deduplicate the physical rows by broker IDs, preserve one ledger row per fill, and use summary/model data only to enrich identity. Never split or invent fills from a summary total.
+**How to apply:** Parse and deduplicate the physical rows by broker IDs, preserve one ledger row per fill, and use printed broker summary rows (not duplicate model variants) to reconcile quantities and enrich identity. Never split or invent fills from a summary total.
 
 A mirrored BUY/SELL summary total may be corrected to a one-sided note only when multiple distinct verbatim rows each contain their own unique broker trade ID and explicitly prove the same side and quantity.
 
