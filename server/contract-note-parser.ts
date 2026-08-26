@@ -1276,6 +1276,94 @@ export function mergeParsedChunks(parsedChunks: Record<string, unknown>[]): Reco
   };
 }
 
+function parseContractNumber(value: string): number {
+  return Number(value.replace(/,/g, ""));
+}
+
+function contractSecurityKey(value: unknown): string {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+}
+
+/**
+ * Kotak's text PDF has one physical fill per line with stable order/trade IDs.
+ * Prefer these deterministic rows over a shorter AI response; never construct
+ * fills from summary totals.
+ */
+export function extractKotakDetailedTrades(
+  text: string,
+  parsed: Record<string, unknown> = {},
+): Record<string, unknown>[] {
+  if (!/KOTAK SECURITIES LTD/i.test(text)) return [];
+  const rowPattern =
+    /^(NSE|BSE)\s+(\d+)\s+(\d{2}:\d{2}:\d{2})(\d{8,})\s+(\d{2}:\d{2}:\d{2})\s+(.+?)\s+([BS])\s+([\d,]+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+(-?[\d,]+\.\d+)$/gm;
+  const identityRows = [
+    ...(Array.isArray(parsed.equitySummary) ? parsed.equitySummary : []),
+    ...(Array.isArray(parsed.equitySegmentSummary) ? parsed.equitySegmentSummary : []),
+    ...(Array.isArray(parsed.summarySecurities) ? parsed.summarySecurities : []),
+    ...(Array.isArray(parsed.trades) ? parsed.trades : []),
+  ] as Record<string, unknown>[];
+  const identityFor = (name: string) => {
+    const key = contractSecurityKey(name);
+    const firstToken = key.split(" ")[0];
+    return identityRows.find((row) => {
+      const candidate = contractSecurityKey(row.name || row.originalName || row.symbol);
+      const candidateFirst = candidate.split(" ")[0];
+      return candidate === key ||
+        (firstToken.length >= 5 && candidateFirst === firstToken) ||
+        (candidate.length >= 8 && (candidate.startsWith(key) || key.startsWith(candidate)));
+    });
+  };
+
+  const rows: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(rowPattern)) {
+    const [
+      rawSourceText,
+      exchange,
+      orderId,
+      orderTime,
+      tradeId,
+      tradeTime,
+      originalName,
+      side,
+      quantity,
+      grossPrice,
+      brokeragePerUnit,
+      netRate,
+      netAmount,
+    ] = match;
+    const dedupKey = `${exchange}:${orderId}:${tradeId}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    const identity = identityFor(originalName);
+    rows.push({
+      name: originalName,
+      originalName,
+      action: side === "B" ? "BUY" : "SELL",
+      quantity: parseContractNumber(quantity),
+      price: parseContractNumber(grossPrice),
+      netAmount: Math.abs(parseContractNumber(netAmount)),
+      charges: parseContractNumber(brokeragePerUnit) * parseContractNumber(quantity),
+      exchange,
+      orderId,
+      tradeId,
+      isin: identity?.isin || null,
+      symbol: identity?.symbol || null,
+      series: identity?.series || null,
+      confidence: 1,
+      rawSourceText,
+      rawIdentifiers: {
+        orderTime,
+        tradeTime,
+        brokeragePerUnit: parseContractNumber(brokeragePerUnit),
+        netRate: parseContractNumber(netRate),
+        deterministicExtractor: "KOTAK_DETAIL_ROW_V1",
+      },
+    });
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------------------
 // Shared parse-and-normalize logic
 // ---------------------------------------------------------------------------
@@ -1366,6 +1454,7 @@ export async function parseContractNoteFile(
 
   let sourceFormat: ContractNoteParseResult["sourceFormat"] = "unknown";
   let rawTextDigest: string | null = null;
+  let extractedPdfText = "";
   let sourceMetadata: Record<string, unknown> = {};
   const parsedChunks: Record<string, unknown>[] = [];
 
@@ -1389,6 +1478,7 @@ export async function parseContractNoteFile(
   if (isPdf) {
     sourceFormat = "pdf";
     const pdf = await extractPdfText(buffer);
+    extractedPdfText = pdf.text;
     if (pdf.pageCount > 100) {
       throw new Error(
         `This PDF has ${pdf.pageCount} pages. For safety, upload a broker CSV/XLS/XLSX export ` +
@@ -1450,6 +1540,15 @@ export async function parseContractNoteFile(
     throw new Error("The document had no readable pages or rows. Nothing was imported.");
   }
   const parsed = mergeParsedChunks(parsedChunks);
+  const deterministicPdfTrades = sourceFormat === "pdf"
+    ? extractKotakDetailedTrades(extractedPdfText, parsed)
+    : [];
+  const modelTradeCount = Array.isArray(parsed.trades) ? parsed.trades.length : 0;
+  if (deterministicPdfTrades.length > modelTradeCount) {
+    parsed.trades = deterministicPdfTrades;
+    sourceMetadata.deterministicDetailRows = deterministicPdfTrades.length;
+    sourceMetadata.modelDetailRowsReplaced = modelTradeCount;
+  }
   const normalized = normalizeParsedTrades(parsed.trades);
   const reconciled = reconcileTradesWithEquitySummary(normalized.trades, parsed.equitySummary);
   const warnings = [...normalized.warnings, ...reconciled.warnings];

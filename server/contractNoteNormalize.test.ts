@@ -8,10 +8,33 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   chunkPdfPages,
+  extractKotakDetailedTrades,
   mergeParsedChunks,
   normalizeParsedTrades,
   reconcileTradesWithEquitySummary,
 } from "./contract-note-parser";
+
+test("Kotak detail rows are extracted one physical fill at a time", () => {
+  const text = [
+    "KOTAK SECURITIES LTD.",
+    "NSE 1200000067925964 15:29:15408034651 15:29:15 KOTAKMAMC - KOTAKLIQ B 2,580 1,119.8700 0.0112 1,119.8812 28,89,293.50",
+    "NSE 1300000067808020 15:06:49607695726 15:06:49 TRIVENI ENGINEERING S 24 294.1500 0.2941 293.8559 -7,052.54",
+    "NSE 1300000067808020 15:06:49607695727 15:06:49 TRIVENI ENGINEERING S 17 294.1500 0.2941 293.8559 -4,995.55",
+  ].join("\n");
+  const rows = extractKotakDetailedTrades(text, {
+    equitySummary: [
+      { name: "KOTAKMAMC - KO", symbol: "KOTAKMAMC", isin: "INF174KA1LV5" },
+      { name: "TRIVENI ENGINEE", symbol: "TRIVENI", isin: "INE256C01024" },
+    ],
+  });
+
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((row) => row.quantity), [2580, 24, 17]);
+  assert.deepEqual(rows.map((row) => row.tradeId), ["408034651", "607695726", "607695727"]);
+  assert.equal(rows[0].isin, "INF174KA1LV5");
+  assert.equal(rows[1].isin, "INE256C01024");
+  assert.equal(rows[1].netAmount, 7052.54);
+});
 
 test("large PDF text is split into bounded chunks", () => {
   const pages = Array.from(

@@ -45,6 +45,12 @@ Model extraction must never treat a token-limited response as complete.
 
 **How to apply:** Keep chunks bounded, inspect completion reasons, and recursively split/retry truncated or incomplete JSON. Show extracted, reviewable, and selected counts separately in the review UI.
 
+When a broker PDF exposes deterministic physical fill rows with stable order/trade IDs, those rows outrank a shorter valid-looking model response.
+
+**Why:** Kotak multi-page notes can contain dozens of clean detail rows while the model returns only the first few without signaling truncation.
+
+**How to apply:** Parse and deduplicate the physical rows by broker IDs, preserve one ledger row per fill, and use summary/model data only to enrich identity. Never split or invent fills from a summary total.
+
 A mirrored BUY/SELL summary total may be corrected to a one-sided note only when multiple distinct verbatim rows each contain their own unique broker trade ID and explicitly prove the same side and quantity.
 
 **Why:** Some broker summary tables repeat one total into both extracted columns, but equal BUY/SELL totals can also represent a genuine same-day round trip. Detailed source rows must independently disambiguate the two cases.
