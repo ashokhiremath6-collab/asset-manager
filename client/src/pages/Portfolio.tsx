@@ -28,6 +28,7 @@ import {
 } from "@shared/snapshot-date";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { filterSnapshotsForEntityScope } from "@/lib/snapshot-scope";
+import { selectNewestDirectEquityHoldings } from "@/lib/direct-equity-consolidation";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -124,11 +125,15 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     () => (familyGroupData?.groups || []).slice().sort((a: any, b: any) => a.displayOrder - b.displayOrder),
     [familyGroupData],
   );
+  const consolidatedFamilyGroup = familyGroups.find((group: any) => group.isConsolidated);
+  const effectiveLocalScope = localScope === "all" && consolidatedFamilyGroup
+    ? `group:${consolidatedFamilyGroup.id}`
+    : localScope;
   const localEntityFilter = useMemo(
-    () => resolveEntitySelection(localScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
-    [localScope, entitiesList, familyGroups, familyGroupData],
+    () => resolveEntitySelection(effectiveLocalScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
+    [effectiveLocalScope, entitiesList, familyGroups, familyGroupData],
   );
-  const localScopeActive = isDirectEquity && localScope !== "all";
+  const localScopeActive = isDirectEquity && effectiveLocalScope !== "all";
   const matchesSelectedName = (name: string | null | undefined) =>
     globalEntityFilter.matchesName(name) && (!localScopeActive || localEntityFilter.matchesName(name));
 
@@ -158,63 +163,44 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const { data: consolidatedHoldings, isLoading: loadingConsolidatedHoldings } = useQuery({
     queryKey: [
       "direct-equity-consolidated-holdings",
-      localScope,
+      effectiveLocalScope,
       globalEntityFilter.isActive ? globalEntityFilter.label : "all",
       (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY").map((p: any) => p.id).join(","),
       familyGroups.map((g: any) => g.id).join(","),
     ],
     queryFn: async () => {
       const directPortfolios = (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY");
-      const scopes: Array<{
-        label: string;
-        matchesId: (id: string | null | undefined) => boolean;
-        matchesName: (name: string | null | undefined) => boolean;
-      }> = localScopeActive
-        ? [{ label: localEntityFilter.label, matchesId: localEntityFilter.matchesId, matchesName: localEntityFilter.matchesName }]
-        : globalEntityFilter.isActive
-          ? [{ label: globalEntityFilter.label, matchesId: globalEntityFilter.matchesId, matchesName: globalEntityFilter.matchesName }]
-          : familyGroups
-              .filter((group: any) => !group.isConsolidated)
-              .map((group: any) => {
-                const scope = resolveEntitySelection(`group:${group.id}`, entitiesList || [], familyGroups, familyGroupData?.members || []);
-                return { label: group.name, matchesId: scope.matchesId, matchesName: scope.matchesName };
-              });
-
-      const effectiveScopes = scopes.length > 0
-        ? scopes
-        : [{ label: "Whole family", matchesId: () => true, matchesName: () => true }];
-      const collected: any[] = [];
-
+      const candidates: any[] = [];
       for (const directPortfolio of directPortfolios) {
         const portfolioSnapshots = sortSnapshotsByStatementDate(
           directPortfolio.id === portfolioId && snapshots
             ? snapshots as any[]
             : await api.getPortfolioSnapshots(directPortfolio.id),
         );
-        for (const scope of effectiveScopes) {
-          const eligible = filterSnapshotsForEntityScope(portfolioSnapshots, true, scope.matchesName);
-          const selected = eligible[0];
-          if (!selected) continue;
-          const snapshotHoldings = directPortfolio.id === portfolioId && selected.id === activeSnapshotId && holdings
+        for (const snapshot of portfolioSnapshots) {
+          const snapshotHoldings = directPortfolio.id === portfolioId && snapshot.id === activeSnapshotId && holdings
             ? holdings
-            : await api.getSnapshotHoldings(selected.id);
-          for (const holding of snapshotHoldings || []) {
-            const inScope = scope.matchesId(holding.entityId) || scope.matchesName(holding.entityName);
-            const inGlobalScope = globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName);
-            if (!inScope || !inGlobalScope) continue;
-            collected.push({
-              ...holding,
-              portfolioId: directPortfolio.id,
-              portfolioName: directPortfolio.name,
-              snapshotId: selected.id,
-              snapshotDate: selected.asOfDate,
-              scopeLabel: holding.entityName || scope.label,
-            });
-          }
+            : await api.getSnapshotHoldings(snapshot.id);
+          candidates.push({
+            snapshotId: snapshot.id,
+            snapshotDate: snapshot.asOfDate,
+            snapshotCreatedAt: snapshot.createdAt,
+            portfolioId: directPortfolio.id,
+            portfolioName: directPortfolio.name,
+            holdings: snapshotHoldings || [],
+          });
         }
       }
 
-      return Array.from(new Map(collected.map((holding: any) => [holding.id, holding])).values());
+      return selectNewestDirectEquityHoldings(candidates, (holding: any) => {
+        const inLocalScope = !localScopeActive ||
+          localEntityFilter.matchesId(holding.entityId) ||
+          localEntityFilter.matchesName(holding.entityName);
+        const inGlobalScope =
+          globalEntityFilter.matchesId(holding.entityId) ||
+          globalEntityFilter.matchesName(holding.entityName);
+        return inLocalScope && inGlobalScope;
+      });
     },
     enabled: isDirectEquity && !isSubPortfolio && !!allPortfolios && !!entitiesList && !!familyGroupData,
     staleTime: 60_000,
@@ -565,7 +551,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <Users className="size-4 text-muted-foreground" />
-            <Select value={localScope} onValueChange={(value) => {
+            <Select value={effectiveLocalScope} onValueChange={(value) => {
               setLocalScope(value);
               setSelectedSnapshotId(null);
               setSectorFilter("all");
@@ -574,7 +560,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <SelectValue placeholder="View as..." />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Whole family — everything</SelectItem>
                 {familyGroups.map((group: any) => (
                   <SelectItem key={group.id} value={`group:${group.id}`}>{group.name}</SelectItem>
                 ))}
