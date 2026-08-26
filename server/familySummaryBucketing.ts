@@ -72,6 +72,23 @@ export function makeResolveGroupForName(
 export const normalizeEntityName = (s: string | null | undefined): string =>
   (s ?? "").trim().toUpperCase();
 
+/**
+ * Identity used when suppressing duplicate portfolio slices in one family
+ * branch. Entity ownership is part of the identity: a shared register and an
+ * entity-owned portfolio may legitimately have the same display name and must
+ * both survive.
+ */
+export function familyPortfolioSliceKey(
+  groupId: string,
+  portfolio: { type: string; name: string; entityId?: string | null },
+): string {
+  const entityPart = portfolio.type === "MUTUAL_FUND" ? "" : (portfolio.entityId || "");
+  // Keep slice markers separate from the route's whole-portfolio cross-path
+  // marker. A distributed shared register must not collide with its own
+  // fallback-group slice.
+  return `slice:${groupId}:${portfolio.type}:${portfolio.name.trim().toLowerCase()}:${entityPart}`;
+}
+
 export function makeFreeTextNameMatcher(
   selectedNames: Set<string> | null,
   knownNames: Set<string>,

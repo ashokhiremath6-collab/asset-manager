@@ -50,7 +50,7 @@ import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
-import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName } from "./familySummaryBucketing";
+import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
 import { getThemeTemplate, AVAILABLE_SECTORS, SECTOR_TEMPLATES } from "./sector-templates";
 import { buildMfLiveNavOverlay, computeMfLiveDelta, isAmfiNavDateStale, parseAmfiDate } from "./mfLiveNav";
@@ -16002,9 +16002,10 @@ Respond with ONLY valid JSON:
                 if (!chunk.value) continue;
                 const gd = groupData.get(gId);
                 if (!gd) continue;
-                // Dedup: one slice per (group, type, portfolioName) — prevents double-count
-                // when the same portfolio is imported by multiple user accounts in the tenant.
-                const sliceKey = `${gId}:${p.type}:${p.name.trim().toLowerCase()}`;
+                // Dedup only within the same ownership scope. A shared register
+                // and an entity-owned portfolio can have the same display name;
+                // treating them as one silently drops the entity portfolio.
+                const sliceKey = familyPortfolioSliceKey(gId, p);
                 if (seenPortfolioKey.has(sliceKey)) continue;
                 seenPortfolioKey.add(sliceKey);
 

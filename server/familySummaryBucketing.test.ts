@@ -17,6 +17,7 @@ import {
   sumBucketedValues,
   makeFreeTextNameMatcher,
   normalizeEntityName,
+  familyPortfolioSliceKey,
 } from "./familySummaryBucketing";
 
 // ── Fixture mirroring the route's data shapes ────────────────────────────────
@@ -253,4 +254,45 @@ test("makeFreeTextNameMatcher applies the summary fallback rule to dashboard fil
   assert.equal(secondary("Supriya Hiremath"), true);
   assert.equal(secondary("Astec Crop Care"), false); // unknown free text stays with the primary group
   assert.equal(secondary(""), false);
+});
+
+test("same-name direct-equity portfolios remain distinct across ownership scopes", () => {
+  const shared = familyPortfolioSliceKey(PRIMARY_GROUP, {
+    type: "DIRECT_EQUITY",
+    name: "Direct Equity",
+    entityId: null,
+  });
+  const owned = familyPortfolioSliceKey(PRIMARY_GROUP, {
+    type: "DIRECT_EQUITY",
+    name: "Direct Equity",
+    entityId: "ent-1",
+  });
+  assert.notEqual(shared, owned,
+    "a small shared-register slice must not suppress the entity-owned portfolio");
+});
+
+test("same-name portfolios still deduplicate within one ownership scope", () => {
+  assert.equal(
+    familyPortfolioSliceKey(PRIMARY_GROUP, {
+      type: "DIRECT_EQUITY",
+      name: " Direct Equity ",
+      entityId: "ent-1",
+    }),
+    familyPortfolioSliceKey(PRIMARY_GROUP, {
+      type: "DIRECT_EQUITY",
+      name: "direct equity",
+      entityId: "ent-1",
+    }),
+  );
+});
+
+test("a distributed portfolio slice cannot collide with its whole-portfolio marker", () => {
+  const p = {
+    type: "DIRECT_EQUITY",
+    name: "Direct Equity",
+    entityId: null,
+  };
+  const wholePortfolioMarker =
+    `${PRIMARY_GROUP}:${p.type}:${p.name.trim().toLowerCase()}:`;
+  assert.notEqual(familyPortfolioSliceKey(PRIMARY_GROUP, p), wholePortfolioMarker);
 });
