@@ -129,6 +129,8 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const effectiveLocalScope = localScope === "all" && consolidatedFamilyGroup
     ? `group:${consolidatedFamilyGroup.id}`
     : localScope;
+  const isLocalConsolidatedScope = !!consolidatedFamilyGroup &&
+    effectiveLocalScope === `group:${consolidatedFamilyGroup.id}`;
   const localEntityFilter = useMemo(
     () => resolveEntitySelection(effectiveLocalScope, entitiesList || [], familyGroups, familyGroupData?.members || []),
     [effectiveLocalScope, entitiesList, familyGroups, familyGroupData],
@@ -196,7 +198,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         const inLocalScope = !localScopeActive ||
           localEntityFilter.matchesId(holding.entityId) ||
           localEntityFilter.matchesName(holding.entityName);
-        const inGlobalScope =
+        // An explicit consolidated selection is the all-branches view. Do not
+        // intersect it with the sidebar's current branch, or it collapses back
+        // to the same result as that branch.
+        const inGlobalScope = isLocalConsolidatedScope ||
           globalEntityFilter.matchesId(holding.entityId) ||
           globalEntityFilter.matchesName(holding.entityName);
         return inLocalScope && inGlobalScope;
