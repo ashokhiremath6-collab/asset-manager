@@ -128,7 +128,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
                 value={entityId || "__none__"}
                 onValueChange={(v) => {
                   setEntityId(v === "__none__" ? "" : v);
-                  setHoldingId("");
+                  if (action === "SELL") setHoldingId("");
                 }}
               >
                 <SelectTrigger data-testid={`select-${testIdPrefix}-entity`}>

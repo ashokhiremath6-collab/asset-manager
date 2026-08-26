@@ -4624,22 +4624,41 @@ export async function registerRoutes(
     }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
 
     if (action === "BUY") {
-      const nm = typeof name === "string" ? name.trim() : "";
+      const requestedName = typeof name === "string" ? name.trim() : "";
       // Match an existing line by id, or by name/ticker (case-insensitive).
-      const existing = holdingId
+      const selectedHolding = holdingId
         ? holdings.find(h => h.id === holdingId)
-        : holdings.find(h =>
+        : null;
+      const sameSecurity = (candidate: typeof holdings[number], reference: typeof holdings[number]) => {
+        if (candidate.isin && reference.isin) return candidate.isin === reference.isin;
+        if (candidate.ticker && reference.ticker) {
+          return candidate.ticker.toLowerCase() === reference.ticker.toLowerCase() &&
+            (!candidate.exchange || !reference.exchange || candidate.exchange === reference.exchange) &&
+            (!candidate.series || !reference.series || candidate.series === reference.series);
+        }
+        return candidate.companyName?.toLowerCase() === reference.companyName?.toLowerCase();
+      };
+      let existing = selectedHolding || holdings.find(h =>
             (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
-            ((nm && h.companyName?.toLowerCase() === nm.toLowerCase()) ||
+            ((requestedName && h.companyName?.toLowerCase() === requestedName.toLowerCase()) ||
               (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase())));
+      if (
+        existing &&
+        entityId &&
+        (existing.entityId || portfolio!.entityId || null) !== entityId
+      ) {
+        // For BUY, a selected holding identifies the security, not the owner.
+        // Add to the chosen entity's matching line, or create an entity-specific
+        // line from the selected security without mutating the original owner.
+        existing = holdings.find(h =>
+          (h.entityId || portfolio!.entityId || null) === entityId &&
+          sameSecurity(h, selectedHolding!));
+      }
+      const nm = requestedName || selectedHolding?.companyName?.trim() || "";
       if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return null; }
       // A brand-new line with no price would be valued at zero forever — reject.
       if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return null; }
       if (existing) {
-        const existingEntityId = existing.entityId || portfolio!.entityId || null;
-        if (entityId && existingEntityId !== entityId) {
-          res.status(400).json({ message: "Selected holding does not belong to the chosen entity" }); return null;
-        }
         const newQty = (existing.quantity || 0) + qty;
         const unitPx = px ?? existing.marketPrice ?? existing.avgCost ?? 0;
         const newPurchase = (existing.purchaseValue || 0) + qty * (px ?? existing.avgCost ?? unitPx);
@@ -4672,7 +4691,12 @@ export async function registerRoutes(
       } else {
         const value = px != null ? qty * px : null;
         await storage.createHolding({
-          snapshotId: snapshot.id, companyName: nm, ticker: ticker || null,
+          snapshotId: snapshot.id,
+          companyName: nm,
+          ticker: ticker || selectedHolding?.ticker || null,
+          isin: selectedHolding?.isin || null,
+          exchange: selectedHolding?.exchange || null,
+          series: selectedHolding?.series || null,
           quantity: qty, avgCost: px, marketPrice: px,
           purchaseValue: value, currentValue: value, gainValue: value != null ? 0 : null, gainPct: value != null ? 0 : null,
           // Always inherit the portfolio currency — mixed currencies would corrupt snapshot totals.
@@ -4686,7 +4710,7 @@ export async function registerRoutes(
           portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
           entityId: entityId || portfolio!.entityId || null,
           entityName: await resolveEntityName(entityId || portfolio!.entityId),
-          action: "BUY", name: nm, ticker: ticker || null,
+          action: "BUY", name: nm, ticker: ticker || selectedHolding?.ticker || null,
           assetType: ledgerAssetType, quantity: qty, price: px,
           amount: px != null ? qty * px : null,
           currency: ledgerCurrency, tradeDate: todayIso,
