@@ -52,6 +52,8 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
     queryFn: () => api.getSnapshotHoldings(latestSnap.id),
     enabled: open && !!latestSnap?.id,
   });
+  const visibleHoldings = (holdings || []).filter((holding) =>
+    !entityId || holding.entityId === entityId);
 
   const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); setEntityId(""); };
 
@@ -74,7 +76,7 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
       quantity: Number(quantity),
       price: price.trim() === "" ? null : Number(price),
       tradeDate: canonicalTradeDate || undefined,
-      entityId: (action === "BUY" && !holdingId && entityId) ? entityId : undefined,
+      entityId: entityId || undefined,
     }),
     onSuccess: () => {
       queryClient.invalidateQueries();
@@ -119,7 +121,29 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
               </Select>
             </div>
           )}
-          {action === "SELL" || (action === "BUY" && (holdings || []).length > 0) ? (
+          {(entities || []).length > 0 && (
+            <div>
+              <Label>Family member <span className="text-muted-foreground font-normal">(optional)</span></Label>
+              <Select
+                value={entityId || "__none__"}
+                onValueChange={(v) => {
+                  setEntityId(v === "__none__" ? "" : v);
+                  setHoldingId("");
+                }}
+              >
+                <SelectTrigger data-testid={`select-${testIdPrefix}-entity`}>
+                  <SelectValue placeholder="Choose entity" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">— No specific entity —</SelectItem>
+                  {(entities || []).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(e => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {action === "SELL" || (action === "BUY" && visibleHoldings.length > 0) ? (
             <div>
               <Label>{action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}</Label>
               <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
@@ -143,8 +167,8 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
                             New holding…
                           </CommandItem>
                         )}
-                        {(holdings || []).slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
-                          <CommandItem key={h.id} value={`${h.companyName} ${h.id}`} onSelect={() => { setHoldingId(h.id); setName(""); setPickerOpen(false); }}>
+                        {visibleHoldings.slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
+                          <CommandItem key={h.id} value={`${h.companyName} ${h.id}`} onSelect={() => { setHoldingId(h.id); setEntityId(h.entityId || ""); setName(""); setPickerOpen(false); }}>
                             <Check className={cn("mr-2 h-4 w-4", holdingId === h.id ? "opacity-100" : "opacity-0")} />
                             <span className="truncate">{h.companyName}{h.quantity ? ` (${h.quantity})` : ""}</span>
                           </CommandItem>
@@ -160,20 +184,6 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
             <div>
               <Label>{nameLabel}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. HDFC Bank" data-testid={`input-${testIdPrefix}-name`} />
-            </div>
-          )}
-          {action === "BUY" && !holdingId && (entities || []).length > 0 && (
-            <div>
-              <Label>Entity <span className="text-muted-foreground font-normal">(optional)</span></Label>
-              <Select value={entityId || "__none__"} onValueChange={(v) => setEntityId(v === "__none__" ? "" : v)}>
-                <SelectTrigger data-testid={`select-${testIdPrefix}-entity`}><SelectValue placeholder="Who owns this holding?" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">— No specific entity —</SelectItem>
-                  {(entities || []).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(e => (
-                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">

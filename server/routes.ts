@@ -4563,6 +4563,10 @@ export async function registerRoutes(
     const px = price != null && price !== "" ? Number(price) : null;
     if (!isFinite(qty) || qty <= 0) { res.status(400).json({ message: "quantity must be a positive number" }); return; }
     if (px != null && (!isFinite(px) || px < 0)) { res.status(400).json({ message: "price must be a non-negative number" }); return; }
+    const tenantEntities = entityId ? await storage.getEntities(undefined, tenantId) : [];
+    if (entityId && !tenantEntities.some(e => e.id === entityId)) {
+      res.status(400).json({ message: "Invalid entity for this workspace" }); return;
+    }
 
     // Trade date in Indian time (IST), not UTC — FY grouping (Apr–Mar) depends on it.
     // An optional backdated tradeDate (YYYY-MM-DD) is accepted; it must not be in the future.
@@ -4624,11 +4628,18 @@ export async function registerRoutes(
       // Match an existing line by id, or by name/ticker (case-insensitive).
       const existing = holdingId
         ? holdings.find(h => h.id === holdingId)
-        : holdings.find(h => (nm && h.companyName?.toLowerCase() === nm.toLowerCase()) || (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase()));
+        : holdings.find(h =>
+            (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
+            ((nm && h.companyName?.toLowerCase() === nm.toLowerCase()) ||
+              (ticker && h.ticker && h.ticker.toLowerCase() === String(ticker).toLowerCase())));
       if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return null; }
       // A brand-new line with no price would be valued at zero forever — reject.
       if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return null; }
       if (existing) {
+        const existingEntityId = existing.entityId || portfolio!.entityId || null;
+        if (entityId && existingEntityId !== entityId) {
+          res.status(400).json({ message: "Selected holding does not belong to the chosen entity" }); return null;
+        }
         const newQty = (existing.quantity || 0) + qty;
         const unitPx = px ?? existing.marketPrice ?? existing.avgCost ?? 0;
         const newPurchase = (existing.purchaseValue || 0) + qty * (px ?? existing.avgCost ?? unitPx);
@@ -4659,10 +4670,6 @@ export async function registerRoutes(
           currency: ledgerCurrency, tradeDate: todayIso,
         };
       } else {
-        if (entityId) {
-          const tenantEntities = await storage.getEntities(undefined, tenantId);
-          if (!tenantEntities.some(e => e.id === entityId)) { res.status(400).json({ message: "Invalid entity for this workspace" }); return null; }
-        }
         const value = px != null ? qty * px : null;
         await storage.createHolding({
           snapshotId: snapshot.id, companyName: nm, ticker: ticker || null,
@@ -4688,6 +4695,10 @@ export async function registerRoutes(
     } else {
       const existing = holdings.find(h => h.id === holdingId);
       if (!existing) { res.status(404).json({ message: "Holding to sell not found in the latest snapshot" }); return null; }
+      const existingEntityId = existing.entityId || portfolio!.entityId || null;
+      if (entityId && existingEntityId !== entityId) {
+        res.status(400).json({ message: "Selected holding does not belong to the chosen entity" }); return null;
+      }
       if (qty > (existing.quantity || 0)) { res.status(400).json({ message: `Cannot sell ${qty}: only ${existing.quantity} held` }); return null; }
       // Capture cost basis BEFORE mutating/deleting the holding.
       const avgCostAtSale = existing.avgCost ?? (existing.purchaseValue != null && existing.quantity ? existing.purchaseValue / existing.quantity : null);
