@@ -247,8 +247,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
         !trade.needsReview &&
         acceptedDocumentType &&
         p.documentConfidence != null &&
-        p.documentConfidence >= 0.8 &&
-        p.summaryReconciliationComplete !== false
+        p.documentConfidence >= 0.8
       ));
       setNoteNumber(p.noteNumber || "");
       setTradeDate(p.tradeDate || "");
@@ -315,8 +314,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               !!trade.needsReview ||
               !["CONTRACT_NOTE", "STATEMENT_OF_TRADES"].includes(parsed.documentType || "") ||
               parsed.documentConfidence == null ||
-              parsed.documentConfidence < 0.8 ||
-              parsed.summaryReconciliationComplete === false)
+              parsed.documentConfidence < 0.8)
             .map((trade) => trade.rowId),
           holdingLinks: Object.entries(holdingLinks)
             .filter(([rowId]) => chosenRowIds.has(rowId))

@@ -155,6 +155,71 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     enabled: !!activeSnapshotId,
   });
 
+  const { data: consolidatedHoldings, isLoading: loadingConsolidatedHoldings } = useQuery({
+    queryKey: [
+      "direct-equity-consolidated-holdings",
+      localScope,
+      globalEntityFilter.isActive ? globalEntityFilter.label : "all",
+      (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY").map((p: any) => p.id).join(","),
+      familyGroups.map((g: any) => g.id).join(","),
+    ],
+    queryFn: async () => {
+      const directPortfolios = (allPortfolios || []).filter((p: any) => p.type === "DIRECT_EQUITY");
+      const scopes: Array<{
+        label: string;
+        matchesId: (id: string | null | undefined) => boolean;
+        matchesName: (name: string | null | undefined) => boolean;
+      }> = localScopeActive
+        ? [{ label: localEntityFilter.label, matchesId: localEntityFilter.matchesId, matchesName: localEntityFilter.matchesName }]
+        : globalEntityFilter.isActive
+          ? [{ label: globalEntityFilter.label, matchesId: globalEntityFilter.matchesId, matchesName: globalEntityFilter.matchesName }]
+          : familyGroups
+              .filter((group: any) => !group.isConsolidated)
+              .map((group: any) => {
+                const scope = resolveEntitySelection(`group:${group.id}`, entitiesList || [], familyGroups, familyGroupData?.members || []);
+                return { label: group.name, matchesId: scope.matchesId, matchesName: scope.matchesName };
+              });
+
+      const effectiveScopes = scopes.length > 0
+        ? scopes
+        : [{ label: "Whole family", matchesId: () => true, matchesName: () => true }];
+      const collected: any[] = [];
+
+      for (const directPortfolio of directPortfolios) {
+        const portfolioSnapshots = sortSnapshotsByStatementDate(
+          directPortfolio.id === portfolioId && snapshots
+            ? snapshots as any[]
+            : await api.getPortfolioSnapshots(directPortfolio.id),
+        );
+        for (const scope of effectiveScopes) {
+          const eligible = filterSnapshotsForEntityScope(portfolioSnapshots, true, scope.matchesName);
+          const selected = eligible[0];
+          if (!selected) continue;
+          const snapshotHoldings = directPortfolio.id === portfolioId && selected.id === activeSnapshotId && holdings
+            ? holdings
+            : await api.getSnapshotHoldings(selected.id);
+          for (const holding of snapshotHoldings || []) {
+            const inScope = scope.matchesId(holding.entityId) || scope.matchesName(holding.entityName);
+            const inGlobalScope = globalEntityFilter.matchesId(holding.entityId) || globalEntityFilter.matchesName(holding.entityName);
+            if (!inScope || !inGlobalScope) continue;
+            collected.push({
+              ...holding,
+              portfolioId: directPortfolio.id,
+              portfolioName: directPortfolio.name,
+              snapshotId: selected.id,
+              snapshotDate: selected.asOfDate,
+              scopeLabel: holding.entityName || scope.label,
+            });
+          }
+        }
+      }
+
+      return Array.from(new Map(collected.map((holding: any) => [holding.id, holding])).values());
+    },
+    enabled: isDirectEquity && !isSubPortfolio && !!allPortfolios && !!entitiesList && !!familyGroupData,
+    staleTime: 60_000,
+  });
+
   const { data: classification, isLoading: loadingClassification } = useQuery({
     queryKey: ["classification", activeSnapshotId],
     queryFn: () => api.getSnapshotClassification(activeSnapshotId!),
@@ -370,15 +435,41 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     if (showNeedsReview && !h.needsReview) return false;
     return true;
   });
+  const consolidatedFilteredHoldings = (consolidatedHoldings || []).filter((h: any) => {
+    if (searchQuery && !h.companyName.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+    if (sectorFilter !== "all" && (h.sector || "Other") !== sectorFilter) return false;
+    if (showNeedsReview && !h.needsReview) return false;
+    return true;
+  });
+  const displayedHoldings = isDirectEquity && !isSubPortfolio
+    ? consolidatedFilteredHoldings
+    : filteredHoldings;
+  const directPortfolioCards = Array.from(
+    (consolidatedHoldings || []).reduce((groups: Map<string, any>, holding: any) => {
+      const label = holding.scopeLabel || holding.entityName || "Unassigned";
+      const current = groups.get(label) || {
+        label,
+        holdings: 0,
+        currentValue: 0,
+        snapshotDate: holding.snapshotDate,
+        portfolios: new Set<string>(),
+      };
+      current.holdings += 1;
+      current.currentValue += Number(holding.currentValue) || 0;
+      current.portfolios.add(holding.portfolioName);
+      groups.set(label, current);
+      return groups;
+    }, new Map<string, any>()).values(),
+  );
 
   const entityOptions = Array.from(new Set((holdings || []).map((h: any) => h.entityName).filter(Boolean))).sort() as string[];
   const entityChoices = (entitiesList || []) as { id: string; name: string }[];
   const showEntityColumn = (holdings?.length ?? 0) > 0 && (entityChoices.length > 0 || entityOptions.length > 0);
 
-  const totalCurrentValue = (holdings || [])
-    .filter((h: any) =>
-      (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
-      (!localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName)))
+  const totalCurrentValue = (isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [])
+    .filter((h: any) => !isDirectEquity || !isSubPortfolio ||
+      ((globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
+      (!localScopeActive || localEntityFilter.matchesId(h.entityId) || localEntityFilter.matchesName(h.entityName))))
     .reduce((s: number, h: any) => s + (h.currentValue || 0), 0);
 
   // The server classification covers the whole snapshot. When the sidebar
@@ -513,7 +604,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       )}
 
       {/* Snapshot Selector */}
-      {(snapshots || []).length > 0 && (
+      {(snapshots || []).length > 0 && (!isDirectEquity || isSubPortfolio || localScopeActive || globalEntityFilter.isActive) && (
         <Card>
           <CardContent className="pt-4">
             <div className="flex flex-wrap items-center gap-4">
@@ -536,10 +627,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     {localScopeActive ? ` — ${localEntityFilter.label}` : globalEntityFilter.isActive ? ` — ${globalEntityFilter.label}` : " total"}
                   </Badge>
                   {(() => {
-                    const live = (holdings || []).filter((h: any) => h.livePriced).length;
+                    const liveRows = isDirectEquity && !isSubPortfolio ? consolidatedHoldings || [] : holdings || [];
+                    const live = liveRows.filter((h: any) => h.livePriced).length;
                     return live > 0 ? (
                       <Badge variant="secondary" className="text-xs" data-testid="badge-live-prices">
-                        Live prices · {live}/{(holdings || []).length}
+                        Live prices · {live}/{liveRows.length}
                       </Badge>
                     ) : null;
                   })()}
@@ -593,16 +685,16 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <Input placeholder="Search company..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-10 w-[250px]" data-testid="input-search-holdings" />
               </div>
               {(() => {
-                const sectors = Array.from(new Set((holdings || []).map((h: any) => h.sector || "Other"))).sort();
+                const sectors = Array.from(new Set(displayedHoldings.map((h: any) => h.sector || "Other"))).sort();
                 return sectors.length > 0 ? (
                   <Select value={sectorFilter} onValueChange={setSectorFilter}>
                     <SelectTrigger className="w-[200px]" data-testid="select-sector-filter">
                       <SelectValue placeholder="All Sectors" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All Sectors ({(holdings || []).length})</SelectItem>
+                      <SelectItem value="all">All Sectors ({displayedHoldings.length})</SelectItem>
                       {(sectors as string[]).map((s: string) => {
-                        const count = (holdings || []).filter((h: any) => (h.sector || "Other") === s).length;
+                        const count = displayedHoldings.filter((h: any) => (h.sector || "Other") === s).length;
                         return <SelectItem key={s} value={s}>{s} ({count})</SelectItem>;
                       })}
                     </SelectContent>
@@ -616,9 +708,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               )}
             </div>
 
-            {loadingHoldings ? (
+            {loadingHoldings || (isDirectEquity && !isSubPortfolio && loadingConsolidatedHoldings) ? (
               <Skeleton className="h-[400px] w-full rounded-lg" />
-            ) : filteredHoldings.length > 0 && viewMode === "list" ? (
+            ) : displayedHoldings.length > 0 && viewMode === "list" ? (
               <Card>
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
@@ -627,10 +719,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                     deleteEndpoint={(id) => `/api/holdings/${id}`}
                     editEndpoint={(id) => `/api/holdings/${id}`}
                     editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irr" }]}
-                    rows={filteredHoldings.map((h: any): ChevronRow => ({
+                    rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,
-                      subLabel: h.entityName || null,
+                      subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: h.sector || "Other",
                       groupLabel: h.sector || "Other",
                       irr: h.irr ?? computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
@@ -651,6 +743,30 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                   />
                 </CardContent>
               </Card>
+            ) : viewMode === "portfolios" && directPortfolioCards.length > 0 && isDirectEquity && !isSubPortfolio ? (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {directPortfolioCards.map((card: any) => (
+                  <Card key={card.label} data-testid={`direct-stock-portfolio-${card.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+                    <CardHeader className="pb-3">
+                      <CardTitle className="text-base">{card.label}</CardTitle>
+                      <CardDescription>{Array.from(card.portfolios).join(", ")}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-md bg-muted/50 p-3">
+                          <p className="text-xs text-muted-foreground">Value</p>
+                          <p className="font-semibold" data-private>{formatCurrencyPlain(card.currentValue, portfolioCurrency)}</p>
+                        </div>
+                        <div className="rounded-md bg-muted/50 p-3">
+                          <p className="text-xs text-muted-foreground">Stocks</p>
+                          <p className="font-semibold">{card.holdings}</p>
+                        </div>
+                      </div>
+                      <p className="mt-3 text-xs text-muted-foreground">As of {formatAssetDate(card.snapshotDate)}</p>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
             ) : filteredHoldings.length > 0 ? (
               <Card>
                 <CardContent className="p-0">
