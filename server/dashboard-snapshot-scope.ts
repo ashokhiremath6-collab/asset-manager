@@ -34,10 +34,49 @@ export function selectDashboardSnapshotForScope<
   const entriesBySnapshotId = new Map(entries.map((entry) => [entry.latest.id, entry]));
   const orderedSnapshots = sortSnapshotsByStatementDate(entries.map((entry) => entry.latest));
 
+  if (!entityIds) {
+    const mergedHoldings: THolding[] = [];
+    const seenOwners = new Set<string>();
+    let newestContributingSnapshot: TSnapshot | null = null;
+    let contributingSnapshots = 0;
+
+    for (const snapshot of orderedSnapshots) {
+      const entry = entriesBySnapshotId.get(snapshot.id);
+      if (!entry) continue;
+      const holdingsByOwner = new Map<string, THolding[]>();
+      for (const holding of entry.holdings) {
+        const owner = holding.entityId || portfolio.entityId || "__unassigned__";
+        if (!holdingsByOwner.has(owner)) holdingsByOwner.set(owner, []);
+        holdingsByOwner.get(owner)!.push(holding);
+      }
+
+      let contributed = false;
+      for (const [owner, holdings] of holdingsByOwner) {
+        if (seenOwners.has(owner)) continue;
+        seenOwners.add(owner);
+        mergedHoldings.push(...holdings);
+        contributed = true;
+      }
+      if (contributed) {
+        newestContributingSnapshot ??= snapshot;
+        contributingSnapshots++;
+      }
+    }
+
+    if (mergedHoldings.length > 0 && newestContributingSnapshot) {
+      return {
+        latest: newestContributingSnapshot,
+        holdings: mergedHoldings,
+        partial: contributingSnapshots > 1,
+      };
+    }
+    const newest = orderedSnapshots[0];
+    return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
+  }
+
   for (const snapshot of orderedSnapshots) {
     const entry = entriesBySnapshotId.get(snapshot.id);
     if (!entry) continue;
-    if (!entityIds) return entry;
 
     const portfolioMatches = !!portfolio.entityId && entityIds.has(portfolio.entityId);
     const hasExplicitEntity = entry.holdings.some((holding) => !!holding.entityId);

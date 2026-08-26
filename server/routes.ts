@@ -7020,19 +7020,46 @@ export async function registerRoutes(
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
       (h.quantity || 0) > 0 ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market) : undefined;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
+    const livePortfolioGroups = new Map<string, any[]>();
     for (const portfolio of dashboardPortfolios) {
-      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const snapshotEntries = await Promise.all(snaps.map(async (latest) => ({
-        latest,
-        holdings: await storage.getHoldingsBySnapshot(latest.id),
-      })));
+      if (!LIVE_PRICED_TYPES.has(portfolio.type)) continue;
+      const entityPart = portfolio.entityId || "";
+      const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+      if (!livePortfolioGroups.has(key)) livePortfolioGroups.set(key, []);
+      livePortfolioGroups.get(key)!.push(portfolio);
+    }
+    const processedLivePortfolioIds = new Set<string>();
+    for (const portfolio of dashboardPortfolios) {
+      let candidatePortfolios = [portfolio];
+      if (LIVE_PRICED_TYPES.has(portfolio.type)) {
+        if (processedLivePortfolioIds.has(portfolio.id)) continue;
+        const entityPart = portfolio.entityId || "";
+        const key = `${portfolio.type}::${(portfolio.name || "").trim().toUpperCase()}::${entityPart}`;
+        candidatePortfolios = livePortfolioGroups.get(key) ?? [portfolio];
+        candidatePortfolios.forEach((candidate) => processedLivePortfolioIds.add(candidate.id));
+      }
+      const snapshotOwners = new Map<string, any>();
+      const snapshotEntries: { latest: any; holdings: any[] }[] = [];
+      for (const candidate of candidatePortfolios) {
+        const snaps = await storage.getSnapshotsByPortfolio(candidate.id);
+        for (const latest of snaps) {
+          snapshotOwners.set(latest.id, candidate);
+          snapshotEntries.push({
+            latest,
+            holdings: await storage.getHoldingsBySnapshot(latest.id),
+          });
+        }
+      }
       const selected = selectDashboardSnapshotForScope(
         portfolio,
         snapshotEntries,
         entityFilter,
         includeUnassigned,
       );
-      if (selected) portfolioEntriesRaw.push({ portfolio, ...selected });
+      if (selected) {
+        const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? portfolio;
+        portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected });
+      }
     }
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
@@ -15878,12 +15905,46 @@ Respond with ONLY valid JSON:
       const familySummaryCompanyTickers = allPortfolios.some((p) => HOLDING_ENTITY_TYPES.has(p.type))
         ? buildCompanyTickerMap(await storage.getCompanies())
         : {} as Record<string, string>;
-      const familyLiveSymbolSet = new Set<string>();
+      const familyHoldingGroups = new Map<string, any[]>();
       for (const p of allPortfolios) {
         if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
-        const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        if (!snaps.length) continue;
-        const hlds = await storage.getHoldingsBySnapshot(snaps[0].id);
+        const entityPart = p.entityId || "";
+        const key = `${p.type}::${(p.name || "").trim().toUpperCase()}::${entityPart}`;
+        if (!familyHoldingGroups.has(key)) familyHoldingGroups.set(key, []);
+        familyHoldingGroups.get(key)!.push(p);
+      }
+      const familyHoldingSelections = new Map<string, {
+        portfolio: any;
+        latest: any;
+        holdings: any[];
+        partial?: boolean;
+      }>();
+      for (const portfoliosInScope of familyHoldingGroups.values()) {
+        const representative = portfoliosInScope[0];
+        const snapshotOwners = new Map<string, any>();
+        const entries: { latest: any; holdings: any[] }[] = [];
+        for (const p of portfoliosInScope) {
+          const snaps = await storage.getSnapshotsByPortfolio(p.id);
+          for (const latest of snaps) {
+            snapshotOwners.set(latest.id, p);
+            entries.push({
+              latest,
+              holdings: await storage.getHoldingsBySnapshot(latest.id),
+            });
+          }
+        }
+        const selected = selectDashboardSnapshotForScope(representative, entries, null, false);
+        if (!selected) continue;
+        const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? representative;
+        familyHoldingSelections.set(sourcePortfolio.id, {
+          portfolio: sourcePortfolio,
+          ...selected,
+        });
+      }
+      const familyLiveSymbolSet = new Set<string>();
+      for (const selected of familyHoldingSelections.values()) {
+        const p = selected.portfolio;
+        const hlds = selected.holdings;
         for (const h of hlds) {
           if ((h.quantity || 0) <= 0) continue;
           const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
@@ -15895,9 +15956,18 @@ Respond with ONLY valid JSON:
         : {};
 
       for (const p of allPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        if (!snaps.length) continue;
-        const latest = snaps[0];
+        const selectedHoldingEntry = HOLDING_ENTITY_TYPES.has(p.type)
+          ? familyHoldingSelections.get(p.id)
+          : null;
+        if (HOLDING_ENTITY_TYPES.has(p.type) && !selectedHoldingEntry) continue;
+        let latest: any;
+        if (selectedHoldingEntry) {
+          latest = selectedHoldingEntry.latest;
+        } else {
+          const snaps = await storage.getSnapshotsByPortfolio(p.id);
+          if (!snaps.length) continue;
+          latest = snaps[0];
+        }
         let value = latest.totalValue ?? 0;
         let valuationSource: PortfolioValuationSource | undefined;
         let priceDate: string | null = null;
@@ -15936,7 +16006,7 @@ Respond with ONLY valid JSON:
         // (Previously holding-level tags were ignored whenever the portfolio was
         // assigned, which rolled every member's stocks into one branch.)
         if (HOLDING_ENTITY_TYPES.has(p.type)) {
-          const hlds = await storage.getHoldingsBySnapshot(latest.id);
+          const hlds = selectedHoldingEntry?.holdings ?? [];
           // ── Apply persisted quote overlay (same logic as Dashboard) ──
           // Unresolvable or currency-mismatched holdings keep statement values.
           if (hlds.length > 0) {

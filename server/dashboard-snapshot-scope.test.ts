@@ -94,3 +94,54 @@ test("unfiltered dashboard uses statement date rather than upload order", () => 
   ], null, false);
   assert.equal(selected?.latest.id, "current");
 });
+
+test("unfiltered dashboard merges each owner's newest eligible snapshot", () => {
+  const selected = selectDashboardSnapshotForScope(portfolio, [
+    {
+      latest: { id: "varun-supriya-current", asOfDate: "2026-08-25" },
+      holdings: [
+        { entityId: "varun", value: 71.34 },
+        { entityId: "supriya", value: 0.3988 },
+      ],
+    },
+    {
+      latest: { id: "family-current", asOfDate: "2026-08-20" },
+      holdings: [
+        { entityId: "ashok", value: 28.8 },
+        { entityId: "chitra", value: 0.0712 },
+      ],
+    },
+  ], null, false);
+
+  assert.equal(selected?.latest.id, "varun-supriya-current");
+  assert.equal(selected?.partial, true);
+  assert.deepEqual(
+    selected?.holdings.map((holding) => holding.entityId),
+    ["varun", "supriya", "ashok", "chitra"],
+  );
+  assert.equal(
+    selected?.holdings.reduce((sum, holding) => sum + holding.value, 0),
+    100.61,
+  );
+});
+
+test("unfiltered dashboard does not retain an older copy of an owner already present", () => {
+  const selected = selectDashboardSnapshotForScope(portfolio, [
+    {
+      latest: { id: "new", asOfDate: "2026-08-25" },
+      holdings: [{ entityId: "ashok", security: "A" }],
+    },
+    {
+      latest: { id: "old", asOfDate: "2026-08-20" },
+      holdings: [
+        { entityId: "ashok", security: "OLD-A" },
+        { entityId: "chitra", security: "B" },
+      ],
+    },
+  ], null, false);
+
+  assert.deepEqual(
+    selected?.holdings.map((holding) => holding.security),
+    ["A", "B"],
+  );
+});
