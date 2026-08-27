@@ -188,7 +188,7 @@ function SellerPanel({
         )}
         <div className="border-t pt-4 space-y-2.5">
           <div className="text-sm font-medium">{editingId ? "Edit seller" : "Add seller"}</div>
-          <Field label="Seller name"><Input value={form.sellerName} onChange={(e) => setForm({ ...form, sellerName: e.target.value })} placeholder="Seller or transferor" /></Field>
+          <Field label="Seller name"><Input id={`seller-name-${propertyId}`} value={form.sellerName} onChange={(e) => setForm({ ...form, sellerName: e.target.value })} placeholder="Seller or transferor" /></Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Acquisition date"><Input value={form.acquisitionDate} onChange={(e) => setForm({ ...form, acquisitionDate: e.target.value })} placeholder="DD-MM-YY" /></Field>
             <Field label="Consideration"><Input inputMode="decimal" value={form.consideration} onChange={(e) => setForm({ ...form, consideration: e.target.value })} placeholder="₹ amount" /></Field>
@@ -357,12 +357,22 @@ function DocumentPanel({
                       type="button"
                       className={`w-full rounded-lg border p-3 text-left text-sm ${form.sellerId === seller.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50"}`}
                       onClick={() => setForm({ ...form, sellerId: seller.id })}
+                      data-testid={`button-document-seller-${seller.id}`}
                     >
                       <div className="font-medium">{seller.sellerName}</div>
                       <div className="text-xs text-muted-foreground mt-0.5">{seller.acquisitionDate ? formatAssetDate(seller.acquisitionDate) : "Seller / acquisition record"}</div>
                     </button>
                   ))}
                   {sellers.length === 0 && <p className="text-xs text-muted-foreground">No sellers have been added. You can add one in the Sellers / Acquisitions panel, or continue with Whole property.</p>}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => document.getElementById(`seller-name-${propertyId}`)?.focus()}
+                    data-testid="button-document-add-seller"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1.5" />Add a different seller
+                  </Button>
                 </div>
               )}
               {step === 3 && (
