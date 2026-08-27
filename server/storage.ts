@@ -44,7 +44,8 @@ import {
   debtFunds, type DebtFund, type InsertDebtFund,
   insurancePolicies, insurancePolicyDocuments, type InsurancePolicy, type InsertInsurancePolicy, type InsurancePolicyDocument,
   aiForecasts, type AiForecast, type InsertAiForecast,
-  realEstateProperties, type RealEstateProperty, type InsertRealEstateProperty,
+  realEstateProperties, realEstateSellers, realEstateDocuments,
+  type RealEstateProperty, type InsertRealEstateProperty, type RealEstateSeller, type InsertRealEstateSeller, type RealEstateDocument,
   equityLineHoldings, type EquityLineHolding, type InsertEquityLineHolding,
   fixedIncomeHoldings, type FixedIncomeHolding, type InsertFixedIncomeHolding,
   researchedEquities,
@@ -291,7 +292,16 @@ export interface IStorage {
   createRealEstateProperty(data: InsertRealEstateProperty): Promise<RealEstateProperty>;
   updateRealEstateProperty(id: string, data: Partial<InsertRealEstateProperty>): Promise<RealEstateProperty | undefined>;
   deleteRealEstateProperty(id: string): Promise<void>;
-  deleteAllRealEstateProperties(tenantId: string): Promise<number>;
+  getRealEstateSellers(propertyId: string, tenantId: string, client?: DbClient): Promise<RealEstateSeller[]>;
+  getRealEstateSeller(id: string, propertyId: string, tenantId: string, client?: DbClient): Promise<RealEstateSeller | undefined>;
+  createRealEstateSeller(data: InsertRealEstateSeller, client?: DbClient): Promise<RealEstateSeller>;
+  updateRealEstateSeller(id: string, propertyId: string, tenantId: string, data: Partial<InsertRealEstateSeller>, client?: DbClient): Promise<RealEstateSeller | undefined>;
+  deleteRealEstateSeller(id: string, propertyId: string, tenantId: string, client?: DbClient): Promise<boolean>;
+  getRealEstateDocuments(propertyId: string, tenantId: string, client?: DbClient): Promise<RealEstateDocument[]>;
+  getRealEstateDocument(id: string, propertyId: string, tenantId: string, client?: DbClient): Promise<RealEstateDocument | undefined>;
+  createRealEstateDocument(data: Omit<typeof realEstateDocuments.$inferInsert, "id" | "createdAt" | "updatedAt">, client?: DbClient): Promise<RealEstateDocument>;
+  updateRealEstateDocument(id: string, propertyId: string, tenantId: string, data: Partial<typeof realEstateDocuments.$inferInsert>, client?: DbClient): Promise<RealEstateDocument | undefined>;
+  deleteRealEstateDocument(id: string, propertyId: string, tenantId: string, client?: DbClient): Promise<boolean>;
 
   getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<EquityLineHolding[]>;
   getEquityLineHolding(id: string, tx?: DbClient): Promise<EquityLineHolding | undefined>;
@@ -1635,6 +1645,60 @@ export class DatabaseStorage implements IStorage {
   async deleteRealEstateProperty(id: string): Promise<void> {
     await db.delete(realEstateProperties).where(eq(realEstateProperties.id, id));
   }
+  async getRealEstateSellers(propertyId: string, tenantId: string, client: DbClient = db): Promise<RealEstateSeller[]> {
+    return client.select().from(realEstateSellers)
+      .where(and(eq(realEstateSellers.propertyId, propertyId), eq(realEstateSellers.tenantId, tenantId)))
+      .orderBy(realEstateSellers.acquisitionDate, realEstateSellers.createdAt);
+  }
+  async getRealEstateSeller(id: string, propertyId: string, tenantId: string, client: DbClient = db): Promise<RealEstateSeller | undefined> {
+    const [row] = await client.select().from(realEstateSellers).where(and(
+      eq(realEstateSellers.id, id), eq(realEstateSellers.propertyId, propertyId), eq(realEstateSellers.tenantId, tenantId),
+    ));
+    return row;
+  }
+  async createRealEstateSeller(data: InsertRealEstateSeller, client: DbClient = db): Promise<RealEstateSeller> {
+    const [row] = await client.insert(realEstateSellers).values(data).returning();
+    return row;
+  }
+  async updateRealEstateSeller(id: string, propertyId: string, tenantId: string, data: Partial<InsertRealEstateSeller>, client: DbClient = db): Promise<RealEstateSeller | undefined> {
+    const [row] = await client.update(realEstateSellers).set({ ...data, updatedAt: new Date() }).where(and(
+      eq(realEstateSellers.id, id), eq(realEstateSellers.propertyId, propertyId), eq(realEstateSellers.tenantId, tenantId),
+    )).returning();
+    return row;
+  }
+  async deleteRealEstateSeller(id: string, propertyId: string, tenantId: string, client: DbClient = db): Promise<boolean> {
+    const rows = await client.delete(realEstateSellers).where(and(
+      eq(realEstateSellers.id, id), eq(realEstateSellers.propertyId, propertyId), eq(realEstateSellers.tenantId, tenantId),
+    )).returning({ id: realEstateSellers.id });
+    return rows.length > 0;
+  }
+  async getRealEstateDocuments(propertyId: string, tenantId: string, client: DbClient = db): Promise<RealEstateDocument[]> {
+    return client.select().from(realEstateDocuments).where(and(
+      eq(realEstateDocuments.propertyId, propertyId), eq(realEstateDocuments.tenantId, tenantId),
+    )).orderBy(desc(realEstateDocuments.documentDate), desc(realEstateDocuments.createdAt));
+  }
+  async getRealEstateDocument(id: string, propertyId: string, tenantId: string, client: DbClient = db): Promise<RealEstateDocument | undefined> {
+    const [row] = await client.select().from(realEstateDocuments).where(and(
+      eq(realEstateDocuments.id, id), eq(realEstateDocuments.propertyId, propertyId), eq(realEstateDocuments.tenantId, tenantId),
+    ));
+    return row;
+  }
+  async createRealEstateDocument(data: typeof realEstateDocuments.$inferInsert, client: DbClient = db): Promise<RealEstateDocument> {
+    const [row] = await client.insert(realEstateDocuments).values(data).returning();
+    return row;
+  }
+  async updateRealEstateDocument(id: string, propertyId: string, tenantId: string, data: Partial<typeof realEstateDocuments.$inferInsert>, client: DbClient = db): Promise<RealEstateDocument | undefined> {
+    const [row] = await client.update(realEstateDocuments).set({ ...data, updatedAt: new Date() }).where(and(
+      eq(realEstateDocuments.id, id), eq(realEstateDocuments.propertyId, propertyId), eq(realEstateDocuments.tenantId, tenantId),
+    )).returning();
+    return row;
+  }
+  async deleteRealEstateDocument(id: string, propertyId: string, tenantId: string, client: DbClient = db): Promise<boolean> {
+    const rows = await client.delete(realEstateDocuments).where(and(
+      eq(realEstateDocuments.id, id), eq(realEstateDocuments.propertyId, propertyId), eq(realEstateDocuments.tenantId, tenantId),
+    )).returning({ id: realEstateDocuments.id });
+    return rows.length > 0;
+  }
   async getEquityLineHoldings(bucket: string, userId?: UserIdFilter, tenantId?: string, tx?: DbClient): Promise<EquityLineHolding[]> {
     const client = tx ?? db;
     if (tenantId) {
@@ -1668,10 +1732,6 @@ export class DatabaseStorage implements IStorage {
     return rows.length;
   }
 
-  async deleteAllRealEstateProperties(tenantId: string): Promise<number> {
-    const rows = await db.delete(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)).returning({ id: realEstateProperties.id });
-    return rows.length;
-  }
   // ─── MF Performance Trackers ────────────────────────────
   async getMfPerformanceTrackers(userId?: UserIdFilter, tenantId?: string): Promise<MfPerformanceTracker[]> {
     if (tenantId) return db.select().from(mfPerformanceTrackers).where(eq(mfPerformanceTrackers.tenantId, tenantId)).orderBy(desc(mfPerformanceTrackers.createdAt));

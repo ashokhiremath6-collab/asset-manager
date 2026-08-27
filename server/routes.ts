@@ -65,6 +65,7 @@ import { registerResearchReportRoutes } from "./research-reports-routes";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
+import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import {
   addDaysIso,
@@ -112,6 +113,7 @@ const receiveInsuranceDocument = (req: Request, res: Response, next: NextFunctio
     return res.status(400).json({ message: err.message || "Invalid document upload" });
   });
 };
+const receiveRealEstateDocument = receiveInsuranceDocument;
 
 type ContractNoteParseSession = {
   tenantId: string;
@@ -282,6 +284,20 @@ const realEstateBodySchema = insertRealEstatePropertySchema
     rentalIncome: sifZ.number().nullish(),
     loanOutstanding: sifZ.number().nullish(),
   });
+const realEstateSellerBodySchema = sifZ.object({
+  sellerName: sifZ.string().trim().min(1).max(300),
+  acquisitionDate: sifZ.string().trim().max(40).nullish(),
+  consideration: sifZ.number().nonnegative().nullish(),
+  shareOrArea: sifZ.string().trim().max(200).nullish(),
+  notes: sifZ.string().trim().max(2000).nullish(),
+});
+const realEstateDocumentMetadataSchema = sifZ.object({
+  category: sifZ.enum(REAL_ESTATE_DOCUMENT_CATEGORIES),
+  sellerId: sifZ.string().uuid().nullish(),
+  title: sifZ.string().trim().max(300).nullish(),
+  documentDate: sifZ.string().trim().max(40).nullish(),
+  notes: sifZ.string().trim().max(2000).nullish(),
+});
 
 // Validation schema for equity line-holding write payloads (Promoter / IIFL).
 // tenantId/userId/bucket are injected server-side (never trusted from the client)
@@ -12598,15 +12614,158 @@ Respond with ONLY valid JSON:
     res.json({ success: true });
   });
 
-  app.delete("/api/real-estate", async (req: Request, res: Response) => {
-    try {
-      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const deleted = await storage.deleteAllRealEstateProperties(tenantId);
-      res.json({ success: true, deleted });
-    } catch (err: any) {
-      res.status(500).json({ message: err.message });
+  const getTenantProperty = async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return null;
+    const property = await storage.getRealEstateProperty(param(req, "id"));
+    if (!property || !assertRecordBelongsToTenant(property, tenantId, res)) {
+      if (!res.headersSent) res.status(404).json({ message: "Property not found" });
+      return null;
     }
+    return { tenantId, property };
+  };
+
+  app.get("/api/real-estate/:id/vault", async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    const result = await withBankCashTenantDbContext(getUserId(req), context.tenantId, async (tx) => {
+      const [sellers, documents] = await Promise.all([
+        storage.getRealEstateSellers(context.property.id, context.tenantId, tx),
+        storage.getRealEstateDocuments(context.property.id, context.tenantId, tx),
+      ]);
+      return {
+        sellers,
+        documents: documents.map(({ fileData: _fileData, ...document }) => document),
+      };
+    });
+    res.json(result);
+  });
+
+  app.post("/api/real-estate/:id/sellers", async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    const parsed = realEstateSellerBodySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid seller details", errors: parsed.error.flatten() });
+    const dateError = purchaseDateValidationError(parsed.data.acquisitionDate);
+    if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Acquisition date") });
+    const seller = await withBankCashTenantDbContext(getUserId(req), context.tenantId, (tx) =>
+      storage.createRealEstateSeller({ ...parsed.data, propertyId: context.property.id, tenantId: context.tenantId }, tx),
+    );
+    res.status(201).json(seller);
+  });
+
+  app.put("/api/real-estate/:id/sellers/:sellerId", async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    const parsed = realEstateSellerBodySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid seller details", errors: parsed.error.flatten() });
+    const dateError = purchaseDateValidationError(parsed.data.acquisitionDate);
+    if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Acquisition date") });
+    const seller = await withBankCashTenantDbContext(getUserId(req), context.tenantId, (tx) =>
+      storage.updateRealEstateSeller(param(req, "sellerId"), context.property.id, context.tenantId, parsed.data, tx),
+    );
+    if (!seller) return res.status(404).json({ message: "Seller not found" });
+    res.json(seller);
+  });
+
+  app.delete("/api/real-estate/:id/sellers/:sellerId", async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    try {
+      const deleted = await withBankCashTenantDbContext(getUserId(req), context.tenantId, (tx) =>
+        storage.deleteRealEstateSeller(param(req, "sellerId"), context.property.id, context.tenantId, tx),
+      );
+      if (!deleted) return res.status(404).json({ message: "Seller not found" });
+      res.json({ success: true });
+    } catch (err: any) {
+      if (err?.code === "23503") return res.status(409).json({ message: "This seller has linked documents. Reassign or delete those documents first." });
+      throw err;
+    }
+  });
+
+  const parseRealEstateDocumentMetadata = (body: any) => realEstateDocumentMetadataSchema.safeParse({
+    category: body.category,
+    sellerId: body.sellerId || null,
+    title: body.title || null,
+    documentDate: body.documentDate || null,
+    notes: body.notes || null,
+  });
+
+  app.post("/api/real-estate/:id/documents", receiveRealEstateDocument, async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    const file = req.file;
+    if (!file?.buffer.length) return res.status(400).json({ message: "A document file is required" });
+    const parsed = parseRealEstateDocumentMetadata(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid document details", errors: parsed.error.flatten() });
+    const dateError = purchaseDateValidationError(parsed.data.documentDate);
+    if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Document date") });
+    const mimeType = detectedRealEstateDocumentMime(file.buffer, file.originalname || "");
+    if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
+    const fileName = path.basename(file.originalname || "property-document").replace(/[\r\n"]/g, "_").slice(0, 255);
+    const document = await withBankCashTenantDbContext(getUserId(req), context.tenantId, async (tx) => {
+      if (parsed.data.sellerId && !await storage.getRealEstateSeller(parsed.data.sellerId, context.property.id, context.tenantId, tx)) {
+        throw new Error("Seller is not linked to this property");
+      }
+      return storage.createRealEstateDocument({
+        ...parsed.data, propertyId: context.property.id, tenantId: context.tenantId,
+        fileName, mimeType, fileSize: file.buffer.length, fileData: file.buffer,
+      }, tx);
+    });
+    const { fileData: _fileData, ...metadata } = document;
+    res.status(201).json(metadata);
+  });
+
+  app.put("/api/real-estate/:id/documents/:documentId", receiveRealEstateDocument, async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    const parsed = parseRealEstateDocumentMetadata(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid document details", errors: parsed.error.flatten() });
+    const dateError = purchaseDateValidationError(parsed.data.documentDate);
+    if (dateError) return res.status(400).json({ message: dateError.replace("Purchase date", "Document date") });
+    const file = req.file;
+    const fileFields: Record<string, any> = {};
+    if (file) {
+      const mimeType = detectedRealEstateDocumentMime(file.buffer, file.originalname || "");
+      if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
+      fileFields.fileName = path.basename(file.originalname || "property-document").replace(/[\r\n"]/g, "_").slice(0, 255);
+      fileFields.mimeType = mimeType;
+      fileFields.fileSize = file.buffer.length;
+      fileFields.fileData = file.buffer;
+    }
+    const document = await withBankCashTenantDbContext(getUserId(req), context.tenantId, async (tx) => {
+      if (parsed.data.sellerId && !await storage.getRealEstateSeller(parsed.data.sellerId, context.property.id, context.tenantId, tx)) {
+        throw new Error("Seller is not linked to this property");
+      }
+      return storage.updateRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, { ...parsed.data, ...fileFields }, tx);
+    });
+    if (!document) return res.status(404).json({ message: "Document not found" });
+    const { fileData: _fileData, ...metadata } = document;
+    res.json(metadata);
+  });
+
+  const sendRealEstateDocument = async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    const document = await withBankCashTenantDbContext(getUserId(req), context.tenantId, (tx) =>
+      storage.getRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, tx),
+    );
+    if (!document) return res.status(404).json({ message: "Document not found" });
+    const disposition = req.query.download === "true" ? "attachment" : "inline";
+    res.setHeader("Content-Type", document.mimeType);
+    res.setHeader("Content-Length", String(document.fileSize));
+    res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(document.fileName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(document.fileData);
+  };
+  app.get("/api/real-estate/:id/documents/:documentId", sendRealEstateDocument);
+
+  app.delete("/api/real-estate/:id/documents/:documentId", async (req: Request, res: Response) => {
+    const context = await getTenantProperty(req, res); if (!context) return;
+    if (!await checkTenantRole(req, res, context.tenantId, "analyst")) return;
+    const deleted = await withBankCashTenantDbContext(getUserId(req), context.tenantId, (tx) =>
+      storage.deleteRealEstateDocument(param(req, "documentId"), context.property.id, context.tenantId, tx),
+    );
+    if (!deleted) return res.status(404).json({ message: "Document not found" });
+    res.json({ success: true });
   });
 
   // Bulk-import already-parsed rows (called after the user confirms a preview).

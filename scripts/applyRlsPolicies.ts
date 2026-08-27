@@ -448,6 +448,54 @@ async function apply() {
     await client.query(`ALTER TABLE insurance_policy_documents ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] insurance_policy_documents: 4 policies applied, RLS enabled");
 
+    // ── real estate sellers and private documents ──────────────────────────
+    for (const table of ["real_estate_sellers", "real_estate_documents"]) {
+      for (const operation of ["select", "insert", "update", "delete"]) {
+        await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
+      }
+      await client.query(`CREATE POLICY ${table}_select_policy ON ${table} FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_insert_policy ON ${table} FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_update_policy ON ${table} FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+      await client.query(`CREATE POLICY ${table}_delete_policy ON ${table} FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+      console.log(`[rls] ${table}: 4 policies applied, RLS enabled and forced`);
+    }
+    await client.query(`
+      CREATE OR REPLACE FUNCTION enforce_real_estate_vault_consistency()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = public
+      AS $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM real_estate_properties
+          WHERE id = NEW.property_id AND tenant_id = NEW.tenant_id
+        ) THEN
+          RAISE EXCEPTION 'Real estate vault property and tenant do not match'
+            USING ERRCODE = '23514';
+        END IF;
+        IF TG_TABLE_NAME = 'real_estate_documents' THEN
+          IF NEW.seller_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM real_estate_sellers
+            WHERE id = NEW.seller_id
+              AND property_id = NEW.property_id
+              AND tenant_id = NEW.tenant_id
+          ) THEN
+            RAISE EXCEPTION 'Real estate document seller, property, and tenant do not match'
+              USING ERRCODE = '23514';
+          END IF;
+        END IF;
+        RETURN NEW;
+      END
+      $$;
+    `);
+    await client.query(`DROP TRIGGER IF EXISTS real_estate_sellers_consistency ON real_estate_sellers`);
+    await client.query(`CREATE TRIGGER real_estate_sellers_consistency BEFORE INSERT OR UPDATE ON real_estate_sellers FOR EACH ROW EXECUTE FUNCTION enforce_real_estate_vault_consistency()`);
+    await client.query(`DROP TRIGGER IF EXISTS real_estate_documents_consistency ON real_estate_documents`);
+    await client.query(`CREATE TRIGGER real_estate_documents_consistency BEFORE INSERT OR UPDATE ON real_estate_documents FOR EACH ROW EXECUTE FUNCTION enforce_real_estate_vault_consistency()`);
+
     // ── bank cash import records ─────────────────────────────────────────────
     // These tables are tenant-owned and are always accessed inside
     // withBankCashTenantDbContext. The statement file itself is never stored.
@@ -467,7 +515,7 @@ async function apply() {
     await client.query(`GRANT USAGE ON SCHEMA public TO bank_cash_runtime`);
     await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON bank_cash_accounts, bank_cash_balances, bank_cash_statement_imports TO bank_cash_runtime`);
-    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON insurance_policy_documents TO bank_cash_runtime`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON insurance_policy_documents, real_estate_sellers, real_estate_documents TO bank_cash_runtime`);
     for (const table of ["bank_cash_accounts", "bank_cash_balances", "bank_cash_statement_imports"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);

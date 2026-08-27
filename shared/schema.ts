@@ -1072,6 +1072,51 @@ export const insertRealEstatePropertySchema = createInsertSchema(realEstatePrope
 export type RealEstateProperty = typeof realEstateProperties.$inferSelect;
 export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySchema>;
 
+export const realEstateSellers = pgTable("real_estate_sellers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  propertyId: varchar("property_id").notNull().references(() => realEstateProperties.id, { onDelete: "cascade" }),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  sellerName: text("seller_name").notNull(),
+  acquisitionDate: text("acquisition_date"),
+  consideration: real("consideration"),
+  shareOrArea: text("share_or_area"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_real_estate_sellers_property").on(t.propertyId),
+  index("idx_real_estate_sellers_tenant").on(t.tenantId),
+]);
+
+export const insertRealEstateSellerSchema = createInsertSchema(realEstateSellers).omit({ id: true, createdAt: true, updatedAt: true });
+export type RealEstateSeller = typeof realEstateSellers.$inferSelect;
+export type InsertRealEstateSeller = z.infer<typeof insertRealEstateSellerSchema>;
+
+export const realEstateDocuments = pgTable("real_estate_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  propertyId: varchar("property_id").notNull().references(() => realEstateProperties.id, { onDelete: "cascade" }),
+  sellerId: varchar("seller_id").references(() => realEstateSellers.id, { onDelete: "restrict" }),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  category: text("category").notNull(),
+  title: text("title"),
+  documentDate: text("document_date"),
+  notes: text("notes"),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_real_estate_documents_property").on(t.propertyId),
+  index("idx_real_estate_documents_seller").on(t.sellerId),
+  index("idx_real_estate_documents_tenant").on(t.tenantId),
+]);
+
+export const insertRealEstateDocumentSchema = createInsertSchema(realEstateDocuments).omit({ id: true, createdAt: true, updatedAt: true });
+export type RealEstateDocument = typeof realEstateDocuments.$inferSelect;
+export type InsertRealEstateDocument = z.infer<typeof insertRealEstateDocumentSchema>;
+
 // ─── Equity Line Holdings (Promoter Investments & IIFL) ───────────────────
 // Listed-share style holdings that don't fit the existing portfolio modules.
 // A single table with a `bucket` discriminator backs both the "Promoter

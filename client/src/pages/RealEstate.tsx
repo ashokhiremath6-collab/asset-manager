@@ -11,10 +11,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
-import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { Home, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
 import type { RealEstateProperty } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
@@ -144,7 +144,6 @@ export default function RealEstate() {
               />
             </DialogContent>
           </Dialog>
-          <DeleteAllButton endpoint="/api/real-estate" queryKey="/api/real-estate" count={allProperties.length} itemLabel="property" />
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-property">
@@ -244,7 +243,7 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} deleteEndpoint={(id) => `/api/real-estate/${id}`} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="PUT" editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="PUT" editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (
@@ -312,6 +311,7 @@ export default function RealEstate() {
                         </div>
                       </div>
                       <div className="flex gap-1 justify-end">
+                        <PropertyDocumentVault property={property} />
                         <Dialog>
                           <DialogTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-7 w-7" data-testid={`button-edit-${property.id}`}>
@@ -334,7 +334,7 @@ export default function RealEstate() {
                           triggerTestId={`button-actions-${property.id}`}
                           menuItemTestId={`button-delete-${property.id}`}
                           onDelete={() => {
-                            if (confirm(`Delete "${property.propertyName}"?`)) deleteMutation.mutate(property.id);
+                             if (confirm(`Delete "${property.propertyName}" and every seller record and legal document in its vault? This cannot be undone.`)) deleteMutation.mutate(property.id);
                           }}
                         />
                       </div>
