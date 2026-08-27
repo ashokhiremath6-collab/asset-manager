@@ -65,6 +65,7 @@ import { registerResearchReportRoutes } from "./research-reports-routes";
 import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
+import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 import {
   addDaysIso,
   aggregateRealizedGains,
@@ -7682,6 +7683,29 @@ export async function registerRoutes(
       const name = entityId ? entityMap[entityId] || "Unassigned" : "Unassigned";
       entityBreakdown[name] = (entityBreakdown[name] || 0) + val;
     };
+
+    const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
+    let insuranceInvestmentTotal = 0;
+    for (const policy of insurancePolicies) {
+      if (!rowMatches(policy.entityId)) continue;
+      const value = insuranceInvestmentValue(policy);
+      insuranceInvestmentTotal += value;
+      if (value) addEntityValue(policy.entityId, value);
+    }
+    if (insuranceInvestmentTotal > 0) {
+      grandTotal += insuranceInvestmentTotal;
+      typeBreakdown["Insurance Investments"] = (typeBreakdown["Insurance Investments"] || 0) + insuranceInvestmentTotal;
+      portfolioBreakdown.push({
+        name: "Insurance Investments",
+        type: "INSURANCE_INVESTMENT",
+        value: insuranceInvestmentTotal,
+        valueInr: insuranceInvestmentTotal,
+        snapshotDate: null,
+        currency: "INR",
+        market: "India",
+        fxRate: 1,
+      });
+    }
 
     const debtFunds = await storage.getDebtFunds(undefined, tenantId);
     let debtFundsTotal = 0;
@@ -16270,7 +16294,7 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
       const [groups, members, allPortfolios, allEntities, dfs, fiItems, privInv, peFs,
-             promoterHoldings, iiflHoldings, cashHoldings, stfHoldings, realEstate] = await Promise.all([
+             promoterHoldings, iiflHoldings, cashHoldings, stfHoldings, realEstate, insurancePolicies] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
         storage.getPortfolios(undefined, tenantId),
@@ -16284,6 +16308,7 @@ Respond with ONLY valid JSON:
         storage.getEquityLineHoldings("CASH", undefined, tenantId),
         storage.getEquityLineHoldings("STF", undefined, tenantId),
         storage.getRealEstateProperties(undefined, tenantId),
+        storage.getInsurancePolicies(undefined, tenantId),
       ]);
 
       // entityId → entity name lookup
@@ -16858,6 +16883,16 @@ Respond with ONLY valid JSON:
           "BANK_CASH", "Bank & Cash", "Bank & Cash", () => null);
         distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
+
+        distribute(
+          insurancePolicies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT"),
+          (policy) => resolveGroupForEntity(policy.entityId, ashokFallbackId),
+          insuranceInvestmentValue,
+          "INSURANCE_INVESTMENT",
+          "Insurance Investments",
+          "Insurance Investments",
+          () => null,
+        );
 
         // Real estate — entityId FK
         distribute(realEstate, (p: any) => resolveGroupForEntity(p.entityId, ashokFallbackId), (p: any) => p.currentValue ?? 0,

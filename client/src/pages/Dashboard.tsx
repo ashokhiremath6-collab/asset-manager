@@ -28,6 +28,7 @@ const TYPE_COLORS: Record<string, string> = {
   "IIFL": "#14b8a6",
   "Bank Cash": "#84cc16",
   "Short Term Funds": "#0ea5e9",
+  "Insurance Investments": "#2563eb",
 };
 
 const ENTITY_COLORS = ["#6366f1", "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"];

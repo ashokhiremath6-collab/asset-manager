@@ -12,6 +12,7 @@ function parseIsoDate(value: unknown): number | null {
 }
 
 const NONNEGATIVE_FIELDS = ["premiumAmount", "sumAssured", "currentValue", "units", "nav", "fundValue"] as const;
+const PURPOSES = new Set(["PROTECTION", "INVESTMENT"]);
 
 export function insurancePolicyValidationError(body: Record<string, unknown>): string | null {
   const start = parseIsoDate(body.startDate);
@@ -26,6 +27,14 @@ export function insurancePolicyValidationError(body: Record<string, unknown>): s
       return `${field} must be a nonnegative number`;
     }
   }
+  if (body.purpose != null && (typeof body.purpose !== "string" || !PURPOSES.has(body.purpose))) {
+    return "purpose must be PROTECTION or INVESTMENT";
+  }
+  if (
+    body.purpose === "INVESTMENT" &&
+    typeof body.fundValue !== "number" &&
+    typeof body.currentValue !== "number"
+  ) return "Current fund or surrender value is required for an investment policy";
   if (body.entityId != null && typeof body.entityId !== "string") return "entityId must be a string or null";
   return null;
 }
@@ -45,6 +54,7 @@ export function insurancePolicyCreateValidationError(body: Record<string, unknow
   }
   if (typeof body.premiumAmount !== "number" || !Number.isFinite(body.premiumAmount)) return "Annual premium paid is required";
   if (typeof body.sumAssured !== "number" || !Number.isFinite(body.sumAssured)) return "Sum insured is required";
+  if (!PURPOSES.has(String(body.purpose || ""))) return "Policy purpose is required";
   return null;
 }
 

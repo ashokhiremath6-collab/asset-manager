@@ -78,7 +78,7 @@ const ASSET_COLORS: Record<string, string> = {
   PRIVATE_EQUITY: "#ec4899", BANK_CASH: "#6b7280",
   DEBT_FUND: "#06b6d4", DEBT_FUND_DIRECT: "#06b6d4",
   FIXED_INCOME: "#84cc16", FIXED_INCOME_DIRECT: "#84cc16",
-  INSURANCE: "#f97316", INSURANCE_DIRECT: "#f97316",
+  INSURANCE: "#f97316", INSURANCE_DIRECT: "#f97316", INSURANCE_INVESTMENT: "#2563eb",
   REAL_ESTATE: "#a78bfa", SHORT_TERM_FUNDS: "#94a3b8",
   PROMOTER: "#dc2626", IIFL: "#7c3aed", MANUAL_PORTFOLIO: "#14b8a6",
   // Alternatives subcategories (server emits "ALTERNATIVES::<category>")

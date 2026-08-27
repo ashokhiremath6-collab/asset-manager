@@ -13,14 +13,21 @@ function routeBody(startMarker: string, endMarker: string): string {
   return routes.slice(start, end);
 }
 
-test("dashboard net worth never loads or aggregates insurance policies", () => {
+test("dashboard includes only resolved investment insurance value", () => {
   const dashboard = routeBody('app.get("/api/dashboard"', "// ─── Performance Scorecard");
-  assert.doesNotMatch(dashboard, /getInsurancePolicies|Insurance Policies|insuranceTotal/);
+  assert.match(dashboard, /getInsurancePolicies\(undefined, tenantId\)/);
+  assert.match(dashboard, /insuranceInvestmentValue\(policy\)/);
+  assert.match(dashboard, /typeBreakdown\["Insurance Investments"\]/);
+  assert.doesNotMatch(dashboard, /policy\.(?:premiumAmount|sumAssured)/);
 });
 
-test("family summary never loads or distributes insurance policies", () => {
+test("family summary distributes investment insurance by owning entity only", () => {
   const familySummary = routeBody('app.get("/api/family-groups/summary"', 'app.patch("/api/family-groups/:id"');
-  assert.doesNotMatch(familySummary, /getInsurancePolicies|INSURANCE_DIRECT|Insurance Policies/);
+  assert.match(familySummary, /getInsurancePolicies\(undefined, tenantId\)/);
+  assert.match(familySummary, /resolvedInsurancePurpose\(policy\) === "INVESTMENT"/);
+  assert.match(familySummary, /resolveGroupForEntity\(policy\.entityId, ashokFallbackId\)/);
+  assert.match(familySummary, /"INSURANCE_INVESTMENT"/);
+  assert.doesNotMatch(familySummary, /policy\.(?:premiumAmount|sumAssured)/);
 });
 
 test("AI portfolio context requires and applies the active tenant", () => {

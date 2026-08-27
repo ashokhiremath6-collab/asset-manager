@@ -991,6 +991,7 @@ export const insurancePolicies = pgTable("insurance_policies", {
   policyNumber: text("policy_number").notNull(),
   policyName: text("policy_name").notNull(),
   insurer: text("insurer"),
+  purpose: text("purpose"),
   policyType: text("policy_type"),
   planName: text("plan_name"),
   premiumAmount: real("premium_amount"),

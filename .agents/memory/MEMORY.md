@@ -42,4 +42,4 @@
 - [Dev auth session cookie](dev-auth-session-cookie.md) — session cookie is secure-only; browser/curl auth checks must use the https dev domain, http://127.0.0.1 silently drops the session.
 - [Published database roles](published-database-roles.md) — custom PostgreSQL roles may not exist after publish; RLS helpers must safely support the non-bypass production role.
 - [Production Google account links](production-google-account-links.md) — Google login depends on email values in production users; development email links are not copied by publishing.
-- [Insurance protection register](insurance-protection-register.md) — insurance is annual protection/expense, never net worth; new policies require one private PDF/image created atomically.
+- [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.

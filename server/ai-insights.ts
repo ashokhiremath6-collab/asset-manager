@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { storage } from "./storage";
 import { getExchangeRate } from "./financial-data";
+import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
 
 function fmt(val: number, divisor = 100000, unit = "L") {
   return `₹${(val / divisor).toFixed(1)}${unit}`;
@@ -155,15 +156,20 @@ export async function buildPortfolioContext(tenantId: string): Promise<string> {
     }
   } catch { /* skip if table unavailable */ }
 
-  // Insurance Policies
+  // Insurance: protection cover is context only; investment value is owned wealth.
   try {
     const insList = await storage.getInsurancePolicies(undefined, tenantId);
     if (insList.length > 0) {
-      const insTotal = insList.reduce((s, p) => s + (p.fundValue || p.currentValue || 0), 0);
-      sections.push(`\n=== INSURANCE POLICIES (${insList.length} policies, Total Fund Value: ${fmt(insTotal, 10000000, " Cr")}) ===`);
-      for (const p of insList) {
-        const value = p.fundValue || p.currentValue || 0;
-        sections.push(`- ${p.policyName} (${p.insurer || "Unknown"}, ${p.policyType || "Life"}): SA ${fmt(p.sumAssured || 0)}, Fund ${fmt(value)}${p.maturityDate ? `, Matures ${p.maturityDate}` : ""}`);
+      const protection = insList.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
+      const investments = insList.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
+      const investmentTotal = investments.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
+      sections.push(`\n=== INSURANCE PROTECTION (${protection.length} policies; excluded from net worth) ===`);
+      for (const policy of protection) {
+        sections.push(`- ${policy.policyName} (${policy.insurer || "Unknown"}): Cover ${fmt(policy.sumAssured || 0)}${policy.maturityDate ? `, Ends ${policy.maturityDate}` : ""}`);
+      }
+      sections.push(`\n=== INSURANCE INVESTMENTS (${investments.length} policies; Current Value: ${fmt(investmentTotal, 10000000, " Cr")}) ===`);
+      for (const policy of investments) {
+        sections.push(`- ${policy.policyName} (${policy.insurer || "Unknown"}): Current fund/surrender value ${fmt(insuranceInvestmentValue(policy))}${policy.maturityDate ? `, Matures ${policy.maturityDate}` : ""}`);
       }
     }
   } catch { /* skip if table unavailable */ }
@@ -180,7 +186,7 @@ Key guidelines:
 - Reference specific stocks, funds, and portfolio positions by name
 - Provide quantitative analysis with specific numbers
 - Be direct and actionable — say what to do, not just what to consider
-- Consider the investor's full asset mix (equity + debt + fixed income + insurance) when analyzing allocation
+- Treat only the current fund/surrender value of investment-linked insurance as wealth; protection cover and premiums are not net worth
 - Highlight concentration risks, sector biases, duration risk in debt, and correlation concerns
 - Consider tax implications (STCG @20%, LTCG @12.5% above ₹1.25L for equity; LTCG on debt at slab rate)
 - Track decision quality — did past decisions work out?

@@ -19,6 +19,11 @@ test("insurance policy amounts must be finite and nonnegative", () => {
   assert.equal(insurancePolicyValidationError({ premiumAmount: -1 }), "premiumAmount must be a nonnegative number");
   assert.equal(insurancePolicyValidationError({ sumAssured: Number.POSITIVE_INFINITY }), "sumAssured must be a nonnegative number");
   assert.equal(insurancePolicyValidationError({ currentValue: 0 }), null);
+  assert.equal(
+    insurancePolicyValidationError({ purpose: "INVESTMENT", currentValue: null, fundValue: null }),
+    "Current fund or surrender value is required for an investment policy",
+  );
+  assert.equal(insurancePolicyValidationError({ purpose: "INVESTMENT", currentValue: 0, fundValue: null }), null);
 });
 
 test("new policy records require complete cover details", () => {
@@ -31,10 +36,17 @@ test("new policy records require complete cover details", () => {
     endDate: "2026-12-31",
     premiumAmount: 12000,
     sumAssured: 5000000,
+    purpose: "PROTECTION",
   };
   assert.equal(insurancePolicyCreateValidationError(complete), null);
   assert.equal(insurancePolicyCreateValidationError({ ...complete, insurer: "" }), "Insurer is required");
   assert.equal(insurancePolicyCreateValidationError({ ...complete, premiumAmount: null }), "Annual premium paid is required");
+  assert.equal(insurancePolicyCreateValidationError({ ...complete, purpose: null }), "Policy purpose is required");
+  assert.equal(
+    insurancePolicyCreateValidationError({ ...complete, purpose: "INVESTMENT" }),
+    "Current fund or surrender value is required for an investment policy",
+  );
+  assert.equal(insurancePolicyCreateValidationError({ ...complete, purpose: "INVESTMENT", fundValue: 0 }), null);
 });
 
 test("insurance document detection checks bytes rather than claimed type", () => {

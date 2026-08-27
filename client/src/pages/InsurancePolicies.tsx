@@ -20,11 +20,14 @@ import {
   Paperclip,
   Plus,
   Shield,
+  ShieldCheck,
   Trash2,
+  TrendingUp,
   Upload,
 } from "lucide-react";
 import type { InsurancePolicy } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { insuranceInvestmentValue, resolvedInsurancePurpose, type InsurancePurpose } from "@shared/insurance-policy";
 
 type DocumentMetadata = {
   fileName?: string | null;
@@ -163,8 +166,11 @@ export default function InsurancePolicies() {
     onError: (error: Error) => toast({ title: "Unable to remove document", description: error.message, variant: "destructive" }),
   });
 
+  const protectionPolicies = policies.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
+  const investmentPolicies = policies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
   const totalPremium = policies.reduce((sum, policy) => sum + (policyPremium(policy) || 0), 0);
-  const totalCover = policies.reduce((sum, policy) => sum + (policyCover(policy) || 0), 0);
+  const totalCover = protectionPolicies.reduce((sum, policy) => sum + (policyCover(policy) || 0), 0);
+  const totalInvestmentValue = investmentPolicies.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
   const activeCount = policies.filter((policy) => policyState(policy) === "Active").length;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
 
@@ -174,13 +180,13 @@ export default function InsurancePolicies() {
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold" data-testid="text-page-title">
             <Shield className="h-6 w-6" />
-            Annual Cover Register
+            Insurance Policy Register
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Keep renewal dates, premiums, cover and policy documents in one place.
+            Keep protection cover and investment-linked insurance records in one secure register.
           </p>
           <p className="mt-2 text-xs font-medium text-muted-foreground">
-            Insurance cover is protection, not an investment, and is excluded from net worth.
+            Protection cover is excluded from net worth. Only an investment policy's current fund or surrender value is included.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -190,17 +196,18 @@ export default function InsurancePolicies() {
               <Button data-testid="button-add-policy"><Plus className="mr-2 h-4 w-4" />Add Policy</Button>
             </DialogTrigger>
             <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-              <DialogHeader><DialogTitle>Add annual cover policy</DialogTitle></DialogHeader>
+              <DialogHeader><DialogTitle>Add insurance policy</DialogTitle></DialogHeader>
               <PolicyForm onSave={() => { setShowAdd(false); refresh(); }} />
             </DialogContent>
           </Dialog>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="Policies" value={String(policies.length)} detail={`${activeCount} active`} testId="text-total-policies" />
         <SummaryCard label="Annual premium paid" value={fmtINR(totalPremium)} privateValue testId="text-total-premium" />
-        <SummaryCard label="Total cover" value={fmtINR(totalCover)} privateValue testId="text-total-cover" />
+        <SummaryCard label="Protection cover" value={fmtINR(totalCover)} detail="Excluded from net worth" privateValue testId="text-total-cover" />
+        <SummaryCard label="Investment value" value={fmtINR(totalInvestmentValue)} detail="Included in net worth" privateValue testId="text-investment-value" />
       </div>
 
       {isLoading ? (
@@ -209,54 +216,39 @@ export default function InsurancePolicies() {
         <Card>
           <CardContent className="py-14 text-center">
             <Shield className="mx-auto mb-3 h-12 w-12 text-muted-foreground/30" />
-            <p className="font-medium">No insurance policies in this owner view.</p>
-            <p className="mt-1 text-sm text-muted-foreground">Add a policy to start tracking annual cover and renewals.</p>
+             <p className="font-medium">No insurance policies in this owner view.</p>
+             <p className="mt-1 text-sm text-muted-foreground">Add a protection or investment-linked policy to begin.</p>
           </CardContent>
         </Card>
       ) : (
-        <Card className="overflow-hidden">
-          <div className="hidden overflow-x-auto lg:block">
-            <table className="w-full text-sm">
-              <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Policy</th>
-                  <th className="px-4 py-3 font-medium">Covered item</th>
-                  <th className="px-4 py-3 font-medium">Period</th>
-                  <th className="px-4 py-3 text-right font-medium">Premium paid</th>
-                  <th className="px-4 py-3 text-right font-medium">Sum insured</th>
-                  <th className="px-4 py-3 font-medium">Document</th>
-                  <th className="w-20 px-4 py-3"><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {policies.map((policy) => (
-                  <PolicyTableRow
-                    key={policy.id}
-                    policy={policy}
-                    ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
-                    onEdit={() => setEditingPolicy(policy)}
-                    onDelete={() => deleteMutation.mutate(policy.id)}
-                    onRemoveDocument={() => removeDocumentMutation.mutate(policy.id)}
-                    onDocumentChanged={refresh}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="divide-y lg:hidden">
-            {policies.map((policy) => (
-              <PolicyCard
-                key={policy.id}
-                policy={policy}
-                ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
-                onEdit={() => setEditingPolicy(policy)}
-                onDelete={() => deleteMutation.mutate(policy.id)}
-                onRemoveDocument={() => removeDocumentMutation.mutate(policy.id)}
-                onDocumentChanged={refresh}
-              />
-            ))}
-          </div>
-        </Card>
+        <div className="space-y-6">
+          <PolicySection
+            title="Protection policies"
+            description="Health, motor, home and pure term cover. Cover and premiums do not count toward net worth."
+            icon={<ShieldCheck className="h-5 w-5 text-emerald-600" />}
+            policies={protectionPolicies}
+            emptyMessage="No protection policies in this owner view."
+            entityMap={entityMap}
+            showInvestmentValue={false}
+            onEdit={setEditingPolicy}
+            onDelete={(id) => deleteMutation.mutate(id)}
+            onRemoveDocument={(id) => removeDocumentMutation.mutate(id)}
+            onDocumentChanged={refresh}
+          />
+          <PolicySection
+            title="Investment policies"
+            description="ULIPs, endowment and similar policies. Only current fund or surrender value counts toward net worth."
+            icon={<TrendingUp className="h-5 w-5 text-blue-600" />}
+            policies={investmentPolicies}
+            emptyMessage="No investment-linked policies in this owner view."
+            entityMap={entityMap}
+            showInvestmentValue
+            onEdit={setEditingPolicy}
+            onDelete={(id) => deleteMutation.mutate(id)}
+            onRemoveDocument={(id) => removeDocumentMutation.mutate(id)}
+            onDocumentChanged={refresh}
+          />
+        </div>
       )}
 
       <Dialog open={!!editingPolicy} onOpenChange={(open) => { if (!open) setEditingPolicy(null); }}>
@@ -299,10 +291,99 @@ type PolicyDisplayProps = {
   onDelete: () => void;
   onRemoveDocument: () => void;
   onDocumentChanged: () => void;
+  showInvestmentValue: boolean;
 };
 
+function PolicySection({
+  title,
+  description,
+  icon,
+  policies,
+  emptyMessage,
+  entityMap,
+  showInvestmentValue,
+  onEdit,
+  onDelete,
+  onRemoveDocument,
+  onDocumentChanged,
+}: {
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  policies: RegisterPolicy[];
+  emptyMessage: string;
+  entityMap: Map<string, string>;
+  showInvestmentValue: boolean;
+  onEdit: (policy: RegisterPolicy) => void;
+  onDelete: (id: string) => void;
+  onRemoveDocument: (id: string) => void;
+  onDocumentChanged: () => void;
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-start gap-2">
+        {icon}
+        <div>
+          <h2 className="font-semibold">{title}</h2>
+          <p className="text-xs text-muted-foreground">{description}</p>
+        </div>
+      </div>
+      {policies.length === 0 ? (
+        <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">{emptyMessage}</CardContent></Card>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="hidden overflow-x-auto lg:block">
+            <table className="w-full text-sm">
+              <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Policy</th>
+                  <th className="px-4 py-3 font-medium">Covered item</th>
+                  <th className="px-4 py-3 font-medium">Period</th>
+                  <th className="px-4 py-3 text-right font-medium">Premium paid</th>
+                  <th className="px-4 py-3 text-right font-medium">Sum insured</th>
+                  {showInvestmentValue && <th className="px-4 py-3 text-right font-medium">Current value</th>}
+                  <th className="px-4 py-3 font-medium">Document</th>
+                  <th className="w-20 px-4 py-3"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {policies.map((policy) => (
+                  <PolicyTableRow
+                    key={policy.id}
+                    policy={policy}
+                    ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
+                    showInvestmentValue={showInvestmentValue}
+                    onEdit={() => onEdit(policy)}
+                    onDelete={() => onDelete(policy.id)}
+                    onRemoveDocument={() => onRemoveDocument(policy.id)}
+                    onDocumentChanged={onDocumentChanged}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="divide-y lg:hidden">
+            {policies.map((policy) => (
+              <PolicyCard
+                key={policy.id}
+                policy={policy}
+                ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
+                showInvestmentValue={showInvestmentValue}
+                onEdit={() => onEdit(policy)}
+                onDelete={() => onDelete(policy.id)}
+                onRemoveDocument={() => onRemoveDocument(policy.id)}
+                onDocumentChanged={onDocumentChanged}
+              />
+            ))}
+          </div>
+        </Card>
+      )}
+    </section>
+  );
+}
+
 function PolicyTableRow(props: PolicyDisplayProps) {
-  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged } = props;
+  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged, showInvestmentValue } = props;
   const state = policyState(policy);
   return (
     <tr className="align-top hover:bg-muted/20" data-testid={`row-policy-${policy.id}`}>
@@ -323,6 +404,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
       </td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtINR(policyPremium(policy))}</td>
       <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
+      {showInvestmentValue && <td className="whitespace-nowrap px-4 py-4 text-right font-semibold text-blue-700 dark:text-blue-300" data-private>{fmtINR(insuranceInvestmentValue(policy))}</td>}
       <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged }} /></td>
       <td className="px-4 py-4">
         <div className="flex justify-end gap-1">
@@ -343,7 +425,7 @@ function PolicyTableRow(props: PolicyDisplayProps) {
 }
 
 function PolicyCard(props: PolicyDisplayProps) {
-  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged } = props;
+  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged, showInvestmentValue } = props;
   const state = policyState(policy);
   return (
     <div className="space-y-4 p-4" data-testid={`card-policy-${policy.id}`}>
@@ -372,6 +454,7 @@ function PolicyCard(props: PolicyDisplayProps) {
         <div><p className="text-xs text-muted-foreground">Cover period</p><p>{formatAssetDate(policy.startDate)} – {formatAssetDate(policyEndDate(policy))}</p></div>
         <div className="text-right" data-private><p className="text-xs text-muted-foreground">Premium paid</p><p className="font-medium">{fmtINR(policyPremium(policy))}</p></div>
         <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtINR(policyCover(policy))}</p></div>
+        {showInvestmentValue && <div className="text-right" data-private><p className="text-xs text-muted-foreground">Current fund / surrender value</p><p className="font-semibold text-blue-700 dark:text-blue-300">{fmtINR(insuranceInvestmentValue(policy))}</p></div>}
       </div>
       <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged }} />
     </div>
@@ -457,6 +540,7 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
     },
   });
   const [form, setForm] = useState({
+    purpose: (policy ? resolvedInsurancePurpose(policy) : "PROTECTION") as InsurancePurpose,
     entityId: policy?.entityId || "",
     policyNumber: policy?.policyNumber || "",
     policyName: policy?.policyName || "",
@@ -464,6 +548,9 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
     description: policy ? policyDescription(policy) : "",
     premiumPaid: policy ? policyPremium(policy)?.toString() || "" : "",
     sumInsured: policy ? policyCover(policy)?.toString() || "" : "",
+    investmentValue: policy && resolvedInsurancePurpose(policy) === "INVESTMENT"
+      ? insuranceInvestmentValue(policy).toString()
+      : "",
     startDate: policy?.startDate || "",
     endDate: policy ? policyEndDate(policy) || "" : "",
   });
@@ -492,7 +579,11 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
     try {
       const premiumPaid = form.premiumPaid ? Number(form.premiumPaid) : null;
       const sumInsured = form.sumInsured ? Number(form.sumInsured) : null;
+      const investmentValue = form.purpose === "INVESTMENT" && form.investmentValue !== ""
+        ? Number(form.investmentValue)
+        : null;
       const policyPayload = {
+        purpose: form.purpose,
         entityId: form.entityId || null,
         policyNumber: form.policyNumber.trim(),
         policyName: form.policyName.trim(),
@@ -503,6 +594,8 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
         // Keep legacy API columns populated while deployments migrate.
         premiumAmount: premiumPaid,
         sumAssured: sumInsured,
+        currentValue: investmentValue,
+        fundValue: investmentValue,
         maturityDate: endDate,
         notes: form.description.trim() || null,
       };
@@ -538,6 +631,20 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <Label>Policy purpose *</Label>
+          <Select value={form.purpose} onValueChange={(value: InsurancePurpose) => setForm((current) => ({
+            ...current,
+            purpose: value,
+            investmentValue: value === "PROTECTION" ? "" : current.investmentValue,
+          }))}>
+            <SelectTrigger data-testid="select-policy-purpose"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="PROTECTION">Protection — cover only, excluded from net worth</SelectItem>
+              <SelectItem value="INVESTMENT">Investment — current value included in net worth</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <div>
           <Label>Policy name *</Label>
           <Input value={form.policyName} onChange={set("policyName")} required data-testid="input-policy-name" />
@@ -572,6 +679,21 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
           <Label>Sum insured *</Label>
           <Input type="number" min="0" step="0.01" value={form.sumInsured} onChange={set("sumInsured")} required={!policy} data-testid="input-sum-insured" />
         </div>
+        {form.purpose === "INVESTMENT" && (
+          <div className="sm:col-span-2">
+            <Label>Current fund / surrender value *</Label>
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.investmentValue}
+              onChange={set("investmentValue")}
+              required
+              data-testid="input-investment-value"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">This is the only insurance amount included in net worth.</p>
+          </div>
+        )}
         <div>
           <Label>Start date *</Label>
           <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.startDate)} onChange={set("startDate")} required={!policy} data-testid="input-start-date" />
@@ -587,7 +709,7 @@ function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () =>
         <Label>Policy document (PDF or image) *</Label>
         <Input type="file" accept=".pdf,image/*" required={!policy} onChange={(event) => setSelectedDocument(event.target.files?.[0] || null)} data-testid="input-policy-document" />
         <p className="mt-1 text-xs text-muted-foreground">
-          {selectedDocument ? `${selectedDocument.name} selected` : policy && documentMetadata(policy) ? "Choose a file to replace the current document when saving." : "Optional"}
+          {selectedDocument ? `${selectedDocument.name} selected` : policy && documentMetadata(policy) ? "Choose a file to replace the current document when saving." : policy ? "Optional for this legacy policy." : "Required for a new policy."}
         </p>
       </div>
       <Button type="submit" disabled={saving} className="w-full" data-testid="button-save-policy">
