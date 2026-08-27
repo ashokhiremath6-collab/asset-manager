@@ -159,9 +159,10 @@ export async function buildPortfolioContext(tenantId: string): Promise<string> {
   // Insurance: protection cover is context only; investment value is owned wealth.
   try {
     const insList = await storage.getInsurancePolicies(undefined, tenantId);
-    if (insList.length > 0) {
-      const protection = insList.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
-      const investments = insList.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
+    const activeInsurance = insList.filter((policy) => !policy.archivedAt);
+    if (activeInsurance.length > 0) {
+      const protection = activeInsurance.filter((policy) => resolvedInsurancePurpose(policy) === "PROTECTION");
+      const investments = activeInsurance.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT");
       const investmentTotal = investments.reduce((sum, policy) => sum + insuranceInvestmentValue(policy), 0);
       sections.push(`\n=== INSURANCE PROTECTION (${protection.length} policies; excluded from net worth) ===`);
       for (const policy of protection) {

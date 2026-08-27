@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
+import { insuranceInvestmentValue, resolvedInsuranceCategory, resolvedInsurancePurpose } from "@shared/insurance-policy";
 
 test("explicit purpose overrides legacy value inference", () => {
   assert.equal(resolvedInsurancePurpose({ purpose: "PROTECTION", fundValue: 5_000_000 }), "PROTECTION");
@@ -20,4 +20,12 @@ test("legacy positive fund or current values identify investment policies", () =
 test("fund value is authoritative when present and premiums or cover are never inputs", () => {
   assert.equal(insuranceInvestmentValue({ purpose: "INVESTMENT", fundValue: 300_000, currentValue: 275_000 }), 300_000);
   assert.equal(insuranceInvestmentValue({ purpose: "INVESTMENT", fundValue: 0, currentValue: 275_000 }), 275_000);
+});
+
+test("explicit categories win and legacy protection categories are inferred conservatively", () => {
+  assert.equal(resolvedInsuranceCategory({ category: "HOME", policyName: "Car cover" }), "HOME");
+  assert.equal(resolvedInsuranceCategory({ policyName: "Family mediclaim" }), "MEDICLAIM");
+  assert.equal(resolvedInsuranceCategory({ description: "Vehicle registration MH01AB1234" }), "CARS");
+  assert.equal(resolvedInsuranceCategory({ policyType: "Overseas travel cover" }), "TRAVEL");
+  assert.equal(resolvedInsuranceCategory({ policyName: "Personal accident" }), "OTHER");
 });

@@ -13,6 +13,7 @@ function parseIsoDate(value: unknown): number | null {
 
 const NONNEGATIVE_FIELDS = ["premiumAmount", "sumAssured", "currentValue", "units", "nav", "fundValue"] as const;
 const PURPOSES = new Set(["PROTECTION", "INVESTMENT"]);
+const CATEGORIES = new Set(["CARS", "HOME", "MEDICLAIM", "TRAVEL", "OTHER"]);
 
 export function insurancePolicyValidationError(body: Record<string, unknown>): string | null {
   const start = parseIsoDate(body.startDate);
@@ -35,6 +36,9 @@ export function insurancePolicyValidationError(body: Record<string, unknown>): s
     typeof body.fundValue !== "number" &&
     typeof body.currentValue !== "number"
   ) return "Current fund or surrender value is required for an investment policy";
+  if (body.category != null && (typeof body.category !== "string" || !CATEGORIES.has(body.category))) {
+    return "category must be CARS, HOME, MEDICLAIM, TRAVEL, or OTHER";
+  }
   if (body.entityId != null && typeof body.entityId !== "string") return "entityId must be a string or null";
   return null;
 }

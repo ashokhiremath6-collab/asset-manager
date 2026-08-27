@@ -279,8 +279,9 @@ export interface IStorage {
   createInsurancePolicy(data: InsertInsurancePolicy, client?: DbClient): Promise<InsurancePolicy>;
   createAiForecast(data: InsertAiForecast): Promise<AiForecast>;
   getAiForecastsByTicker(tenantId: string, ticker: string, limit?: number): Promise<AiForecast[]>;
-  updateInsurancePolicy(id: string, tenantId: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined>;
-  deleteInsurancePolicy(id: string, tenantId: string): Promise<void>;
+  updateInsurancePolicy(id: string, tenantId: string, data: Partial<InsertInsurancePolicy>, client?: DbClient): Promise<InsurancePolicy | undefined>;
+  archiveInsurancePolicyForRenewal(id: string, tenantId: string, client?: DbClient): Promise<InsurancePolicy | undefined>;
+  deleteInsurancePolicy(id: string, tenantId: string): Promise<boolean>;
   deleteAllInsurancePolicies(tenantId: string): Promise<number>;
   upsertInsurancePolicyDocument(policyId: string, tenantId: string, file: { fileName: string; mimeType: string; fileData: Buffer }, client?: DbClient): Promise<InsurancePolicyDocument>;
   getInsurancePolicyDocument(policyId: string, tenantId: string, client?: DbClient): Promise<InsurancePolicyDocument | undefined>;
@@ -1560,16 +1561,35 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(aiForecasts.createdAt))
       .limit(limit);
   }
-  async updateInsurancePolicy(id: string, tenantId: string, data: Partial<InsertInsurancePolicy>): Promise<InsurancePolicy | undefined> {
-    const [row] = await db.update(insurancePolicies).set({ ...data, updatedAt: new Date() })
+  async updateInsurancePolicy(id: string, tenantId: string, data: Partial<InsertInsurancePolicy>, client: DbClient = db): Promise<InsurancePolicy | undefined> {
+    const [row] = await client.update(insurancePolicies).set({ ...data, updatedAt: new Date() })
       .where(and(eq(insurancePolicies.id, id), eq(insurancePolicies.tenantId, tenantId))).returning();
     return row;
   }
-  async deleteInsurancePolicy(id: string, tenantId: string): Promise<void> {
-    await db.delete(insurancePolicies).where(and(eq(insurancePolicies.id, id), eq(insurancePolicies.tenantId, tenantId)));
+  async archiveInsurancePolicyForRenewal(id: string, tenantId: string, client: DbClient = db): Promise<InsurancePolicy | undefined> {
+    const [row] = await client.update(insurancePolicies)
+      .set({ archivedAt: new Date(), status: "Archived", updatedAt: new Date() })
+      .where(and(
+        eq(insurancePolicies.id, id),
+        eq(insurancePolicies.tenantId, tenantId),
+        isNull(insurancePolicies.archivedAt),
+      ))
+      .returning();
+    return row;
+  }
+  async deleteInsurancePolicy(id: string, tenantId: string): Promise<boolean> {
+    const rows = await db.delete(insurancePolicies).where(and(
+      eq(insurancePolicies.id, id),
+      eq(insurancePolicies.tenantId, tenantId),
+      isNull(insurancePolicies.archivedAt),
+    )).returning({ id: insurancePolicies.id });
+    return rows.length > 0;
   }
   async deleteAllInsurancePolicies(tenantId: string): Promise<number> {
-    const rows = await db.delete(insurancePolicies).where(eq(insurancePolicies.tenantId, tenantId)).returning({ id: insurancePolicies.id });
+    const rows = await db.delete(insurancePolicies).where(and(
+      eq(insurancePolicies.tenantId, tenantId),
+      isNull(insurancePolicies.archivedAt),
+    )).returning({ id: insurancePolicies.id });
     return rows.length;
   }
   async upsertInsurancePolicyDocument(policyId: string, tenantId: string, file: { fileName: string; mimeType: string; fileData: Buffer }, client: DbClient = db): Promise<InsurancePolicyDocument> {

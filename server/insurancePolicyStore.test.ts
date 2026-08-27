@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { db } from "./db";
 import { storage } from "./storage";
-import { withBankCashTenantDbContext } from "./tenantContext";
+import { withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import {
   insurancePolicies,
   insurancePolicyDocuments,
@@ -77,4 +77,22 @@ test("restricted document access cannot see another tenant's policy document", a
   const hidden = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
     storage.getInsurancePolicyDocument(policyId, tenantId, tx));
   assert.equal(hidden, undefined);
+});
+
+test("only one concurrent renewal can archive the same current policy", async () => {
+  const policy = await storage.createInsurancePolicy({
+    tenantId,
+    userId,
+    policyName: "Concurrent renewal cover",
+    policyNumber: `${tag}-concurrent`,
+  });
+  const results = await Promise.all([
+    withTenantDbContext(userId, tenantId, (tx) =>
+      storage.archiveInsurancePolicyForRenewal(policy.id, tenantId, tx)),
+    withTenantDbContext(userId, tenantId, (tx) =>
+      storage.archiveInsurancePolicyForRenewal(policy.id, tenantId, tx)),
+  ]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(results.filter((result) => result === undefined).length, 1);
+  assert.equal(await storage.deleteInsurancePolicy(policy.id, tenantId), false);
 });

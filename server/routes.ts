@@ -7687,6 +7687,7 @@ export async function registerRoutes(
     const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
     let insuranceInvestmentTotal = 0;
     for (const policy of insurancePolicies) {
+      if (policy.archivedAt) continue;
       if (!rowMatches(policy.entityId)) continue;
       const value = insuranceInvestmentValue(policy);
       insuranceInvestmentTotal += value;
@@ -12280,7 +12281,7 @@ Respond with ONLY valid JSON:
       } catch {
         return res.status(400).json({ message: "Policy details must be valid JSON" });
       }
-      const { tenantId: _t, ...body } = parsedBody;
+      const { tenantId: _t, archivedAt: _a, renewedFromPolicyId: _r, ...body } = parsedBody;
       const validationError = insurancePolicyCreateValidationError(body);
       if (validationError) return res.status(400).json({ message: validationError });
       if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
@@ -12315,6 +12316,60 @@ Respond with ONLY valid JSON:
     }
   });
 
+  app.post("/api/insurance-policies/:id/renew", receiveInsuranceDocument, async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const oldPolicyId = param(req, "id");
+      const oldPolicy = await storage.getInsurancePolicy(oldPolicyId, tenantId);
+      if (!oldPolicy) return res.status(404).json({ message: "Policy not found" });
+      if (oldPolicy.archivedAt) return res.status(409).json({ message: "Archived policies cannot be renewed again" });
+      if (!req.file) return res.status(400).json({ message: "New policy document is required" });
+      let parsedBody: Record<string, unknown>;
+      try {
+        parsedBody = JSON.parse(String(req.body?.policy || "{}"));
+      } catch {
+        return res.status(400).json({ message: "Policy details must be valid JSON" });
+      }
+      const { tenantId: _t, archivedAt: _a, renewedFromPolicyId: _r, ...body } = parsedBody;
+      const validationError = insurancePolicyCreateValidationError(body);
+      if (validationError) return res.status(400).json({ message: validationError });
+      if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
+        return res.status(400).json({ message: "Entity is not in the active tenant" });
+      }
+      const mimeType = detectedInsuranceDocumentMime(req.file.buffer);
+      if (!mimeType) return res.status(400).json({ message: "Only valid PDF, JPEG, PNG, or WebP documents are accepted" });
+      const fileName = path.basename(req.file.originalname || "policy-document").replace(/[\r\n"]/g, "_").slice(0, 255);
+      const renewed = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const archived = await storage.archiveInsurancePolicyForRenewal(oldPolicyId, tenantId, tx);
+        if (!archived) throw Object.assign(new Error("This policy has already been renewed"), { status: 409 });
+        const created = await storage.createInsurancePolicy({
+          ...body,
+          renewedFromPolicyId: oldPolicyId,
+          archivedAt: null,
+          userId: getUserId(req),
+          tenantId,
+        } as any, tx);
+        const document = await storage.upsertInsurancePolicyDocument(
+          created.id,
+          tenantId,
+          { fileName, mimeType, fileData: req.file!.buffer },
+          tx,
+        );
+        return {
+          ...created,
+          documentMetadata: {
+            id: document.id, fileName: document.fileName, mimeType: document.mimeType,
+            fileSize: document.fileSize, createdAt: document.createdAt, updatedAt: document.updatedAt,
+          },
+        };
+      });
+      res.status(201).json(renewed);
+    } catch (err: any) {
+      res.status(err.status || 400).json({ message: err.message });
+    }
+  });
+
   app.put("/api/insurance-policies/:id", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -12322,7 +12377,8 @@ Respond with ONLY valid JSON:
       const id = param(req, "id");
       const existing = await storage.getInsurancePolicy(id, tenantId);
       if (!existing) return res.status(404).json({ message: "Not found" });
-      const { tenantId: _t, ...body } = req.body;
+      if (existing.archivedAt) return res.status(409).json({ message: "Archived policies are read-only" });
+      const { tenantId: _t, archivedAt: _a, renewedFromPolicyId: _r, ...body } = req.body;
       const validationError = insurancePolicyValidationError({ ...existing, ...body });
       if (validationError) return res.status(400).json({ message: validationError });
       if (body.entityId && !await tenantEntity(String(body.entityId), tenantId)) {
@@ -12345,7 +12401,8 @@ Respond with ONLY valid JSON:
       const id = param(req, "id");
       const existing = await storage.getInsurancePolicy(id, tenantId);
       if (!existing) return res.status(404).json({ message: "Not found" });
-      const { tenantId: _t, ...body } = req.body;
+      if (existing.archivedAt) return res.status(409).json({ message: "Archived policies are read-only" });
+      const { tenantId: _t, archivedAt: _a, renewedFromPolicyId: _r, ...body } = req.body;
       if ("purchaseDate" in body) {
         body.startDate = body.purchaseDate ? String(body.purchaseDate) : null;
         delete body.purchaseDate;
@@ -12369,7 +12426,9 @@ Respond with ONLY valid JSON:
     const id = param(req, "id");
     const existing = await storage.getInsurancePolicy(id, tenantId);
     if (!existing) return res.status(404).json({ message: "Not found" });
-    await storage.deleteInsurancePolicy(id, tenantId);
+    if (existing.archivedAt) return res.status(409).json({ message: "Archived policies cannot be deleted" });
+    const deleted = await storage.deleteInsurancePolicy(id, tenantId);
+    if (!deleted) return res.status(409).json({ message: "Archived policies cannot be deleted" });
     res.json({ success: true });
   });
 
@@ -12378,7 +12437,9 @@ Respond with ONLY valid JSON:
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const policyId = param(req, "id");
-      if (!await storage.getInsurancePolicy(policyId, tenantId)) return res.status(404).json({ message: "Not found" });
+      const policy = await storage.getInsurancePolicy(policyId, tenantId);
+      if (!policy) return res.status(404).json({ message: "Not found" });
+      if (policy.archivedAt) return res.status(409).json({ message: "Archived policy documents are read-only" });
       const file = req.file;
       if (!file) return res.status(400).json({ message: "A document file is required" });
       if (!file.buffer.length || file.size > INSURANCE_DOCUMENT_MAX_BYTES) {
@@ -12401,7 +12462,8 @@ Respond with ONLY valid JSON:
   app.get("/api/insurance-policies/:id/document/metadata", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const policyId = param(req, "id");
-    if (!await storage.getInsurancePolicy(policyId, tenantId)) return res.status(404).json({ message: "Not found" });
+    const policy = await storage.getInsurancePolicy(policyId, tenantId);
+    if (!policy) return res.status(404).json({ message: "Not found" });
     const document = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
       storage.getInsurancePolicyDocument(policyId, tenantId, tx),
     );
@@ -12431,7 +12493,9 @@ Respond with ONLY valid JSON:
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const policyId = param(req, "id");
-    if (!await storage.getInsurancePolicy(policyId, tenantId)) return res.status(404).json({ message: "Not found" });
+    const policy = await storage.getInsurancePolicy(policyId, tenantId);
+    if (!policy) return res.status(404).json({ message: "Not found" });
+    if (policy.archivedAt) return res.status(409).json({ message: "Archived policy documents cannot be deleted" });
     const deleted = await withBankCashTenantDbContext(getUserId(req), tenantId, (tx) =>
       storage.deleteInsurancePolicyDocument(policyId, tenantId, tx),
     );
@@ -13885,8 +13949,7 @@ Respond with ONLY valid JSON:
       const casInsurance = allInsurance.filter(ip => ip.notes && ip.notes.includes("Imported from CAS"));
       let insDeleted = 0;
       for (const ip of casInsurance) {
-        await storage.deleteInsurancePolicy(ip.id, tenantId);
-        insDeleted++;
+        if (await storage.deleteInsurancePolicy(ip.id, tenantId)) insDeleted++;
       }
       console.log(`[cas-clear] Deleted ${insDeleted} CAS insurance policies`);
 
@@ -16885,7 +16948,7 @@ Respond with ONLY valid JSON:
           "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
 
         distribute(
-          insurancePolicies.filter((policy) => resolvedInsurancePurpose(policy) === "INVESTMENT"),
+          insurancePolicies.filter((policy) => !policy.archivedAt && resolvedInsurancePurpose(policy) === "INVESTMENT"),
           (policy) => resolveGroupForEntity(policy.entityId, ashokFallbackId),
           insuranceInvestmentValue,
           "INSURANCE_INVESTMENT",

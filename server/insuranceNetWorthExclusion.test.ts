@@ -17,6 +17,7 @@ test("dashboard includes only resolved investment insurance value", () => {
   const dashboard = routeBody('app.get("/api/dashboard"', "// ─── Performance Scorecard");
   assert.match(dashboard, /getInsurancePolicies\(undefined, tenantId\)/);
   assert.match(dashboard, /insuranceInvestmentValue\(policy\)/);
+  assert.match(dashboard, /if \(policy\.archivedAt\) continue/);
   assert.match(dashboard, /typeBreakdown\["Insurance Investments"\]/);
   assert.doesNotMatch(dashboard, /policy\.(?:premiumAmount|sumAssured)/);
 });
@@ -25,9 +26,33 @@ test("family summary distributes investment insurance by owning entity only", ()
   const familySummary = routeBody('app.get("/api/family-groups/summary"', 'app.patch("/api/family-groups/:id"');
   assert.match(familySummary, /getInsurancePolicies\(undefined, tenantId\)/);
   assert.match(familySummary, /resolvedInsurancePurpose\(policy\) === "INVESTMENT"/);
+  assert.match(familySummary, /!policy\.archivedAt/);
   assert.match(familySummary, /resolveGroupForEntity\(policy\.entityId, ashokFallbackId\)/);
   assert.match(familySummary, /"INSURANCE_INVESTMENT"/);
   assert.doesNotMatch(familySummary, /policy\.(?:premiumAmount|sumAssured)/);
+});
+
+test("renewal creates the replacement and archives the old policy in one tenant transaction", () => {
+  const renewal = routeBody('app.post("/api/insurance-policies/:id/renew"', 'app.put("/api/insurance-policies/:id"');
+  assert.match(renewal, /withTenantDbContext/);
+  assert.match(renewal, /archiveInsurancePolicyForRenewal\(oldPolicyId, tenantId, tx\)/);
+  assert.match(renewal, /createInsurancePolicy/);
+  assert.match(renewal, /renewedFromPolicyId: oldPolicyId/);
+  assert.match(renewal, /upsertInsurancePolicyDocument/);
+});
+
+test("archived policies and their retained documents are immutable", () => {
+  const mutations = routeBody('app.put("/api/insurance-policies/:id"', 'app.delete("/api/insurance-policies"');
+  assert.match(mutations, /Archived policies are read-only/);
+  assert.match(mutations, /Archived policies cannot be deleted/);
+  assert.match(mutations, /Archived policy documents are read-only/);
+  assert.match(mutations, /Archived policy documents cannot be deleted/);
+  const storageSource = fs.readFileSync(new URL("./storage.ts", import.meta.url), "utf8");
+  const deleteMethod = storageSource.slice(
+    storageSource.indexOf("async deleteInsurancePolicy("),
+    storageSource.indexOf("async upsertInsurancePolicyDocument("),
+  );
+  assert.match(deleteMethod, /isNull\(insurancePolicies\.archivedAt\)/);
 });
 
 test("AI portfolio context requires and applies the active tenant", () => {

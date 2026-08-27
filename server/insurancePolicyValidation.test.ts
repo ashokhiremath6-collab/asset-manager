@@ -24,6 +24,8 @@ test("insurance policy amounts must be finite and nonnegative", () => {
     "Current fund or surrender value is required for an investment policy",
   );
   assert.equal(insurancePolicyValidationError({ purpose: "INVESTMENT", currentValue: 0, fundValue: null }), null);
+  assert.equal(insurancePolicyValidationError({ category: "BOAT" }), "category must be CARS, HOME, MEDICLAIM, TRAVEL, or OTHER");
+  assert.equal(insurancePolicyValidationError({ category: "TRAVEL" }), null);
 });
 
 test("new policy records require complete cover details", () => {
