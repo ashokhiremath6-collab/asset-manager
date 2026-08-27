@@ -675,6 +675,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     app.post(`${prefix}/manual-transaction`, async (req: Request, res: Response) => {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const actorUserId = (req.user as any)?.id || "";
 
       const { action, holdingId, name, quantity, price, entityName, tradeDate } = req.body || {};
       if (action !== "BUY" && action !== "SELL") {
@@ -703,7 +704,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
         res.status(400).json({ message: "Invalid entity for this workspace" }); return;
       }
 
-      const outcome = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const outcome = await withTenantDbContext(actorUserId, tenantId, async (tx) => {
         // Resolve an ID-addressed request only to derive its canonical position
         // identity, then lock and re-read. Name-addressed requests use the same
         // owner/name lock, preventing cross-form oversells and lost updates.
@@ -781,7 +782,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
           } else {
             const value = qty * px!;
             resultHolding = await storage.createEquityLineHolding({
-              userId: getUserId(req),
+              userId: actorUserId,
               tenantId,
               bucket: "STF",
               name: ledgerName,
