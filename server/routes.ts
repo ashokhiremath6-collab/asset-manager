@@ -14,6 +14,7 @@ import {
   bankCashBalances,
   bankCashStatementImports,
   entities,
+  pmsCashFlows,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -3793,6 +3794,105 @@ export async function registerRoutes(
     }
   });
 
+  // Record an additional contribution to an existing PMS mandate. This creates
+  // a new dated snapshot so Invested and Current Value remain aligned until the
+  // next manager statement supplies the actual valuation.
+  app.post("/api/pms/:portfolioId/corpus", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const portfolio = await storage.getPortfolio(param(req, "portfolioId"));
+      if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+      if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+      if (portfolio.type !== "PMS") {
+        res.status(400).json({ message: "Corpus can only be added to a PMS fund" }); return;
+      }
+
+      const amount = Number(req.body?.amount);
+      const date = typeof req.body?.date === "string" ? req.body.date.trim() : "";
+      const description = typeof req.body?.description === "string"
+        ? req.body.description.trim().slice(0, 400)
+        : "";
+      if (!Number.isFinite(amount) || amount <= 0) {
+        res.status(400).json({ message: "Amount must be a positive number" }); return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(`${date}T00:00:00Z`))) {
+        res.status(400).json({ message: "Investment date must be a valid YYYY-MM-DD date" }); return;
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      if (date > today) {
+        res.status(400).json({ message: "Investment date cannot be in the future" }); return;
+      }
+
+      const allSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const latest = [...allSnapshots].sort((a: any, b: any) => {
+        const byDate = String(b.asOfDate || "").localeCompare(String(a.asOfDate || ""));
+        return byDate !== 0 ? byDate : new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+      })[0];
+      if (!latest) {
+        res.status(400).json({ message: "Add the fund's first statement before adding more corpus" }); return;
+      }
+      if (date < latest.asOfDate) {
+        res.status(400).json({ message: `Investment date cannot be before the latest valuation (${latest.asOfDate})` }); return;
+      }
+      const latestHoldings = await storage.getHoldingsBySnapshot(latest.id);
+      const latestHolding = latestHoldings[0];
+      const priorInvested = Number(latestHolding?.purchaseValue ?? latestHolding?.avgCost ?? 0);
+      const priorValue = Number(latest.totalValue ?? latestHolding?.currentValue ?? 0);
+      const invested = priorInvested + amount;
+      const currentValue = priorValue + amount;
+      const gainValue = currentValue - invested;
+      const gainPct = invested > 0 ? (gainValue / invested) * 100 : null;
+
+      const result = await db.transaction(async (tx: any) => {
+        const snapshot = await storage.createSnapshot({
+          portfolioId: portfolio.id,
+          asOfDate: date,
+          sourceName: "Manual PMS corpus",
+          totalValue: currentValue,
+        }, tx);
+        const holding = await storage.createHolding({
+          snapshotId: snapshot.id,
+          entityId: portfolio.entityId || null,
+          companyName: portfolio.name,
+          ticker: null,
+          exchange: null,
+          market: portfolio.market || "India",
+          currency: portfolio.currency || "INR",
+          accountId: null,
+          quantity: 1,
+          lotSize: null,
+          avgCost: invested,
+          allocationPct: null,
+          purchaseValue: invested,
+          marketPrice: currentValue,
+          currentValue,
+          gainValue,
+          gainPct,
+          irr: null,
+          purchaseDate: null,
+          needsReview: false,
+          rawHoldingText: portfolio.name,
+          rawRowJson: { asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
+        }, tx);
+        const [flow] = await tx.insert(pmsCashFlows).values({
+          portfolioId: portfolio.id,
+          date,
+          amount,
+          type: "INVESTMENT",
+          financialYear: null,
+          description: description || "Additional PMS corpus",
+        }).returning();
+        return { snapshot, holding, flow };
+      });
+
+      invalidateScorecardCache(tenantId);
+      res.json({ ok: true, ...result, invested, currentValue });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to add PMS corpus" });
+    }
+  });
+
   // ─── List PMS Statements (snapshots with headline figures) ──────────────────
   // Returns all statement snapshots for one PMS portfolio with invested/irr merged in.
   app.get("/api/pms/:portfolioId/statements", async (req: Request, res: Response) => {
@@ -3803,7 +3903,7 @@ export async function registerRoutes(
       if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
 
       const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const PMS_SOURCES = ["PMS Statement", "Wealth Register Report"];
+      const PMS_SOURCES = ["PMS Statement", "Wealth Register Report", "Manual PMS corpus"];
       // All PMS-relevant snapshots (statements + wealth register imports), newest first
       const stmtSnaps = snaps
         .filter((s: any) => PMS_SOURCES.includes(s.sourceName))
@@ -3825,7 +3925,9 @@ export async function registerRoutes(
         const gainValue = invested != null && currentValue != null ? currentValue - invested : null;
         const gainPct = invested != null && invested > 0 && gainValue != null
           ? (gainValue / invested) * 100 : null;
-        const source = s.sourceName === "Wealth Register Report" ? "wealth-register" : "statement";
+        const source = s.sourceName === "Wealth Register Report"
+          ? "wealth-register"
+          : s.sourceName === "Manual PMS corpus" ? "manual-corpus" : "statement";
         return { snapshotId: s.id, asOfDate: s.asOfDate, createdAt: s.createdAt,
                  currentValue, invested, irrPct, gainValue, gainPct, hasAttachment, source,
                  r1m: s.r1m ?? null, r3m: s.r3m ?? null, r1y: s.r1y ?? null,

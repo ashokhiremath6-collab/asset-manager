@@ -63,6 +63,7 @@ export default function PMSDetail() {
           </Button>
         </Link>
         <div className="flex items-center gap-2">
+          <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <Button
             variant={showPerformance ? "default" : "outline"}
@@ -96,6 +97,102 @@ export default function PMSDetail() {
         }}
       />
     </div>
+  );
+}
+
+function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: string; fundName: string; currency: string }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    amount: "",
+    description: "",
+  });
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "₹";
+
+  const mutation = useMutation({
+    mutationFn: () => api.addPmsCorpus(portfolioId, {
+      date: assetDateToIso(form.date)!,
+      amount: Number(form.amount),
+      description: form.description.trim() || null,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ predicate: (q) => {
+        const key = q.queryKey?.[0];
+        return typeof key === "string" && (
+          key.includes("pms") || key.includes("portfolio") ||
+          key.includes("snapshot") || key.includes("scorecard")
+        );
+      }});
+      toast({ title: "Investment added", description: `The additional corpus is now reflected in ${fundName}.` });
+      setOpen(false);
+      setForm({ date: new Date().toISOString().slice(0, 10), amount: "", description: "" });
+    },
+    onError: (err: any) => toast({ title: "Unable to add investment", description: err.message, variant: "destructive" }),
+  });
+
+  const validDate = assetDateToIso(form.date);
+  const canSave = !!validDate && Number(form.amount) > 0 && !mutation.isPending;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" className="gap-2" data-testid="button-add-pms-corpus">
+          <Plus className="size-3.5" /> Add Investment
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Add Investment to {fundName}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Record additional corpus invested in this existing fund. The invested amount and current value will both increase by this amount until you import the next statement.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="pms-corpus-date">Investment date</Label>
+              <Input
+                id="pms-corpus-date"
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(form.date)}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                data-testid="input-pms-corpus-date"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="pms-corpus-amount">Amount ({sym})</Label>
+              <Input
+                id="pms-corpus-amount"
+                inputMode="decimal"
+                placeholder="e.g. 1000000"
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                data-testid="input-pms-corpus-amount"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="pms-corpus-description">Note (optional)</Label>
+            <Input
+              id="pms-corpus-description"
+              placeholder="e.g. Additional allocation"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              data-testid="input-pms-corpus-description"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button disabled={!canSave} onClick={() => mutation.mutate()} data-testid="button-save-pms-corpus">
+              {mutation.isPending ? "Adding…" : "Add investment"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
