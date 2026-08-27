@@ -510,7 +510,21 @@ async function apply() {
       END
       $$
     `);
-    await client.query(`ALTER ROLE bank_cash_runtime NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS`);
+    const restrictedRoleResult = await client.query(`
+      SELECT rolcanlogin, rolinherit, rolsuper, rolbypassrls
+      FROM pg_roles
+      WHERE rolname = 'bank_cash_runtime'
+    `);
+    const restrictedRole = restrictedRoleResult.rows[0];
+    if (
+      !restrictedRole ||
+      restrictedRole.rolcanlogin ||
+      restrictedRole.rolinherit ||
+      restrictedRole.rolsuper ||
+      restrictedRole.rolbypassrls
+    ) {
+      throw new Error("bank_cash_runtime exists with unsafe role attributes");
+    }
     await client.query(`GRANT bank_cash_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO bank_cash_runtime`);
     await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
