@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { ArrowLeftRight, Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
+import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
 /**
  * Record a manual buy or sell against a statement-backed portfolio
@@ -40,13 +41,29 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
 
   const effectivePortfolioId = portfolioId || (portfolios.length === 1 ? portfolios[0].id : "");
 
+  // Family entities, for attributing a holding to its owner and selecting that
+  // owner's newest available snapshot.
+  const { data: entities } = useQuery<any[]>({
+    queryKey: ["/entities"],
+    queryFn: () => api.getEntities(),
+    enabled: open,
+  });
+
   // Latest snapshot's holdings, for the SELL picker and BUY add-to-existing.
   const { data: snapshots } = useQuery<any[]>({
     queryKey: ["manual-trade-snapshots", effectivePortfolioId],
     queryFn: () => api.getPortfolioSnapshots(effectivePortfolioId),
     enabled: open && !!effectivePortfolioId,
   });
-  const latestSnap = (snapshots || []).slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+  const selectedEntityName = (entities || []).find((entity) => entity.id === entityId)?.name;
+  const orderedSnapshots = sortSnapshotsByStatementDate(snapshots || []);
+  // A consolidated Direct Equity register can have a newer snapshot for one
+  // owner while another owner's current holdings remain in an older snapshot.
+  const latestSnap = (entityId && selectedEntityName
+    ? orderedSnapshots.find((snapshot) =>
+        Array.isArray(snapshot.entityNames) &&
+        snapshot.entityNames.some((name: string | null) => name === selectedEntityName))
+    : null) || orderedSnapshots[0];
   const { data: holdings } = useQuery<any[]>({
     queryKey: ["manual-trade-holdings", latestSnap?.id],
     queryFn: () => api.getSnapshotHoldings(latestSnap.id),
@@ -56,13 +73,6 @@ export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLab
     !entityId || holding.entityId === entityId);
 
   const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); setEntityId(""); };
-
-  // Family entities, for attributing a NEW holding to its owner.
-  const { data: entities } = useQuery<any[]>({
-    queryKey: ["/entities"],
-    queryFn: () => api.getEntities(),
-    enabled: open,
-  });
 
   // Today in IST — trade dates follow Indian market time.
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });

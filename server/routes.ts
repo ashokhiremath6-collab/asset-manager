@@ -45,7 +45,8 @@ import {
 } from "./bank-cash-domain";
 import { persistBankStatementConfirmation } from "./bank-cash-store";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
-import { acquirePortfolioWriteLock, getLatestPortfolioSnapshot } from "./portfolio-write-lock";
+import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
+import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
@@ -4740,13 +4741,35 @@ export async function registerRoutes(
     const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
     await acquirePortfolioWriteLock(tx, tenantId, portfolio!.id);
 
-    // Latest snapshot by full-precision createdAt (asOfDate is free text).
-    let snapshot = await getLatestPortfolioSnapshot(tx, portfolio!.id);
+    // Direct Equity owners can have independently dated snapshots. Select the
+    // newest statement containing the requested holding/owner rather than the
+    // portfolio's newest snapshot for some other family member.
+    const orderedSnapshots = sortSnapshotsByStatementDate(
+      await storage.getSnapshotsByPortfolio(portfolio!.id, tx),
+    );
+    const holdingsBySnapshot = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
+    let snapshot = null as typeof orderedSnapshots[number] | null;
+    if (holdingId || entityId) {
+      for (const candidate of orderedSnapshots) {
+        const candidateHoldings = await storage.getHoldingsBySnapshot(candidate.id, tx);
+        holdingsBySnapshot.set(candidate.id, candidateHoldings);
+        const containsRequestedHolding = holdingId && candidateHoldings.some((holding) => holding.id === holdingId);
+        const containsRequestedOwner = entityId && candidateHoldings.some(
+          (holding) => (holding.entityId || portfolio!.entityId || null) === entityId,
+        );
+        if (containsRequestedHolding || (!holdingId && containsRequestedOwner)) {
+          snapshot = candidate;
+          break;
+        }
+      }
+    }
+    snapshot ||= orderedSnapshots[0] || null;
     if (!snapshot) {
       const asOf = todayStr;
       snapshot = await storage.createSnapshot({ portfolioId: portfolio!.id, asOfDate: asOf, sourceName: "Manual entry", totalValue: 0 }, tx);
     }
-    const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+    const holdings = holdingsBySnapshot.get(snapshot.id) ||
+      await storage.getHoldingsBySnapshot(snapshot.id, tx);
 
     // Recompute a holding's IRR after a manual trade. The imported statement
     // IRR is stale the moment quantities change, so we replace it with an
