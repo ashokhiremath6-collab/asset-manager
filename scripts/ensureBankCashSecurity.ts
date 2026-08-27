@@ -56,7 +56,8 @@ async function ensureBankCashSecurity() {
     await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
     await client.query(`
       GRANT SELECT, INSERT, UPDATE, DELETE
-      ON bank_cash_accounts, bank_cash_balances, bank_cash_statement_imports
+      ON bank_cash_accounts, bank_cash_balances, bank_cash_statement_imports,
+         insurance_policy_documents
       TO bank_cash_runtime
     `);
 
@@ -64,6 +65,7 @@ async function ensureBankCashSecurity() {
       "bank_cash_accounts",
       "bank_cash_balances",
       "bank_cash_statement_imports",
+      "insurance_policy_documents",
     ]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(
@@ -94,7 +96,7 @@ async function ensureBankCashSecurity() {
 
     await client.query("COMMIT");
     console.log(
-      "[bank-cash-security] restricted role and forced RLS are ready"
+      "[data-security] restricted role and forced RLS are ready"
     );
   } catch (error: any) {
     await client.query("ROLLBACK");

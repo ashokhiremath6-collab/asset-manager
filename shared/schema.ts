@@ -998,6 +998,8 @@ export const insurancePolicies = pgTable("insurance_policies", {
   currentValue: real("current_value"),
   maturityDate: text("maturity_date"),
   startDate: text("start_date"),
+  endDate: text("end_date"),
+  description: text("description"),
   premiumFrequency: text("premium_frequency"),
   status: text("status").default("Active"),
   nominee: text("nominee"),
@@ -1017,6 +1019,23 @@ export const insurancePolicies = pgTable("insurance_policies", {
 export const insertInsurancePolicySchema = createInsertSchema(insurancePolicies).omit({ id: true, createdAt: true, updatedAt: true });
 export type InsurancePolicy = typeof insurancePolicies.$inferSelect;
 export type InsertInsurancePolicy = z.infer<typeof insertInsurancePolicySchema>;
+
+export const insurancePolicyDocuments = pgTable("insurance_policy_documents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  policyId: varchar("policy_id").notNull().references(() => insurancePolicies.id, { onDelete: "cascade" }),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type").notNull(),
+  fileSize: integer("file_size").notNull(),
+  fileData: bytea("file_data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_insurance_policy_documents_policy").on(t.policyId),
+  index("idx_insurance_policy_documents_tenant").on(t.tenantId),
+]);
+
+export type InsurancePolicyDocument = typeof insurancePolicyDocuments.$inferSelect;
 
 // ─── Real Estate Properties ──────────────────────────────
 export const realEstateProperties = pgTable("real_estate_properties", {

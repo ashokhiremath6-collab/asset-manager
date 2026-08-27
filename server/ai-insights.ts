@@ -11,9 +11,9 @@ const openai = new OpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
 });
 
-export async function buildPortfolioContext(): Promise<string> {
-  const portfolios = await storage.getPortfolios();
-  const entities = await storage.getEntities();
+export async function buildPortfolioContext(tenantId: string): Promise<string> {
+  const portfolios = await storage.getPortfolios(undefined, tenantId);
+  const entities = await storage.getEntities(undefined, tenantId);
   const entityMap = Object.fromEntries(entities.map(e => [e.id, e.name]));
 
   const fxRates: Record<string, number> = { INR: 1 };
@@ -59,7 +59,7 @@ export async function buildPortfolioContext(): Promise<string> {
     }
   }
 
-  const piList = await storage.getPrivateInvestments();
+  const piList = await storage.getPrivateInvestments(undefined, tenantId);
   const activePi = piList.filter(i => i.status === "Active");
   let piTotal = 0;
   for (const pi of activePi) {
@@ -74,7 +74,7 @@ export async function buildPortfolioContext(): Promise<string> {
   }
   totalValueInr += piTotal;
 
-  const peList = await storage.getPrivateEquityFunds();
+  const peList = await storage.getPrivateEquityFunds(undefined, tenantId);
   const activePe = peList.filter(f => f.status === "Active" || f.status === "Partially Realized");
   let peTotal = 0;
   for (const pe of activePe) {
@@ -91,7 +91,7 @@ export async function buildPortfolioContext(): Promise<string> {
   sections.push(`Total Portfolio Value: ₹${(totalValueInr / 10000000).toFixed(2)} Cr`);
   sections.push(portfolioSummaries.join("\n"));
 
-  const decisions = await storage.getDecisions();
+  const decisions = await storage.getDecisions(undefined, tenantId);
   if (decisions.length > 0) {
     sections.push("\n=== RECENT DECISIONS (Last 20) ===");
     const recentDecisions = decisions.slice(0, 20);
@@ -100,7 +100,7 @@ export async function buildPortfolioContext(): Promise<string> {
     }
   }
 
-  const goals = await storage.getGoals();
+  const goals = await storage.getGoals(undefined, tenantId);
   if (goals.length > 0) {
     sections.push("\n=== FINANCIAL GOALS ===");
     for (const g of goals) {
@@ -109,7 +109,7 @@ export async function buildPortfolioContext(): Promise<string> {
     }
   }
 
-  const watchlistItems = await storage.getWatchlist();
+  const watchlistItems = await storage.getWatchlist(undefined, tenantId);
   if (watchlistItems.length > 0) {
     sections.push("\n=== WATCHLIST ===");
     for (const w of watchlistItems.slice(0, 15)) {
@@ -119,7 +119,7 @@ export async function buildPortfolioContext(): Promise<string> {
 
   // Debt Funds
   try {
-    const dfList = await storage.getDebtFunds();
+    const dfList = await storage.getDebtFunds(undefined, tenantId);
     if (dfList.length > 0) {
       const dfTotal = dfList.reduce((s, f) => s + (f.currentValue || 0), 0);
       sections.push(`\n=== DEBT FUNDS (${dfList.length} funds, Total: ${fmt(dfTotal, 10000000, " Cr")}) ===`);
@@ -139,7 +139,7 @@ export async function buildPortfolioContext(): Promise<string> {
 
   // Fixed Income
   try {
-    const fiList = await storage.getFixedIncomeHoldings();
+    const fiList = await storage.getFixedIncomeHoldings(undefined, tenantId);
     if (fiList.length > 0) {
       const fiTotal = fiList.reduce((s, f) => s + (f.currentValue || 0), 0);
       sections.push(`\n=== FIXED INCOME (${fiList.length} instruments, Total: ${fmt(fiTotal, 10000000, " Cr")}) ===`);
@@ -157,7 +157,7 @@ export async function buildPortfolioContext(): Promise<string> {
 
   // Insurance Policies
   try {
-    const insList = await storage.getInsurancePolicies();
+    const insList = await storage.getInsurancePolicies(undefined, tenantId);
     if (insList.length > 0) {
       const insTotal = insList.reduce((s, p) => s + (p.fundValue || p.currentValue || 0), 0);
       sections.push(`\n=== INSURANCE POLICIES (${insList.length} policies, Total Fund Value: ${fmt(insTotal, 10000000, " Cr")}) ===`);
@@ -230,8 +230,8 @@ const TYPE_PROMPTS: Record<string, string> = {
 9. Specific risk mitigation recommendations`,
 };
 
-export async function generateInsight(request: InsightRequest) {
-  const context = await buildPortfolioContext();
+export async function generateInsight(request: InsightRequest, tenantId: string) {
+  const context = await buildPortfolioContext(tenantId);
   const typePrompt = request.type === "custom" ? (request.question || "Analyze my portfolio") : TYPE_PROMPTS[request.type];
   const userMessage = request.type === "custom"
     ? `Based on my portfolio data below, answer this question:\n\n${request.question}\n\n--- PORTFOLIO DATA ---\n${context}`

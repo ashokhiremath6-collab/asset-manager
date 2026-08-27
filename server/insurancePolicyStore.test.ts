@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { storage } from "./storage";
+import { withBankCashTenantDbContext } from "./tenantContext";
+import {
+  insurancePolicies,
+  insurancePolicyDocuments,
+  tenantMembers,
+  tenants,
+  users,
+} from "@shared/schema";
+
+const tag = `insurance-policy-store-${Date.now()}`;
+let userId = "";
+let tenantId = "";
+let policyId = "";
+let otherUserId = "";
+let otherTenantId = "";
+
+before(async () => {
+  const [user] = await db.insert(users).values({ username: `${tag}-user`, password: "x" }).returning();
+  userId = user.id;
+  const [tenant] = await db.insert(tenants).values({ name: tag, slug: tag }).returning();
+  tenantId = tenant.id;
+  await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  const [policy] = await db.insert(insurancePolicies).values({
+    tenantId,
+    userId,
+    policyName: "Test cover",
+    policyNumber: `${tag}-policy`,
+  }).returning();
+  policyId = policy.id;
+
+  const [otherUser] = await db.insert(users).values({ username: `${tag}-other-user`, password: "x" }).returning();
+  otherUserId = otherUser.id;
+  const [otherTenant] = await db.insert(tenants).values({ name: `${tag}-other`, slug: `${tag}-other` }).returning();
+  otherTenantId = otherTenant.id;
+  await db.insert(tenantMembers).values({ tenantId: otherTenantId, userId: otherUserId, role: "owner", status: "active" });
+});
+
+after(async () => {
+  if (tenantId && userId) {
+    await withBankCashTenantDbContext(userId, tenantId, (tx) =>
+      tx.delete(insurancePolicyDocuments).where(eq(insurancePolicyDocuments.tenantId, tenantId)));
+  }
+  if (tenantId) await db.delete(insurancePolicies).where(eq(insurancePolicies.tenantId, tenantId));
+  for (const [cleanupUserId, cleanupTenantId] of [[userId, tenantId], [otherUserId, otherTenantId]]) {
+    if (!cleanupTenantId || !cleanupUserId) continue;
+    await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, cleanupTenantId));
+    await db.delete(tenants).where(eq(tenants.id, cleanupTenantId));
+    await db.delete(users).where(eq(users.id, cleanupUserId));
+  }
+});
+
+test("policy documents can be stored and replaced within their tenant", async () => {
+  const first = await withBankCashTenantDbContext(userId, tenantId, (tx) =>
+    storage.upsertInsurancePolicyDocument(policyId, tenantId, {
+      fileName: "policy.pdf",
+      mimeType: "application/pdf",
+      fileData: Buffer.from("%PDF-1.7\nfirst"),
+    }, tx));
+  assert.equal(first.fileName, "policy.pdf");
+
+  const replaced = await withBankCashTenantDbContext(userId, tenantId, (tx) =>
+    storage.upsertInsurancePolicyDocument(policyId, tenantId, {
+      fileName: "renewed.pdf",
+      mimeType: "application/pdf",
+      fileData: Buffer.from("%PDF-1.7\nrenewed"),
+    }, tx));
+  assert.equal(replaced.id, first.id);
+  assert.equal(replaced.fileName, "renewed.pdf");
+});
+
+test("restricted document access cannot see another tenant's policy document", async () => {
+  const hidden = await withBankCashTenantDbContext(otherUserId, otherTenantId, (tx) =>
+    storage.getInsurancePolicyDocument(policyId, tenantId, tx));
+  assert.equal(hidden, undefined);
+});

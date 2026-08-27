@@ -437,6 +437,17 @@ async function apply() {
     await client.query(`ALTER TABLE company_research_reports FORCE ROW LEVEL SECURITY`);
     console.log("[rls] company_research_reports: 4 policies applied, RLS enabled and forced");
 
+    // ── insurance policy documents ──────────────────────────────────────────
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS insurance_policy_documents_${operation}_policy ON insurance_policy_documents`);
+    }
+    await client.query(`CREATE POLICY insurance_policy_documents_select_policy ON insurance_policy_documents FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY insurance_policy_documents_insert_policy ON insurance_policy_documents FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY insurance_policy_documents_update_policy ON insurance_policy_documents FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY insurance_policy_documents_delete_policy ON insurance_policy_documents FOR DELETE USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`ALTER TABLE insurance_policy_documents ENABLE ROW LEVEL SECURITY`);
+    console.log("[rls] insurance_policy_documents: 4 policies applied, RLS enabled");
+
     // ── bank cash import records ─────────────────────────────────────────────
     // These tables are tenant-owned and are always accessed inside
     // withBankCashTenantDbContext. The statement file itself is never stored.
@@ -456,6 +467,7 @@ async function apply() {
     await client.query(`GRANT USAGE ON SCHEMA public TO bank_cash_runtime`);
     await client.query(`GRANT SELECT ON entities TO bank_cash_runtime`);
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON bank_cash_accounts, bank_cash_balances, bank_cash_statement_imports TO bank_cash_runtime`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON insurance_policy_documents TO bank_cash_runtime`);
     for (const table of ["bank_cash_accounts", "bank_cash_balances", "bank_cash_statement_imports"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);

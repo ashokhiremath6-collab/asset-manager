@@ -1,7 +1,7 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -10,405 +10,589 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
-import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Shield, Plus, Edit2, Loader2, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import {
+  Download,
+  Edit2,
+  Eye,
+  FileText,
+  Loader2,
+  Paperclip,
+  Plus,
+  Shield,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type { InsurancePolicy } from "@shared/schema";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 
-function fmtINR(val: number | null | undefined) {
-  if (val == null) return "—";
-  return "₹" + val.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+type DocumentMetadata = {
+  fileName?: string | null;
+  filename?: string | null;
+  originalName?: string | null;
+  name?: string | null;
+  mimeType?: string | null;
+  contentType?: string | null;
+  fileSize?: number | null;
+  size?: number | null;
+  uploadedAt?: string | null;
+  createdAt?: string | null;
+};
+
+type RegisterPolicy = InsurancePolicy & {
+  endDate?: string | null;
+  description?: string | null;
+  premiumPaid?: number | null;
+  sumInsured?: number | null;
+  document?: DocumentMetadata | null;
+  attachment?: DocumentMetadata | null;
+  documentMetadata?: DocumentMetadata | null;
+  attachmentMetadata?: DocumentMetadata | null;
+};
+
+function fmtINR(value: number | null | undefined) {
+  if (value == null) return "—";
+  return "₹" + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+
+function policyEndDate(policy: RegisterPolicy) {
+  return policy.endDate || policy.maturityDate || null;
+}
+
+function policyDescription(policy: RegisterPolicy) {
+  return policy.description || policy.notes || "";
+}
+
+function policyPremium(policy: RegisterPolicy) {
+  return policy.premiumPaid ?? policy.premiumAmount ?? null;
+}
+
+function policyCover(policy: RegisterPolicy) {
+  return policy.sumInsured ?? policy.sumAssured ?? null;
+}
+
+function documentMetadata(policy: RegisterPolicy): DocumentMetadata | null {
+  return policy.document || policy.attachment || policy.documentMetadata || policy.attachmentMetadata || null;
+}
+
+function policyState(policy: RegisterPolicy): "Active" | "Expired" | "Expiring soon" {
+  const end = assetDateToIso(policyEndDate(policy));
+  if (!end) return "Active";
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  if (end < todayIso) return "Expired";
+  const warningDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
+  const warningIso = `${warningDate.getFullYear()}-${String(warningDate.getMonth() + 1).padStart(2, "0")}-${String(warningDate.getDate()).padStart(2, "0")}`;
+  return end <= warningIso ? "Expiring soon" : "Active";
+}
+
+function stateBadge(state: ReturnType<typeof policyState>) {
+  if (state === "Expired") return "bg-destructive/10 text-destructive border-destructive/20";
+  if (state === "Expiring soon") return "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30";
+  return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
+}
+
+function formatBytes(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return null;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function uploadDocument(policyId: string, file: File) {
+  const data = new FormData();
+  data.append("document", file);
+  let response = await fetch(`/api/insurance-policies/${policyId}/document`, { method: "PUT", body: data });
+  if (response.status === 404 || response.status === 405) {
+    response = await fetch(`/api/insurance-policies/${policyId}/document`, { method: "POST", body: data });
+  }
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(message || "Document upload failed");
+  }
 }
 
 export default function InsurancePolicies() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [editingPolicy, setEditingPolicy] = useState<InsurancePolicy | null>(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
-
-  const { data: allPolicies = [], isLoading } = useQuery<InsurancePolicy[]>({
-    queryKey: ["/api/insurance-policies"],
-    queryFn: () => fetch("/api/insurance-policies").then(r => r.json()),
-  });
+  const [editingPolicy, setEditingPolicy] = useState<RegisterPolicy | null>(null);
   const globalEntityFilter = useEntityFilter();
-  const policies = allPolicies.filter((p) => globalEntityFilter.matchesId((p as any).entityId));
+
+  const { data: allPolicies = [], isLoading } = useQuery<RegisterPolicy[]>({
+    queryKey: ["/api/insurance-policies"],
+    queryFn: async () => {
+      const response = await fetch("/api/insurance-policies");
+      if (!response.ok) throw new Error("Unable to load insurance policies");
+      return response.json();
+    },
+  });
+  const policies = allPolicies.filter((policy) => globalEntityFilter.matchesId(policy.entityId));
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
-    queryFn: () => fetch("/api/entities", { credentials: "include" }).then(r => r.json()),
+    queryFn: async () => {
+      const response = await fetch("/api/entities", { credentials: "include" });
+      if (!response.ok) throw new Error("Unable to load owners");
+      return response.json();
+    },
   });
-  const entityMap = new Map(entities.map((e) => [e.id, e.name]));
+  const entityMap = new Map(entities.map((entity) => [entity.id, entity.name]));
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => fetch(`/api/insurance-policies/${id}`, { method: "DELETE" }).then(r => {
-      if (!r.ok) throw new Error("Delete failed");
-    }),
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/insurance-policies/${id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Delete failed");
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
       toast({ title: "Policy deleted" });
     },
+    onError: (error: Error) => toast({ title: "Unable to delete policy", description: error.message, variant: "destructive" }),
   });
 
-  const totalValue = policies.reduce((s, p) => s + (p.currentValue || 0), 0);
-  const totalSumAssured = policies.reduce((s, p) => s + (p.sumAssured || 0), 0);
-  const activePolicies = policies.filter(p => p.status === "Active");
+  const removeDocumentMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const response = await fetch(`/api/insurance-policies/${id}/document`, { method: "DELETE" });
+      if (!response.ok) throw new Error((await response.text()) || "Document removal failed");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
+      toast({ title: "Policy document removed" });
+    },
+    onError: (error: Error) => toast({ title: "Unable to remove document", description: error.message, variant: "destructive" }),
+  });
+
+  const totalPremium = policies.reduce((sum, policy) => sum + (policyPremium(policy) || 0), 0);
+  const totalCover = policies.reduce((sum, policy) => sum + (policyCover(policy) || 0), 0);
+  const activeCount = policies.filter((policy) => policyState(policy) === "Active").length;
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
 
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-6" data-testid="page-insurance-policies">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6" data-testid="page-insurance-policies">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">
+          <h1 className="flex items-center gap-2 text-2xl font-bold" data-testid="text-page-title">
             <Shield className="h-6 w-6" />
-            Insurance Policies
+            Annual Cover Register
           </h1>
-          <p className="text-muted-foreground text-sm mt-1">Track your life, health, and ULIP insurance policies</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Keep renewal dates, premiums, cover and policy documents in one place.
+          </p>
+          <p className="mt-2 text-xs font-medium text-muted-foreground">
+            Insurance cover is protection, not an investment, and is excluded from net worth.
+          </p>
         </div>
-        <div className="flex gap-2">
-        <DeleteAllButton endpoint="/api/insurance-policies" queryKey="/api/insurance-policies" count={allPolicies.length} itemLabel="policy" />
-        <Dialog open={showAdd} onOpenChange={setShowAdd}>
-          <DialogTrigger asChild>
-            <Button data-testid="button-add-policy">
-              <Plus className="h-4 w-4 mr-2" />
-              Add Policy
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Add Insurance Policy</DialogTitle>
-            </DialogHeader>
-            <PolicyForm
-              onSave={() => {
-                setShowAdd(false);
-                queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
-              }}
-            />
-          </DialogContent>
-        </Dialog>
+        <div className="flex flex-wrap gap-2">
+          <DeleteAllButton endpoint="/api/insurance-policies" queryKey="/api/insurance-policies" count={allPolicies.length} itemLabel="policy" />
+          <Dialog open={showAdd} onOpenChange={setShowAdd}>
+            <DialogTrigger asChild>
+              <Button data-testid="button-add-policy"><Plus className="mr-2 h-4 w-4" />Add Policy</Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+              <DialogHeader><DialogTitle>Add annual cover policy</DialogTitle></DialogHeader>
+              <PolicyForm onSave={() => { setShowAdd(false); refresh(); }} />
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="border-border/60">
-          <CardContent className="px-5 py-4">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Policies</p>
-            <p className="text-2xl font-bold tracking-tight mt-1.5" data-testid="text-total-policies">{policies.length}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">{activePolicies.length} active</p>
-          </CardContent>
-        </Card>
-        <Card className="border-border/60">
-          <CardContent className="px-5 py-4">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Current Value (ULIP/Fund)</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-total-value" data-private>{fmtINR(totalValue)}</p>
-          </CardContent>
-        </Card>
-        <Card className="border-border/60">
-          <CardContent className="px-5 py-4">
-            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Total Sum Assured</p>
-            <p className="text-2xl font-bold font-mono tracking-tight mt-1.5" data-testid="text-sum-assured" data-private>{fmtINR(totalSumAssured)}</p>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <SummaryCard label="Policies" value={String(policies.length)} detail={`${activeCount} active`} testId="text-total-policies" />
+        <SummaryCard label="Annual premium paid" value={fmtINR(totalPremium)} privateValue testId="text-total-premium" />
+        <SummaryCard label="Total cover" value={fmtINR(totalCover)} privateValue testId="text-total-cover" />
       </div>
-
-      {policies.length > 0 && (
-        <div className="flex items-center">
-          <div className="ml-auto flex rounded-md border border-border overflow-hidden">
-            <button
-              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "chevron" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              onClick={() => setViewMode("chevron")}
-              data-testid="button-ins-view-chevron"
-            >
-              <List className="size-3.5" /> Sections
-            </button>
-            <button
-              className={`px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 ${viewMode === "flat" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              onClick={() => setViewMode("flat")}
-              data-testid="button-ins-view-flat"
-            >
-              <LayoutGrid className="size-3.5" /> Detailed
-            </button>
-          </div>
-        </div>
-      )}
 
       {isLoading ? (
-        <div className="flex justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
+        <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>
       ) : policies.length === 0 ? (
         <Card>
-          <CardContent className="py-12 text-center">
-            <Shield className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
-            <p className="text-muted-foreground">No insurance policies yet.</p>
-            <p className="text-sm text-muted-foreground mt-1">Add policies manually or import from CAS statement.</p>
-          </CardContent>
-        </Card>
-      ) : viewMode === "chevron" ? (
-        <Card>
-          <CardContent className="p-0">
-            <ChevronHoldingsTable
-              testIdPrefix="ins"
-              rows={policies.map((policy): ChevronRow => ({
-                id: policy.id,
-                name: policy.policyName,
-                subLabel: (policy as any).entityId ? entityMap.get((policy as any).entityId) || null : null,
-                groupId: policy.insurer || "Other",
-                groupLabel: policy.insurer || "Other",
-                irr: null,
-                purchaseDate: policy.startDate || null,
-                quantity: null,
-                avgCost: null,
-                marketPrice: null,
-                priceDate: null,
-                purchaseValue: null,
-                currentValue: policy.currentValue ?? null,
-                gainValue: null,
-                gainPct: null,
-                currency: "INR",
-              }))}
-              purchaseDateEndpoint={(id) => `/api/insurance-policies/${id}`}
-              deleteEndpoint={(id) => `/api/insurance-policies/${id}`}
-              editEndpoint={(id) => `/api/insurance-policies/${id}`}
-              editFields={[{ key: "name", apiKey: "policyName", label: "Policy Name" }, { key: "currentValue", apiKey: "currentValue" }]}
-            />
+          <CardContent className="py-14 text-center">
+            <Shield className="mx-auto mb-3 h-12 w-12 text-muted-foreground/30" />
+            <p className="font-medium">No insurance policies in this owner view.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Add a policy to start tracking annual cover and renewals.</p>
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {policies.map((policy) => (
-            <Card key={policy.id} data-testid={`card-policy-${policy.id}`}>
-              <CardContent className="py-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-semibold truncate" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
-                      <Badge variant={policy.status === "Active" ? "default" : "secondary"} className="text-xs">
-                        {policy.status || "Active"}
-                      </Badge>
-                      {policy.policyType && (
-                        <Badge variant="outline" className="text-xs">{policy.policyType}</Badge>
-                      )}
-                      {(policy as any).entityId && (
-                        <Badge variant="outline" className="text-xs">{entityMap.get((policy as any).entityId) ?? "Entity"}</Badge>
-                      )}
-                    </div>
-                    <div className="text-sm text-muted-foreground">
-                      {policy.insurer && <span>{policy.insurer}</span>}
-                      {policy.policyNumber && <span className="ml-2 font-mono text-xs">#{policy.policyNumber}</span>}
-                    </div>
-                    <div className="flex flex-wrap gap-x-6 gap-y-1 mt-2 text-xs text-muted-foreground" data-private>
-                      {policy.premiumAmount != null && (
-                        <span>Premium: {fmtINR(policy.premiumAmount)}{policy.premiumFrequency ? ` / ${policy.premiumFrequency}` : ""}</span>
-                      )}
-                      {policy.sumAssured != null && <span>Sum Assured: {fmtINR(policy.sumAssured)}</span>}
-                      {policy.maturityDate && <span>Maturity: {formatAssetDate(policy.maturityDate)}</span>}
-                      {policy.nominee && <span>Nominee: {policy.nominee}</span>}
-                      {policy.source && <span className="italic">Source: {policy.source}</span>}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0" data-private>
-                    <div className="text-lg font-bold" data-testid={`text-policy-value-${policy.id}`}>
-                      {fmtINR(policy.currentValue)}
-                    </div>
-                    {policy.units != null && policy.nav != null && (
-                      <div className="text-xs text-muted-foreground">
-                        {policy.units.toLocaleString("en-IN", { maximumFractionDigits: 3 })} units @ ₹{policy.nav.toLocaleString("en-IN")}
-                      </div>
-                    )}
-                    <div className="flex gap-1 mt-2 justify-end">
-                      <Dialog>
-                        <DialogTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditingPolicy(policy)} data-testid={`button-edit-${policy.id}`}>
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </DialogTrigger>
-                        <DialogContent className="max-w-lg">
-                          <DialogHeader>
-                            <DialogTitle>Edit Policy</DialogTitle>
-                          </DialogHeader>
-                          <PolicyForm
-                            policy={policy}
-                            onSave={() => {
-                              queryClient.invalidateQueries({ queryKey: ["/api/insurance-policies"] });
-                            }}
-                          />
-                        </DialogContent>
-                      </Dialog>
-                      <DeleteActionMenu
-                        itemLabel="policy"
-                        triggerLabel={`${policy.policyName} actions`}
-                        triggerTestId={`button-actions-${policy.id}`}
-                        menuItemTestId={`button-delete-${policy.id}`}
-                        onDelete={() => {
-                          if (confirm(`Delete "${policy.policyName}"?`)) {
-                            deleteMutation.mutate(policy.id);
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        <Card className="overflow-hidden">
+          <div className="hidden overflow-x-auto lg:block">
+            <table className="w-full text-sm">
+              <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Policy</th>
+                  <th className="px-4 py-3 font-medium">Covered item</th>
+                  <th className="px-4 py-3 font-medium">Period</th>
+                  <th className="px-4 py-3 text-right font-medium">Premium paid</th>
+                  <th className="px-4 py-3 text-right font-medium">Sum insured</th>
+                  <th className="px-4 py-3 font-medium">Document</th>
+                  <th className="w-20 px-4 py-3"><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {policies.map((policy) => (
+                  <PolicyTableRow
+                    key={policy.id}
+                    policy={policy}
+                    ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
+                    onEdit={() => setEditingPolicy(policy)}
+                    onDelete={() => deleteMutation.mutate(policy.id)}
+                    onRemoveDocument={() => removeDocumentMutation.mutate(policy.id)}
+                    onDocumentChanged={refresh}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="divide-y lg:hidden">
+            {policies.map((policy) => (
+              <PolicyCard
+                key={policy.id}
+                policy={policy}
+                ownerName={policy.entityId ? entityMap.get(policy.entityId) : undefined}
+                onEdit={() => setEditingPolicy(policy)}
+                onDelete={() => deleteMutation.mutate(policy.id)}
+                onRemoveDocument={() => removeDocumentMutation.mutate(policy.id)}
+                onDocumentChanged={refresh}
+              />
+            ))}
+          </div>
+        </Card>
       )}
+
+      <Dialog open={!!editingPolicy} onOpenChange={(open) => { if (!open) setEditingPolicy(null); }}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+          <DialogHeader><DialogTitle>Edit policy</DialogTitle></DialogHeader>
+          {editingPolicy && (
+            <PolicyForm
+              policy={editingPolicy}
+              onSave={() => { setEditingPolicy(null); refresh(); }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function PolicyForm({ policy, onSave }: { policy?: InsurancePolicy; onSave: () => void }) {
+function SummaryCard({ label, value, detail, privateValue, testId }: {
+  label: string;
+  value: string;
+  detail?: string;
+  privateValue?: boolean;
+  testId: string;
+}) {
+  return (
+    <Card className="border-border/60">
+      <CardContent className="px-5 py-4">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{label}</p>
+        <p className="mt-1.5 text-2xl font-bold tracking-tight" data-testid={testId} data-private={privateValue || undefined}>{value}</p>
+        {detail && <p className="mt-0.5 text-xs text-muted-foreground">{detail}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+type PolicyDisplayProps = {
+  policy: RegisterPolicy;
+  ownerName?: string;
+  onEdit: () => void;
+  onDelete: () => void;
+  onRemoveDocument: () => void;
+  onDocumentChanged: () => void;
+};
+
+function PolicyTableRow(props: PolicyDisplayProps) {
+  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged } = props;
+  const state = policyState(policy);
+  return (
+    <tr className="align-top hover:bg-muted/20" data-testid={`row-policy-${policy.id}`}>
+      <td className="px-4 py-4">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</span>
+          <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"}</p>
+        <p className="mt-0.5 font-mono text-xs text-muted-foreground">{policy.policyNumber}</p>
+        {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
+      </td>
+      <td className="max-w-[250px] px-4 py-4 text-muted-foreground">{policyDescription(policy) || "—"}</td>
+      <td className="whitespace-nowrap px-4 py-4 text-xs">
+        <div>{formatAssetDate(policy.startDate)}</div>
+        <div className="my-0.5 text-muted-foreground">to</div>
+        <div>{formatAssetDate(policyEndDate(policy))}</div>
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-medium" data-private>{fmtINR(policyPremium(policy))}</td>
+      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold" data-private>{fmtINR(policyCover(policy))}</td>
+      <td className="px-4 py-4"><PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged }} /></td>
+      <td className="px-4 py-4">
+        <div className="flex justify-end gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onEdit} aria-label={`Edit ${policy.policyName}`} data-testid={`button-edit-${policy.id}`}>
+            <Edit2 className="h-4 w-4" />
+          </Button>
+          <DeleteActionMenu
+            itemLabel="policy"
+            triggerLabel={`${policy.policyName} actions`}
+            triggerTestId={`button-actions-${policy.id}`}
+            menuItemTestId={`button-delete-${policy.id}`}
+            onDelete={() => { if (confirm(`Delete "${policy.policyName}"?`)) onDelete(); }}
+          />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function PolicyCard(props: PolicyDisplayProps) {
+  const { policy, ownerName, onEdit, onDelete, onRemoveDocument, onDocumentChanged } = props;
+  const state = policyState(policy);
+  return (
+    <div className="space-y-4 p-4" data-testid={`card-policy-${policy.id}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold" data-testid={`text-policy-name-${policy.id}`}>{policy.policyName}</h3>
+            <Badge variant="outline" className={stateBadge(state)}>{state}</Badge>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">{policy.insurer || "Insurer not specified"} · <span className="font-mono">{policy.policyNumber}</span></p>
+          {ownerName && <Badge variant="secondary" className="mt-2 text-[10px]">{ownerName}</Badge>}
+        </div>
+        <div className="flex shrink-0">
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onEdit} aria-label={`Edit ${policy.policyName}`}><Edit2 className="h-4 w-4" /></Button>
+          <DeleteActionMenu
+            itemLabel="policy"
+            triggerLabel={`${policy.policyName} actions`}
+            triggerTestId={`button-actions-${policy.id}`}
+            menuItemTestId={`button-delete-${policy.id}`}
+            onDelete={() => { if (confirm(`Delete "${policy.policyName}"?`)) onDelete(); }}
+          />
+        </div>
+      </div>
+      {policyDescription(policy) && <p className="text-sm text-muted-foreground">{policyDescription(policy)}</p>}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+        <div><p className="text-xs text-muted-foreground">Cover period</p><p>{formatAssetDate(policy.startDate)} – {formatAssetDate(policyEndDate(policy))}</p></div>
+        <div className="text-right" data-private><p className="text-xs text-muted-foreground">Premium paid</p><p className="font-medium">{fmtINR(policyPremium(policy))}</p></div>
+        <div data-private><p className="text-xs text-muted-foreground">Sum insured</p><p className="font-semibold">{fmtINR(policyCover(policy))}</p></div>
+      </div>
+      <PolicyDocument {...{ policy, onRemoveDocument, onDocumentChanged }} />
+    </div>
+  );
+}
+
+function PolicyDocument({ policy, onRemoveDocument, onDocumentChanged }: {
+  policy: RegisterPolicy;
+  onRemoveDocument: () => void;
+  onDocumentChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [uploading, setUploading] = useState(false);
+  const metadata = documentMetadata(policy);
+  const fileName = metadata?.fileName || metadata?.filename || metadata?.originalName || metadata?.name || "Policy document";
+  const size = formatBytes(metadata?.fileSize ?? metadata?.size);
+  const uploadedAt = metadata?.uploadedAt || metadata?.createdAt;
+
+  const replace = async (file?: File) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      await uploadDocument(policy.id, file);
+      toast({ title: metadata ? "Policy document replaced" : "Policy document uploaded" });
+      onDocumentChanged();
+    } catch (error) {
+      toast({ title: "Unable to upload document", description: error instanceof Error ? error.message : "Upload failed", variant: "destructive" });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  if (!metadata) {
+    return (
+      <Label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium hover:bg-muted">
+        {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+        Upload
+        <Input type="file" accept=".pdf,image/*" className="hidden" disabled={uploading} onChange={(event) => replace(event.target.files?.[0])} />
+      </Label>
+    );
+  }
+
+  return (
+    <div className="min-w-[170px]">
+      <div className="flex items-center gap-2">
+        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <p className="max-w-[170px] truncate text-xs font-medium" title={fileName}>{fileName}</p>
+          <p className="text-[10px] text-muted-foreground">
+            {[size || metadata.mimeType || metadata.contentType || "PDF / image", uploadedAt ? `added ${formatAssetDate(uploadedAt)}` : null].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1">
+        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
+          <a href={`/api/insurance-policies/${policy.id}/document`} target="_blank" rel="noreferrer"><Eye className="mr-1 h-3.5 w-3.5" />View</a>
+        </Button>
+        <Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs">
+          <a href={`/api/insurance-policies/${policy.id}/document?download=true`} download><Download className="mr-1 h-3.5 w-3.5" />Download</a>
+        </Button>
+        <Label className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-xs font-medium hover:bg-muted">
+          {uploading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Paperclip className="mr-1 h-3.5 w-3.5" />}Replace
+          <Input type="file" accept=".pdf,image/*" className="hidden" disabled={uploading} onChange={(event) => replace(event.target.files?.[0])} />
+        </Label>
+        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive hover:text-destructive" onClick={() => {
+          if (confirm("Remove this policy document?")) onRemoveDocument();
+        }}><Trash2 className="mr-1 h-3.5 w-3.5" />Remove</Button>
+      </div>
+    </div>
+  );
+}
+
+function PolicyForm({ policy, onSave }: { policy?: RegisterPolicy; onSave: () => void }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
+  const [selectedDocument, setSelectedDocument] = useState<File | null>(null);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
-    queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
+    queryFn: async () => {
+      const response = await fetch("/api/entities", { credentials: "include" });
+      if (!response.ok) throw new Error("Unable to load owners");
+      return response.json();
+    },
   });
   const [form, setForm] = useState({
-    entityId: (policy as any)?.entityId || "",
+    entityId: policy?.entityId || "",
     policyNumber: policy?.policyNumber || "",
     policyName: policy?.policyName || "",
     insurer: policy?.insurer || "",
-    policyType: policy?.policyType || "",
-    planName: policy?.planName || "",
-    premiumAmount: policy?.premiumAmount?.toString() || "",
-    sumAssured: policy?.sumAssured?.toString() || "",
-    currentValue: policy?.currentValue?.toString() || "",
-    maturityDate: policy?.maturityDate || "",
+    description: policy ? policyDescription(policy) : "",
+    premiumPaid: policy ? policyPremium(policy)?.toString() || "" : "",
+    sumInsured: policy ? policyCover(policy)?.toString() || "" : "",
     startDate: policy?.startDate || "",
-    premiumFrequency: policy?.premiumFrequency || "",
-    status: policy?.status || "Active",
-    nominee: policy?.nominee || "",
-    notes: policy?.notes || "",
+    endDate: policy ? policyEndDate(policy) || "" : "",
   });
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((current) => ({ ...current, [key]: event.target.value }));
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedDocument && !policy) {
+      toast({ title: "Policy document required", description: "Upload the policy PDF or an image before saving.", variant: "destructive" });
+      return;
+    }
     const startDate = form.startDate ? assetDateToIso(form.startDate) : null;
-    const maturityDate = form.maturityDate ? assetDateToIso(form.maturityDate) : null;
-    if ((form.startDate && !startDate) || (form.maturityDate && !maturityDate)) {
+    const endDate = form.endDate ? assetDateToIso(form.endDate) : null;
+    if ((form.startDate && !startDate) || (form.endDate && !endDate)) {
       toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
       return;
     }
+    if (startDate && endDate && endDate < startDate) {
+      toast({ title: "Invalid cover period", description: "End date must be on or after start date.", variant: "destructive" });
+      return;
+    }
+
     setSaving(true);
     try {
-      const body = {
-        ...form,
-        startDate,
-        maturityDate,
+      const premiumPaid = form.premiumPaid ? Number(form.premiumPaid) : null;
+      const sumInsured = form.sumInsured ? Number(form.sumInsured) : null;
+      const policyPayload = {
         entityId: form.entityId || null,
-        premiumAmount: form.premiumAmount ? parseFloat(form.premiumAmount) : null,
-        sumAssured: form.sumAssured ? parseFloat(form.sumAssured) : null,
-        currentValue: form.currentValue ? parseFloat(form.currentValue) : null,
+        policyNumber: form.policyNumber.trim(),
+        policyName: form.policyName.trim(),
+        insurer: form.insurer.trim() || null,
+        description: form.description.trim() || null,
+        startDate,
+        endDate,
+        // Keep legacy API columns populated while deployments migrate.
+        premiumAmount: premiumPaid,
+        sumAssured: sumInsured,
+        maturityDate: endDate,
+        notes: form.description.trim() || null,
       };
-      const url = policy ? `/api/insurance-policies/${policy.id}` : "/api/insurance-policies";
-      const method = policy ? "PUT" : "POST";
-      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error("Save failed");
+      let response: Response;
+      if (policy) {
+        response = await fetch(`/api/insurance-policies/${policy.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(policyPayload),
+        });
+      } else {
+        const request = new FormData();
+        request.append("policy", JSON.stringify(policyPayload));
+        request.append("document", selectedDocument!);
+        response = await fetch("/api/insurance-policies", { method: "POST", body: request });
+      }
+      if (!response.ok) throw new Error((await response.text()) || "Save failed");
+      const saved = await response.json().catch(() => null);
+      const policyId = policy?.id || saved?.id || saved?.policy?.id;
+      if (policy && selectedDocument) {
+        if (!policyId) throw new Error("Policy saved, but the server did not return an ID for the document upload");
+        await uploadDocument(policyId, selectedDocument);
+      }
       toast({ title: policy ? "Policy updated" : "Policy added" });
       onSave();
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Unable to save policy", description: error instanceof Error ? error.message : "Save failed", variant: "destructive" });
     } finally {
       setSaving(false);
     }
   };
 
-  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setForm(f => ({ ...f, [k]: e.target.value }));
-
   return (
-    <form onSubmit={handleSubmit} className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
+    <form onSubmit={handleSubmit} className="space-y-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <Label>Policy Name *</Label>
+          <Label>Policy name *</Label>
           <Input value={form.policyName} onChange={set("policyName")} required data-testid="input-policy-name" />
         </div>
         <div>
-          <Label>Policy Number *</Label>
+          <Label>Policy number *</Label>
           <Input value={form.policyNumber} onChange={set("policyNumber")} required data-testid="input-policy-number" />
         </div>
         <div>
-          <Label>Entity / Owner</Label>
-          <Select value={form.entityId || "__none__"} onValueChange={(v) => setForm((f) => ({ ...f, entityId: v === "__none__" ? "" : v }))}>
-            <SelectTrigger data-testid="select-policy-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+          <Label>Owner</Label>
+          <Select value={form.entityId || "__none__"} onValueChange={(value) => setForm((current) => ({ ...current, entityId: value === "__none__" ? "" : value }))}>
+            <SelectTrigger data-testid="select-policy-entity"><SelectValue placeholder="Select owner" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="__none__">— Unassigned —</SelectItem>
-              {entities.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
+              <SelectItem value="__none__">Unassigned</SelectItem>
+              {entities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div>
-          <Label>Insurer</Label>
-          <Input value={form.insurer} onChange={set("insurer")} data-testid="input-insurer" />
+          <Label>Insurer *</Label>
+          <Input value={form.insurer} onChange={set("insurer")} required={!policy} data-testid="input-insurer" />
+        </div>
+        <div className="sm:col-span-2">
+          <Label>Covered item description *</Label>
+          <Input value={form.description} onChange={set("description")} placeholder="e.g. Family health cover or vehicle registration" required={!policy} data-testid="input-policy-description" />
         </div>
         <div>
-          <Label>Type</Label>
-          <select className="w-full h-9 px-3 rounded-md border text-sm bg-background" value={form.policyType} onChange={set("policyType")} data-testid="select-policy-type">
-            <option value="">Select...</option>
-            <option value="Term">Term Life</option>
-            <option value="ULIP">ULIP</option>
-            <option value="Endowment">Endowment</option>
-            <option value="Health">Health</option>
-            <option value="Whole Life">Whole Life</option>
-            <option value="Other">Other</option>
-          </select>
+          <Label>Annual premium paid *</Label>
+          <Input type="number" min="0" step="0.01" value={form.premiumPaid} onChange={set("premiumPaid")} required={!policy} data-testid="input-premium" />
         </div>
         <div>
-          <Label>Premium Amount</Label>
-          <Input type="number" step="0.01" value={form.premiumAmount} onChange={set("premiumAmount")} data-testid="input-premium" />
+          <Label>Sum insured *</Label>
+          <Input type="number" min="0" step="0.01" value={form.sumInsured} onChange={set("sumInsured")} required={!policy} data-testid="input-sum-insured" />
         </div>
         <div>
-          <Label>Premium Frequency</Label>
-          <select className="w-full h-9 px-3 rounded-md border text-sm bg-background" value={form.premiumFrequency} onChange={set("premiumFrequency")} data-testid="select-frequency">
-            <option value="">Select...</option>
-            <option value="Monthly">Monthly</option>
-            <option value="Quarterly">Quarterly</option>
-            <option value="Half-Yearly">Half-Yearly</option>
-            <option value="Annual">Annual</option>
-            <option value="Single">Single</option>
-          </select>
-        </div>
-        <div>
-          <Label>Sum Assured</Label>
-          <Input type="number" step="0.01" value={form.sumAssured} onChange={set("sumAssured")} data-testid="input-sum-assured" />
-        </div>
-        <div>
-          <Label>Current Value</Label>
-          <Input type="number" step="0.01" value={form.currentValue} onChange={set("currentValue")} data-testid="input-current-value" />
-        </div>
-        <div>
-          <Label>Start Date</Label>
-          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.startDate)} onChange={set("startDate")} data-testid="input-start-date" />
+          <Label>Start date *</Label>
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.startDate)} onChange={set("startDate")} required={!policy} data-testid="input-start-date" />
           {form.startDate && !assetDateToIso(form.startDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
         <div>
-          <Label>Maturity Date</Label>
-          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.maturityDate)} onChange={set("maturityDate")} data-testid="input-maturity-date" />
-          {form.maturityDate && !assetDateToIso(form.maturityDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
-        </div>
-        <div>
-          <Label>Status</Label>
-          <select className="w-full h-9 px-3 rounded-md border text-sm bg-background" value={form.status} onChange={set("status")} data-testid="select-status">
-            <option value="Active">Active</option>
-            <option value="Lapsed">Lapsed</option>
-            <option value="Matured">Matured</option>
-            <option value="Surrendered">Surrendered</option>
-          </select>
-        </div>
-        <div>
-          <Label>Nominee</Label>
-          <Input value={form.nominee} onChange={set("nominee")} data-testid="input-nominee" />
+          <Label>End / renewal date *</Label>
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.endDate)} onChange={set("endDate")} required={!policy} data-testid="input-end-date" />
+          {form.endDate && !assetDateToIso(form.endDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
         </div>
       </div>
       <div>
-        <Label>Notes</Label>
-        <Input value={form.notes} onChange={set("notes")} data-testid="input-notes" />
+        <Label>Policy document (PDF or image) *</Label>
+        <Input type="file" accept=".pdf,image/*" required={!policy} onChange={(event) => setSelectedDocument(event.target.files?.[0] || null)} data-testid="input-policy-document" />
+        <p className="mt-1 text-xs text-muted-foreground">
+          {selectedDocument ? `${selectedDocument.name} selected` : policy && documentMetadata(policy) ? "Choose a file to replace the current document when saving." : "Optional"}
+        </p>
       </div>
       <Button type="submit" disabled={saving} className="w-full" data-testid="button-save-policy">
-        {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-        {policy ? "Update Policy" : "Add Policy"}
+        {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        {policy ? "Update policy" : "Add policy"}
       </Button>
     </form>
   );

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  detectedInsuranceDocumentMime,
+  insurancePolicyCreateValidationError,
+  insurancePolicyValidationError,
+} from "./insurance-policy-validation";
+
+test("insurance policy dates require valid ISO values and an ordered range", () => {
+  assert.equal(insurancePolicyValidationError({ startDate: "2025-02-29" }), "Start date must be a valid YYYY-MM-DD date");
+  assert.equal(
+    insurancePolicyValidationError({ startDate: "2025-03-02", endDate: "2025-03-01" }),
+    "Policy end date must be on or after start date",
+  );
+  assert.equal(insurancePolicyValidationError({ startDate: "2025-03-01", endDate: "2025-03-01" }), null);
+});
+
+test("insurance policy amounts must be finite and nonnegative", () => {
+  assert.equal(insurancePolicyValidationError({ premiumAmount: -1 }), "premiumAmount must be a nonnegative number");
+  assert.equal(insurancePolicyValidationError({ sumAssured: Number.POSITIVE_INFINITY }), "sumAssured must be a nonnegative number");
+  assert.equal(insurancePolicyValidationError({ currentValue: 0 }), null);
+});
+
+test("new policy records require complete cover details", () => {
+  const complete = {
+    policyName: "Home cover",
+    policyNumber: "P-1",
+    insurer: "Example Insurer",
+    description: "Primary residence",
+    startDate: "2026-01-01",
+    endDate: "2026-12-31",
+    premiumAmount: 12000,
+    sumAssured: 5000000,
+  };
+  assert.equal(insurancePolicyCreateValidationError(complete), null);
+  assert.equal(insurancePolicyCreateValidationError({ ...complete, insurer: "" }), "Insurer is required");
+  assert.equal(insurancePolicyCreateValidationError({ ...complete, premiumAmount: null }), "Annual premium paid is required");
+});
+
+test("insurance document detection checks bytes rather than claimed type", () => {
+  assert.equal(detectedInsuranceDocumentMime(Buffer.from("%PDF-1.7\n")), "application/pdf");
+  assert.equal(detectedInsuranceDocumentMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
+  assert.equal(detectedInsuranceDocumentMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), "image/png");
+  assert.equal(detectedInsuranceDocumentMime(Buffer.from("RIFF0000WEBP")), "image/webp");
+  assert.equal(detectedInsuranceDocumentMime(Buffer.from("not really an image")), null);
+});
