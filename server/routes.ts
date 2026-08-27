@@ -90,6 +90,7 @@ import {
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
+import { stfTradeIdentityLockKey } from "./stf-trade";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
 import path from "path";
@@ -669,6 +670,196 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
     res.json(rows);
   });
+
+  if (bucket === "STF") {
+    app.post(`${prefix}/manual-transaction`, async (req: Request, res: Response) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+
+      const { action, holdingId, name, quantity, price, entityName, tradeDate } = req.body || {};
+      if (action !== "BUY" && action !== "SELL") {
+        res.status(400).json({ message: "action must be BUY or SELL" }); return;
+      }
+      const qty = Number(quantity);
+      const px = price != null && price !== "" ? Number(price) : null;
+      if (!isFinite(qty) || qty <= 0) {
+        res.status(400).json({ message: "quantity must be a positive number" }); return;
+      }
+      if (px != null && (!isFinite(px) || px < 0)) {
+        res.status(400).json({ message: "price must be a non-negative number" }); return;
+      }
+      const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const effectiveTradeDate = typeof tradeDate === "string" && tradeDate ? tradeDate : todayIst;
+      if (!isValidIso(effectiveTradeDate) || effectiveTradeDate > todayIst) {
+        res.status(400).json({ message: "tradeDate must be a valid non-future date" }); return;
+      }
+
+      const requestedOwner = typeof entityName === "string" ? entityName.trim() : "";
+      const tenantEntities = await storage.getEntities(undefined, tenantId);
+      const selectedEntity = requestedOwner
+        ? tenantEntities.find((entity) => entity.name.toLowerCase() === requestedOwner.toLowerCase())
+        : null;
+      if (requestedOwner && !selectedEntity) {
+        res.status(400).json({ message: "Invalid entity for this workspace" }); return;
+      }
+
+      const outcome = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        // Resolve an ID-addressed request only to derive its canonical position
+        // identity, then lock and re-read. Name-addressed requests use the same
+        // owner/name lock, preventing cross-form oversells and lost updates.
+        const preLockRows = await storage.getEquityLineHoldings("STF", undefined, tenantId, tx);
+        const preLockHolding = holdingId
+          ? preLockRows.find((row) => row.id === holdingId)
+          : null;
+        if (holdingId && !preLockHolding) {
+          res.status(404).json({ message: "Short Term Fund holding not found" }); return null;
+        }
+        const tradeLockKey = stfTradeIdentityLockKey({
+          tenantId,
+          holding: preLockHolding,
+          requestedName: typeof name === "string" ? name : null,
+          requestedEntityName: requestedOwner,
+        });
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${tradeLockKey}))`);
+
+        const allRows = await storage.getEquityLineHoldings("STF", undefined, tenantId, tx);
+        const requestedName = typeof name === "string" ? name.trim() : "";
+        let existing = holdingId
+          ? allRows.find((row) => row.id === holdingId)
+          : allRows.find((row) =>
+              row.name.toLowerCase() === requestedName.toLowerCase() &&
+              String(row.entityName || "").toLowerCase() === requestedOwner.toLowerCase());
+
+        if (holdingId && !existing) {
+          res.status(404).json({ message: "Short Term Fund holding not found" }); return null;
+        }
+        if (existing && requestedOwner &&
+            String(existing.entityName || "").toLowerCase() !== requestedOwner.toLowerCase()) {
+          res.status(400).json({ message: "Selected holding does not belong to the chosen entity" }); return null;
+        }
+
+        // Existing holding identity is server-authoritative. A client cannot
+        // mutate one row while writing another fund/owner into the audit ledger.
+        const existingEntity = existing?.entityName
+          ? tenantEntities.find((entity) =>
+              entity.name.toLowerCase() === String(existing!.entityName).toLowerCase())
+          : null;
+        const effectiveEntity = existingEntity || selectedEntity;
+        let ledgerName = existing?.name || requestedName;
+        let avgCostAtSale: number | null = null;
+        let realizedGain: number | null = null;
+        let ledgerPrice = px;
+        let resultHolding = null;
+
+        if (action === "BUY") {
+          if (!existing && !ledgerName) {
+            res.status(400).json({ message: "name is required for a new holding" }); return null;
+          }
+          if (!existing && px == null) {
+            res.status(400).json({ message: "price is required for a new holding" }); return null;
+          }
+          if (existing) {
+            const oldQty = existing.quantity || 0;
+            const unitCost = px ?? existing.avgCost ?? existing.marketPrice;
+            if (unitCost == null) {
+              res.status(400).json({ message: "price is required when the holding has no existing cost" }); return null;
+            }
+            ledgerPrice = unitCost;
+            const newQty = oldQty + qty;
+            const newPurchase = (existing.purchaseValue ?? oldQty * (existing.avgCost || 0)) + qty * unitCost;
+            const marketPrice = existing.marketPrice ?? px ?? unitCost;
+            const newCurrent = newQty * marketPrice;
+            resultHolding = await storage.updateEquityLineHolding(existing.id, {
+              quantity: newQty,
+              avgCost: newQty > 0 ? newPurchase / newQty : null,
+              marketPrice,
+              purchaseValue: newPurchase,
+              currentValue: newCurrent,
+              irrPct: null,
+              purchaseDate: existing.purchaseDate || effectiveTradeDate,
+            }, tx);
+          } else {
+            const value = qty * px!;
+            resultHolding = await storage.createEquityLineHolding({
+              userId: getUserId(req),
+              tenantId,
+              bucket: "STF",
+              name: ledgerName,
+              entityName: selectedEntity?.name || null,
+              quantity: qty,
+              avgCost: px,
+              marketPrice: px,
+              purchaseValue: value,
+              currentValue: value,
+              irrPct: null,
+              purchaseDate: effectiveTradeDate,
+              source: "Manual transaction",
+              needsReview: false,
+            }, tx);
+          }
+        } else {
+          if (!existing) {
+            res.status(400).json({ message: "holdingId is required for a sale" }); return null;
+          }
+          const oldQty = existing.quantity || 0;
+          if (qty > oldQty) {
+            res.status(400).json({ message: `Cannot sell ${qty}: only ${oldQty} held` }); return null;
+          }
+          avgCostAtSale = existing.avgCost ??
+            (existing.purchaseValue != null && oldQty > 0 ? existing.purchaseValue / oldQty : null);
+          ledgerPrice = px ?? existing.marketPrice ?? null;
+          realizedGain = ledgerPrice != null && avgCostAtSale != null
+            ? (ledgerPrice - avgCostAtSale) * qty
+            : null;
+          const newQty = oldQty - qty;
+          if (newQty <= 0) {
+            await storage.deleteEquityLineHolding(existing.id, tx);
+          } else {
+            const ratio = oldQty > 0 ? newQty / oldQty : 0;
+            const newPurchase = existing.purchaseValue != null ? existing.purchaseValue * ratio : null;
+            const valuationPrice = existing.marketPrice ?? ledgerPrice;
+            const newCurrent = valuationPrice != null ? newQty * valuationPrice : null;
+            resultHolding = await storage.updateEquityLineHolding(existing.id, {
+              quantity: newQty,
+              purchaseValue: newPurchase,
+              currentValue: newCurrent,
+              irrPct: null,
+            }, tx);
+          }
+        }
+
+        await storage.createTradeTransaction({
+          tenantId,
+          portfolioId: null,
+          portfolioName: "Short Term Funds",
+          portfolioType: "SHORT_TERM_FUNDS",
+          entityId: effectiveEntity?.id || null,
+          entityName: effectiveEntity?.name || existing?.entityName || null,
+          action,
+          name: ledgerName,
+          ticker: existing?.ticker || null,
+          isin: existing?.isin || null,
+          exchange: existing?.exchange || null,
+          series: existing?.series || null,
+          assetType: "short_term_fund",
+          quantity: qty,
+          price: ledgerPrice,
+          amount: ledgerPrice != null ? qty * ledgerPrice : null,
+          avgCostAtSale,
+          realizedGain,
+          currency: "INR",
+          tradeDate: effectiveTradeDate,
+          needsReview: false,
+        }, tx);
+
+        return { holding: resultHolding, soldOut: action === "SELL" && !resultHolding };
+      });
+
+      if (!outcome) return;
+      invalidateScorecardCache(tenantId);
+      res.json({ ok: true, ...outcome });
+    });
+  }
 
   app.get(`${prefix}/:id`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;

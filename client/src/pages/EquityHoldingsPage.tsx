@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
+import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
 import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
@@ -97,6 +98,13 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <p className="text-muted-foreground text-sm mt-1">{config.subtitle}</p>
         </div>
         <div className="flex gap-2">
+          {config.bucket === "STF" && (
+            <EquityLineTradeDialog
+              apiBase={config.apiBase}
+              queryKey={config.queryKey}
+              holdings={allLineHoldings}
+            />
+          )}
           <Dialog open={showImport} onOpenChange={setShowImport}>
             <DialogTrigger asChild>
               <Button variant="outline" data-testid="button-open-import">
