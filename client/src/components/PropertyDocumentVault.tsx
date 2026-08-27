@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Download, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Check, Download, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
 import type { RealEstateDocument, RealEstateProperty, RealEstateSeller } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,9 +14,9 @@ import { formatAssetDate } from "@shared/asset-date";
 
 const categories = [
   ["PURCHASE_DEED", "Purchase Deed"],
-  ["TITLE_PAPERS", "Title Papers"],
   ["SALE_DEED", "Sale Deed"],
-  ["OTHER", "Other"],
+  ["TITLE_PAPERS", "Title Papers"],
+  ["OTHER", "Others"],
 ] as const;
 
 type VaultDocument = Omit<RealEstateDocument, "fileData">;
@@ -28,8 +28,23 @@ async function apiError(response: Response, fallback: string) {
   throw new Error(data?.message || fallback);
 }
 
-export function PropertyDocumentVault({ property }: { property: RealEstateProperty }) {
-  const [open, setOpen] = useState(false);
+export function PropertyDocumentVault({
+  property,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  property: RealEstateProperty;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (nextOpen: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ["/api/real-estate", property.id, "vault"];
@@ -42,12 +57,14 @@ export function PropertyDocumentVault({ property }: { property: RealEstateProper
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8" data-testid={`button-property-documents-${property.id}`}>
-          <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
-          Documents
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button variant="outline" size="sm" className="h-8" data-testid={`button-property-documents-${property.id}`}>
+            <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
+            Documents
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Property Document Vault</DialogTitle>
@@ -199,13 +216,21 @@ function DocumentPanel({
   onChanged: () => void;
   toast: ReturnType<typeof useToast>["toast"];
 }) {
-  const emptyForm = { category: "PURCHASE_DEED", sellerId: "property", title: "", documentDate: "", notes: "" };
+  const emptyForm = { category: "", sellerId: "property", title: "", documentDate: "", notes: "" };
   const [form, setForm] = useState(emptyForm);
   const [file, setFile] = useState<File | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [step, setStep] = useState(1);
+  const resetForm = () => {
+    setForm(emptyForm);
+    setFile(null);
+    setEditingId(null);
+    setStep(1);
+  };
   const mutation = useMutation({
     mutationFn: async () => {
       if (!editingId && !file) throw new Error("Choose a PDF or image");
+      if (!form.category) throw new Error("Choose a document type");
       const body = new FormData();
       body.append("category", form.category);
       if (form.sellerId !== "property") body.append("sellerId", form.sellerId);
@@ -221,9 +246,7 @@ function DocumentPanel({
     },
     onSuccess: () => {
       toast({ title: editingId ? "Document updated" : "Document uploaded" });
-      setForm(emptyForm);
-      setFile(null);
-      setEditingId(null);
+      resetForm();
       onChanged();
     },
     onError: (error: Error) => toast({ title: "Document not saved", description: error.message, variant: "destructive" }),
@@ -240,41 +263,160 @@ function DocumentPanel({
     }
   };
   const sellerMap = new Map(sellers.map((seller) => [seller.id, seller]));
+  const categoryLabel = categories.find(([value]) => value === form.category)?.[1] || "Not selected";
 
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader className="pb-3"><CardTitle className="text-base flex items-center gap-2"><Upload className="h-4 w-4" /> {editingId ? "Edit document" : "Upload document"}</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <Field label="Category">
-              <Select value={form.category} onValueChange={(category) => setForm({ ...form, category })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{categories.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
-              </Select>
-            </Field>
-            <Field label="Applies to">
-              <Select value={form.sellerId} onValueChange={(sellerId) => setForm({ ...form, sellerId })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="property">Whole property</SelectItem>
-                  {sellers.map((seller) => <SelectItem key={seller.id} value={seller.id}>{seller.sellerName}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="Document title"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Optional description" /></Field>
-            <Field label="Document date"><Input value={form.documentDate} onChange={(e) => setForm({ ...form, documentDate: e.target.value })} placeholder="DD-MM-YY" /></Field>
-          </div>
-          <Field label={editingId ? "Replace file (optional)" : "PDF or image"}>
-            <Input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          </Field>
-          <Field label="Notes"><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={mutation.isPending || (!editingId && !file)} onClick={() => mutation.mutate()}>
-              <Upload className="h-3.5 w-3.5 mr-1.5" />{editingId ? "Save changes" : "Upload"}
-            </Button>
-            {editingId && <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setForm(emptyForm); setFile(null); }}>Cancel</Button>}
-          </div>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2"><Upload className="h-4 w-4" /> {editingId ? "Edit document" : "Add a document"}</span>
+            {!editingId && <span className="text-xs font-normal text-muted-foreground">Step {step} of 4</span>}
+          </CardTitle>
+          {!editingId && (
+            <div className="grid grid-cols-4 gap-1 pt-2" aria-label={`Step ${step} of 4`}>
+              {[1, 2, 3, 4].map((item) => <div key={item} className={`h-1.5 rounded-full ${item <= step ? "bg-primary" : "bg-muted"}`} />)}
+            </div>
+          )}
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {editingId ? (
+            <>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Field label="Document type">
+                  <Select value={form.category} onValueChange={(category) => setForm({ ...form, category })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>{categories.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Applies to">
+                  <Select value={form.sellerId} onValueChange={(sellerId) => setForm({ ...form, sellerId })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="property">Whole property</SelectItem>
+                      {sellers.map((seller) => <SelectItem key={seller.id} value={seller.id}>{seller.sellerName}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Description"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Optional description" /></Field>
+                <Field label="Document date"><Input value={form.documentDate} onChange={(e) => setForm({ ...form, documentDate: e.target.value })} placeholder="DD-MM-YY" /></Field>
+              </div>
+              <Field label="Replace file (optional)">
+                <Input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+              </Field>
+              <Field label="Notes"><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+              <div className="flex gap-2">
+                <Button size="sm" disabled={mutation.isPending || !form.category} onClick={() => mutation.mutate()}>
+                  {mutation.isPending ? "Saving…" : "Save changes"}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={resetForm}>Cancel</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              {step === 1 && (
+                <div className="space-y-3" data-testid="document-step-type">
+                  <div>
+                    <div className="font-medium">What type of document is this?</div>
+                    <p className="text-xs text-muted-foreground mt-1">Choose the legal document category before continuing.</p>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {categories.map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={`rounded-lg border p-3 text-left text-sm transition-colors ${form.category === value ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50"}`}
+                        onClick={() => setForm({ ...form, category: value })}
+                        data-testid={`button-document-type-${value.toLowerCase()}`}
+                      >
+                        <FileText className="h-4 w-4 mb-2 text-muted-foreground" />
+                        <span className="font-medium">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {step === 2 && (
+                <div className="space-y-3" data-testid="document-step-applies-to">
+                  <div>
+                    <div className="font-medium">What does it apply to?</div>
+                    <p className="text-xs text-muted-foreground mt-1">Use Whole property unless this document belongs to one seller or acquisition.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className={`w-full rounded-lg border p-3 text-left text-sm ${form.sellerId === "property" ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50"}`}
+                    onClick={() => setForm({ ...form, sellerId: "property" })}
+                    data-testid="button-document-whole-property"
+                  >
+                    <div className="font-medium">Whole property</div>
+                    <div className="text-xs text-muted-foreground mt-0.5">General title or property-level record</div>
+                  </button>
+                  {sellers.map((seller) => (
+                    <button
+                      key={seller.id}
+                      type="button"
+                      className={`w-full rounded-lg border p-3 text-left text-sm ${form.sellerId === seller.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/50"}`}
+                      onClick={() => setForm({ ...form, sellerId: seller.id })}
+                    >
+                      <div className="font-medium">{seller.sellerName}</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">{seller.acquisitionDate ? formatAssetDate(seller.acquisitionDate) : "Seller / acquisition record"}</div>
+                    </button>
+                  ))}
+                  {sellers.length === 0 && <p className="text-xs text-muted-foreground">No sellers have been added. You can add one in the Sellers / Acquisitions panel, or continue with Whole property.</p>}
+                </div>
+              )}
+              {step === 3 && (
+                <div className="space-y-3" data-testid="document-step-description">
+                  <div>
+                    <div className="font-medium">Add a description</div>
+                    <p className="text-xs text-muted-foreground mt-1">These details make the document easier to identify later.</p>
+                  </div>
+                  <Field label="Description">
+                    <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. Registered purchase deed for northern parcel" data-testid="input-document-description" />
+                  </Field>
+                  <Field label="Document date"><Input value={form.documentDate} onChange={(e) => setForm({ ...form, documentDate: e.target.value })} placeholder="DD-MM-YY" /></Field>
+                  <Field label="Additional notes"><Textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Optional" /></Field>
+                </div>
+              )}
+              {step === 4 && (
+                <div className="space-y-4" data-testid="document-step-file">
+                  <div>
+                    <div className="font-medium">Choose the file</div>
+                    <p className="text-xs text-muted-foreground mt-1">Review your selections, then attach the document.</p>
+                  </div>
+                  <div className="rounded-lg bg-muted/50 border p-3 text-sm space-y-1">
+                    <div><span className="text-muted-foreground">Type:</span> {categoryLabel}</div>
+                    <div><span className="text-muted-foreground">Applies to:</span> {sellerMap.get(form.sellerId)?.sellerName || "Whole property"}</div>
+                    <div><span className="text-muted-foreground">Description:</span> {form.title || "None"}</div>
+                    {form.documentDate && <div><span className="text-muted-foreground">Date:</span> {form.documentDate}</div>}
+                  </div>
+                  <Field label="PDF or image">
+                    <Input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                      onChange={(e) => setFile(e.target.files?.[0] || null)}
+                      data-testid="input-document-file"
+                    />
+                  </Field>
+                  <p className="text-xs text-muted-foreground">PDF, JPEG, PNG, or WebP · maximum 10 MB</p>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t pt-3">
+                <Button size="sm" variant="ghost" disabled={step === 1 || mutation.isPending} onClick={() => setStep((current) => current - 1)}>
+                  <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />Back
+                </Button>
+                {step < 4 ? (
+                  <Button size="sm" disabled={(step === 1 && !form.category) || mutation.isPending} onClick={() => setStep((current) => current + 1)} data-testid="button-document-next">
+                    Next<ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+                  </Button>
+                ) : (
+                  <Button size="sm" disabled={!file || mutation.isPending} onClick={() => mutation.mutate()} data-testid="button-document-upload">
+                    {mutation.isPending ? "Uploading…" : <><Check className="h-3.5 w-3.5 mr-1.5" />Upload document</>}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -302,6 +444,7 @@ function DocumentPanel({
                     <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}?download=true`} title="Download"><Download className="h-3.5 w-3.5" /></a></Button>
                     <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => {
                       setEditingId(document.id);
+                      setStep(1);
                       setFile(null);
                       setForm({
                         category: document.category,

@@ -1,5 +1,5 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Home, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { Home, Plus, Edit2, Loader2, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
 import type { RealEstateProperty } from "@shared/schema";
@@ -54,8 +54,8 @@ export default function RealEstate() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
-  const [showImport, setShowImport] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
+  const [vaultProperty, setVaultProperty] = useState<RealEstateProperty | null>(null);
 
   const { data: allProperties = [], isLoading } = useQuery<RealEstateProperty[]>({
     queryKey: ["/api/real-estate"],
@@ -110,6 +110,7 @@ export default function RealEstate() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
+      rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
     };
   });
 
@@ -124,26 +125,6 @@ export default function RealEstate() {
           <p className="text-muted-foreground text-sm mt-1">Track your property holdings with purchase and current values</p>
         </div>
         <div className="flex gap-2">
-          <Dialog open={showImport} onOpenChange={setShowImport}>
-            <DialogTrigger asChild>
-              <Button variant="outline" data-testid="button-open-import">
-                <Upload className="h-4 w-4 mr-2" />
-                Import
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-2xl">
-              <DialogHeader>
-                <DialogTitle>Import Properties</DialogTitle>
-                <DialogDescription>Upload a PDF, Excel (.xlsx), or CSV file. Review the extracted rows before importing.</DialogDescription>
-              </DialogHeader>
-              <ImportPanel
-                onDone={() => {
-                  setShowImport(false);
-                  queryClient.invalidateQueries({ queryKey: ["/api/real-estate"] });
-                }}
-              />
-            </DialogContent>
-          </Dialog>
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
             <DialogTrigger asChild>
               <Button data-testid="button-add-property">
@@ -216,7 +197,7 @@ export default function RealEstate() {
           <CardContent className="py-12 text-center">
             <Home className="h-12 w-12 mx-auto text-muted-foreground/30 mb-3" />
             <p className="text-muted-foreground">No properties yet.</p>
-            <p className="text-sm text-muted-foreground mt-1">Add a property manually or import from a PDF, Excel, or CSV file.</p>
+            <p className="text-sm text-muted-foreground mt-1">Add a property to begin tracking its value and legal documents.</p>
           </CardContent>
         </Card>
       ) : (
@@ -348,131 +329,13 @@ export default function RealEstate() {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-type ParsedRow = {
-  propertyName: string;
-  propertyType?: string | null;
-  address?: string | null;
-  city?: string | null;
-  purchasePrice?: number | null;
-  currentValue?: number | null;
-  purchaseDate?: string | null;
-  area?: string | null;
-  ownership?: string | null;
-  rentalIncome?: number | null;
-  loanOutstanding?: number | null;
-  status?: string | null;
-  notes?: string | null;
-  source?: string | null;
-};
-
-function ImportPanel({ onDone }: { onDone: () => void }) {
-  const { toast } = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [parsing, setParsing] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [rows, setRows] = useState<ParsedRow[] | null>(null);
-  const [fileName, setFileName] = useState("");
-
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setFileName(file.name);
-    setParsing(true);
-    setRows(null);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/real-estate/parse", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Could not parse file");
-      const parsed: ParsedRow[] = data.rows || [];
-      if (parsed.length === 0) {
-        toast({ title: "No properties found", description: "Couldn't detect any property rows in that file.", variant: "destructive" });
-      }
-      setRows(parsed);
-    } catch (err: any) {
-      toast({ title: "Parse failed", description: err.message, variant: "destructive" });
-    } finally {
-      setParsing(false);
-    }
-  };
-
-  const handleImport = async () => {
-    if (!rows || rows.length === 0) return;
-    setImporting(true);
-    try {
-      const res = await fetch("/api/real-estate/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Import failed");
-      toast({ title: `Imported ${data.imported} properties` });
-      onDone();
-    } catch (err: any) {
-      toast({ title: "Import failed", description: err.message, variant: "destructive" });
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".pdf,.xlsx,.xls,.csv"
-          onChange={handleFile}
-          className="hidden"
-          data-testid="input-import-file"
+      {vaultProperty && (
+        <PropertyDocumentVault
+          property={vaultProperty}
+          open
+          onOpenChange={(nextOpen) => { if (!nextOpen) setVaultProperty(null); }}
+          hideTrigger
         />
-        <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={parsing} data-testid="button-choose-file">
-          {parsing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <FileText className="h-4 w-4 mr-2" />}
-          {fileName || "Choose PDF, Excel, or CSV file"}
-        </Button>
-        <p className="text-xs text-muted-foreground mt-2">
-          For Excel/CSV, use columns like Property, Type, Address, City, Purchase Price, Current Value, Purchase Date, Area, Ownership.
-        </p>
-      </div>
-
-      {rows && rows.length > 0 && (
-        <div className="space-y-3">
-          <div className="border rounded-md max-h-72 overflow-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-muted/50 sticky top-0">
-                <tr className="text-left">
-                  <th className="px-2 py-1.5 font-semibold">Property</th>
-                  <th className="px-2 py-1.5 font-semibold">Type</th>
-                  <th className="px-2 py-1.5 font-semibold text-right">Purchase</th>
-                  <th className="px-2 py-1.5 font-semibold text-right">Current</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i} className="border-t" data-testid={`row-preview-${i}`}>
-                    <td className="px-2 py-1.5">
-                      <div className="font-medium">{r.propertyName}</div>
-                      {(r.address || r.city) && <div className="text-muted-foreground">{[r.address, r.city].filter(Boolean).join(", ")}</div>}
-                    </td>
-                    <td className="px-2 py-1.5">{r.propertyType || "—"}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{fmtINR(r.purchasePrice)}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{fmtINR(r.currentValue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Button onClick={handleImport} disabled={importing} className="w-full" data-testid="button-confirm-import">
-            {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            Import {rows.length} {rows.length === 1 ? "property" : "properties"}
-          </Button>
-        </div>
       )}
     </div>
   );

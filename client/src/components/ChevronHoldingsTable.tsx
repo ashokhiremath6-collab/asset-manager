@@ -59,6 +59,8 @@ export interface ChevronRow {
   folioEditable?: boolean;
   /** Action buttons rendered in the detail dialog footer (e.g. "Open portfolio", "Edit"). */
   detailActions?: Array<{ label: string; onClick: () => void }>;
+  /** Compact actions rendered directly on the holding row. */
+  rowActions?: Array<{ label: string; onClick: () => void }>;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -417,7 +419,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   const editablePurchaseDate = !!purchaseDateEndpoint;
   const deletable = !!deleteEndpoint;
   const editable = !!editEndpoint && (editFields?.length || 0) > 0;
-  const hasRowMenu = deletable || editable;
+  const hasRowMenu = deletable || editable || rows.some((row) => (row.rowActions?.length || 0) > 0);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [detailRow, setDetailRow] = useState<ChevronRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<ChevronRow | null>(null);
@@ -814,39 +816,56 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                       {singleCurrency && grand.currentRaw > 0 && h.currentValue != null ? `${((h.currentValue / grand.currentRaw) * 100).toFixed(2)}%` : "—"}
                     </td>
                     {hasRowMenu && (
-                      <td className="px-1 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
+                      <td className="px-1 py-1.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {(h.rowActions || []).map((action) => (
+                            <Button
+                              key={action.label}
                               type="button"
-                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                              aria-label={`${h.name} actions`}
-                              title="More actions"
-                              data-testid={`button-${testIdPrefix}-row-menu-${h.id}`}
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={action.onClick}
+                              data-testid={`button-${testIdPrefix}-row-action-${action.label.toLowerCase().replace(/\s+/g, "-")}-${h.id}`}
                             >
-                              <MoreVertical className="size-3.5" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            {editable && (
-                              <DropdownMenuItem
-                                onClick={() => setEditRow(h)}
-                                data-testid={`menuitem-${testIdPrefix}-edit-${h.id}`}
-                              >
-                                <Pencil className="size-3.5 mr-2" /> Edit entry
-                              </DropdownMenuItem>
-                            )}
-                            {deletable && (
-                              <DropdownMenuItem
-                                className="text-red-600 focus:text-red-600"
-                                onClick={() => setDeleteRow(h)}
-                                data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
-                              >
-                                <Trash2 className="size-3.5 mr-2" /> Delete entry
-                              </DropdownMenuItem>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                              {action.label}
+                            </Button>
+                          ))}
+                          {(editable || deletable) && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                  aria-label={`${h.name} actions`}
+                                  title="More actions"
+                                  data-testid={`button-${testIdPrefix}-row-menu-${h.id}`}
+                                >
+                                  <MoreVertical className="size-3.5" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                {editable && (
+                                  <DropdownMenuItem
+                                    onClick={() => setEditRow(h)}
+                                    data-testid={`menuitem-${testIdPrefix}-edit-${h.id}`}
+                                  >
+                                    <Pencil className="size-3.5 mr-2" /> Edit entry
+                                  </DropdownMenuItem>
+                                )}
+                                {deletable && (
+                                  <DropdownMenuItem
+                                    className="text-red-600 focus:text-red-600"
+                                    onClick={() => setDeleteRow(h)}
+                                    data-testid={`menuitem-${testIdPrefix}-delete-${h.id}`}
+                                  >
+                                    <Trash2 className="size-3.5 mr-2" /> Delete entry
+                                  </DropdownMenuItem>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
