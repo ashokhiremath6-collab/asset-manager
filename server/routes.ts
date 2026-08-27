@@ -15,6 +15,8 @@ import {
   bankCashStatementImports,
   entities,
   pmsCashFlows,
+  snapshots,
+  equityHoldings,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -6844,6 +6846,35 @@ export async function registerRoutes(
   });
 
   // ─── Dashboard Classification (aggregated) ─────────
+  // Load all snapshot/holding rows needed by Dashboard in one database query.
+  // Selection and ownership rules are still applied by the existing helpers.
+  async function loadDashboardSnapshotEntries(portfolioIds: string[]) {
+    const byPortfolio = new Map<string, { latest: any; holdings: any[] }[]>();
+    if (portfolioIds.length === 0) return byPortfolio;
+    const rows = await db
+      .select({ snapshot: snapshots, holding: equityHoldings })
+      .from(snapshots)
+      .leftJoin(equityHoldings, eq(equityHoldings.snapshotId, snapshots.id))
+      .where(inArray(snapshots.portfolioId, portfolioIds));
+    const bySnapshot = new Map<string, { portfolioId: string; latest: any; holdings: any[] }>();
+    for (const row of rows) {
+      const portfolioId = row.snapshot.portfolioId;
+      if (!portfolioId) continue;
+      let entry = bySnapshot.get(row.snapshot.id);
+      if (!entry) {
+        entry = { portfolioId, latest: row.snapshot, holdings: [] };
+        bySnapshot.set(row.snapshot.id, entry);
+      }
+      if (row.holding) entry.holdings.push(row.holding);
+    }
+    for (const entry of bySnapshot.values()) {
+      const list = byPortfolio.get(entry.portfolioId) ?? [];
+      list.push({ latest: entry.latest, holdings: entry.holdings });
+      byPortfolio.set(entry.portfolioId, list);
+    }
+    return byPortfolio;
+  }
+
   // Helper: do the actual expensive fetch (Yahoo quoteSummary for all tickers)
   async function runClassificationFetch(
     tenantId: string,
@@ -6868,12 +6899,9 @@ export async function registerRoutes(
 
     const uniqueStocks = new Map<string, { companyName: string; ticker: string | null; totalValue: number }>();
     const classEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
+    const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(allPortfolios.map(p => p.id));
     for (const portfolio of allPortfolios) {
-      const snaps = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const snapshotEntries = await Promise.all(snaps.map(async (latest) => ({
-        latest,
-        holdings: await storage.getHoldingsBySnapshot(latest.id),
-      })));
+      const snapshotEntries = snapshotEntriesByPortfolio.get(portfolio.id) ?? [];
       const selected = selectDashboardSnapshotForScope(
         portfolio,
         snapshotEntries,
@@ -7131,6 +7159,7 @@ export async function registerRoutes(
       livePortfolioGroups.get(key)!.push(portfolio);
     }
     const processedLivePortfolioIds = new Set<string>();
+    const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id));
     for (const portfolio of dashboardPortfolios) {
       let candidatePortfolios = [portfolio];
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
@@ -7143,13 +7172,9 @@ export async function registerRoutes(
       const snapshotOwners = new Map<string, any>();
       const snapshotEntries: { latest: any; holdings: any[] }[] = [];
       for (const candidate of candidatePortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(candidate.id);
-        for (const latest of snaps) {
-          snapshotOwners.set(latest.id, candidate);
-          snapshotEntries.push({
-            latest,
-            holdings: await storage.getHoldingsBySnapshot(latest.id),
-          });
+        for (const entry of snapshotEntriesByPortfolio.get(candidate.id) ?? []) {
+          snapshotOwners.set(entry.latest.id, candidate);
+          snapshotEntries.push(entry);
         }
       }
       const selected = selectDashboardSnapshotForScope(
