@@ -88,6 +88,7 @@ import {
 } from "./snapshot-import-policy";
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
+import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
 import path from "path";
@@ -2237,6 +2238,27 @@ export async function registerRoutes(
             if (typeof h.irr === "number" && cv > 0) { irrA += h.irr * cv; irrW += cv; }
           }
           irr = irrW > 0 ? irrA / irrW : (latest.rSI ?? null);
+          // Repair older manual corpus rows that were saved without XIRR.
+          // The fallback is calculated at read time and does not rewrite history.
+          if (irr == null && latest.sourceName === "Manual PMS corpus" && investedValue != null) {
+            const previous = sortedSnaps[1] || null;
+            if (previous) {
+              const previousHoldings = await storage.getHoldingsBySnapshot(previous.id);
+              const previousInvested = previousHoldings.reduce(
+                (sum: number, h: any) => sum + (typeof h.purchaseValue === "number" ? h.purchaseValue : 0),
+                0,
+              );
+              const previousIrr = previousHoldings.find((h: any) => typeof h.irr === "number")?.irr ?? null;
+              irr = computePmsCorpusXirrPct({
+                priorInvested: previousInvested,
+                purchaseDate: holdings[0]?.purchaseDate || previousHoldings[0]?.purchaseDate || pms.purchaseDate || null,
+                topUpAmount: investedValue - previousInvested,
+                topUpDate: latest.asOfDate,
+                currentValue: latestValue,
+                fallbackIrrPct: previousIrr,
+              });
+            }
+          }
         }
         return {
           id: pms.id,
@@ -3845,6 +3867,15 @@ export async function registerRoutes(
       const currentValue = priorValue + amount;
       const gainValue = currentValue - invested;
       const gainPct = invested > 0 ? (gainValue / invested) * 100 : null;
+      const purchaseDate = latestHolding?.purchaseDate || portfolio.purchaseDate || null;
+      const irrPct = computePmsCorpusXirrPct({
+        priorInvested,
+        purchaseDate,
+        topUpAmount: amount,
+        topUpDate: date,
+        currentValue,
+        fallbackIrrPct: latestHolding?.irr ?? null,
+      });
 
       const result = await db.transaction(async (tx: any) => {
         const snapshot = await storage.createSnapshot({
@@ -3871,11 +3902,11 @@ export async function registerRoutes(
           currentValue,
           gainValue,
           gainPct,
-          irr: null,
-          purchaseDate: null,
+          irr: irrPct,
+          purchaseDate,
           needsReview: false,
           rawHoldingText: portfolio.name,
-          rawRowJson: { asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
+          rawRowJson: { irr: irrPct, asOfDate: date, source: "manual-pms-corpus", isPmsMandate: true },
         }, tx);
         const [flow] = await tx.insert(pmsCashFlows).values({
           portfolioId: portfolio.id,
@@ -3889,7 +3920,7 @@ export async function registerRoutes(
       });
 
       invalidateScorecardCache(tenantId);
-      res.json({ ok: true, ...result, invested, currentValue });
+      res.json({ ok: true, ...result, invested, currentValue, irrPct });
     } catch (err: any) {
       res.status(500).json({ message: err.message || "Failed to add PMS corpus" });
     }

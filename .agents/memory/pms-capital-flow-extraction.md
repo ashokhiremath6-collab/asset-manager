@@ -21,4 +21,7 @@ fund's visible Invested figure or latest portfolio total.
 
 **How to apply:** Require an existing valuation, reject dates before that latest
 valuation or in the future, and let the next imported manager statement replace
-the temporary one-for-one valuation.
+the temporary one-for-one valuation. A manual top-up snapshot must carry a
+calculated XIRR from inception, prior corpus, the dated top-up, and terminal
+value; if the inputs are incomplete, preserve the prior stated XIRR rather than
+showing a blank.
