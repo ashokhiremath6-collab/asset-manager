@@ -687,13 +687,13 @@ const PRODUCTS: DebtProduct[] = [
     name: "Venture Debt Funds",
     category: "alternative", subcategory: "Category II AIF",
     description: "Private credit funds lending to VC/PE-backed startups at 12–16% interest, often with equity warrants for upside participation.",
-    yieldMin: 14.0, yieldMax: 20.0, yieldLabel: "Net IRR (interest + warrant)",
+    yieldMin: 14.0, yieldMax: 20.0, yieldLabel: "Net XIRR (interest + warrant)",
     taxComponents: [
       { name: "Interest (pass-through)", proportion: 75, taxType: "slab", description: "Category II AIF pass-through: interest flows to investors and is taxed at their slab rate." },
       { name: "Equity Warrant Gains", proportion: 25, taxType: "ltcg10", description: "Warrant gains taxed at 10% LTCG if held >24 months (listed) or at slab if unlisted." },
     ],
     minInvestment: "₹1 Crore (SEBI minimum)", lockIn: "3–5 years", liquidity: "low", risk: "high",
-    riskProfile: "High. Startups are inherently risky borrowers — default rates of 5–15% across portfolios. Good managers achieve 15–20% net IRR; poor managers may return less than 12%.",
+    riskProfile: "High. Startups are inherently risky borrowers — default rates of 5–15% across portfolios. Good managers achieve 15–20% net XIRR; poor managers may return less than 12%.",
     riskDrivers: ["Startup failure / inability to raise next equity round", "VC funding winter: if equity dries up, startups can't repay", "Concentration: 1–2 large defaults hurt significantly", "Warrant valuation: illiquid and hard to value"],
     strategy: "Lend ₹5–50 Cr to VC-backed companies between equity rounds at 12–16% interest + warrants. Typical terms: 12–24 month tenure, monthly interest, bullet principal. Warrants give upside if startup succeeds.",
     typicalBorrowers: ["Series B–D startups (post-PMF, pre-profitability)", "Consumer tech (food, health, edtech)", "B2B SaaS, Fintech, D2C brands", "Past examples: Zomato, Razorpay, Meesho, CureFit"],
@@ -710,7 +710,7 @@ const PRODUCTS: DebtProduct[] = [
     name: "Performing Credit / Private Credit Funds",
     category: "alternative", subcategory: "Category II AIF",
     description: "Private credit funds targeting mid-market Indian companies with secured structured credit. Pure debt strategy with 1st/2nd lien on assets.",
-    yieldMin: 13.0, yieldMax: 17.0, yieldLabel: "Net IRR",
+    yieldMin: 13.0, yieldMax: 17.0, yieldLabel: "Net XIRR",
     taxComponents: [
       { name: "Interest (pass-through)", proportion: 95, taxType: "slab", description: "Pure debt AIF: 95%+ return is interest income, taxed at investor's slab as pass-through." },
       { name: "Processing Fees (shared)", proportion: 5, taxType: "slab", description: "Fee income shared with investors — taxed as income at slab rate." },
@@ -755,8 +755,8 @@ const PRODUCTS: DebtProduct[] = [
     id: "distressed-debt",
     name: "Special Situations / Distressed Debt Funds",
     category: "alternative", subcategory: "Category II AIF",
-    description: "AIFs investing in stressed, NPA, or NCLT-admitted assets at deep discounts to face value. Very high potential returns (20–35% IRR) with commensurately high risk of principal loss. Requires deep expertise.",
-    yieldMin: 18.0, yieldMax: 35.0, yieldLabel: "Target Net IRR",
+    description: "AIFs investing in stressed, NPA, or NCLT-admitted assets at deep discounts to face value. Very high potential returns (20–35% XIRR) with commensurately high risk of principal loss. Requires deep expertise.",
+    yieldMin: 18.0, yieldMax: 35.0, yieldLabel: "Target Net XIRR",
     taxComponents: [
       { name: "Interest / Coupon Recovery", proportion: 60, taxType: "slab", description: "Interest recovered from restructured assets — pass-through, taxed at slab for investors." },
       { name: "Capital Gains on Asset Sale", proportion: 40, taxType: "ltcg10", description: "Gains from resolution of assets (NCLT/sale): LTCG 10% if held >24 months, else slab rate." },
@@ -770,7 +770,7 @@ const PRODUCTS: DebtProduct[] = [
     borrowerRatings: "Borrowers are by definition in financial distress — rated D (Default) or NPA. The fund's return depends on recovery from resolution, not creditworthiness. Deep credit and legal due diligence is essential. ARCs (Edelweiss ARC, JM Financial ARC, Arcil) compete in this space.",
     exampleFundsOrIssuers: ["Edelweiss Special Opportunities Fund", "JM Financial Credit Solutions", "Kotak Special Situations Fund", "Piramal Capital Special Situations", "AION Capital Partners (India-focused special situations)"],
     suitableFor: "Sophisticated family offices with very long time horizon; 5% allocation maximum; full capital loss risk must be accepted",
-    keyFeatures: ["20–35% IRR target — highest in debt space", "NCLT/IBC expertise critical for manager selection", "5–8 year fund lifecycle", "Illiquid — no secondary market", "Principal loss risk is real and significant"],
+    keyFeatures: ["20–35% XIRR target — highest in debt space", "NCLT/IBC expertise critical for manager selection", "5–8 year fund lifecycle", "Illiquid — no secondary market", "Principal loss risk is real and significant"],
     taxSummary: "Interest recovery at slab; capital gains on asset resolution at LTCG 10% (>24M) or slab",
     regime: "Category II AIF; Insolvency and Bankruptcy Code 2016; SEBI AIF Regulations",
   },
@@ -802,7 +802,7 @@ const PRODUCTS: DebtProduct[] = [
     name: "Lease Rental Discounting (LRD)",
     category: "alternative", subcategory: "Structured Real Estate Finance",
     description: "Loans against rental receivables of commercial properties (offices, malls, warehouses). The rental cash flow from blue-chip tenants is the primary repayment source — structured like an annuity.",
-    yieldMin: 10.0, yieldMax: 12.5, yieldLabel: "Yield / IRR",
+    yieldMin: 10.0, yieldMax: 12.5, yieldLabel: "Yield / XIRR",
     taxComponents: [
       { name: "Interest Income", proportion: 100, taxType: "slab", description: "Interest from LRD lending — taxed at slab. Available via AIFs or directly structured with banks/NBFCs." },
     ],
@@ -824,7 +824,7 @@ const PRODUCTS: DebtProduct[] = [
     name: "Real Estate Debt Funds",
     category: "alternative", subcategory: "Category II AIF",
     description: "AIFs providing senior/mezzanine debt to real estate developers for under-construction residential and commercial projects. High yield but illiquid, with meaningful developer credit and construction risk.",
-    yieldMin: 16.0, yieldMax: 22.0, yieldLabel: "Target Net IRR",
+    yieldMin: 16.0, yieldMax: 22.0, yieldLabel: "Target Net XIRR",
     taxComponents: [
       { name: "Interest Income (pass-through)", proportion: 90, taxType: "slab", description: "Predominantly interest income — Category II AIF pass-through, taxed at investor's slab." },
       { name: "Equity-linked / Fee income", proportion: 10, taxType: "slab", description: "Arrangement fees, upside participation — treated as income at slab." },
@@ -837,8 +837,8 @@ const PRODUCTS: DebtProduct[] = [
     fundRatings: [{ rating: "Tier-1 developers with strong presales (internal AA equivalent)", pct: 40, color: "bg-yellow-500" }, { rating: "Mid-tier developers (internal A/BBB equivalent)", pct: 40, color: "bg-orange-500" }, { rating: "Stressed/Special situations", pct: 20, color: "bg-red-500" }],
     borrowerRatings: "Real estate developers are generally not externally rated. Fund manager's proprietary underwriting is critical. Key metrics: pre-sales coverage (loan amount vs contracted receivables should be 1.5–2x), land ownership (free from encumbrances), promoter equity (min 20–25% contribution), RERA registration status.",
     exampleFundsOrIssuers: ["Piramal Fund Management Real Estate Debt", "Motilal Oswal Real Estate Fund (IREF)", "ASK Real Estate Special Opportunities Fund", "Kotak Real Estate Fund", "HDFC Capital Affordable Real Estate Fund"],
-    suitableFor: "Family offices with real estate sector knowledge; willing to accept illiquidity for 16–22% IRR; max 10% of portfolio",
-    keyFeatures: ["16–22% IRR target from quality projects", "Senior secured position — first charge on land/assets", "RERA 2017 strengthened creditor rights significantly", "Quarterly interest distributions (on performing loans)", "4–6 year fund lifecycle — illiquid"],
+    suitableFor: "Family offices with real estate sector knowledge; willing to accept illiquidity for 16–22% XIRR; max 10% of portfolio",
+    keyFeatures: ["16–22% XIRR target from quality projects", "Senior secured position — first charge on land/assets", "RERA 2017 strengthened creditor rights significantly", "Quarterly interest distributions (on performing loans)", "4–6 year fund lifecycle — illiquid"],
     taxSummary: "90% interest at slab (pass-through AIF); balance as income at slab",
     regime: "Category II AIF — SEBI Regulations; RERA 2016",
   },
@@ -1147,7 +1147,7 @@ export default function DebtResearch() {
         <div className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-500/10 border border-blue-500/25">
           <Info className="size-4 text-blue-600 dark:text-blue-300 mt-0.5 shrink-0" />
           <p className="text-blue-900 dark:text-blue-100 text-xs leading-relaxed">
-            Alternative products have complex tax structures and higher risk. IRR figures are indicative. Click any row for full strategy, borrower profile, and credit rating breakdown.
+            Alternative products have complex tax structures and higher risk. XIRR figures are indicative. Click any row for full strategy, borrower profile, and credit rating breakdown.
           </p>
         </div>
       )}

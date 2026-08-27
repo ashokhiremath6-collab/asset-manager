@@ -317,7 +317,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                           <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-holding-purchase-${h.id}`}>{fmtINR(h.purchaseValue)}</div>
                         </div>
                         <div className="text-right">
-                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">IRR</div>
+                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">XIRR</div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${h.irrPct == null ? "text-muted-foreground" : h.irrPct >= 0 ? "text-emerald-600" : "text-red-600"}`}
                             data-testid={`text-holding-irr-${h.id}`}
@@ -458,7 +458,7 @@ function ImportPanel({ config, onDone }: { config: BucketConfig; onDone: () => v
           {fileName || "Choose Excel or CSV file"}
         </Button>
         <p className="text-xs text-muted-foreground mt-2">
-          Wealth Register exports are detected automatically. For a plain CSV/Excel, use columns like Name, Entity, Quantity, Avg Cost, Market Price, Purchase Value, Current Value, IRR.
+          Wealth Register exports are detected automatically. For a plain CSV/Excel, use columns like Name, Entity, Quantity, Avg Cost, Market Price, Purchase Value, Current Value, XIRR.
         </p>
       </div>
 
@@ -585,7 +585,7 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
           <Input type="number" step="any" value={form.quantity} onChange={set("quantity")} data-testid="input-holding-quantity" />
         </div>
         <div>
-          <Label>IRR %</Label>
+          <Label>XIRR %</Label>
           <Input type="number" step="any" value={form.irrPct} onChange={set("irrPct")} data-testid="input-holding-irr" />
         </div>
         <div>
@@ -832,7 +832,7 @@ function AddIiflStatementDialog({
                     <th className="px-2 py-2 font-semibold text-right">Mkt Price</th>
                     <th className="px-2 py-2 font-semibold text-right">Invested</th>
                     <th className="px-2 py-2 font-semibold text-right">Current</th>
-                    <th className="px-2 py-2 font-semibold text-right">IRR %</th>
+                    <th className="px-2 py-2 font-semibold text-right">XIRR %</th>
                     <th className="px-2 py-2 font-semibold text-right">As Of</th>
                     <th className="px-1 py-2"></th>
                   </tr>

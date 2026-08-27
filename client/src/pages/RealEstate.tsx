@@ -291,7 +291,7 @@ export default function RealEstate() {
                             className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest cursor-help"
                             title="Annualized return (CAGR) for holdings ≥ 1 year; absolute return for holdings under 1 year."
                           >
-                            IRR
+                            XIRR
                           </div>
                           <div
                             className={`text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5 ${irr == null ? "text-muted-foreground" : irr >= 0 ? "text-emerald-600" : "text-red-600"}`}

@@ -273,7 +273,7 @@ const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; nume
   marketPrice: { label: "Market Price", numeric: true },
   purchaseValue: { label: "Purchase Value", numeric: true },
   currentValue: { label: "Current Value", numeric: true },
-  irr: { label: "IRR %", numeric: true },
+  irr: { label: "XIRR %", numeric: true },
 };
 
 /** Generic edit dialog: pre-fills from the row, PATCHes only changed fields. */
@@ -642,7 +642,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         <thead className="sticky top-0 z-20 bg-card">
           <tr className="border-b border-border/60">
             {([
-              ["", null], ["IRR %", null], [purchaseDateLabel, null],
+              ["", null], ["XIRR %", null], [purchaseDateLabel, null],
               ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
               ...(hasRowMenu ? [["", null]] : []),

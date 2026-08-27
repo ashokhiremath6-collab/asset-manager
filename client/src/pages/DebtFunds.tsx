@@ -909,7 +909,7 @@ export default function DebtFunds() {
                       {!noCostBasisTotal && <TableHead className="text-right">Invested (₹)</TableHead>}
                       <TableHead className="text-right">Current (₹)</TableHead>
                       {!noCostBasisTotal && <TableHead className="text-right">Returns (₹)</TableHead>}
-                      {!noCostBasisTotal && <TableHead className="text-right">IRR p.a.</TableHead>}
+                      {!noCostBasisTotal && <TableHead className="text-right">XIRR p.a.</TableHead>}
                       <TableHead className="text-right">YTM</TableHead>
                       <TableHead className="text-right">Mod. Dur.</TableHead>
                       <TableHead className="text-right">1Y Ret</TableHead>

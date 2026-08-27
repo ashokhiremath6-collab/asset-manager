@@ -164,7 +164,7 @@ function ClassDrillPanel({
             <TableHead className="text-right">Withdrawn</TableHead>
             <TableHead className="text-right">End Value</TableHead>
             <TableHead className="text-right">Gain</TableHead>
-            <TableHead className="text-right">IRR</TableHead>
+            <TableHead className="text-right">XIRR</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -373,7 +373,7 @@ export default function PeriodPerformance() {
             Period Performance
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Money-weighted return (IRR) between any two dates — per investment, per asset
+            Money-weighted return (XIRR) between any two dates — per investment, per asset
             class, or combined. Scope: {entityLabel || "All entities"}.
           </p>
         </div>
@@ -417,7 +417,7 @@ export default function PeriodPerformance() {
               </Select>
               <Button onClick={generate} disabled={isFetching} data-testid="button-generate">
                 <TrendingUp className="h-4 w-4 mr-2" />
-                {isFetching ? "Computing…" : "Compute IRR"}
+                {isFetching ? "Computing…" : "Compute XIRR"}
               </Button>
             </div>
             {inputError && (
@@ -446,7 +446,7 @@ export default function PeriodPerformance() {
               </p>
             )}
             <p className="text-xs text-muted-foreground mt-3">
-              IRR counts every rupee in and out: the value at the start, buys and sells (or
+              XIRR counts every rupee in and out: the value at the start, buys and sells (or
               PMS contributions and withdrawals) during the period, and the value at the end.
               Values come from your imported statements and historical market prices — anything
               that can't be valued reliably is listed as unavailable, never guessed.
@@ -560,7 +560,7 @@ export default function PeriodPerformance() {
                           <TableHead className="text-right">Withdrawn</TableHead>
                           <TableHead className="text-right">End Value</TableHead>
                           <TableHead className="text-right">Gain</TableHead>
-                          <TableHead className="text-right">IRR</TableHead>
+                          <TableHead className="text-right">XIRR</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -710,7 +710,7 @@ export default function PeriodPerformance() {
                         <span className="text-muted-foreground">Withdrawn {formatCurrency(total.withdrawn, total.currency)}</span>
                         <span className="text-muted-foreground">End {formatCurrency(total.endValue, total.currency)}</span>
                         <span>Gain <GainCell value={total.gain} currency={total.currency} /></span>
-                        <span data-testid={`text-filtered-irr-${total.currency}`}>IRR <IrrCell value={total.irrPct} /></span>
+                        <span data-testid={`text-filtered-irr-${total.currency}`}>XIRR <IrrCell value={total.irrPct} /></span>
                       </div>
                     ))}
 
@@ -723,7 +723,7 @@ export default function PeriodPerformance() {
                           <TableHead className="text-right">Withdrawn</TableHead>
                           <TableHead className="text-right">End Value</TableHead>
                           <TableHead className="text-right">Gain</TableHead>
-                          <TableHead className="text-right">IRR</TableHead>
+                          <TableHead className="text-right">XIRR</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -786,7 +786,7 @@ export default function PeriodPerformance() {
         {!report && !isFetching && !error && (
           <Card>
             <CardContent className="pt-6 text-sm text-muted-foreground">
-              Pick a start and end date, then Compute IRR. The report values your holdings at
+              Pick a start and end date, then Compute XIRR. The report values your holdings at
               both dates from statements and historical prices, and counts every cash flow in
               between.
             </CardContent>

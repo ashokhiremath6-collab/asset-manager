@@ -476,13 +476,13 @@ export default function PrivateEquity() {
                 />
               </div>
               <div>
-                <Label>IRR %</Label>
+                <Label>XIRR %</Label>
                 <Input
                   type="number"
                   step="0.1"
                   value={form.irr}
                   onChange={e => setForm(f => ({ ...f, irr: e.target.value }))}
-                  placeholder="Fund-reported IRR"
+                  placeholder="Fund-reported XIRR"
                   data-testid="input-pe-irr"
                 />
               </div>
@@ -594,7 +594,7 @@ export default function PrivateEquity() {
                       <TableHead className="text-right">Committed</TableHead>
                       <TableHead className="text-right">Called</TableHead>
                       <TableHead className="text-right">NAV</TableHead>
-                      <TableHead className="text-right">IRR %</TableHead>
+                      <TableHead className="text-right">XIRR %</TableHead>
                       <TableHead>Currency</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -859,7 +859,7 @@ export default function PrivateEquity() {
                         <TableHead className="text-right">Distributions</TableHead>
                         <TableHead className="text-right">TVPI</TableHead>
                         <TableHead className="text-right">DPI</TableHead>
-                        <TableHead className="text-right">IRR %</TableHead>
+                        <TableHead className="text-right">XIRR %</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="text-right pr-6">Actions</TableHead>
                       </TableRow>

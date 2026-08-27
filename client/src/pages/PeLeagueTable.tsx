@@ -142,8 +142,8 @@ const COMPARISON_SECTIONS: { title: string; metrics: ComparisonMetric[] }[] = [
   {
     title: "Returns",
     metrics: [
-      { label: "Net IRR", key: "irrNet", format: "pct", higherIsBetter: true },
-      { label: "Gross IRR", key: "irrGross", format: "pct", higherIsBetter: true },
+      { label: "Net XIRR", key: "irrNet", format: "pct", higherIsBetter: true },
+      { label: "Gross XIRR", key: "irrGross", format: "pct", higherIsBetter: true },
       { label: "PME Alpha", key: "pmeAlpha", format: "pct", higherIsBetter: true },
     ],
   },
@@ -330,8 +330,8 @@ function ExpandedDetail({ fund: f }: { fund: PeIndustryFund }) {
           <MetricItem label="DPI (Net)" value={fmtMultiple(f.dpiNet)} color={tvpiColor(f.dpiNet)} />
           <MetricItem label="RVPI (Net)" value={fmtMultiple(f.rvpiNet)} color={tvpiColor(f.rvpiNet)} />
           <MetricItem label="MOIC" value={fmtMultiple(f.moic)} color={tvpiColor(f.moic)} />
-          <MetricItem label="Net IRR" value={fmtPct(f.irrNet)} color={colorClass(f.irrNet)} />
-          <MetricItem label="Gross IRR" value={fmtPct(f.irrGross)} color={colorClass(f.irrGross)} />
+          <MetricItem label="Net XIRR" value={fmtPct(f.irrNet)} color={colorClass(f.irrNet)} />
+          <MetricItem label="Gross XIRR" value={fmtPct(f.irrGross)} color={colorClass(f.irrGross)} />
           <MetricItem label="PME Alpha" value={fmtPct(f.pmeAlpha)} color={colorClass(f.pmeAlpha)} />
         </div>
       </div>
@@ -559,13 +559,13 @@ export default function PeLeagueTable() {
             PE League Table
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            India PE / AIF funds ranked by performance multiples and IRR
+            India PE / AIF funds ranked by performance multiples and XIRR
             {industryFunds.length > 0 && industryFunds[0].asOfDate && (
               <span className="ml-2">· Data as of {industryFunds[0].asOfDate}</span>
             )}
           </p>
           <p className="text-xs text-muted-foreground mt-1 leading-relaxed max-w-2xl">
-            <span className="font-medium text-foreground/70">Source:</span> Fund performance data (TVPI, DPI, RVPI, Net IRR, fund size, vintage) is sourced from publicly disclosed reports, SEBI AIF disclosures, and industry compilations including Venture Intelligence and IVCA benchmarks. Figures are gross of management fees where noted, or net where stated by the fund. Data is indicative and may not reflect the latest NAV — verify with the fund manager before making investment decisions.
+            <span className="font-medium text-foreground/70">Source:</span> Fund performance data (TVPI, DPI, RVPI, Net XIRR, fund size, vintage) is sourced from publicly disclosed reports, SEBI AIF disclosures, and industry compilations including Venture Intelligence and IVCA benchmarks. Figures are gross of management fees where noted, or net where stated by the fund. Data is indicative and may not reflect the latest NAV — verify with the fund manager before making investment decisions.
           </p>
         </div>
       </div>
@@ -578,7 +578,7 @@ export default function PeLeagueTable() {
           <SummaryTile label="Total Realized" value={fmtCr(summary.totalRealized)} icon={TrendingUp} className="text-emerald-700 font-semibold" />
           <SummaryTile label="Avg TVPI (Net)" value={fmtMultiple(summary.avgTvpi)} icon={Activity} className={tvpiColor(summary.avgTvpi)} />
           <SummaryTile label="Median TVPI" value={fmtMultiple(summary.medianTvpi)} icon={BarChart3} className={tvpiColor(summary.medianTvpi)} />
-          <SummaryTile label="Avg Net IRR" value={fmtPct(summary.avgIrr)} icon={Shield} className={colorClass(summary.avgIrr)} />
+          <SummaryTile label="Avg Net XIRR" value={fmtPct(summary.avgIrr)} icon={Shield} className={colorClass(summary.avgIrr)} />
           <SummaryTile label="Top Quartile TVPI" value={fmtMultiple(summary.topQuartileTvpi)} icon={Trophy} className="text-emerald-700 font-semibold" />
         </div>
       )}
@@ -665,8 +665,8 @@ export default function PeLeagueTable() {
                   <SortHeader label="TVPI (Gross)" sortField="tvpiGross" />
                   <SortHeader label="DPI (Net)" sortField="dpiNet" />
                   <SortHeader label="RVPI (Net)" sortField="rvpiNet" />
-                  <SortHeader label="Net IRR" sortField="irrNet" className="font-semibold" />
-                  <SortHeader label="Gross IRR" sortField="irrGross" />
+                  <SortHeader label="Net XIRR" sortField="irrNet" className="font-semibold" />
+                  <SortHeader label="Gross XIRR" sortField="irrGross" />
                   <SortHeader label="PME Alpha" sortField="pmeAlpha" />
                   <SortHeader label="MOIC" sortField="moic" />
                   <th className="h-10 px-2 text-left align-middle font-medium text-muted-foreground bg-background w-6"></th>
@@ -716,7 +716,7 @@ export default function PeLeagueTable() {
                                   <Badge
                                     variant="outline"
                                     className="text-[9px] px-1 border-amber-500 text-amber-600"
-                                    title={`Vintage ${f.vintageYear} — PE fund early in J-curve; IRR/TVPI not yet meaningful`}
+                                    title={`Vintage ${f.vintageYear} — PE fund early in J-curve; XIRR/TVPI not yet meaningful`}
                                     data-testid={`badge-young-pe-${f.id}`}
                                   >
                                     &lt;3yr

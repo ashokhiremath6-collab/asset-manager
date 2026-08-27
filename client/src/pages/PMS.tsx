@@ -582,7 +582,7 @@ export default function PMS() {
                     <SortTh label="Manager / Provider" k="manager" />
                     <SortTh label="Current Value" k="latestValue" right />
                     <SortTh label="Holdings" k="holdingsCount" right />
-                    <SortTh label="IRR" k="irr" right />
+                    <SortTh label="XIRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
                     <th className="w-10" />
                   </tr>
@@ -746,7 +746,7 @@ export default function PMS() {
                         <th className="px-3 py-2 text-left">Entity</th>
                         <th className="px-3 py-2 text-right">Invested</th>
                         <th className="px-3 py-2 text-right">Current</th>
-                        <th className="px-3 py-2 text-right">IRR</th>
+                        <th className="px-3 py-2 text-right">XIRR</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1030,7 +1030,7 @@ function StatementFileImportDialog({ data, pmsList, entities, onClose }: {
               <Input inputMode="decimal" placeholder="0" value={form.currentValue} onChange={e => setForm({ ...form, currentValue: e.target.value })} data-testid="input-stmt-import-current" />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs">Stated IRR / CAGR (%)</Label>
+              <Label className="text-xs">Stated XIRR / CAGR (%)</Label>
               <Input inputMode="decimal" placeholder="e.g. 13.14" value={form.irrPct} onChange={e => setForm({ ...form, irrPct: e.target.value })} data-testid="input-stmt-import-irr" />
             </div>
           </div>
@@ -1196,7 +1196,7 @@ function ImportStatementDialog({ pms, onClose }: { pms: PmsItem | null; onClose:
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="stmt-irr">Stated IRR / CAGR (%)</Label>
+              <Label className="text-xs" htmlFor="stmt-irr">Stated XIRR / CAGR (%)</Label>
               <Input
                 id="stmt-irr"
                 inputMode="decimal"

@@ -590,7 +590,7 @@ export default function PrivateInvestments() {
                       <TableHead className="text-right">Invested</TableHead>
                       <TableHead className="text-right">Current Value</TableHead>
                       <TableHead className="text-right">MOIC</TableHead>
-                      <TableHead className="text-right">IRR %</TableHead>
+                      <TableHead className="text-right">XIRR %</TableHead>
                       <TableHead>Currency</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -854,7 +854,7 @@ export default function PrivateInvestments() {
                         <TableHead className="text-right">Current Value</TableHead>
                         <TableHead className="text-right">MOIC</TableHead>
                         <TableHead className="text-right">Gain %</TableHead>
-                        <TableHead className="text-right">IRR %</TableHead>
+                        <TableHead className="text-right">XIRR %</TableHead>
                         <TableHead className="text-right">Stake %</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="text-right pr-6">Actions</TableHead>

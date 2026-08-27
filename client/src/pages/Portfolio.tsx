@@ -787,7 +787,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                             <>
                               <TableHead className="text-right w-[80px]">Gain ({currencySymbol(portfolioCurrency)})</TableHead>
                               <TableHead className="text-right w-[60px]">Gain%</TableHead>
-                              <TableHead className="text-right w-[55px]">IRR</TableHead>
+                              <TableHead className="text-right w-[55px]">XIRR</TableHead>
                               <TableHead className="text-right w-[50px]">Alloc</TableHead>
                             </>
                           )}

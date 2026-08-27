@@ -299,13 +299,13 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
             <MetricTile label="Taxes Paid" value={fmtAmt(irrData.totalTaxPaid)} className="text-red-400" />
             <MetricTile label="Gain (Pre-Tax)" value={fmtAmt(irrData.absoluteGain)} className={irrData.absoluteGain >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"} />
             <MetricTile
-              label="Stated IRR"
+              label="Stated XIRR"
               value={fmtPct(irrData.statedIRR)}
               className="text-blue-400"
               sub="Pre-tax"
             />
             <MetricTile
-              label="Real IRR"
+              label="Real XIRR"
               value={fmtPct(irrData.realIRR)}
               className={irrData.realIRR != null && irrData.realIRR >= 0 ? "text-emerald-700 font-semibold" : "text-red-400"}
               sub="Post-tax"
@@ -332,7 +332,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
           <div className="text-center py-8 text-muted-foreground text-sm">
             <Receipt className="size-8 mx-auto mb-2 opacity-40" />
             <p>No cash flows recorded yet.</p>
-            <p className="text-xs mt-1">Add your investments and tax payments to calculate your Real IRR.</p>
+            <p className="text-xs mt-1">Add your investments and tax payments to calculate your Real XIRR.</p>
           </div>
         ) : (
           <div className="overflow-auto max-h-[calc(100vh-280px)]">
@@ -414,7 +414,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
         open={!!confirmDeleteId}
         onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
         title="Delete this cash flow entry?"
-        description="This will remove this entry and recalculate the IRR figures."
+        description="This will remove this entry and recalculate the XIRR figures."
         confirmLabel="Delete"
         onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
       />
@@ -715,7 +715,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioI
               />
             </div>
             <div className="space-y-1 col-span-2">
-              <Label className="text-xs" htmlFor="pms-irr">Since Inception IRR / XIRR (%)</Label>
+              <Label className="text-xs" htmlFor="pms-irr">Since Inception XIRR (%)</Label>
               <Input
                 id="pms-irr"
                 inputMode="decimal"
@@ -898,7 +898,7 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
                   <th className="px-4 py-2.5 text-right font-medium">1M</th>
                   <th className="px-4 py-2.5 text-right font-medium">3M</th>
                   <th className="px-4 py-2.5 text-right font-medium">1Y</th>
-                  <th className="px-4 py-2.5 text-right font-medium">SI / IRR</th>
+                  <th className="px-4 py-2.5 text-right font-medium">SI / XIRR</th>
                   <th className="px-4 py-2.5 w-10 sticky right-0 bg-card shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)]" />
                 </tr>
               </thead>
