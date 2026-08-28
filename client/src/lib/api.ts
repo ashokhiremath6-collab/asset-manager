@@ -101,8 +101,10 @@ export type ResearchReport = {
   updatedAt: string;
 };
 
+export type TradeTransactionAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
+
 export type ManualTransactionInput = {
-  action: "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT";
+  action: TradeTransactionAction;
   holdingId?: string;
   name?: string;
   ticker?: string;
@@ -111,12 +113,18 @@ export type ManualTransactionInput = {
   entityId?: string | null;
   currency?: string | null;
   tradeDate?: string | null;
+  amount?: number | null;
+  notes?: string | null;
   /** Associates the two legs of a mutual-fund switch in a batch. */
   switchPairId?: string;
 };
 
 export type ManualTransactionBatchItem = ManualTransactionInput & {
   portfolioId: string;
+};
+export type LinkSwitchTransactionsInput = {
+  switchOutTransactionId: string;
+  switchInTransactionId: string;
 };
 
 export const api = {
@@ -207,8 +215,24 @@ export const api = {
     fetchAPI(`/entities/${id}/pan`, { method: "PATCH", body: JSON.stringify({ panNumber }) }),
   getTradeTransactions: () => fetchAPI("/trade-transactions"),
   deleteTradeTransaction: (id: string) => fetchAPI(`/trade-transactions/${id}`, { method: "DELETE" }),
-  updateTradeTransaction: (id: string, body: { tradeDate?: string; quantity?: number; price?: number | null; entityId?: string | null }) =>
+  updateTradeTransaction: (id: string, body: {
+    action?: TradeTransactionAction;
+    name?: string;
+    tradeDate?: string;
+    quantity?: number;
+    price?: number | null;
+    amount?: number | null;
+    entityId?: string | null;
+    notes?: string | null;
+    switchPairId?: string | null;
+    unlinkSwitch?: boolean;
+  }) =>
     fetchAPI(`/trade-transactions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  linkSwitchTransactions: ({ switchOutTransactionId, switchInTransactionId }: LinkSwitchTransactionsInput) =>
+    fetchAPI("/trade-transactions/link-switch", {
+      method: "POST",
+      body: JSON.stringify({ switchOutTransactionId, switchInTransactionId }),
+    }),
   undoContractNoteImport: (id: string) =>
     fetchAPI(`/contract-notes/${id}/undo`, { method: "POST" }),
   getGainsSummary: (params?: { startDate: string; endDate: string; entityIds?: string[] | null; includeUnassigned?: boolean }) => {

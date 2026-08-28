@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
-type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT";
+type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT" | "DIVIDEND";
 type PortfolioOption = { id: string; name: string };
 
 type Draft = {
@@ -32,6 +32,9 @@ type Draft = {
   linkedPortfolioId: string;
   linkedHoldingId: string;
   linkedName: string;
+  amount: string;
+  notes: string;
+  linkExpanded: boolean;
 };
 
 let nextDraftId = 1;
@@ -52,6 +55,9 @@ function newDraft(portfolios: PortfolioOption[]): Draft {
     linkedPortfolioId: "",
     linkedHoldingId: "",
     linkedName: "",
+    amount: "",
+    notes: "",
+    linkExpanded: false,
   };
 }
 
@@ -146,7 +152,10 @@ function validateDraft(draft: Draft, today: string): string[] {
   const destinationNav = Number(draft.destinationNav);
   const isSwitch = draft.action.startsWith("SWITCH");
   if (!draft.portfolioId) errors.push("Choose a portfolio.");
-  if (!Number.isFinite(quantity) || quantity <= 0) errors.push("Quantity must be greater than zero.");
+  if (draft.action === "DIVIDEND") {
+    const amount = Number(draft.amount);
+    if (!Number.isFinite(amount) || amount <= 0) errors.push("Amount must be greater than zero.");
+  } else if (!Number.isFinite(quantity) || quantity <= 0) errors.push("Quantity must be greater than zero.");
   if (draft.price && (!Number.isFinite(price) || price < 0)) errors.push("Price must be zero or greater.");
   if (draft.tradeDate && (!date || date > today)) {
     errors.push(!date ? "Enter a valid date as DD-MM-YY." : "Trade date cannot be in the future.");
@@ -154,11 +163,15 @@ function validateDraft(draft: Draft, today: string): string[] {
   if (draft.action === "SELL" && !draft.holdingId) errors.push("Choose a holding to sell.");
   if (draft.action === "BUY" && !draft.holdingId && !draft.name.trim()) errors.push("Enter a name or choose an existing holding.");
   if (draft.action === "BUY" && !draft.holdingId && draft.price.trim() === "") errors.push("Price is required for a new holding.");
+  if (draft.action === "DIVIDEND" && !draft.holdingId) errors.push("Choose the fund that paid the dividend.");
   if (isSwitch) {
+    if (draft.action === "SWITCH_OUT" && !draft.holdingId) errors.push("Choose the fund to switch out.");
+    if (draft.action === "SWITCH_IN" && !draft.holdingId && !draft.name.trim()) errors.push("Choose or name the fund to switch in.");
+    if (!Number.isFinite(sourceNav) || sourceNav <= 0) errors.push("Enter a positive NAV.");
+    if (!draft.linkExpanded) return errors;
     if (!draft.holdingId) errors.push("Choose the source fund.");
     if (!draft.linkedPortfolioId) errors.push("Choose the destination portfolio.");
     if (!draft.linkedHoldingId && !draft.linkedName.trim()) errors.push("Choose or name the destination fund.");
-    if (!Number.isFinite(sourceNav) || sourceNav <= 0) errors.push("Enter a positive source NAV.");
     if (!Number.isFinite(destinationNav) || destinationNav <= 0) errors.push("Enter a positive destination NAV.");
     if (Number.isFinite(quantity) && quantity > 0 && Number.isFinite(sourceNav) && sourceNav > 0 &&
       Number.isFinite(destinationNav) && destinationNav > 0 && (quantity * sourceNav) / destinationNav <= 0) {
@@ -215,18 +228,19 @@ function DraftRow({
   const fieldId = (field: string) => `${field}-${testIdPrefix}${suffix}`;
   const actionOptions: Array<{ value: DraftAction; label: string }> = isMutualFund
     ? [
-        { value: "BUY", label: "Buy" },
+        { value: "BUY", label: "Subscription" },
         { value: "SELL", label: "Redemption" },
         { value: "SWITCH_IN", label: "Switch In" },
         { value: "SWITCH_OUT", label: "Switch Out" },
+        { value: "DIVIDEND", label: "Dividend Received" },
       ]
     : [{ value: "BUY", label: "Buy / Add" }, { value: "SELL", label: "Sell / Reduce" }];
 
   return (
-    <section className={cn("rounded-lg border p-4 space-y-3", errors.length && "border-destructive/60")} data-testid={`transaction-row-${index + 1}`}>
+    <section className={cn("rounded-lg border p-3 space-y-2.5", index % 2 ? "sm:ml-5" : "sm:mr-5", errors.length && "border-destructive/60")} data-testid={`transaction-row-${index + 1}`}>
       <div className="flex items-center gap-2">
         <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold">{index + 1}</div>
-        <h3 className="font-medium">Transaction {index + 1}</h3>
+        <h3 className="text-sm font-medium">{actionOptions.find(option => option.value === draft.action)?.label} {index + 1}</h3>
         <div className="ml-auto flex gap-1">
           <Button type="button" size="icon" variant="ghost" title="Duplicate transaction" onClick={duplicate} data-testid={`button-${testIdPrefix}-duplicate-${index + 1}`}>
             <Copy className="size-4" />
@@ -237,7 +251,7 @@ function DraftRow({
         </div>
       </div>
 
-      <div className={cn("grid gap-2", isMutualFund ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2")}>
+      <div className={cn("grid gap-1.5", isMutualFund ? "grid-cols-2 sm:grid-cols-5" : "grid-cols-2")}>
         {actionOptions.map((option) => (
           <Button
             key={option.value}
@@ -253,6 +267,7 @@ function DraftRow({
               linkedName: "",
               sourceNav: "",
               destinationNav: "",
+               linkExpanded: false,
             })}
             data-testid={`button-${testIdPrefix}-${option.value.toLowerCase().replace("_", "-")}${suffix}`}
           >
@@ -261,7 +276,7 @@ function DraftRow({
         ))}
       </div>
 
-      <div className={cn("grid gap-3", isSwitch ? "sm:grid-cols-2" : "")}>
+      <div className={cn("grid gap-3", isSwitch && draft.linkExpanded ? "sm:grid-cols-2" : "")}>
         <div>
           <Label>{isSwitch ? "Source portfolio" : "Portfolio"}</Label>
           <Select value={draft.portfolioId} onValueChange={(portfolioId) => update({ portfolioId, holdingId: "", name: "" })}>
@@ -269,7 +284,7 @@ function DraftRow({
             <SelectContent>{portfolios.map((portfolio) => <SelectItem key={portfolio.id} value={portfolio.id}>{portfolio.name}</SelectItem>)}</SelectContent>
           </Select>
         </div>
-        {isSwitch && (
+        {isSwitch && draft.linkExpanded && (
           <div>
             <Label>Destination portfolio</Label>
             <Select value={draft.linkedPortfolioId} onValueChange={(linkedPortfolioId) => update({ linkedPortfolioId, linkedHoldingId: "", linkedName: "" })}>
@@ -295,7 +310,13 @@ function DraftRow({
         </div>
       )}
 
+      {isSwitch && !draft.linkExpanded && (
+        <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => update({ linkExpanded: true })}>
+          <ArrowLeftRight className="mr-2 size-3.5" /> Link other fund
+        </Button>
+      )}
       {isSwitch ? (
+        draft.linkExpanded ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <HoldingPicker
             holdings={holdings}
@@ -322,14 +343,20 @@ function DraftRow({
             )}
           </div>
         </div>
+        ) : (
+          <div className="space-y-3">
+            <HoldingPicker holdings={holdings} value={draft.holdingId} allowNew={draft.action === "SWITCH_IN"} label="Fund" testId={`select-${testIdPrefix}-source-holding${suffix}`} onChange={(holding) => update({ holdingId: holding?.id || "", name: "", entityId: holding?.entityId || draft.entityId })} />
+            {draft.action === "SWITCH_IN" && !draft.holdingId && <div><Label>New fund name</Label><Input value={draft.name} onChange={(event) => update({ name: event.target.value })} data-testid={`input-${testIdPrefix}-name${suffix}`} /></div>}
+          </div>
+        )
       ) : (
         <>
-          {(draft.action === "SELL" || holdings.length > 0) && (
+          {(draft.action === "SELL" || draft.action === "DIVIDEND" || holdings.length > 0) && (
             <HoldingPicker
               holdings={holdings}
               value={draft.holdingId}
               allowNew={draft.action === "BUY"}
-              label={draft.action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}
+              label={draft.action === "SELL" ? "Fund to redeem" : draft.action === "DIVIDEND" ? "Fund" : "Existing fund (optional)"}
               testId={`select-${testIdPrefix}-holding${suffix}`}
               onChange={(holding) => update({ holdingId: holding?.id || "", name: "", entityId: holding?.entityId || draft.entityId })}
             />
@@ -343,7 +370,13 @@ function DraftRow({
         </>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
+       {draft.action === "DIVIDEND" ? (
+         <div>
+           <Label>Amount received</Label>
+           <Input type="number" min="0" step="any" value={draft.amount} onChange={(event) => update({ amount: event.target.value })} data-testid={`input-${testIdPrefix}-amount${suffix}`} />
+         </div>
+       ) : (
+       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label>{isSwitch ? "Source units" : unitLabel}</Label>
           <Input type="number" min="0" step="any" value={draft.quantity} onChange={(event) => update({ quantity: event.target.value })} data-testid={isSwitch ? `input-${testIdPrefix}-source-units${suffix}` : `input-${testIdPrefix}-quantity${suffix}`} />
@@ -361,7 +394,8 @@ function DraftRow({
           </div>
         )}
       </div>
-      {isSwitch && (
+      )}
+      {isSwitch && draft.linkExpanded && (
         <div className="grid grid-cols-2 gap-3 rounded-md bg-muted/40 p-3">
           <div>
             <Label>Destination NAV</Label>
@@ -377,6 +411,10 @@ function DraftRow({
       <div>
         <Label>Trade date <span className="font-normal text-muted-foreground">(optional, defaults to today)</span></Label>
         <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draft.tradeDate)} onChange={(event) => update({ tradeDate: event.target.value })} data-testid={`input-${testIdPrefix}-trade-date${suffix}`} />
+      </div>
+      <div>
+        <Label>Notes <span className="font-normal text-muted-foreground">(optional)</span></Label>
+        <Input value={draft.notes} onChange={(event) => update({ notes: event.target.value })} placeholder="Reference or memo" data-testid={`input-${testIdPrefix}-notes${suffix}`} />
       </div>
       {errors.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive" data-testid={`errors-${testIdPrefix}-row-${index + 1}`}>
@@ -435,8 +473,10 @@ export function ManualTradeDialog({
           price: draft.price.trim() === "" ? null : Number(draft.price),
           tradeDate: assetDateToIso(draft.tradeDate) || undefined,
           entityId: draft.entityId || undefined,
+           amount: draft.amount.trim() === "" ? undefined : Number(draft.amount),
+           notes: draft.notes.trim() || undefined,
         };
-        if (draft.action === "BUY" || draft.action === "SELL") {
+         if (draft.action === "BUY" || draft.action === "SELL" || draft.action === "DIVIDEND") {
           transactions.push({
             portfolioId: draft.portfolioId,
             action: draft.action,
@@ -444,7 +484,16 @@ export function ManualTradeDialog({
             name: draft.name.trim() || undefined,
             ...common,
           });
-        } else {
+         } else if (!draft.linkExpanded) {
+           transactions.push({
+             portfolioId: draft.portfolioId,
+             action: draft.action,
+             holdingId: draft.holdingId || undefined,
+             name: draft.name.trim() || undefined,
+             ...common,
+             price: Number(draft.sourceNav),
+           });
+         } else {
           const switchPairId = `switch-${draft.id}`;
           const sourceNav = Number(draft.sourceNav);
           const destinationNav = Number(draft.destinationNav);
@@ -511,9 +560,11 @@ export function ManualTradeDialog({
           <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-hidden sm:max-w-2xl">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <div className="shrink-0 border-b px-6 py-4">
         <DialogHeader><DialogTitle>Record transactions</DialogTitle></DialogHeader>
-        <div className="space-y-3 overflow-y-auto pr-1">
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-6 py-4">
           {drafts.map((draft, index) => (
             <DraftRow
               key={draft.id}
@@ -542,7 +593,7 @@ export function ManualTradeDialog({
             <Plus className="mr-2 size-4" /> Add transaction
           </Button>
         </div>
-        <DialogFooter>
+        <DialogFooter className="sticky bottom-0 shrink-0 border-t bg-background px-6 py-4">
           <Button variant="outline" onClick={() => setOpen(false)} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-cancel`}>Cancel</Button>
           <Button onClick={save} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-save`}>
             {mutation.isPending ? "Saving…" : `Save ${drafts.length} transaction${drafts.length === 1 ? "" : "s"}`}

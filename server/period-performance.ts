@@ -43,6 +43,7 @@ export interface PeriodSnapshot {
 }
 
 export interface PeriodTradeTxn {
+  id?: string;
   portfolioId?: string | null;
   entityId?: string | null;
   entityName?: string | null;
@@ -55,6 +56,7 @@ export interface PeriodTradeTxn {
   charges?: number | null;
   currency?: string | null;
   tradeDate: string;
+  switchLinkState?: "NOT_APPLICABLE" | "UNLINKED" | "LINKED" | null;
   /** Non-null on appended undo rows (inverse action, negated amount). */
   reversalOfTransactionId?: string | null;
 }
@@ -560,6 +562,17 @@ export async function buildPeriodPerformanceReport(
     const iso = isoTradeDate(txn.tradeDate);
     if (!iso || iso < startDate || iso > endDate) continue;
     if (txn.amount == null || !Number.isFinite(txn.amount)) continue;
+    // Dividend undo keeps the DIVIDEND action on both rows. Exclude both sides
+    // of an undone dividend rather than letting equal/opposite same-day flows
+    // appear as a spurious contribution and withdrawal in period summaries.
+    if (txn.action === "DIVIDEND" && (txn.reversalOfTransactionId ||
+      (!!txn.id && scopedTxns.some(candidate => candidate.reversalOfTransactionId === txn.id)))) {
+      continue;
+    }
+    const isSwitch = txn.action === "SWITCH_IN" || txn.action === "SWITCH_OUT";
+    // An unlinked switch leg is an internal transfer whose counterpart is not
+    // yet known. It must never be mistaken for an external contribution.
+    if (isSwitch && txn.switchLinkState !== "LINKED") continue;
     const currency = (txn.currency || "INR").toUpperCase();
     const identity = identityOf(txn);
     const charges = txn.charges != null && Number.isFinite(txn.charges) ? txn.charges : 0;
@@ -567,7 +580,7 @@ export async function buildPeriodPerformanceReport(
     // charges. Undo rows carry the inverse action with a negated amount and
     // the original (positive) charges, so their cash flow is the exact
     // negation of the forward formula applied to their own fields.
-    const forward = txn.action === "SELL"
+    const forward = txn.action === "SELL" || txn.action === "SWITCH_OUT" || txn.action === "DIVIDEND"
       ? txn.amount - charges
       : -(txn.amount + charges);
     const amount = txn.reversalOfTransactionId ? -forward : forward;

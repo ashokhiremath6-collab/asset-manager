@@ -87,6 +87,36 @@ test("position opened during the period starts from zero with buy flows", async 
   assert.ok(row.irrPct! > 0);
 });
 
+test("unlinked switches are not external contributions and dividends are receipts", async () => {
+  const fundPortfolio: GainsPortfolio = {
+    id: "mf1", name: "Fund account", type: "MUTUAL_FUND", currency: "INR", entityId: "e1",
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [fundPortfolio],
+    snapshots: [
+      { id: "mf-s1", portfolioId: "mf1", asOfDate: OPENING, createdAt: new Date("2026-01-02") },
+      { id: "mf-s2", portfolioId: "mf1", asOfDate: END, createdAt: new Date("2026-07-01") },
+    ],
+    getHoldings: async () =>
+      [holding({ companyName: "Liquid Fund", isin: "INF000000001", quantity: 100, currentValue: 10000 })],
+    tradeTransactions: [
+      {
+        portfolioId: "mf1", action: "SWITCH_IN", switchLinkState: "UNLINKED",
+        name: "Liquid Fund", isin: "INF000000001", assetType: "mutual_fund",
+        amount: 5000, currency: "INR", tradeDate: "2026-03-01",
+      },
+      {
+        portfolioId: "mf1", action: "DIVIDEND", name: "Liquid Fund", isin: "INF000000001",
+        assetType: "mutual_fund", amount: 500, currency: "INR", tradeDate: "2026-04-01",
+      },
+    ],
+  }));
+  const row = report.investments.find((investment) => investment.name === "Liquid Fund")!;
+  assert.equal(row.invested, 0, "unlinked switch must not be treated as contributed capital");
+  assert.equal(row.withdrawn, 500, "dividend is a positive fund cash receipt");
+  assert.equal(row.gain, 500);
+});
+
 test("position closed during the period ends at zero via recorded sale", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],

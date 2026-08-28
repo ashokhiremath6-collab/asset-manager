@@ -1346,7 +1346,7 @@ export const tradeTransactions = pgTable("trade_transactions", {
   // Verbatim owner text from the broker document. `entityName` is the
   // separately reviewed/canonical tenant entity; this field is never guessed.
   originalEntityName: text("original_entity_name"),
-  action: text("action").notNull(), // BUY | SELL
+  action: text("action").notNull(), // BUY | SELL | SWITCH_IN | SWITCH_OUT | DIVIDEND
   name: text("name").notNull(),
   ticker: text("ticker"),
   isin: text("isin"),
@@ -1363,6 +1363,15 @@ export const tradeTransactions = pgTable("trade_transactions", {
   realizedGain: real("realized_gain"), // SELL only: (price − avgCostAtSale) × quantity
   currency: text("currency").default("INR"),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
+  notes: text("notes"),
+  // Switches may be saved as a single, explicitly unlinked leg and paired
+  // later.  A linked pair always has exactly two rows sharing switchPairId.
+  switchPairId: varchar("switch_pair_id"),
+  switchLinkState: text("switch_link_state").notNull().default("NOT_APPLICABLE"), // NOT_APPLICABLE | UNLINKED | LINKED
+  // The exact state mutated by this row.  These links make later audited
+  // corrections deterministic even when a newer statement has been imported.
+  appliedSnapshotId: varchar("applied_snapshot_id").references(() => snapshots.id, { onDelete: "set null" }),
+  appliedHoldingId: varchar("applied_holding_id"),
   // Source/audit evidence retained exactly as extracted. Canonical fields
   // above may be reviewed, but these originals remain append-only.
   rawSourceText: text("raw_source_text"),
@@ -1378,6 +1387,9 @@ export const tradeTransactions = pgTable("trade_transactions", {
   // deleting the original row.
   reversalOfTransactionId: varchar("reversal_of_transaction_id"),
   reversalReason: text("reversal_reason"),
+  // A replacement row created by Edit points at the evidence row it corrects.
+  correctionOfTransactionId: varchar("correction_of_transaction_id"),
+  correctedByUserId: varchar("corrected_by_user_id"),
   // Set when the row came from a contract-note import — links the ledger row
   // to its contract_note_imports fingerprint so the whole note can be undone.
   contractNoteImportId: varchar("contract_note_import_id").references(() => contractNoteImports.id, { onDelete: "set null" }),
@@ -1386,6 +1398,9 @@ export const tradeTransactions = pgTable("trade_transactions", {
   index("idx_trade_transactions_tenant_id").on(t.tenantId),
   index("idx_trade_transactions_note_import").on(t.contractNoteImportId),
   index("idx_trade_transactions_tenant_date").on(t.tenantId, t.tradeDate),
+  index("idx_trade_transactions_switch_pair").on(t.tenantId, t.switchPairId),
+  index("idx_trade_transactions_reversal").on(t.reversalOfTransactionId),
+  index("idx_trade_transactions_correction").on(t.correctionOfTransactionId),
   uniqueIndex("uq_trade_transactions_destination_row").on(t.tenantId, t.destinationKey, t.rowFingerprint),
 ]);
 

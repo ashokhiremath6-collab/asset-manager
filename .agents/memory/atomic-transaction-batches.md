@@ -14,3 +14,9 @@ Fund switches are one coordinated, value-conserving operation: exactly one Switc
 **Why:** Treating switch legs as unrelated redemption/purchase rows can invent or lose value and incorrectly count the destination leg as a new external contribution.
 
 **How to apply:** Enforce pair cardinality, dates, asset types, NAV positivity, and conversion server-side for every mutual-fund, liquid-fund, or short-term-fund switch path.
+
+Ledger edits and user-visible deletes are audited corrections, not destructive row mutations. Keep imported evidence immutable; append an exact reversal and, for edits, a replacement. Only the current unreversed/uncorrected head may be acted on.
+
+**Why:** Directly mutating imported evidence breaks traceability, while allowing actions on stale ancestors can apply holding effects twice.
+
+**How to apply:** Resolve current heads from reversal/correction lineage on both client and server. Linked switch corrections must lock and update both legs atomically; dividend reversals stay unit-neutral and net their cash flow to zero.

@@ -28,7 +28,7 @@ test.describe("manual trade multi-entry dialog", () => {
     await page.getByTestId("button-browser-trade-duplicate-1").click();
     await expect(page.getByTestId("transaction-row-3")).toBeVisible();
     await page.getByTestId("button-browser-trade-remove-2").click();
-    await expect(page.getByTestId("transaction-row-2")).toContainText("Transaction 2");
+    await expect(page.getByTestId("transaction-row-2")).toBeVisible();
     await expect(page.getByTestId("transaction-row-3")).toHaveCount(0);
     await page.getByTestId("button-browser-trade-remove-2").click();
     await expect(page.getByTestId("transaction-row-2")).toHaveCount(0);
@@ -49,6 +49,7 @@ test.describe("manual trade multi-entry dialog", () => {
     await page.getByTestId("button-browser-mf-trade-open").click();
     await expect(page.getByTestId("button-browser-mf-trade-switch-in")).toBeVisible();
     await page.getByTestId("button-browser-mf-trade-switch-out").click();
+    await page.getByRole("button", { name: "Link other fund" }).click();
     await page.getByTestId("select-browser-mf-trade-portfolio").click();
     await page.getByRole("option", { name: "Portfolio A" }).click();
     await page.getByTestId("select-browser-mf-trade-destination-portfolio").click();
@@ -68,6 +69,38 @@ test.describe("manual trade multi-entry dialog", () => {
     const legs = request!.transactions;
     expect(legs).toHaveLength(2);
     expect(legs[0].switchPairId).toBe(legs[1].switchPairId);
+  });
+
+  test("saves an unlinked Switch In for a new target fund", async ({ page }) => {
+    let request: { transactions: Array<Record<string, unknown>> } | undefined;
+    await page.route("**/api/portfolios/portfolio-a/manual-transaction", async route => {
+      request = route.request().postDataJSON();
+      await route.fulfill(json({}));
+    });
+
+    await page.getByTestId("button-browser-mf-trade-open").click();
+    await page.getByTestId("button-browser-mf-trade-switch-in").click();
+    await page.getByTestId("select-browser-mf-trade-portfolio").click();
+    await page.getByRole("option", { name: "Portfolio A" }).click();
+    await page.getByTestId("input-browser-mf-trade-name").fill("New Target Fund");
+    await page.getByTestId("input-browser-mf-trade-source-units").fill("3");
+    await page.getByTestId("input-browser-mf-trade-source-nav").fill("17");
+    await page.getByTestId("button-browser-mf-trade-save").click();
+
+    await expect.poll(() => request?.transactions).toEqual([
+      expect.objectContaining({ portfolioId: "portfolio-a", action: "SWITCH_IN", name: "New Target Fund", quantity: 3, price: 17 }),
+    ]);
+    expect(request?.transactions[0].switchPairId).toBeUndefined();
+  });
+
+  test("keeps controls reachable in a short viewport", async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 420 });
+    await page.getByTestId("button-browser-mf-trade-open").click();
+    await page.getByTestId("button-browser-mf-trade-add-row").click();
+    await page.getByTestId("button-browser-mf-trade-add-row").click();
+    await page.getByTestId("button-browser-mf-trade-save").scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("button-browser-mf-trade-save")).toBeVisible();
+    await expect(page.getByTestId("button-browser-mf-trade-cancel")).toBeVisible();
   });
 });
 

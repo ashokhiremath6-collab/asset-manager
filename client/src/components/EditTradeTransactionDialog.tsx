@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, type TradeTransactionAction } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,7 @@ import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 
 /**
  * Record-only edit of a trade ledger entry (date, quantity, price, entity).
- * It fixes the ledger record — it does NOT change the holding itself.
+ * It creates an audited correction and applies the corrected effect to holdings.
  * Amount and realised gain (sells) are recomputed server-side.
  */
 export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
@@ -25,6 +25,11 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
   const [entityId, setEntityId] = useState<string>("");
+  const [action, setAction] = useState<TradeTransactionAction>("BUY");
+  const [amount, setAmount] = useState("");
+  const [notes, setNotes] = useState("");
+  const [switchPairId, setSwitchPairId] = useState("");
+  const [name, setName] = useState("");
 
   useEffect(() => {
     if (txn && open) {
@@ -32,6 +37,11 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
       setQuantity(txn.quantity != null ? String(txn.quantity) : "");
       setPrice(txn.price != null ? String(txn.price) : "");
       setEntityId(txn.entityId || "");
+      setAction(txn.action || "BUY");
+      setAmount(txn.amount != null ? String(txn.amount) : "");
+      setNotes(txn.notes || "");
+      setSwitchPairId(txn.switchPairId || txn.rawIdentifiers?.switchPairId || "");
+      setName(txn.name || "");
     }
   }, [txn, open]);
 
@@ -47,21 +57,30 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
   const mut = useMutation({
     mutationFn: () => api.updateTradeTransaction(txn.id, {
       tradeDate: canonicalTradeDate || undefined,
-      quantity: Number(quantity),
+      quantity: action === "DIVIDEND" ? undefined : Number(quantity),
       price: price.trim() === "" ? null : Number(price),
       entityId: entityId || null,
+      action,
+      amount: action === "DIVIDEND" ? Number(amount) : undefined,
+      notes: notes.trim() || null,
+      switchPairId: switchPairId.trim() || null,
+      name: name.trim(),
+      unlinkSwitch: !!(txn.switchPairId || txn.rawIdentifiers?.switchPairId),
     }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
-      toast({ title: "Transaction updated", description: "The ledger record was corrected. Your holdings were not changed." });
+      toast({ title: "Transaction updated", description: "An audited correction was recorded and the holding balance was updated." });
       onOpenChange(false);
     },
     onError: (e: any) => toast({ title: "Could not update", description: e?.message, variant: "destructive" }),
   });
 
   const qtyNum = Number(quantity);
-  const canSubmit = !!txn && isFinite(qtyNum) && qtyNum > 0 &&
+  const amountValid = action === "DIVIDEND"
+    ? amount.trim() !== "" && isFinite(Number(amount)) && Number(amount) > 0
+    : amount.trim() === "" || (isFinite(Number(amount)) && Number(amount) >= 0);
+  const canSubmit = !!txn && !!name.trim() && (action === "DIVIDEND" || (isFinite(qtyNum) && qtyNum > 0)) && amountValid &&
     !!canonicalTradeDate && canonicalTradeDate <= todayIst &&
     (price.trim() === "" || (isFinite(Number(price)) && Number(price) >= 0)) &&
     !mut.isPending;
@@ -74,9 +93,22 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
         <DialogHeader><DialogTitle>Edit Transaction — {txn.name}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            This corrects the ledger record only — it does not change the holding itself.
+            Saving creates an audited correction and updates the affected holding balance.
             {txn.action === "SELL" ? " The realised gain will be recalculated from the corrected price and quantity." : ""}
           </p>
+          <div>
+            <Label>Type</Label>
+            <Select value={action} onValueChange={(value) => setAction(value as TradeTransactionAction)}>
+              <SelectTrigger data-testid="select-edit-txn-action"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="BUY">Subscription</SelectItem>
+                <SelectItem value="SELL">Redemption</SelectItem>
+                <SelectItem value="SWITCH_IN">Switch In</SelectItem>
+                <SelectItem value="SWITCH_OUT">Switch Out</SelectItem>
+                <SelectItem value="DIVIDEND">Dividend Received</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <div>
             <Label>Trade date</Label>
             <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(tradeDate)} onChange={(e) => setTradeDate(e.target.value)} data-testid="input-edit-txn-date" />
@@ -86,7 +118,11 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
               </p>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Fund / holding</Label>
+            <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="input-edit-txn-name" />
+          </div>
+          {action !== "DIVIDEND" && <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>Quantity</Label>
               <Input type="number" inputMode="decimal" min="0" value={quantity} onChange={(e) => setQuantity(e.target.value)} data-testid="input-edit-txn-qty" />
@@ -95,6 +131,10 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
               <Label>Price per unit</Label>
               <Input type="number" inputMode="decimal" min="0" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Optional" data-testid="input-edit-txn-price" />
             </div>
+          </div>}
+          <div>
+            <Label>Amount {action === "DIVIDEND" ? "" : "(optional)"}</Label>
+            <Input type="number" inputMode="decimal" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} data-testid="input-edit-txn-amount" />
           </div>
           {(entities || []).length > 0 && (
             <div>
@@ -108,6 +148,16 @@ export function EditTradeTransactionDialog({ txn, open, onOpenChange }: {
               </Select>
             </div>
           )}
+          {(action === "SWITCH_IN" || action === "SWITCH_OUT") && (
+            <div>
+              <Label>Switch link <span className="font-normal text-muted-foreground">(optional pair reference)</span></Label>
+              <Input value={switchPairId} onChange={(e) => setSwitchPairId(e.target.value)} placeholder="Link to the other fund leg" data-testid="input-edit-txn-switch-link" />
+            </div>
+          )}
+          <div>
+            <Label>Notes <span className="font-normal text-muted-foreground">(optional)</span></Label>
+            <Input value={notes} onChange={(e) => setNotes(e.target.value)} data-testid="input-edit-txn-notes" />
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

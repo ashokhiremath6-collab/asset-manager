@@ -94,6 +94,13 @@ import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMa
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
 import { stfTradeIdentityLockKey } from "./stf-trade";
+import {
+  destinationUnits,
+  normalizeFundTransactionAction,
+  oppositeFundAction,
+  switchLinkState,
+  type FundTransactionAction,
+} from "./fund-transaction-domain";
 import { runDecisionEngine, type FundInput } from "./mf-decision-engine";
 import fs from "fs";
 import path from "path";
@@ -718,13 +725,18 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
         for (let index = 0; index < inputs.length; index++) {
           const input = inputs[index];
           if (!input || typeof input !== "object" || Array.isArray(input)) { fail(index, "transaction must be an object"); return; }
-          const { action, holdingId, name, quantity, price, entityName, tradeDate } = input;
-          if (!["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(action)) {
-            fail(index, "action must be BUY, SELL, SWITCH_IN, or SWITCH_OUT"); return;
+          const { holdingId, name, quantity, price, entityName, tradeDate } = input;
+          const action = normalizeFundTransactionAction(input.action);
+          if (!action) {
+            fail(index, "action must be Subscription, Redemption, Switch In, Switch Out, or Dividend Received"); return;
           }
           const qty = Number(quantity);
           const px = price != null && price !== "" ? Number(price) : null;
-          if (!Number.isFinite(qty) || qty <= 0) { fail(index, "quantity must be a positive number"); return; }
+          const dividendAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : px;
+          if (action !== "DIVIDEND" && (!Number.isFinite(qty) || qty <= 0)) { fail(index, "quantity must be a positive number"); return; }
+          if (action === "DIVIDEND" && (!Number.isFinite(dividendAmount) || dividendAmount! <= 0)) {
+            fail(index, "amount must be a positive number for Dividend Received"); return;
+          }
           if (px != null && (!Number.isFinite(px) || px < 0)) { fail(index, "price must be a non-negative number"); return; }
           const date = typeof tradeDate === "string" && tradeDate ? tradeDate : todayIst;
           if (!isValidIso(date) || date > todayIst) { fail(index, "tradeDate must be a valid non-future date"); return; }
@@ -734,14 +746,17 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
           const rawPairId = input.switchPairId ?? input.pairId ?? input.pairedTransactionId;
           rows.push({
             index, action, holdingId, name: typeof name === "string" ? name.trim() : "",
-            qty, px, owner, entity, date,
+            qty: action === "DIVIDEND" ? 0 : qty, px, dividendAmount, owner, entity, date,
+            notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
             pairId: rawPairId == null || rawPairId === "" ? null : String(rawPairId),
           });
         }
         const switchPairs = new Map<string, any[]>();
         for (const row of rows) {
           if (row.action !== "SWITCH_IN" && row.action !== "SWITCH_OUT") continue;
-          if (!row.pairId) { fail(row.index, "SWITCH_IN and SWITCH_OUT require switchPairId"); return; }
+          // A lone switch leg is deliberately valid and visibly UNLINKED.  Only
+          // rows carrying an explicit pair id are validated as a linked pair.
+          if (!row.pairId) continue;
           const pair = switchPairs.get(row.pairId) || [];
           pair.push(row);
           switchPairs.set(row.pairId, pair);
@@ -760,7 +775,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
           if (out.px == null || out.px <= 0 || incomingRow.px == null || incomingRow.px <= 0) {
             fail(incomingRow.index, `switch pair '${pairId}' requires positive source and destination NAVs`); return;
           }
-          incomingRow.qty = out.qty * out.px / incomingRow.px;
+          incomingRow.qty = destinationUnits(out.qty, out.px, incomingRow.px);
         }
         class StfRowError extends Error {
           constructor(readonly row: number, readonly status: number, message: string) { super(message); }
@@ -796,7 +811,10 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
               let avgCostAtSale: number | null = null;
               let realizedGain: number | null = null;
               let resultHolding: any = null;
-              if (row.action === "BUY" || row.action === "SWITCH_IN") {
+              if (row.action === "DIVIDEND") {
+                if (!existing && !row.name) throw new StfRowError(row.index, 400, "name or holdingId is required for a dividend");
+                resultHolding = existing || null;
+              } else if (row.action === "BUY" || row.action === "SWITCH_IN") {
                 if (!existing && !row.name) throw new StfRowError(row.index, 400, "name is required for a new holding");
                 if (!existing && row.px == null) throw new StfRowError(row.index, 400, "price is required for a new holding");
                 if (existing) {
@@ -836,17 +854,19 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
                   }, tx);
                 }
               }
-              await storage.createTradeTransaction({
+              const createdLedger = await storage.createTradeTransaction({
                 tenantId, portfolioId: null, portfolioName: "Short Term Funds", portfolioType: "SHORT_TERM_FUNDS",
                 entityId: entity?.id || null, entityName: entity?.name || existing?.entityName || null, action: row.action,
                 name: existing?.name || row.name, ticker: existing?.ticker || null, isin: existing?.isin || null,
                 exchange: existing?.exchange || null, series: existing?.series || null, assetType: "short_term_fund",
-                quantity: row.qty, price: ledgerPrice, amount: ledgerPrice != null ? row.qty * ledgerPrice : null,
+                quantity: row.qty, price: ledgerPrice,
+                amount: row.action === "DIVIDEND" ? row.dividendAmount : (ledgerPrice != null ? row.qty * ledgerPrice : null),
                 avgCostAtSale, realizedGain, currency: "INR", tradeDate: row.date, needsReview: false,
-                rawSourceText: row.pairId ? `Switch pair: ${row.pairId}` : null,
-                rawIdentifiers: row.pairId ? { switchPairId: row.pairId } : null,
+                notes: row.notes, switchPairId: row.pairId,
+                switchLinkState: switchLinkState(row.action, row.pairId),
+                appliedHoldingId: existing?.id || resultHolding?.id || null,
               }, tx);
-              results.push({ holding: resultHolding, soldOut: (row.action === "SELL" || row.action === "SWITCH_OUT") && !resultHolding });
+              results.push({ transaction: createdLedger, holding: resultHolding, soldOut: (row.action === "SELL" || row.action === "SWITCH_OUT") && !resultHolding });
             }
             return results;
           });
@@ -5127,16 +5147,23 @@ export async function registerRoutes(
     for (let index = 0; index < rows.length; index++) {
       const input = rows[index];
       const portfolio = portfolioById.get(requestedPortfolioIds[index])!;
-      const { action, holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = input;
+      const { holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = input;
+      const action = normalizeFundTransactionAction(input.action);
       const allowedActions = portfolio.type === "MUTUAL_FUND"
-        ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"]
+        ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT", "DIVIDEND"]
         : ["BUY", "SELL"];
-      if (!allowedActions.includes(action)) {
-        rowError(index, `action must be ${allowedActions.join(", ")}`); return;
+      if (!action || !allowedActions.includes(action)) {
+        rowError(index, portfolio.type === "MUTUAL_FUND"
+          ? "action must be Subscription, Redemption, Switch In, Switch Out, or Dividend Received"
+          : "action must be BUY or SELL"); return;
       }
       const qty = Number(quantity);
       const px = price != null && price !== "" ? Number(price) : null;
-      if (!Number.isFinite(qty) || qty <= 0) { rowError(index, "quantity must be a positive number"); return; }
+      const dividendAmount = input.amount != null && input.amount !== "" ? Number(input.amount) : px;
+      if (action !== "DIVIDEND" && (!Number.isFinite(qty) || qty <= 0)) { rowError(index, "quantity must be a positive number"); return; }
+      if (action === "DIVIDEND" && (!Number.isFinite(dividendAmount) || dividendAmount! <= 0)) {
+        rowError(index, "amount must be a positive number for Dividend Received"); return;
+      }
       if (px != null && (!Number.isFinite(px) || px < 0)) { rowError(index, "price must be a non-negative number"); return; }
       if (entityId && !tenantEntities.some(e => e.id === entityId)) {
         rowError(index, "Invalid entity for this workspace"); return;
@@ -5158,13 +5185,15 @@ export async function registerRoutes(
         day: "2-digit", month: "short", year: "numeric", timeZone: "UTC",
       }).replace(/ /g, "-");
       const pairId = input.switchPairId ?? input.pairId ?? input.pairedTransactionId;
-      normalized.push({ index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
-        todayIso, todayStr, pairId: pairId == null ? null : String(pairId) });
+      normalized.push({ index, portfolio, action, holdingId, name, ticker,
+        qty: action === "DIVIDEND" ? 0 : qty, px, dividendAmount, entityId, currency,
+        notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
+        todayIso, todayStr, pairId: pairId == null || pairId === "" ? null : String(pairId) });
     }
     const switchPairs = new Map<string, any[]>();
     for (const row of normalized) {
       if (row.action !== "SWITCH_IN" && row.action !== "SWITCH_OUT") continue;
-      if (!row.pairId) { rowError(row.index, "SWITCH_IN and SWITCH_OUT require switchPairId"); return; }
+      if (!row.pairId) continue;
       const pair = switchPairs.get(row.pairId) || [];
       pair.push(row);
       switchPairs.set(row.pairId, pair);
@@ -5184,7 +5213,7 @@ export async function registerRoutes(
       if (out.px == null || out.px <= 0 || incomingRow.px == null || incomingRow.px <= 0) {
         rowError(incomingRow.index, `switch pair '${pairId}' requires positive source and destination NAVs`); return;
       }
-      incomingRow.qty = out.qty * out.px / incomingRow.px;
+      incomingRow.qty = destinationUnits(out.qty, out.px, incomingRow.px);
     }
     const resolveEntityName = async (eid: string | null | undefined): Promise<string | null> => {
       if (!eid) return null;
@@ -5207,7 +5236,7 @@ export async function registerRoutes(
     const results: Array<{ snapshotId: string; total: number; count: number }> = [];
     for (const row of normalized) {
     const { index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
-      todayIso, todayStr, pairId } = row;
+      todayIso, todayStr, pairId, notes, dividendAmount } = row;
     const ledgerAssetType = portfolio.type === "MUTUAL_FUND" ? "mutual_fund"
       : portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
     const ledgerCurrency = portfolio.currency || "INR";
@@ -5253,7 +5282,26 @@ export async function registerRoutes(
       tradeAmount: number | null; newCurrentValue: number | null;
     }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
 
-    if (action === "BUY" || action === "SWITCH_IN") {
+    if (action === "DIVIDEND") {
+      const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
+      const existing = holdingId
+        ? holdings.find(h => h.id === holdingId)
+        : holdings.find(h =>
+            (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
+            ((requestedName && h.companyName?.toLowerCase() === requestedName) ||
+              (ticker && h.ticker?.toLowerCase() === String(ticker).toLowerCase())));
+      if (!existing && !requestedName) throw new RowValidationError(index, 400, "name or holdingId is required for a dividend");
+      ledgerRow = {
+        portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
+        entityId: existing?.entityId || entityId || portfolio!.entityId || null,
+        entityName: await resolveEntityName(existing?.entityId || entityId || portfolio!.entityId),
+        action, name: existing?.companyName || String(name).trim(), ticker: existing?.ticker || ticker || null,
+        assetType: ledgerAssetType, quantity: 0, price: null, amount: dividendAmount,
+        currency: ledgerCurrency, tradeDate: todayIso, notes,
+        switchLinkState: "NOT_APPLICABLE",
+        appliedSnapshotId: snapshot.id, appliedHoldingId: existing?.id || null,
+      };
+    } else if (action === "BUY" || action === "SWITCH_IN") {
       const requestedName = typeof name === "string" ? name.trim() : "";
       // Match an existing line by id, or by name/ticker (case-insensitive).
       const selectedHolding = holdingId
@@ -5295,7 +5343,7 @@ export async function registerRoutes(
         const newAvg = newQty > 0 ? newPurchase / newQty : null;
         const mkt = existing.marketPrice ?? px;
         const newCurrent = mkt != null ? newQty * mkt : (existing.currentValue || 0) + qty * unitPx;
-        await storage.updateHolding(existing.id, {
+        const updatedHolding = await storage.updateHolding(existing.id, {
           quantity: newQty, purchaseValue: newPurchase, avgCost: newAvg,
           currentValue: newCurrent,
           gainValue: newCurrent - newPurchase,
@@ -5317,12 +5365,12 @@ export async function registerRoutes(
           assetType: ledgerAssetType, quantity: qty, price: px ?? existing.avgCost ?? null,
           amount: px != null ? qty * px : (existing.avgCost != null ? qty * existing.avgCost : null),
           currency: ledgerCurrency, tradeDate: todayIso,
-          rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
-          rawIdentifiers: pairId ? { switchPairId: pairId } : null,
+          notes, switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
+          appliedSnapshotId: snapshot.id, appliedHoldingId: updatedHolding?.id || existing.id,
         };
       } else {
         const value = px != null ? qty * px : null;
-        await storage.createHolding({
+        const createdHolding = await storage.createHolding({
           snapshotId: snapshot.id,
           companyName: nm,
           ticker: ticker || selectedHolding?.ticker || null,
@@ -5346,8 +5394,8 @@ export async function registerRoutes(
           assetType: ledgerAssetType, quantity: qty, price: px,
           amount: px != null ? qty * px : null,
           currency: ledgerCurrency, tradeDate: todayIso,
-          rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
-          rawIdentifiers: pairId ? { switchPairId: pairId } : null,
+          notes, switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
+          appliedSnapshotId: snapshot.id, appliedHoldingId: createdHolding.id,
         };
       }
     } else {
@@ -5379,8 +5427,8 @@ export async function registerRoutes(
         avgCostAtSale,
         realizedGain: sellPx != null && avgCostAtSale != null ? (sellPx - avgCostAtSale) * qty : null,
         currency: ledgerCurrency, tradeDate: todayIso,
-        rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
-        rawIdentifiers: pairId ? { switchPairId: pairId } : null,
+        notes, switchPairId: pairId, switchLinkState: switchLinkState(action, pairId),
+        appliedSnapshotId: snapshot.id, appliedHoldingId: existing.id,
       };
       const newQty = (existing.quantity || 0) - qty;
       if (newQty <= 0) {
@@ -5437,69 +5485,251 @@ export async function registerRoutes(
   // ─── Trade Transactions (permanent buy/sell ledger) ────────────────
   app.get("/api/trade-transactions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) =>
       storage.getTradeTransactions(tenantId, tx));
     res.json(data);
   });
 
-  // Record-only delete for a mistaken entry — does NOT reverse the holding change.
+  class LedgerCorrectionError extends Error {
+    constructor(readonly status: number, message: string, readonly fields?: Record<string, string>) { super(message); }
+  }
+
+  const applyLedgerHoldingEffect = async (
+    tx: any,
+    tenantId: string,
+    actorUserId: string,
+    row: any,
+    multiplier: 1 | -1,
+  ): Promise<{ snapshotId: string | null; holdingId: string | null }> => {
+    const action = normalizeFundTransactionAction(row.action);
+    if (!action) throw new LedgerCorrectionError(400, `Unsupported transaction type '${row.action}'`);
+    if (action === "DIVIDEND") return { snapshotId: row.appliedSnapshotId || null, holdingId: row.appliedHoldingId || null };
+    const signed = (action === "BUY" || action === "SWITCH_IN" ? 1 : -1) * multiplier;
+    const qtyDelta = signed * Number(row.quantity || 0);
+    if (!Number.isFinite(qtyDelta) || qtyDelta === 0) throw new LedgerCorrectionError(400, "Units must be a positive number");
+    // Undoing an outflow restores the cost that was removed, never its sale
+    // NAV. This is essential for a redemption corrected into a switch-out:
+    // the resulting holding and cost basis must be exactly unchanged.
+    const unitCost = multiplier === -1 && (action === "SELL" || action === "SWITCH_OUT")
+      ? row.avgCostAtSale ?? row.price ?? 0
+      : row.price ?? row.avgCostAtSale ?? 0;
+
+    if (row.portfolioType === "SHORT_TERM_FUNDS" || row.assetType === "short_term_fund") {
+      const lockKey = stfTradeIdentityLockKey({
+        tenantId,
+        requestedName: row.name,
+        requestedEntityName: row.entityName || "",
+      });
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+      const holdings = await storage.getEquityLineHoldings("STF", undefined, tenantId, tx);
+      let holding = (row.appliedHoldingId && holdings.find(h => h.id === row.appliedHoldingId)) ||
+        holdings.find(h => h.name.toLowerCase() === String(row.name).toLowerCase() &&
+          String(h.entityName || "").toLowerCase() === String(row.entityName || "").toLowerCase());
+      if (qtyDelta < 0) {
+        if (!holding || (holding.quantity || 0) + 1e-9 < -qtyDelta) {
+          throw new LedgerCorrectionError(409, `Correction would make ${row.name} units negative`);
+        }
+        const oldQty = holding.quantity || 0;
+        const nextQty = oldQty + qtyDelta;
+        if (nextQty <= 1e-9) await storage.deleteEquityLineHolding(holding.id, tx);
+        else {
+          const oldBasis = holding.purchaseValue ?? oldQty * (holding.avgCost || 0);
+          const reversesAcquisition = multiplier === -1 && (action === "BUY" || action === "SWITCH_IN");
+          const basis = Math.max(0, reversesAcquisition
+            ? oldBasis - (-qtyDelta * unitCost)
+            : oldBasis * nextQty / oldQty);
+          holding = await storage.updateEquityLineHolding(holding.id, {
+            quantity: nextQty, purchaseValue: basis,
+            currentValue: (holding.marketPrice ?? row.price ?? 0) * nextQty,
+            avgCost: nextQty ? basis / nextQty : null, irrPct: null,
+          }, tx);
+        }
+      } else if (holding) {
+        const oldQty = holding.quantity || 0;
+        const nextQty = oldQty + qtyDelta;
+        const basis = (holding.purchaseValue ?? oldQty * (holding.avgCost || 0)) + qtyDelta * unitCost;
+        holding = await storage.updateEquityLineHolding(holding.id, {
+          quantity: nextQty, purchaseValue: basis, avgCost: nextQty ? basis / nextQty : null,
+          currentValue: (holding.marketPrice ?? row.price ?? unitCost) * nextQty, irrPct: null,
+        }, tx);
+      } else {
+        holding = await storage.createEquityLineHolding({
+          tenantId, userId: actorUserId, bucket: "STF", name: row.name,
+          entityName: row.entityName || null, ticker: row.ticker || null, isin: row.isin || null,
+          exchange: row.exchange || null, series: row.series || null, quantity: qtyDelta,
+          avgCost: unitCost, marketPrice: row.price ?? unitCost, purchaseValue: qtyDelta * unitCost,
+          currentValue: qtyDelta * (row.price ?? unitCost), purchaseDate: row.tradeDate,
+          source: "Ledger correction", needsReview: false,
+        }, tx);
+      }
+      return { snapshotId: null, holdingId: holding?.id || row.appliedHoldingId || null };
+    }
+
+    if (!row.portfolioId) throw new LedgerCorrectionError(409, "Transaction is no longer attached to a portfolio");
+    const portfolio = await storage.getPortfolioForTenant(row.portfolioId, tenantId, tx);
+    if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
+    await acquirePortfolioWriteLock(tx, tenantId, portfolio.id);
+    const snapshots = sortSnapshotsByStatementDate(await storage.getSnapshotsByPortfolio(portfolio.id, tx));
+    const snapshot = (row.appliedSnapshotId && snapshots.find(s => s.id === row.appliedSnapshotId)) || snapshots[0];
+    if (!snapshot) throw new LedgerCorrectionError(409, "No portfolio snapshot is available for this correction");
+    const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+    let holding = (row.appliedHoldingId && holdings.find(h => h.id === row.appliedHoldingId)) ||
+      holdings.find(h =>
+        (row.isin ? h.isin === row.isin : row.ticker ? h.ticker?.toLowerCase() === String(row.ticker).toLowerCase() :
+          h.companyName.toLowerCase() === String(row.name).toLowerCase()) &&
+        (row.entityId ? (h.entityId || portfolio.entityId) === row.entityId : true));
+    if (qtyDelta < 0) {
+      if (!holding || (holding.quantity || 0) + 1e-9 < -qtyDelta) {
+        throw new LedgerCorrectionError(409, `Correction would make ${row.name} units negative`);
+      }
+      const oldQty = holding.quantity || 0;
+      const nextQty = oldQty + qtyDelta;
+      if (nextQty <= 1e-9) await storage.deleteHolding(holding.id, tx);
+      else {
+        const oldBasis = holding.purchaseValue ?? oldQty * (holding.avgCost || 0);
+        const reversesAcquisition = multiplier === -1 && (action === "BUY" || action === "SWITCH_IN");
+        const basis = Math.max(0, reversesAcquisition
+          ? oldBasis - (-qtyDelta * unitCost)
+          : oldBasis * nextQty / oldQty);
+        const current = (holding.marketPrice ?? row.price ?? 0) * nextQty;
+        holding = await storage.updateHolding(holding.id, {
+          quantity: nextQty, purchaseValue: basis, avgCost: nextQty ? basis / nextQty : null,
+          currentValue: current, gainValue: current - basis,
+          gainPct: basis ? (current - basis) / basis * 100 : null, irr: null,
+        }, tx);
+      }
+    } else if (holding) {
+      const oldQty = holding.quantity || 0;
+      const nextQty = oldQty + qtyDelta;
+      const basis = (holding.purchaseValue ?? oldQty * (holding.avgCost || 0)) + qtyDelta * unitCost;
+      const current = (holding.marketPrice ?? row.price ?? unitCost) * nextQty;
+      holding = await storage.updateHolding(holding.id, {
+        quantity: nextQty, purchaseValue: basis, avgCost: nextQty ? basis / nextQty : null,
+        currentValue: current, gainValue: current - basis,
+        gainPct: basis ? (current - basis) / basis * 100 : null, irr: null,
+      }, tx);
+    } else {
+      holding = await storage.createHolding({
+        snapshotId: snapshot.id, companyName: row.name, ticker: row.ticker || null,
+        isin: row.isin || null, exchange: row.exchange || null, series: row.series || null,
+        entityId: row.entityId || portfolio.entityId || null, quantity: qtyDelta,
+        avgCost: unitCost, marketPrice: row.price ?? unitCost, purchaseValue: qtyDelta * unitCost,
+        currentValue: qtyDelta * (row.price ?? unitCost), gainValue: 0, gainPct: 0,
+        currency: row.currency || portfolio.currency || "INR", purchaseDate: row.tradeDate,
+        needsReview: false,
+      }, tx);
+    }
+    const after = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+    await storage.updateSnapshotTotalValue(snapshot.id, after.reduce((sum, h) => sum + (h.currentValue || 0), 0), tx);
+    return { snapshotId: snapshot.id, holdingId: holding?.id || row.appliedHoldingId || null };
+  };
+
+  const appendLedgerReversal = async (tx: any, row: any, actorUserId: string, reason: string) => {
+    const links = await applyLedgerHoldingEffect(tx, row.tenantId, actorUserId, row, -1);
+    const action = normalizeFundTransactionAction(row.action)!;
+    return storage.createTradeTransaction({
+      ...row, id: undefined, createdAt: undefined, contractNoteImportId: null,
+      action: oppositeFundAction(action),
+      // Period-performance reversals negate their own calculated cash flow.
+      // A dividend reversal has the same action as its forward row, so its
+      // stored amount must remain positive (unlike a BUY/SELL inverse).
+      amount: action === "DIVIDEND" ? row.amount : (row.amount != null ? -row.amount : null),
+      realizedGain: row.realizedGain != null ? -row.realizedGain : null,
+      reversalOfTransactionId: row.id, reversalReason: reason,
+      correctionOfTransactionId: null, correctedByUserId: actorUserId,
+      appliedSnapshotId: links.snapshotId, appliedHoldingId: links.holdingId,
+      destinationKey: null, rowFingerprint: null,
+    }, tx);
+  };
+
+  // User-visible delete is an audited undo. Imported evidence and the original
+  // ledger row remain immutable.
   app.delete("/api/trade-transactions/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+    try {
+      await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
       const row = await storage.getTradeTransaction(param(req, "id"), tx);
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
-      if (row.contractNoteImportId) {
-        res.status(400).json({ message: "This entry came from a contract note import. Reverse the import instead — that appends compensating entries and preserves the audit trail." });
+      const correctionLock = `trade-correction:${tenantId}:${row.switchPairId || row.id}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${correctionLock}))`);
+      if (row.reversalOfTransactionId) throw new LedgerCorrectionError(409, "A reversal row cannot be deleted again");
+      const all = await storage.getTradeTransactions(tenantId, tx);
+      if (all.some(candidate => candidate.reversalOfTransactionId === row.id) ||
+          all.some(candidate => candidate.correctionOfTransactionId === row.id)) {
+        throw new LedgerCorrectionError(409, "Transaction has already been reversed");
+      }
+      const affected = row.switchPairId && row.switchLinkState === "LINKED"
+        ? (await storage.getTradeTransactionsBySwitchPair(tenantId, row.switchPairId, tx))
+          .filter(candidate => !candidate.reversalOfTransactionId &&
+            !all.some(descendant => descendant.reversalOfTransactionId === candidate.id) &&
+            !all.some(descendant => descendant.correctionOfTransactionId === candidate.id))
+        : [row];
+      const portfolioIds = Array.from(new Set(affected.map(candidate => candidate.portfolioId).filter(Boolean))).sort() as string[];
+      for (const portfolioId of portfolioIds) await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+      const stfKeys = affected
+        .filter(candidate => candidate.portfolioType === "SHORT_TERM_FUNDS" || candidate.assetType === "short_term_fund")
+        .map(candidate => stfTradeIdentityLockKey({
+          tenantId, requestedName: candidate.name, requestedEntityName: candidate.entityName || "",
+        })).sort();
+      for (const key of Array.from(new Set(stfKeys))) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+      }
+      for (const candidate of affected.sort((a, b) => a.id.localeCompare(b.id))) {
+        await appendLedgerReversal(tx, candidate, getUserId(req), "Deleted by analyst");
+      }
+      res.json({ ok: true, reversedTransactionIds: affected.map(candidate => candidate.id) });
+      });
+    } catch (error) {
+      if (error instanceof LedgerCorrectionError) {
+        res.status(error.status).json({ message: error.message, fields: error.fields });
         return;
       }
-      await storage.deleteTradeTransaction(row.id, tx);
-      res.json({ ok: true });
-    });
+      throw error;
+    }
   });
 
-  // Record-only edit for a ledger entry — fixes the record (date/qty/price/entity)
-  // but does NOT change the holding itself. Amount and realised gain (for sells,
-  // from the stored avg cost at sale) are recomputed from the corrected values.
+  // Edit is reversal + replacement, never an in-place evidence mutation.
   app.patch("/api/trade-transactions/:id", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+    try {
+      await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
       const row = await storage.getTradeTransaction(param(req, "id"), tx);
       if (!row) { res.status(404).json({ message: "Transaction not found" }); return; }
       if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
-      if (row.contractNoteImportId) {
-        res.status(400).json({ message: "This entry came from a contract note import. Reverse the import instead — imported ledger rows are immutable." });
-        return;
-      }
-
-      const { tradeDate, quantity, price, entityId } = req.body || {};
+      const correctionLock = `trade-correction:${tenantId}:${row.switchPairId || row.id}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${correctionLock}))`);
+      if (row.reversalOfTransactionId) throw new LedgerCorrectionError(409, "A reversal row cannot be edited");
+      const { tradeDate, quantity, price, amount, entityId, notes, name, action: rawAction, switchPairId } = req.body || {};
       const patch: Record<string, any> = {};
+      const fields: Record<string, string> = {};
 
       if (tradeDate !== undefined) {
         if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
-          res.status(400).json({ message: "Trade date must be in YYYY-MM-DD format" }); return;
+          fields.tradeDate = "Trade date must be in YYYY-MM-DD format";
         }
         const [y, m, d] = tradeDate.split("-").map(Number);
         const parsed = new Date(Date.UTC(y, m - 1, d));
         if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
-          res.status(400).json({ message: "Trade date is not a valid calendar date" }); return;
+          fields.tradeDate = "Trade date is not a valid calendar date";
         }
         const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        if (tradeDate > todayIst) { res.status(400).json({ message: "Trade date cannot be in the future" }); return; }
+        if (tradeDate > todayIst) fields.tradeDate = "Trade date cannot be in the future";
         patch.tradeDate = tradeDate;
       }
       if (quantity !== undefined) {
         const q = Number(quantity);
-        if (!isFinite(q) || q <= 0) { res.status(400).json({ message: "Quantity must be a positive number" }); return; }
+        if (!isFinite(q) || q <= 0) fields.quantity = "Units must be a positive number";
         patch.quantity = q;
       }
       if (price !== undefined) {
         if (price === null || price === "") patch.price = null;
         else {
           const p = Number(price);
-          if (!isFinite(p) || p < 0) { res.status(400).json({ message: "Price must be a non-negative number" }); return; }
+          if (!isFinite(p) || p < 0) fields.price = "NAV must be a non-negative number";
           patch.price = p;
         }
       }
@@ -5508,24 +5738,200 @@ export async function registerRoutes(
         else {
           const ents = await storage.getEntities(undefined, tenantId, tx);
           const ent = ents.find(e => e.id === entityId);
-          if (!ent) { res.status(400).json({ message: "Unknown entity" }); return; }
+          if (!ent) fields.entityId = "Unknown entity";
+          else {
           patch.entityId = ent.id; patch.entityName = ent.name;
+          }
         }
       }
+      if (rawAction !== undefined) {
+        const normalized = normalizeFundTransactionAction(rawAction);
+        if (!normalized) fields.action = "Unknown transaction type";
+        else if (normalized === "DIVIDEND" && row.assetType !== "mutual_fund" && row.assetType !== "short_term_fund") {
+          fields.action = "Dividend Received is only supported for funds";
+        } else patch.action = normalized;
+      }
+      if (name !== undefined) {
+        if (typeof name !== "string" || !name.trim()) fields.name = "Fund/instrument is required";
+        else patch.name = name.trim();
+      }
+      if (notes !== undefined) patch.notes = typeof notes === "string" ? notes.trim() || null : null;
+      if (amount !== undefined) {
+        const value = Number(amount);
+        if (!Number.isFinite(value) || value <= 0) fields.amount = "Amount must be a positive number";
+        else patch.amount = value;
+      }
+      if (switchPairId !== undefined) {
+        if (switchPairId) fields.switchPairId = "Use the link-switch operation to choose and validate the counterpart";
+        else patch.switchPairId = null;
+      }
+      if (Object.keys(fields).length) throw new LedgerCorrectionError(400, "Correction contains invalid fields", fields);
       if (Object.keys(patch).length === 0) { res.status(400).json({ message: "Nothing to update" }); return; }
 
-      // Recompute derived fields from the corrected values.
+      const all = await storage.getTradeTransactions(tenantId, tx);
+      if (all.some(candidate => candidate.reversalOfTransactionId === row.id) ||
+          all.some(candidate => candidate.correctionOfTransactionId === row.id)) {
+        throw new LedgerCorrectionError(409, "Transaction has already been reversed");
+      }
+      if (row.switchPairId && row.switchLinkState === "LINKED" && req.body?.unlinkSwitch !== true) {
+        throw new LedgerCorrectionError(409, "Linked switch legs must be edited together or explicitly unlinked");
+      }
+      const counterpart = row.switchPairId && row.switchLinkState === "LINKED"
+        ? all.find(candidate =>
+            candidate.id !== row.id &&
+            candidate.switchPairId === row.switchPairId &&
+            !candidate.reversalOfTransactionId &&
+            !all.some(descendant => descendant.reversalOfTransactionId === candidate.id) &&
+            !all.some(descendant => descendant.correctionOfTransactionId === candidate.id))
+        : null;
+      if (row.switchLinkState === "LINKED" && req.body?.unlinkSwitch === true && !counterpart) {
+        throw new LedgerCorrectionError(409, "Linked switch counterpart is missing; no changes were made");
+      }
+      const correctionRows = counterpart ? [row, counterpart] : [row];
+      const correctionPortfolioIds = Array.from(new Set(correctionRows.map(candidate => candidate.portfolioId).filter(Boolean))).sort() as string[];
+      for (const portfolioId of correctionPortfolioIds) await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+      const correctionStfKeys = correctionRows
+        .filter(candidate => candidate.portfolioType === "SHORT_TERM_FUNDS" || candidate.assetType === "short_term_fund")
+        .map(candidate => stfTradeIdentityLockKey({
+          tenantId, requestedName: candidate.name, requestedEntityName: candidate.entityName || "",
+        })).sort();
+      for (const key of Array.from(new Set(correctionStfKeys))) {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+      }
       const newQty = patch.quantity ?? row.quantity;
       const newPrice = "price" in patch ? patch.price : row.price;
-      patch.amount = newPrice != null ? newQty * newPrice : null;
-      if (row.action === "SELL") {
+      const correctedAction = patch.action || row.action;
+      if (correctedAction !== "DIVIDEND") patch.amount = newPrice != null ? newQty * newPrice : null;
+      patch.switchLinkState = switchLinkState(correctedAction, patch.switchPairId ?? row.switchPairId);
+      if (correctedAction === "SELL" || correctedAction === "SWITCH_OUT") {
         patch.realizedGain = (newPrice != null && row.avgCostAtSale != null)
           ? (newPrice - row.avgCostAtSale) * newQty : null;
+      } else {
+        patch.avgCostAtSale = null;
+        patch.realizedGain = null;
       }
-
-      const updated = await storage.updateTradeTransaction(row.id, patch, tx);
+      if (counterpart) {
+        await appendLedgerReversal(tx, counterpart, getUserId(req), "Switch pair explicitly unlinked");
+        const counterpartReplacement = {
+          ...counterpart, switchPairId: null, switchLinkState: "UNLINKED",
+        };
+        const counterpartLinks = await applyLedgerHoldingEffect(tx, tenantId, getUserId(req), counterpartReplacement, 1);
+        await storage.createTradeTransaction({
+          ...counterpartReplacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
+          correctionOfTransactionId: counterpart.id, correctedByUserId: getUserId(req),
+          reversalOfTransactionId: null, reversalReason: null,
+          appliedSnapshotId: counterpartLinks.snapshotId, appliedHoldingId: counterpartLinks.holdingId,
+          destinationKey: null, rowFingerprint: null,
+        }, tx);
+        patch.switchPairId = null;
+        patch.switchLinkState = "UNLINKED";
+      }
+      await appendLedgerReversal(tx, row, getUserId(req), "Corrected by analyst");
+      const replacement = { ...row, ...patch };
+      const links = await applyLedgerHoldingEffect(tx, tenantId, getUserId(req), replacement, 1);
+      const updated = await storage.createTradeTransaction({
+        ...replacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
+        correctionOfTransactionId: row.id, correctedByUserId: getUserId(req),
+        reversalOfTransactionId: null, reversalReason: null,
+        appliedSnapshotId: links.snapshotId, appliedHoldingId: links.holdingId,
+        destinationKey: null, rowFingerprint: null,
+      }, tx);
       res.json(updated);
-    });
+      });
+    } catch (error) {
+      if (error instanceof LedgerCorrectionError) {
+        res.status(error.status).json({ message: error.message, fields: error.fields });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  // Optional second step for pairing two previously-unlinked switch legs.
+  // Pairing is itself an audited correction, and destination units are derived
+  // from transferred value rather than trusting a second independently-entered
+  // quantity.
+  app.post("/api/trade-transactions/link-switch", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const outId = typeof req.body?.switchOutTransactionId === "string" ? req.body.switchOutTransactionId : "";
+    const inId = typeof req.body?.switchInTransactionId === "string" ? req.body.switchInTransactionId : "";
+    if (!outId || !inId || outId === inId) {
+      res.status(400).json({ message: "Choose one Switch Out and one Switch In transaction",
+        fields: { switchOutTransactionId: "Required", switchInTransactionId: "Required" } });
+      return;
+    }
+    try {
+      const linked = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        for (const id of [outId, inId].sort()) {
+          const correctionLock = `trade-correction:${tenantId}:${id}`;
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${correctionLock}))`);
+        }
+        const all = await storage.getTradeTransactions(tenantId, tx);
+        const outgoing = all.find(candidate => candidate.id === outId);
+        const incoming = all.find(candidate => candidate.id === inId);
+        if (!outgoing || !incoming) throw new LedgerCorrectionError(404, "Switch transaction not found");
+        const isCurrentHead = (candidate: any) => !candidate.reversalOfTransactionId &&
+          !all.some(descendant => descendant.reversalOfTransactionId === candidate.id) &&
+          !all.some(descendant => descendant.correctionOfTransactionId === candidate.id);
+        if (!isCurrentHead(outgoing) || !isCurrentHead(incoming)) {
+          throw new LedgerCorrectionError(409, "A selected switch leg has already been corrected, linked, or reversed");
+        }
+        if (outgoing.action !== "SWITCH_OUT" || incoming.action !== "SWITCH_IN") {
+          throw new LedgerCorrectionError(400, "The selected transactions must be Switch Out and Switch In");
+        }
+        if (outgoing.switchLinkState === "LINKED" || incoming.switchLinkState === "LINKED") {
+          throw new LedgerCorrectionError(409, "One of the selected switch legs is already linked");
+        }
+        if (outgoing.tradeDate !== incoming.tradeDate) {
+          throw new LedgerCorrectionError(400, "Linked switch legs must use the same date", { tradeDate: "Dates do not match" });
+        }
+        if (outgoing.price == null || outgoing.price <= 0 || incoming.price == null || incoming.price <= 0) {
+          throw new LedgerCorrectionError(400, "Both switch legs require a positive NAV", { price: "NAV is required" });
+        }
+        const pairId = crypto.randomUUID();
+        const replacements = [
+          { ...outgoing, switchPairId: pairId, switchLinkState: "LINKED" },
+          {
+            ...incoming, switchPairId: pairId, switchLinkState: "LINKED",
+            quantity: destinationUnits(outgoing.quantity, outgoing.price, incoming.price),
+            amount: outgoing.quantity * outgoing.price,
+          },
+        ];
+        const portfolioIds = Array.from(new Set(replacements.map(candidate => candidate.portfolioId).filter(Boolean))).sort() as string[];
+        for (const portfolioId of portfolioIds) await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+        const stfKeys = replacements
+          .filter(candidate => candidate.portfolioType === "SHORT_TERM_FUNDS" || candidate.assetType === "short_term_fund")
+          .map(candidate => stfTradeIdentityLockKey({
+            tenantId, requestedName: candidate.name, requestedEntityName: candidate.entityName || "",
+          })).sort();
+        for (const key of Array.from(new Set(stfKeys))) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+        }
+        for (const original of [outgoing, incoming].sort((a, b) => a.id.localeCompare(b.id))) {
+          await appendLedgerReversal(tx, original, getUserId(req), "Linked to switch counterpart");
+        }
+        const created = [];
+        for (const replacement of replacements) {
+          const links = await applyLedgerHoldingEffect(tx, tenantId, getUserId(req), replacement, 1);
+          created.push(await storage.createTradeTransaction({
+            ...replacement, id: undefined, createdAt: undefined, contractNoteImportId: null,
+            correctionOfTransactionId: replacement.id, correctedByUserId: getUserId(req),
+            reversalOfTransactionId: null, reversalReason: null,
+            appliedSnapshotId: links.snapshotId, appliedHoldingId: links.holdingId,
+            destinationKey: null, rowFingerprint: null,
+          }, tx));
+        }
+        return { pairId, transactions: created };
+      });
+      res.json(linked);
+    } catch (error) {
+      if (error instanceof LedgerCorrectionError) {
+        res.status(error.status).json({ message: error.message, fields: error.fields });
+        return;
+      }
+      throw error;
+    }
   });
 
   // Date-aware realised + unrealised gains statement.

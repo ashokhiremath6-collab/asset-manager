@@ -324,6 +324,7 @@ export interface IStorage {
   deleteManualTransaction(id: string): Promise<void>;
   deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
   getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]>;
+  getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]>;
   getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined>;
   createTradeTransaction(data: InsertTradeTransaction, tx?: DbClient): Promise<TradeTransaction>;
   deleteTradeTransaction(id: string, tx?: DbClient): Promise<void>;
@@ -1820,6 +1821,12 @@ export class DatabaseStorage implements IStorage {
     return (tx ?? db).select().from(tradeTransactions)
       .where(eq(tradeTransactions.tenantId, tenantId))
       .orderBy(desc(tradeTransactions.tradeDate), desc(tradeTransactions.createdAt));
+  }
+  async getTradeTransactionsBySwitchPair(tenantId: string, switchPairId: string, tx?: DbClient): Promise<TradeTransaction[]> {
+    return (tx ?? db).select().from(tradeTransactions).where(and(
+      eq(tradeTransactions.tenantId, tenantId),
+      eq(tradeTransactions.switchPairId, switchPairId),
+    )).orderBy(tradeTransactions.createdAt);
   }
   async getTradeTransaction(id: string, tx?: DbClient): Promise<TradeTransaction | undefined> {
     const [row] = await (tx ?? db).select().from(tradeTransactions).where(eq(tradeTransactions.id, id));

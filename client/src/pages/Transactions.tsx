@@ -7,6 +7,7 @@ import { findDirectSnapshotUploadDate } from "@shared/historical-snapshot-cta";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -53,6 +54,13 @@ function fmtMoney(v: number | null | undefined, cur: string) {
 }
 const fmtDate = (value: string | null | undefined) => formatAssetDate(value);
 const gainClass = (v: number | null | undefined) => v == null ? "text-muted-foreground" : v >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400";
+const transactionLabel: Record<string, string> = {
+  BUY: "Subscription",
+  SELL: "Redemption",
+  SWITCH_IN: "Switch In",
+  SWITCH_OUT: "Switch Out",
+  DIVIDEND: "Dividend Received",
+};
 
 export default function Transactions() {
   const { toast } = useToast();
@@ -70,6 +78,8 @@ export default function Transactions() {
   const [showValuations, setShowValuations] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editTxn, setEditTxn] = useState<any | null>(null);
+  const [switchOutId, setSwitchOutId] = useState("");
+  const [switchInId, setSwitchInId] = useState("");
 
   const { data: txns, isLoading } = useQuery<any[]>({ queryKey: ["trade-transactions"], queryFn: api.getTradeTransactions });
   const entityOptions = useMemo(
@@ -135,12 +145,27 @@ export default function Transactions() {
     return !localTransactionScope ||
       matchesIdentitySafeEntityScope(t, localTransactionScope);
   }), [txns, globalTransactionScope, localTransactionScope]);
+  const currentTransactionIds = useMemo(() => {
+    const supersededIds = new Set<string>();
+    for (const txn of (txns || [])) {
+      if (txn.reversalOfTransactionId) supersededIds.add(txn.reversalOfTransactionId);
+      if (txn.correctionOfTransactionId) supersededIds.add(txn.correctionOfTransactionId);
+    }
+    return new Set<string>((txns || [])
+      .filter(txn => !txn.reversalOfTransactionId && !supersededIds.has(txn.id))
+      .map(txn => txn.id));
+  }, [txns]);
+  const eligibleSwitchRows = useMemo(() => (txns || []).filter(txn =>
+    currentTransactionIds.has(txn.id) &&
+    (txn.action === "SWITCH_OUT" || txn.action === "SWITCH_IN") &&
+    txn.switchLinkState !== "LINKED"
+  ), [txns, currentTransactionIds]);
   const filtered = useMemo(() => scopedTransactions.filter(t => {
     if (!isIsoDate(String(t.tradeDate).slice(0, 10))
       || String(t.tradeDate).slice(0, 10) < period.startDate
       || String(t.tradeDate).slice(0, 10) > period.endDate) return false;
     if (actionFilter !== "all" && t.action !== actionFilter) return false;
-    return !search || `${t.name} ${t.ticker || ""} ${t.isin || ""}`.toLowerCase().includes(search.toLowerCase());
+    return !search || `${t.name} ${t.ticker || ""} ${t.isin || ""} ${t.notes || ""}`.toLowerCase().includes(search.toLowerCase());
   }), [scopedTransactions, actionFilter, search, period.startDate, period.endDate]);
   const grouped = useMemo(() => {
     const groups: Record<string, any[]> = {};
@@ -159,8 +184,19 @@ export default function Transactions() {
   )).sort().reverse(), [summary, scopedTransactions]);
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteTradeTransaction(id),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["trade-transactions"] }); queryClient.invalidateQueries({ queryKey: ["gains-summary"] }); toast({ title: "Transaction record deleted", description: "The holding itself was not changed." }); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["trade-transactions"] }); queryClient.invalidateQueries({ queryKey: ["gains-summary"] }); toast({ title: "Transaction reversed", description: "The audited reversal updated the affected holding balance." }); },
     onError: (e: any) => toast({ title: "Could not delete", description: e?.message, variant: "destructive" }),
+  });
+  const linkSwitchMut = useMutation({
+    mutationFn: () => api.linkSwitchTransactions({ switchOutTransactionId: switchOutId, switchInTransactionId: switchInId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trade-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
+      setSwitchOutId("");
+      setSwitchInId("");
+      toast({ title: "Switch legs linked", description: "An audited correction linked the selected Switch Out and Switch In rows." });
+    },
+    onError: (e: any) => toast({ title: "Could not link switch legs", description: e?.message, variant: "destructive" }),
   });
   const currencies = useMemo(() => Array.from(new Set(Object.keys(summary?.periodGain || {}).concat(Object.keys(summary?.unrealizedChange || {}), Object.keys(summary?.realized?.totals || {}), Object.keys(summary?.valuations?.closing?.totals || {})))), [summary]);
   const periodLabel = periodMode === "ytd" ? `Current FY / YTD · ${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}` : `${fmtDate(period.startDate)} — ${fmtDate(period.endDate)}`;
@@ -212,8 +248,25 @@ export default function Transactions() {
         </Table>
       </CardContent>
     </Card>}
-    <Card><CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle><div className="flex flex-wrap gap-3 items-center pt-2"><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input placeholder="Search holding, ticker, ISIN" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[240px]" data-testid="input-txn-search" /></div><Select value={actionFilter} onValueChange={setActionFilter}><SelectTrigger className="w-[130px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All actions</SelectItem><SelectItem value="BUY">Buys</SelectItem><SelectItem value="SELL">Sells</SelectItem></SelectContent></Select><Select value={entityFilter} onValueChange={setEntityFilter}><SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div></CardHeader><CardContent className="p-0">{isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div> : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p> : <div className="overflow-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Action</TableHead><TableHead>Holding</TableHead><TableHead>Entity</TableHead><TableHead>Portfolio</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Price</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right">Realised G/L</TableHead><TableHead /></TableRow></TableHeader><TableBody data-private>{grouped.map(([fy, rows]) => <Fragment key={fy}><TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={10} className="py-2 text-xs font-semibold tracking-wide text-muted-foreground">{fy} · Indian financial year (Apr–Mar) <span className="font-normal">· {rows.length} entries</span></TableCell></TableRow>{rows.map(t => <TableRow key={t.id} data-testid={`row-txn-${t.id}`} className="transition-colors hover:bg-accent/40"><TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell><TableCell><Badge variant={t.action === "BUY" ? "secondary" : "outline"} className={t.action === "SELL" ? "border-amber-500/50 text-amber-700 dark:text-amber-400" : ""}>{t.action === "BUY" ? "Buy" : "Sell"}</Badge></TableCell><TableCell className="font-medium">{t.name}<span className="block text-[11px] text-muted-foreground">{t.ticker || t.isin || ""}</span></TableCell><TableCell className="text-sm text-muted-foreground">{t.entityName || "Unassigned"}</TableCell><TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.quantity?.toLocaleString("en-IN")}</TableCell><TableCell className="text-right tabular-nums">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell><TableCell className="text-right tabular-nums">{fmtMoney(t.amount, t.currency)}</TableCell><TableCell className={`text-right font-medium tabular-nums ${gainClass(t.realizedGain)}`}>{fmtMoney(t.realizedGain, t.currency)}</TableCell><TableCell>{t.contractNoteImportId ? <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="Undo the import to reverse this entry.">from import</span> : <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-${t.id}`} className="h-7 w-7" /></div>}</TableCell></TableRow>)}</Fragment>)}</TableBody></Table></div>}</CardContent></Card>
+    {eligibleSwitchRows.length > 0 && <Card>
+      <CardHeader className="pb-3"><CardTitle className="text-sm">Link previously entered switch legs</CardTitle><CardDescription>Choose eligible unlinked rows with the same date and positive NAV. Linking is an atomic audited correction.</CardDescription></CardHeader>
+      <CardContent className="flex flex-wrap items-end gap-3">
+        <div><Label className="mb-1 block text-xs">Switch Out</Label><Select value={switchOutId} onValueChange={setSwitchOutId}><SelectTrigger className="w-[260px]" data-testid="select-link-switch-out"><SelectValue placeholder="Choose Switch Out" /></SelectTrigger><SelectContent>{eligibleSwitchRows.filter(t => t.action === "SWITCH_OUT").map(t => <SelectItem key={t.id} value={t.id}>{fmtDate(t.tradeDate)} · {t.name}</SelectItem>)}</SelectContent></Select></div>
+        <div><Label className="mb-1 block text-xs">Switch In</Label><Select value={switchInId} onValueChange={setSwitchInId}><SelectTrigger className="w-[260px]" data-testid="select-link-switch-in"><SelectValue placeholder="Choose Switch In" /></SelectTrigger><SelectContent>{eligibleSwitchRows.filter(t => t.action === "SWITCH_IN").map(t => <SelectItem key={t.id} value={t.id}>{fmtDate(t.tradeDate)} · {t.name}</SelectItem>)}</SelectContent></Select></div>
+        <Button onClick={() => linkSwitchMut.mutate()} disabled={!switchOutId || !switchInId || linkSwitchMut.isPending} data-testid="button-link-switch">{linkSwitchMut.isPending ? "Linking…" : "Link switch legs"}</Button>
+      </CardContent>
+    </Card>}
+    {filtered.length > 0 && <Card>
+      <CardHeader className="pb-2"><CardTitle className="text-sm">Ledger actions</CardTitle><CardDescription>Only current ledger heads can be corrected or reversed.</CardDescription></CardHeader>
+      <CardContent className="space-y-2">
+        {filtered.map(t => <div key={`actions-${t.id}`} className="flex items-center justify-between gap-2 border-b pb-2 text-sm" data-testid={`transaction-actions-${t.id}`}>
+          <span className="min-w-0 truncate">{t.name} · {transactionLabel[t.action] || t.action}</span>
+          {currentTransactionIds.has(t.id) ? <div className="flex shrink-0 items-center gap-1">{t.contractNoteImportId && <Badge variant="outline" className="text-[10px]">from import</Badge>}<Button variant="ghost" size="icon" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-current-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-current-${t.id}`} /></div> : <Badge variant="outline" data-testid={`badge-txn-audit-${t.id}`}>{t.reversalOfTransactionId ? "Reversal" : "Superseded"}</Badge>}
+        </div>)}
+      </CardContent>
+    </Card>}
+    <Card><CardHeader className="pb-3"><CardTitle className="text-sm flex items-center gap-2"><ArrowLeftRight className="size-4 text-primary" /> Transaction history</CardTitle><div className="flex flex-wrap gap-3 items-center pt-2"><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><Input placeholder="Search holding, ticker, ISIN or notes" value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-[260px]" data-testid="input-txn-search" /></div><Select value={actionFilter} onValueChange={setActionFilter}><SelectTrigger className="w-[180px]" data-testid="select-txn-action"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem>{Object.entries(transactionLabel).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select><Select value={entityFilter} onValueChange={setEntityFilter}><SelectTrigger className="w-[200px]" data-testid="select-txn-entity"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All page entities</SelectItem>{entityOptions.map(e => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}</SelectContent></Select></div></CardHeader><CardContent className="p-0">{isLoading ? <div className="p-4"><Skeleton className="h-[220px] w-full rounded-lg" /></div> : !grouped.length ? <p className="text-sm text-muted-foreground text-center py-10">No transactions match this view. The permanent ledger retains full exits and imported records.</p> : <div className="overflow-auto"><Table><TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Type</TableHead><TableHead>Fund / holding</TableHead><TableHead>Entity</TableHead><TableHead>Portfolio</TableHead><TableHead className="text-right">Units</TableHead><TableHead className="text-right">NAV / price</TableHead><TableHead className="text-right">Amount</TableHead><TableHead>Notes / link</TableHead><TableHead /></TableRow></TableHeader><TableBody data-private>{grouped.map(([fy, rows]) => <Fragment key={fy}><TableRow className="bg-muted/40 hover:bg-muted/40"><TableCell colSpan={10} className="py-2 text-xs font-semibold tracking-wide text-muted-foreground">{fy} · Indian financial year (Apr–Mar) <span className="font-normal">· {rows.length} entries</span></TableCell></TableRow>{rows.map(t => <TableRow key={t.id} data-testid={`row-txn-${t.id}`} className="transition-colors hover:bg-accent/40"><TableCell className="whitespace-nowrap text-sm">{fmtDate(t.tradeDate)}</TableCell><TableCell><Badge variant={t.action === "BUY" ? "secondary" : "outline"}>{transactionLabel[t.action] || t.action}</Badge></TableCell><TableCell className="font-medium">{t.name}<span className="block text-[11px] text-muted-foreground">{t.ticker || t.isin || ""}</span></TableCell><TableCell className="text-sm text-muted-foreground">{t.entityName || "Unassigned"}</TableCell><TableCell className="text-sm text-muted-foreground">{t.portfolioName || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.quantity?.toLocaleString("en-IN") || "—"}</TableCell><TableCell className="text-right tabular-nums">{t.price != null ? `${currencySymbol((t.currency || "INR") as CurrencyCode)}${t.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</TableCell><TableCell className="text-right tabular-nums">{fmtMoney(t.amount, t.currency)}</TableCell><TableCell className="max-w-[220px] text-xs text-muted-foreground"><span className="line-clamp-2">{t.notes || ""}</span>{(t.switchPairId || t.rawIdentifiers?.switchPairId) && <span className="block whitespace-nowrap text-primary">Linked: {t.switchPairId || t.rawIdentifiers.switchPairId}</span>}</TableCell><TableCell>{t.contractNoteImportId ? <span className="text-[10px] text-muted-foreground whitespace-nowrap" title="Undo the import to reverse this entry.">from import</span> : <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground" onClick={() => setEditTxn(t)} data-testid={`button-edit-txn-${t.id}`}><Pencil className="size-3.5" /></Button><DeleteActionMenu itemLabel="transaction record" onDelete={() => setConfirmDeleteId(t.id)} triggerLabel="Transaction record actions" triggerTestId={`button-delete-txn-${t.id}`} className="h-7 w-7" /></div>}</TableCell></TableRow>)}</Fragment>)}</TableBody></Table></div>}</CardContent></Card>
     <EditTradeTransactionDialog txn={editTxn} open={!!editTxn} onOpenChange={o => { if (!o) setEditTxn(null); }} />
-    <ConfirmDialog open={!!confirmDeleteId} onOpenChange={o => { if (!o) setConfirmDeleteId(null); }} title="Delete this transaction record?" description="This removes only the ledger record. It does not reverse the buy/sell or change holdings." onConfirm={() => { if (confirmDeleteId) deleteMut.mutate(confirmDeleteId); setConfirmDeleteId(null); }} />
+    <ConfirmDialog open={!!confirmDeleteId} onOpenChange={o => { if (!o) setConfirmDeleteId(null); }} title="Reverse this transaction?" description="This creates an audited reversal and updates the affected holding balance. The original evidence remains in the ledger." onConfirm={() => { if (confirmDeleteId) deleteMut.mutate(confirmDeleteId); setConfirmDeleteId(null); }} />
   </div>;
 }
