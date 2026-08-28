@@ -93,6 +93,7 @@ import {
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
+import { canLegacyDirectHoldingUpdate, overlayHoldingRows, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import {
   destinationUnits,
@@ -107,6 +108,18 @@ import path from "path";
 import YahooFinanceDefault from "yahoo-finance2";
 const YahooFinanceRoutes = (YahooFinanceDefault as any).default || YahooFinanceDefault;
 const yahooFinanceRoutes = new YahooFinanceRoutes();
+
+// Corrections are tenant-owned overlays. Keep source reads separate so imported
+// rows remain evidence, while every page consumer receives effective values.
+async function overlayHoldingRead(
+  req: Request,
+  tenantId: string,
+  family: Parameters<typeof overlayHoldingRows>[2],
+  rows: any[],
+) {
+  return withTenantDbContext((req.user as any).id, tenantId,
+    tx => overlayHoldingRows(tx, tenantId, family, rows));
+}
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const INSURANCE_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -705,7 +718,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
   app.get(`${prefix}`, async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const rows = await storage.getEquityLineHoldings(bucket, undefined, tenantId);
-    res.json(rows);
+    res.json(await overlayHoldingRead(req, tenantId, "equity_line", rows));
   });
 
   if (bucket === "STF") {
@@ -1069,7 +1082,7 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     const row = await storage.getEquityLineHolding(param(req, "id"));
     if (!row || row.bucket !== bucket) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(row, tenantId, res)) return;
-    res.json(row);
+    res.json((await overlayHoldingRead(req, tenantId, "equity_line", [row]))[0]);
   });
 
   app.post(`${prefix}`, async (req: Request, res: Response) => {
@@ -1102,7 +1115,10 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const rows = await withTenantDbContext(userId, tenantId, async (tx) => {
         const created = [];
         for (const holding of parsedHoldings) {
-          created.push(await storage.createEquityLineHolding({ ...holding, bucket, userId, tenantId }, tx));
+          // This endpoint is manual entry; import routes persist their actual
+          // statement source separately.  Marking it server-side makes later
+          // legacy compatibility decisions reliable.
+          created.push(await storage.createEquityLineHolding({ ...holding, source: "manual", bucket, userId, tenantId }, tx));
         }
         return created;
       });
@@ -1120,6 +1136,9 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const existing = await storage.getEquityLineHolding(id);
       if (!existing || existing.bucket !== bucket) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("equity_line", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/equity_line/${id}` });
+      }
       const parsed = equityLineBodySchema.partial().safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
       if ("purchaseDate" in parsed.data) {
@@ -1988,6 +2007,7 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  registerHoldingCorrectionRoutes(app);
   await seedEntities();
   await seedDefaultPortfolios();
   storage.deduplicateEntities()
@@ -4781,7 +4801,12 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    const holdings = await storage.getHoldingsBySnapshot(snapId);
+    const sourceHoldings = await storage.getHoldingsBySnapshot(snapId);
+    const holdings = await withTenantDbContext(
+      (req.user as any).id,
+      tenantId,
+      tx => overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
+    );
     const allCompanies = await storage.getCompanies();
     // Live repricing for listed equities: same Yahoo batch-quote overlay the
     // dashboard uses (24h cache). Holdings without their own ticker fall back
@@ -4997,6 +5022,14 @@ export async function registerRoutes(
     if (!snap) { res.status(404).json({ message: "Snapshot not found" }); return; }
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    // Snapshot rows are source evidence (or projections affected by the trade
+    // ledger). They must never be changed in place. The correction endpoint
+    // creates an immutable reviewed overlay and performs conflict checks.
+    res.status(409).json({
+      message: "Snapshot-backed holdings cannot be overwritten; create a holding correction",
+      correctionEndpoint: `/api/holding-corrections/equity_holding/${id}`,
+    });
+    return;
     const update: Record<string, any> = {};
     if ("entityId" in req.body) {
       const entityId = req.body.entityId || null;
@@ -5089,6 +5122,11 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    res.status(409).json({
+      message: "Snapshot-backed holding evidence cannot be deleted; correct the holding or reverse its ledger transaction",
+      correctionEndpoint: `/api/holding-corrections/equity_holding/${id}`,
+    });
+    return;
     // Delete + total recompute in one transaction so the stored snapshot total
     // always matches the remaining rows (concurrent deletes recompute from live data).
     const { db } = await import("./db");
@@ -8146,7 +8184,8 @@ export async function registerRoutes(
       );
       if (selected) {
         const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? portfolio;
-        portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected });
+        const correctedHoldings = await overlayHoldingRead(req, tenantId, "equity_holding", selected.holdings);
+        portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected, holdings: correctedHoldings });
       }
     }
     // Drop duplicate same-name portfolios (same register imported by more
@@ -8311,7 +8350,7 @@ export async function registerRoutes(
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const piInvestments = await storage.getPrivateInvestments(undefined, tenantId);
+    const piInvestments = await overlayHoldingRead(req, tenantId, "private_investment", await storage.getPrivateInvestments(undefined, tenantId));
     const activePi = piInvestments.filter(i => i.status === "Active" && rowMatches(i.entityId));
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
@@ -8342,7 +8381,7 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const peFunds = await storage.getPrivateEquityFunds(undefined, tenantId);
+    const peFunds = await overlayHoldingRead(req, tenantId, "private_equity", await storage.getPrivateEquityFunds(undefined, tenantId));
     const activePe = peFunds.filter(f => (f.status === "Active" || f.status === "Partially Realized") && rowMatches(f.entityId));
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
@@ -8410,7 +8449,7 @@ export async function registerRoutes(
       });
     }
 
-    const debtFunds = await storage.getDebtFunds(undefined, tenantId);
+    const debtFunds = await overlayHoldingRead(req, tenantId, "debt_fund", await storage.getDebtFunds(undefined, tenantId));
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       if (!rowMatches(df.entityId)) continue;
@@ -8433,7 +8472,7 @@ export async function registerRoutes(
       });
     }
 
-    const realEstateItems = await storage.getRealEstateProperties(undefined, tenantId);
+    const realEstateItems = await overlayHoldingRead(req, tenantId, "real_estate", await storage.getRealEstateProperties(undefined, tenantId));
     let realEstateTotal = 0;
     for (const re of realEstateItems) {
       if (re.status === "Sold" || !rowMatches(re.entityId)) continue;
@@ -8456,7 +8495,7 @@ export async function registerRoutes(
       });
     }
 
-    const fixedIncomeItems = await storage.getFixedIncomeHoldings(undefined, tenantId);
+    const fixedIncomeItems = await overlayHoldingRead(req, tenantId, "fixed_income", await storage.getFixedIncomeHoldings(undefined, tenantId));
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
       if (!rowMatches(fi.entityId)) continue;
@@ -8479,7 +8518,7 @@ export async function registerRoutes(
       });
     }
 
-    const promoterHoldings = await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId);
+    const promoterHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId));
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
       if (!rowNameMatches(ph.entityName)) continue;
@@ -8505,7 +8544,7 @@ export async function registerRoutes(
       });
     }
 
-    const iiflHoldings = await storage.getEquityLineHoldings("IIFL", undefined, tenantId);
+    const iiflHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("IIFL", undefined, tenantId));
     let iiflTotal = 0;
     for (const ih of iiflHoldings) {
       if (!rowNameMatches(ih.entityName)) continue;
@@ -8531,7 +8570,7 @@ export async function registerRoutes(
       });
     }
 
-    const cashHoldings = await storage.getEquityLineHoldings("CASH", undefined, tenantId);
+    const cashHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("CASH", undefined, tenantId));
     let cashTotal = 0;
     for (const ch of cashHoldings) {
       if (!rowNameMatches(ch.entityName)) continue;
@@ -8557,7 +8596,7 @@ export async function registerRoutes(
       });
     }
 
-    const stfHoldings = await storage.getEquityLineHoldings("STF", undefined, tenantId);
+    const stfHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("STF", undefined, tenantId));
     let stfTotal = 0;
     for (const sh of stfHoldings) {
       if (!rowNameMatches(sh.entityName)) continue;
@@ -10320,7 +10359,8 @@ export async function registerRoutes(
   app.get("/api/private-investments", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const investments = await storage.getPrivateInvestments(undefined, tenantId);
+      const investments = await overlayHoldingRead(req, tenantId, "private_investment",
+        await storage.getPrivateInvestments(undefined, tenantId));
       res.json(investments);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -10330,7 +10370,8 @@ export async function registerRoutes(
   app.get("/api/private-investments/summary", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const investments = await storage.getPrivateInvestments(undefined, tenantId);
+      const investments = await overlayHoldingRead(req, tenantId, "private_investment",
+        await storage.getPrivateInvestments(undefined, tenantId));
       const allEntities = await storage.getEntities(undefined, tenantId);
       const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
@@ -10391,7 +10432,7 @@ export async function registerRoutes(
       const inv = await storage.getPrivateInvestment(param(req, "id"));
       if (!inv) { res.status(404).json({ message: "Not found" }); return; }
       if (!assertRecordBelongsToTenant(inv, tenantId, res)) return;
-      res.json(inv);
+      res.json((await overlayHoldingRead(req, tenantId, "private_investment", [inv]))[0]);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -10468,6 +10509,9 @@ export async function registerRoutes(
       const existing = await storage.getPrivateInvestment(param(req, "id"));
       if (!existing) { res.status(404).json({ message: "Not found" }); return; }
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("private_investment", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/private_investment/${existing.id}` });
+      }
       const body = req.body;
       const investmentDateError = purchaseDateValidationError(body.purchaseDate ?? body.investmentDate);
       if (investmentDateError) return res.status(400).json({ message: investmentDateError });
@@ -10774,7 +10818,8 @@ RULES:
   app.get("/api/private-equity", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const funds = await storage.getPrivateEquityFunds(undefined, tenantId);
+      const funds = await overlayHoldingRead(req, tenantId, "private_equity",
+        await storage.getPrivateEquityFunds(undefined, tenantId));
       res.json(funds);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -10784,7 +10829,8 @@ RULES:
   app.get("/api/private-equity/summary", async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-      const funds = await storage.getPrivateEquityFunds(undefined, tenantId);
+      const funds = await overlayHoldingRead(req, tenantId, "private_equity",
+        await storage.getPrivateEquityFunds(undefined, tenantId));
       const active = funds.filter(f => f.status === "Active");
       const totalCommitted = funds.reduce((s, f) => s + (f.committedCapital || 0), 0);
       const totalCalled = funds.reduce((s, f) => s + (f.calledCapital || 0), 0);
@@ -10815,7 +10861,7 @@ RULES:
       const fund = await storage.getPrivateEquityFund(param(req, "id"));
       if (!fund) return res.status(404).json({ message: "Fund not found" });
       if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
-      res.json(fund);
+      res.json((await overlayHoldingRead(req, tenantId, "private_equity", [fund]))[0]);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -10861,6 +10907,9 @@ RULES:
       const existing = await storage.getPrivateEquityFund(param(req, "id"));
       if (!existing) return res.status(404).json({ message: "Fund not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("private_equity", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/private_equity/${existing.id}` });
+      }
       const merged = { ...existing, ...data };
       const metrics = computePEMetrics(merged);
       const updated = await storage.updatePrivateEquityFund(param(req, "id"), { ...data, ...metrics });
@@ -13243,7 +13292,7 @@ Respond with ONLY valid JSON:
         }
       }
     }
-    res.json(properties);
+    res.json(await overlayHoldingRead(req, tenantId, "real_estate", properties));
   });
 
   app.get("/api/real-estate/:id", async (req: Request, res: Response) => {
@@ -13251,7 +13300,7 @@ Respond with ONLY valid JSON:
     const property = await storage.getRealEstateProperty(param(req, "id"));
     if (!property) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(property, tenantId, res)) return;
-    res.json(property);
+    res.json((await overlayHoldingRead(req, tenantId, "real_estate", [property]))[0]);
   });
 
   app.post("/api/real-estate", async (req: Request, res: Response) => {
@@ -13262,7 +13311,9 @@ Respond with ONLY valid JSON:
       if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
       const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
       if (dateError) return res.status(400).json({ message: dateError });
-      const property = await storage.createRealEstateProperty({ ...parsed.data, userId: getUserId(req), tenantId });
+      // Source is server-authoritative: this is the manual-entry route. Import
+      // routes retain their original import source and therefore use overlays.
+      const property = await storage.createRealEstateProperty({ ...parsed.data, source: "manual", userId: getUserId(req), tenantId });
       res.json(property);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
@@ -13277,6 +13328,9 @@ Respond with ONLY valid JSON:
       const existing = await storage.getRealEstateProperty(id);
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("real_estate", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/real_estate/${id}` });
+      }
       const parsed = realEstateBodySchema.partial().safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid property", errors: parsed.error.flatten() });
       const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
@@ -13555,7 +13609,7 @@ Respond with ONLY valid JSON:
   app.get("/api/fixed-income", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const holdings = await storage.getFixedIncomeHoldings(undefined, tenantId);
-    res.json(holdings);
+    res.json(await overlayHoldingRead(req, tenantId, "fixed_income", holdings));
   });
 
   app.get("/api/fixed-income/:id", async (req: Request, res: Response) => {
@@ -13563,7 +13617,7 @@ Respond with ONLY valid JSON:
     const holding = await storage.getFixedIncomeHolding(param(req, "id"));
     if (!holding) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(holding, tenantId, res)) return;
-    res.json(holding);
+    res.json((await overlayHoldingRead(req, tenantId, "fixed_income", [holding]))[0]);
   });
 
   app.post("/api/fixed-income", async (req: Request, res: Response) => {
@@ -13816,6 +13870,9 @@ Respond with ONLY valid JSON:
       const existing = await storage.getFixedIncomeHolding(id);
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("fixed_income", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/fixed_income/${id}` });
+      }
       const { tenantId: _t, ...body } = req.body;
       const dateError = purchaseDateValidationError(body.purchaseDate);
       if (dateError) return res.status(400).json({ message: dateError });
@@ -13835,6 +13892,9 @@ Respond with ONLY valid JSON:
       const existing = await storage.getFixedIncomeHolding(id);
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("fixed_income", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/fixed_income/${id}` });
+      }
       const update: Record<string, any> = {};
       if ("purchaseDate" in req.body) {
         const pd = req.body.purchaseDate;
@@ -13972,7 +14032,7 @@ Respond with ONLY valid JSON:
   app.get("/api/debt-funds", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const funds = await storage.getDebtFunds(undefined, tenantId);
-    res.json(funds);
+    res.json(await overlayHoldingRead(req, tenantId, "debt_fund", funds));
   });
 
   app.get("/api/debt-funds/:id", async (req: Request, res: Response) => {
@@ -13980,7 +14040,7 @@ Respond with ONLY valid JSON:
     const fund = await storage.getDebtFund(param(req, "id"));
     if (!fund) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(fund, tenantId, res)) return;
-    res.json(fund);
+    res.json((await overlayHoldingRead(req, tenantId, "debt_fund", [fund]))[0]);
   });
 
   app.post("/api/debt-funds", async (req: Request, res: Response) => {
@@ -14010,6 +14070,9 @@ Respond with ONLY valid JSON:
       const existing = await storage.getDebtFund(id);
       if (!existing) return res.status(404).json({ message: "Not found" });
       if (!assertRecordBelongsToTenant(existing, tenantId, res)) return;
+      if (!canLegacyDirectHoldingUpdate("debt_fund", existing)) {
+        return res.status(409).json({ message: "Source-backed holdings cannot be overwritten; create a holding correction", correctionEndpoint: `/api/holding-corrections/debt_fund/${id}` });
+      }
       const { insertDebtFundSchema } = await import("@shared/schema");
       const { tenantId: _t, ...body } = req.body;
       const dateError = purchaseDateValidationError(body.purchaseDate);
@@ -17267,8 +17330,8 @@ Respond with ONLY valid JSON:
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
 
-      const [groups, members, allPortfolios, allEntities, dfs, fiItems, privInv, peFs,
-             promoterHoldings, iiflHoldings, cashHoldings, stfHoldings, realEstate, insurancePolicies] = await Promise.all([
+      const [groups, members, allPortfolios, allEntities, rawDfs, rawFiItems, rawPrivInv, rawPeFs,
+              rawPromoterHoldings, rawIiflHoldings, rawCashHoldings, rawStfHoldings, rawRealEstate, insurancePolicies] = await Promise.all([
         storage.getFamilyGroups(tenantId),
         storage.getFamilyGroupMembers(tenantId),
         storage.getPortfolios(undefined, tenantId),
@@ -17283,6 +17346,18 @@ Respond with ONLY valid JSON:
         storage.getEquityLineHoldings("STF", undefined, tenantId),
         storage.getRealEstateProperties(undefined, tenantId),
         storage.getInsurancePolicies(undefined, tenantId),
+      ]);
+      const [dfs, fiItems, privInv, peFs, promoterHoldings, iiflHoldings,
+        cashHoldings, stfHoldings, realEstate] = await Promise.all([
+        overlayHoldingRead(req, tenantId, "debt_fund", rawDfs),
+        overlayHoldingRead(req, tenantId, "fixed_income", rawFiItems),
+        overlayHoldingRead(req, tenantId, "private_investment", rawPrivInv),
+        overlayHoldingRead(req, tenantId, "private_equity", rawPeFs),
+        overlayHoldingRead(req, tenantId, "equity_line", rawPromoterHoldings),
+        overlayHoldingRead(req, tenantId, "equity_line", rawIiflHoldings),
+        overlayHoldingRead(req, tenantId, "equity_line", rawCashHoldings),
+        overlayHoldingRead(req, tenantId, "equity_line", rawStfHoldings),
+        overlayHoldingRead(req, tenantId, "real_estate", rawRealEstate),
       ]);
 
       // entityId → entity name lookup

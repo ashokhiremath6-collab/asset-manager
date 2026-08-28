@@ -1,0 +1,351 @@
+import type { Express, Request, Response } from "express";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import {
+  debtFunds,
+  entities,
+  equityHoldings,
+  equityLineHoldings,
+  fixedIncomeHoldings,
+  holdingCorrections,
+  portfolios,
+  privateEquityFunds,
+  privateInvestments,
+  realEstateProperties,
+  snapshots,
+  tradeTransactions,
+} from "@shared/schema";
+import { resolveActiveTenantId, checkTenantRole, withTenantDbContext } from "./tenantContext";
+import { purchaseDateValidationError } from "./purchase-date-validation";
+
+type Family =
+  | "equity_holding"
+  | "equity_line"
+  | "real_estate"
+  | "private_investment"
+  | "private_equity"
+  | "fixed_income"
+  | "debt_fund";
+
+type Adapter = {
+  table: any;
+  editable: readonly string[];
+  sourceKind: (row: Record<string, unknown>) => "IMPORTED" | "MANUAL";
+  tenantRecord: (tx: any, id: string, tenantId: string) => Promise<Record<string, any> | undefined>;
+};
+
+const directTenantRecord = (table: any) =>
+  async (tx: any, id: string, tenantId: string) => {
+    const [row] = await tx.select().from(table).where(and(eq(table.id, id), eq(table.tenantId, tenantId))).limit(1);
+    return row;
+  };
+
+const importedWhenSource = (row: Record<string, unknown>) =>
+  typeof row.source === "string" && row.source.trim().toLowerCase() === "manual"
+    ? "MANUAL" as const
+    : "IMPORTED" as const;
+
+// Families whose legacy import rows do not retain a source discriminator are
+// deliberately treated as imported. An overlay is safer than falsifying an
+// unknown source row; new manual records with a reliable source can use DIRECT.
+const conservativeImported = () => "IMPORTED" as const;
+
+const adapters: Record<Family, Adapter> = {
+  equity_holding: {
+    table: equityHoldings,
+    editable: ["companyName", "entityId", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
+    sourceKind: conservativeImported,
+    tenantRecord: async (tx, id, tenantId) => {
+      const [row] = await tx.select({ holding: equityHoldings })
+        .from(equityHoldings)
+        .innerJoin(snapshots, eq(equityHoldings.snapshotId, snapshots.id))
+        .innerJoin(portfolios, eq(snapshots.portfolioId, portfolios.id))
+        .where(and(eq(equityHoldings.id, id), eq(portfolios.tenantId, tenantId)))
+        .limit(1);
+      return row?.holding;
+    },
+  },
+  equity_line: {
+    table: equityLineHoldings,
+    editable: ["name", "entityName", "quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue", "irrPct", "purchaseDate", "notes"],
+    sourceKind: importedWhenSource,
+    tenantRecord: directTenantRecord(equityLineHoldings),
+  },
+  real_estate: {
+    table: realEstateProperties,
+    editable: ["propertyName", "propertyType", "address", "city", "purchasePrice", "currentValue", "purchaseDate", "area", "ownership", "rentalIncome", "loanOutstanding", "status", "notes"],
+    sourceKind: importedWhenSource,
+    tenantRecord: directTenantRecord(realEstateProperties),
+  },
+  private_investment: {
+    table: privateInvestments,
+    editable: ["companyName", "entityId", "sector", "stage", "instrumentType", "investmentDate", "amountInvested", "currentValuation", "stakePct", "currency", "status", "notes"],
+    sourceKind: conservativeImported,
+    tenantRecord: directTenantRecord(privateInvestments),
+  },
+  private_equity: {
+    table: privateEquityFunds,
+    editable: ["fundName", "entityId", "fundManager", "strategy", "vintageYear", "committedCapital", "calledCapital", "distributions", "nav", "currency", "status", "investmentDate", "maturityDate", "notes"],
+    sourceKind: conservativeImported,
+    tenantRecord: directTenantRecord(privateEquityFunds),
+  },
+  fixed_income: {
+    table: fixedIncomeHoldings,
+    editable: ["instrumentName", "entityId", "instrumentType", "quantity", "faceValuePerUnit", "purchasePrice", "purchaseDate", "currentValue", "couponRate", "maturityDate", "issuer", "creditRating", "interestFrequency", "notes"],
+    sourceKind: conservativeImported,
+    tenantRecord: directTenantRecord(fixedIncomeHoldings),
+  },
+  debt_fund: {
+    table: debtFunds,
+    editable: ["fundName", "entityId", "investedAmount", "currentValue", "units", "nav", "purchaseDate", "notes"],
+    sourceKind: conservativeImported,
+    tenantRecord: directTenantRecord(debtFunds),
+  },
+};
+
+export function applyHoldingCorrectionOverlay(
+  source: Record<string, unknown>,
+  corrections: Array<{ afterValues: unknown }>,
+): Record<string, unknown> {
+  return corrections.reduce((value, correction) => ({
+    ...value,
+    ...(correction.afterValues && typeof correction.afterValues === "object" ? correction.afterValues : {}),
+  }), { ...source });
+}
+
+export function validateHoldingChanges(editable: readonly string[], input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("changes must be an object");
+  const entries = Object.entries(input);
+  if (!entries.length) throw new Error("At least one corrected field is required");
+  const unknown = entries.find(([key]) => !editable.includes(key));
+  if (unknown) throw new Error(`Field '${unknown[0]}' is not editable`);
+  const nonnegativeFields = new Set([
+    "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue",
+    "purchasePrice", "rentalIncome", "loanOutstanding", "amountInvested",
+    "currentValuation", "stakePct", "committedCapital", "calledCapital",
+    "distributions", "nav", "faceValuePerUnit", "investedAmount", "units",
+  ]);
+  const requiredNames = new Set(["companyName", "name", "propertyName", "fundName", "instrumentName"]);
+  for (const [key, value] of entries) {
+    if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${key} must be finite`);
+    if (typeof value === "number" && nonnegativeFields.has(key) && value < 0) {
+      throw new Error(`${key} must not be negative`);
+    }
+    if (typeof value === "string" && value.length > 2000) throw new Error(`${key} is too long`);
+    if (requiredNames.has(key) && (typeof value !== "string" || !value.trim())) {
+      throw new Error(`${key} cannot be empty`);
+    }
+    if ((key === "purchaseDate" || key === "investmentDate") && value != null) {
+      const dateError = purchaseDateValidationError(value);
+      if (dateError) throw new Error(dateError.replace(/^Purchase date/, key));
+    }
+    if (value !== null && !["string", "number", "boolean"].includes(typeof value)) {
+      throw new Error(`${key} has an invalid value`);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+const requestSchema = z.object({
+  expectedVersion: z.number().int().nonnegative(),
+  reason: z.string().trim().min(3).max(1000),
+  changes: z.record(z.unknown()),
+}).strict();
+
+const familyOf = (value: string): Family | null =>
+  Object.prototype.hasOwnProperty.call(adapters, value) ? value as Family : null;
+
+// Legacy update endpoints cannot prove provenance for several older tables.
+// Only rows with an explicit, trustworthy manual marker may still use them;
+// every ambiguous or imported row must use the correction endpoint.
+export function canLegacyDirectHoldingUpdate(family: Family, row: Record<string, unknown>): boolean {
+  return adapters[family].sourceKind(row) === "MANUAL";
+}
+
+async function correctionsFor(tx: any, tenantId: string, family: Family, holdingId: string) {
+  return tx.select().from(holdingCorrections)
+    .where(and(
+      eq(holdingCorrections.tenantId, tenantId),
+      eq(holdingCorrections.holdingFamily, family),
+      eq(holdingCorrections.holdingId, holdingId),
+    ))
+    .orderBy(holdingCorrections.version);
+}
+
+export async function overlayHoldingRows(
+  tx: any,
+  tenantId: string,
+  family: Family,
+  rows: Array<Record<string, any>>,
+): Promise<Array<Record<string, any>>> {
+  if (!rows.length) return rows;
+  const history = await tx.select().from(holdingCorrections)
+    .where(and(
+      eq(holdingCorrections.tenantId, tenantId),
+      eq(holdingCorrections.holdingFamily, family),
+      inArray(holdingCorrections.holdingId, rows.map(row => row.id)),
+    ))
+    .orderBy(holdingCorrections.version);
+  const byHolding = new Map<string, typeof history>();
+  for (const correction of history) {
+    const list = byHolding.get(correction.holdingId) || [];
+    list.push(correction);
+    byHolding.set(correction.holdingId, list);
+  }
+  return rows.map(sourceValues => {
+    const corrections = byHolding.get(sourceValues.id) || [];
+    if (!corrections.length) return sourceValues;
+    const latest = corrections[corrections.length - 1];
+    return {
+      ...applyHoldingCorrectionOverlay(sourceValues, corrections),
+      correction: {
+        version: latest.version,
+        mode: latest.correctionMode,
+        correctedAt: latest.createdAt,
+        sourceValues,
+      },
+    };
+  });
+}
+
+export function registerHoldingCorrectionRoutes(app: Express) {
+  app.get("/api/holding-corrections/transaction-derived/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    res.json({
+      holdingId: String(req.params.id),
+      sourceKind: "TRANSACTION_DERIVED",
+      canDirectEdit: false,
+      correctionEndpoint: `/api/trade-transactions/${String(req.params.id)}`,
+    });
+  });
+  app.get("/api/holding-corrections/aggregate/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    res.json({
+      holdingId: String(req.params.id),
+      sourceKind: "AGGREGATE",
+      canDirectEdit: false,
+      message: "Aggregate rows are read-only; correct an underlying constituent holding",
+    });
+  });
+
+  app.get("/api/holding-corrections/:family/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const family = familyOf(String(req.params.family));
+    if (!family) { res.status(404).json({ message: "Unsupported holding family" }); return; }
+    const userId = (req.user as any).id as string;
+    const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+      const source = await adapters[family].tenantRecord(tx, String(req.params.id), tenantId);
+      if (!source) return null;
+      const corrections = await correctionsFor(tx, tenantId, family, source.id);
+      return {
+        family,
+        holdingId: source.id,
+        sourceKind: adapters[family].sourceKind(source),
+        correctionMode: adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY",
+        version: corrections.length ? corrections[corrections.length - 1].version : 0,
+        editableFields: adapters[family].editable,
+        sourceValues: source,
+        effectiveValues: applyHoldingCorrectionOverlay(source, corrections),
+        corrections,
+      };
+    });
+    if (!result) { res.status(404).json({ message: "Holding not found" }); return; }
+    res.json(result);
+  });
+
+  // Positions projected from a ledger intentionally have no overwrite API.
+  // Keep this route before the generic family route.
+  app.post("/api/holding-corrections/transaction-derived/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    res.status(409).json({
+      message: "Transaction-derived holdings cannot be overwritten; correct the underlying ledger transaction",
+      correctionEndpoint: `/api/trade-transactions/${String(req.params.id)}`,
+    });
+  });
+
+  app.post("/api/holding-corrections/:family/:id", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const family = familyOf(String(req.params.family));
+    if (!family) { res.status(404).json({ message: "Unsupported holding family" }); return; }
+    const parsed = requestSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid correction" }); return; }
+    let changes: Record<string, unknown>;
+    try { changes = validateHoldingChanges(adapters[family].editable, parsed.data.changes); }
+    catch (error: any) { res.status(400).json({ message: error.message }); return; }
+    const userId = (req.user as any).id as string;
+    try {
+      const result = await withTenantDbContext(userId, tenantId, async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"holding-correction:" + tenantId + ":" + family + ":" + String(req.params.id)}))`);
+        const source = await adapters[family].tenantRecord(tx, String(req.params.id), tenantId);
+        if (!source) return null;
+        if (family === "equity_holding" || family === "equity_line") {
+          const [ledgerRow] = await tx.select({ id: tradeTransactions.id }).from(tradeTransactions)
+            .where(and(
+              eq(tradeTransactions.tenantId, tenantId),
+              eq(tradeTransactions.appliedHoldingId, source.id),
+            ))
+            .limit(1);
+          if (ledgerRow) {
+            throw new CorrectionInputError(
+              "Transaction-derived holdings cannot be overwritten; correct the underlying ledger transaction",
+              409,
+              `/api/trade-transactions/${ledgerRow.id}`,
+            );
+          }
+        }
+        if ("entityId" in changes && changes.entityId !== null) {
+          if (typeof changes.entityId !== "string") throw new CorrectionInputError("entityId must be a string or null");
+          const [entity] = await tx.select({ id: entities.id }).from(entities)
+            .where(and(eq(entities.id, changes.entityId), eq(entities.tenantId, tenantId))).limit(1);
+          if (!entity) throw new CorrectionInputError("Invalid entity for this workspace");
+        }
+        const history = await correctionsFor(tx, tenantId, family, source.id);
+        const version = history.length ? history[history.length - 1].version : 0;
+        if (version !== parsed.data.expectedVersion) {
+          return { conflict: true as const, version };
+        }
+        const before = applyHoldingCorrectionOverlay(source, history);
+        const after = { ...before, ...changes };
+        const mode = adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
+        if (mode === "DIRECT") {
+          await tx.update(adapters[family].table).set(changes).where(eq(adapters[family].table.id, source.id));
+        }
+        const [correction] = await tx.insert(holdingCorrections).values({
+          tenantId,
+          holdingFamily: family,
+          holdingId: source.id,
+          correctionMode: mode,
+          version: version + 1,
+          beforeValues: before,
+          // Persist only the reviewed delta. Replaying a copied full row would
+          // mask legitimate source changes made later (for example, a new
+          // ledger-backed trade that changes quantity or value).
+          afterValues: changes,
+          reason: parsed.data.reason,
+          actorUserId: userId,
+        }).returning();
+        return { conflict: false as const, correction, effectiveValues: after, sourceValues: source };
+      });
+      if (!result) { res.status(404).json({ message: "Holding not found" }); return; }
+      if (result.conflict) {
+        res.status(409).json({ message: "Holding was corrected by another user", currentVersion: result.version });
+        return;
+      }
+      res.status(201).json(result);
+    } catch (error: any) {
+      if (error instanceof CorrectionInputError) {
+        res.status(error.status).json({ message: error.message, correctionEndpoint: error.correctionEndpoint });
+        return;
+      }
+      res.status(500).json({ message: error.message || "Correction failed" });
+    }
+  });
+}
+
+class CorrectionInputError extends Error {
+  constructor(message: string, readonly status = 400, readonly correctionEndpoint?: string) {
+    super(message);
+  }
+}

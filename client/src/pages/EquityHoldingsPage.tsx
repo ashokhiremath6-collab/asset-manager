@@ -272,10 +272,10 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
           <CardContent className="p-0">
             <ChevronHoldingsTable
               testIdPrefix="eh"
-              purchaseDateEndpoint={(id) => `${config.apiBase}/${id}`}
-              purchaseDateMethod="PUT"
-              deleteEndpoint={(id) => `${config.apiBase}/${id}`}
               editEndpoint={(id) => `${config.apiBase}/${id}`}
+              editMethod="POST"
+              correctionFamily="equity_line"
+              editNotice="This holding is corrected through an append-only source record. The imported row remains unchanged; corrected values can change balances, returns, and totals."
               editFields={[{ key: "name", apiKey: "name" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irrPct" }]}
               simpleColumns={isBankCash ? "nameCurrent" : undefined}
               rows={holdings.map((h): ChevronRow => ({
@@ -350,32 +350,7 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                         </div>
                       </div>
                       <div className="flex gap-1 justify-end">
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7" data-testid={`button-edit-${h.id}`}>
-                              <Edit2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="max-w-lg">
-                            <DialogHeader>
-                              <DialogTitle>Edit Holding</DialogTitle>
-                            </DialogHeader>
-                            <HoldingForm
-                              config={config}
-                              holding={h}
-                              onSave={() => queryClient.invalidateQueries({ queryKey: [config.queryKey] })}
-                            />
-                          </DialogContent>
-                        </Dialog>
-                        <DeleteActionMenu
-                          itemLabel={config.itemLabel}
-                          triggerLabel={`${h.name} actions`}
-                          triggerTestId={`button-actions-${h.id}`}
-                          menuItemTestId={`button-delete-${h.id}`}
-                          onDelete={() => {
-                            if (confirm(`Delete "${h.name}"?`)) deleteMutation.mutate(h.id);
-                          }}
-                        />
+                        <span className="text-[11px] text-muted-foreground">Use source correction</span>
                       </div>
                     </div>
                   </div>

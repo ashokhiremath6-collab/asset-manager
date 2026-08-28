@@ -560,11 +560,7 @@ export default function PMS() {
                 entityName: pms.entityName || null,
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
-              purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
-              deleteEndpoint={(id) => `/api/portfolios/${id}`}
-              editEndpoint={(id) => `/api/portfolios/${id}`}
-              editFields={[{ key: "name", apiKey: "name", label: "Portfolio Name" }]}
-              deleteConfirmText="This permanently removes this PMS portfolio and all its statements. This action cannot be undone."
+              editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."
               purchaseDateLabel="Date of Inception"
               hideColumns={["quantity", "avgCost", "marketPrice"]}
             />
@@ -658,19 +654,6 @@ export default function PMS() {
                       {/* Actions */}
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
-                          <DeleteActionMenu
-                            itemLabel="portfolio"
-                            onDelete={() => setConfirmDeleteId(pms.id)}
-                            triggerTestId={`button-delete-pms-${pms.id}`}
-                          />
-                          <button
-                            onClick={e => { e.stopPropagation(); setEditEntityPms(pms); setEditEntityId(pms.entityId || ""); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
-                            data-testid={`button-edit-entity-pms-${pms.id}`}
-                            title="Change entity"
-                          >
-                            <Pencil className="size-3.5" />
-                          </button>
                           <button
                             onClick={e => { e.stopPropagation(); setStatementPms(pms); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"

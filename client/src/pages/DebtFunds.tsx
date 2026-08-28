@@ -579,7 +579,6 @@ export default function DebtFunds() {
         YTM: f.ytm, "Expense Ratio": f.expenseRatio, "Exit Load": f.exitLoad, Notes: f.notes,
       },
       detailActions: [
-        { label: "Edit", onClick: () => openEdit(f) },
         { label: "Redeem", onClick: () => setRedeemFund(f) },
       ],
     };
@@ -894,7 +893,7 @@ export default function DebtFunds() {
               {viewMode === "chevron" ? (
                 <Card>
                   <CardContent className="p-0">
-                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} deleteEndpoint={(id) => `/api/debt-funds/${id}`} editEndpoint={(id) => `/api/debt-funds/${id}`} editFields={[{ key: "name", apiKey: "fundName" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                    <ChevronHoldingsTable testIdPrefix="df" rows={chevronRows} editEndpoint={(id) => `/api/debt-funds/${id}`} editMethod="POST" correctionFamily="debt_fund" editNotice="This imported holding is corrected as an immutable overlay. The source statement is retained and downstream value and return calculations will refresh." editFields={[{ key: "name", apiKey: "fundName" }, { key: "quantity", apiKey: "units", label: "Units" }, { key: "purchaseValue", apiKey: "investedAmount", label: "Invested Amount" }, { key: "currentValue", apiKey: "currentValue" }]} />
                   </CardContent>
                 </Card>
               ) : (
@@ -977,23 +976,12 @@ export default function DebtFunds() {
                                   data-testid={`button-refresh-${f.id}`}>
                                   {populatingId === f.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                                 </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7"
-                                  onClick={() => openEdit(f)}
-                                  data-testid={`button-edit-${f.id}`}>
-                                  <Pencil className="h-3 w-3" />
-                                </Button>
                                 <Button size="sm" variant="outline" className="h-7 px-2 text-xs"
                                   onClick={() => setRedeemFund(f)}
                                   data-testid={`button-redeem-${f.id}`}>
                                   Redeem
                                 </Button>
-                                <DeleteActionMenu
-                                  itemLabel="fund"
-                                  triggerLabel={`${f.fundName} actions`}
-                                  triggerTestId={`button-actions-${f.id}`}
-                                  menuItemTestId={`button-delete-${f.id}`}
-                                  onDelete={() => setDeleteId(f.id)}
-                                />
+                                <span className="text-[11px] text-muted-foreground">Use source correction</span>
                               </div>
                             </TableCell>
                           </TableRow>

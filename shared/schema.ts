@@ -1566,6 +1566,32 @@ export const insertAuditLogSchema = createInsertSchema(auditLogs).omit({ id: tru
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = z.infer<typeof insertAuditLogSchema>;
 
+// ─── Holding Corrections ───────────────────────────────────────────────
+// Immutable correction history shared by holding families. Imported and
+// snapshot-backed rows are never updated: their effective values are obtained
+// by overlaying the latest correction. Manual rows may be updated in place,
+// but the same append-only record preserves their exact before/after state.
+export const holdingCorrections = pgTable("holding_corrections", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  holdingFamily: text("holding_family").notNull(),
+  holdingId: varchar("holding_id").notNull(),
+  correctionMode: text("correction_mode").notNull(), // OVERLAY | DIRECT
+  version: integer("version").notNull(),
+  beforeValues: jsonb("before_values").$type<Record<string, unknown>>().notNull(),
+  afterValues: jsonb("after_values").$type<Record<string, unknown>>().notNull(),
+  reason: text("reason").notNull(),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_holding_corrections_version").on(t.tenantId, t.holdingFamily, t.holdingId, t.version),
+  index("idx_holding_corrections_lookup").on(t.tenantId, t.holdingFamily, t.holdingId, t.createdAt),
+]);
+
+export const insertHoldingCorrectionSchema = createInsertSchema(holdingCorrections).omit({ id: true, createdAt: true });
+export type HoldingCorrection = typeof holdingCorrections.$inferSelect;
+export type InsertHoldingCorrection = z.infer<typeof insertHoldingCorrectionSchema>;
+
 // ─── SIF (Specialised Investment Fund) — Global Reference Data ──────────
 // Phase 2: public/global reference layer. NO tenant_id on any of these tables.
 // Reads are open to all logged-in users. Writes require system-admin

@@ -328,7 +328,7 @@ export default function FixedIncome() {
         "Maturity Date": formatAssetDate((h as any).maturityDate),
         Notes: (h as any).notes,
       },
-      detailActions: [{ label: "Edit", onClick: () => startEdit(h) }],
+      detailActions: [],
     };
   });
 
@@ -583,7 +583,7 @@ export default function FixedIncome() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} purchaseDateEndpoint={(id) => `/api/fixed-income/${id}`} deleteEndpoint={(id) => `/api/fixed-income/${id}`} editEndpoint={(id) => `/api/fixed-income/${id}`} editFields={[{ key: "name", apiKey: "instrumentName" }, { key: "quantity", apiKey: "quantity" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="fi" rows={chevronRows} editEndpoint={(id) => `/api/fixed-income/${id}`} editMethod="POST" correctionFamily="fixed_income" editNotice="This imported holding is corrected as an immutable overlay. The source statement is retained and downstream value and return calculations will refresh." editFields={[{ key: "name", apiKey: "instrumentName" }, { key: "quantity", apiKey: "quantity" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (
@@ -652,18 +652,7 @@ export default function FixedIncome() {
                             </td>
                             <td className="p-2 text-right font-semibold"><AmountWithTooltip value={h.currentValue} display={fmtINR(h.currentValue)} /></td>
                             <td className="p-2">
-                              <div className="flex items-center gap-1">
-                                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEdit(h)} data-testid={`button-edit-fi-${h.id}`}>
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                                <DeleteActionMenu
-                                  itemLabel="holding"
-                                  triggerLabel={`${h.instrumentName} actions`}
-                                  triggerTestId={`button-actions-fi-${h.id}`}
-                                  menuItemTestId={`button-delete-fi-${h.id}`}
-                                  onDelete={() => { if (confirm("Delete this holding?")) deleteMut.mutate(h.id); }}
-                                />
-                              </div>
+                              <span className="text-[11px] text-muted-foreground">Use source correction</span>
                             </td>
                           </tr>
                         ))}

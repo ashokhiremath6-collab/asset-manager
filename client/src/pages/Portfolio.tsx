@@ -245,19 +245,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const fmtPct = (v: number | null | undefined, sign = true) =>
     v != null ? `${sign && v >= 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
 
-  const updateHoldingEntityMut = useMutation({
-    mutationFn: ({ id, entityId }: { id: string; entityId: string | null }) =>
-      api.updateHolding(id, { entityId }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["holdings", activeSnapshotId] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      toast({ title: "Entity updated" });
-    },
-    onError: () => {
-      toast({ title: "Could not update entity", description: "You may not have permission to edit this portfolio.", variant: "destructive" });
-    },
-  });
-
   const backfillDatesMut = useMutation({
     mutationFn: async () => {
       const res = await fetch(`/api/snapshots/${activeSnapshotId}/backfill-purchase-dates`, {
@@ -704,10 +691,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 <CardContent className="p-0">
                   <ChevronHoldingsTable
                     testIdPrefix="de"
-                    purchaseDateEndpoint={(id) => `/api/holdings/${id}`}
-                    deleteEndpoint={(id) => `/api/holdings/${id}`}
                     editEndpoint={(id) => `/api/holdings/${id}`}
-                    editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irr" }]}
+                    correctionFamily="equity_holding"
+                    editFields={[{ key: "name", apiKey: "companyName" }, { key: "purchaseDate", apiKey: "purchaseDate" }, { key: "quantity", apiKey: "quantity" }, { key: "avgCost", apiKey: "avgCost" }, { key: "marketPrice", apiKey: "marketPrice" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }]}
+                    editNotice="This row came from an imported portfolio snapshot. Saving records a correction against that source row; it does not silently rewrite the imported statement. Returns, allocation, and any consolidated view will refresh."
+                    editSaveLabel="Record correction"
                     rows={displayedHoldings.map((h: any): ChevronRow => ({
                       id: h.id,
                       name: h.companyName,
@@ -725,6 +713,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       gainValue: h.gainValue ?? null,
                       gainPct: h.gainPct ?? null,
                       currency: portfolioCurrency,
+                      provenance: `${h.sourceName || activeSnapshot?.sourceName || "Imported statement"}${h.snapshotDate || activeSnapshot?.asOfDate ? ` · as of ${formatAssetDate(h.snapshotDate || activeSnapshot?.asOfDate)}` : ""}`,
+                      editDisabledReason: h.isAggregate || h.aggregateOnly || h.sourceHoldingIds?.length > 1
+                        ? "This is an aggregate view. Edit an underlying source holding to preserve the statement trail."
+                        : null,
                       onClick: (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
                         ? undefined
                         : () => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`),
@@ -817,26 +809,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                               </TableCell>
                               {showEntityColumn && (
                                 <TableCell className="whitespace-nowrap">
-                                  {entityChoices.length > 0 ? (
-                                    <Select
-                                      value={h.entityId || "none"}
-                                      onValueChange={(val) =>
-                                        updateHoldingEntityMut.mutate({ id: h.id, entityId: val === "none" ? null : val })
-                                      }
-                                    >
-                                      <SelectTrigger className="h-7 w-[160px] text-xs" data-testid={`select-entity-${h.id}`}>
-                                        <SelectValue placeholder="Unassigned" />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value="none">Unassigned</SelectItem>
-                                        {entityChoices.map((e) => (
-                                          <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  ) : (
-                                    <span className="text-xs text-muted-foreground">{h.entityName || "—"}</span>
-                                  )}
+                                  <span className="text-xs text-muted-foreground">{h.entityName || "—"}</span>
                                 </TableCell>
                               )}
                               <TableCell className="whitespace-nowrap">

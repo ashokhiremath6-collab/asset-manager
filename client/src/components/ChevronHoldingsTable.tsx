@@ -61,6 +61,10 @@ export interface ChevronRow {
   detailActions?: Array<{ label: string; onClick: () => void }>;
   /** Compact actions rendered directly on the holding row. */
   rowActions?: Array<{ label: string; onClick: () => void }>;
+  /** Identifies the record behind this row so edits can be reviewed responsibly. */
+  provenance?: string | null;
+  /** Aggregate and ledger-derived rows expose their correction path rather than a misleading edit action. */
+  editDisabledReason?: string | null;
 }
 
 function fmtMoney(val: number, cur?: string | null) {
@@ -148,6 +152,12 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
             </div>
           )}
         </DialogHeader>
+        {(row.provenance || row.editDisabledReason) && (
+          <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            {row.provenance && <p><span className="font-medium text-foreground">Record source:</span> {row.provenance}</p>}
+            {row.editDisabledReason && <p className={row.provenance ? "mt-1" : ""}>{row.editDisabledReason}</p>}
+          </div>
+        )}
         <div className="divide-y divide-border text-sm">
           {fields.map(([label, value]) => (
             <div key={label} className="flex items-baseline justify-between gap-4 py-2">
@@ -279,12 +289,15 @@ const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; nume
 };
 
 /** Generic edit dialog: pre-fills from the row, PATCHes only changed fields. */
-function EditRowDialog({ row, fields, endpoint, method, onClose }: {
+function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLabel = "Save correction", correctionFamily }: {
   row: ChevronRow;
   fields: ChevronEditField[];
   endpoint: (id: string) => string;
-  method: "PATCH" | "PUT";
+  method: "PATCH" | "PUT" | "POST";
   onClose: () => void;
+  notice?: string;
+  saveLabel?: string;
+  correctionFamily?: string;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -297,8 +310,20 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
     return m;
   }, [row, fields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
+  const [reason, setReason] = useState("");
+  const { data: correctionState } = useQuery<{ version: number }>({
+    queryKey: ["holding-correction", correctionFamily, row.id],
+    queryFn: async () => (await apiRequest("GET", `/api/holding-corrections/${correctionFamily}/${row.id}`)).json(),
+    enabled: !!correctionFamily,
+  });
   const saveMut = useMutation({
-    mutationFn: async (body: Record<string, any>) => (await apiRequest(method, endpoint(row.id), body)).json(),
+    mutationFn: async (body: Record<string, any>) => {
+      const url = correctionFamily ? `/api/holding-corrections/${correctionFamily}/${row.id}` : endpoint(row.id);
+      const payload = correctionFamily
+        ? { expectedVersion: correctionState?.version ?? 0, reason: reason.trim(), changes: body }
+        : body;
+      return (await apiRequest(correctionFamily ? "POST" : method, url, payload)).json();
+    },
     onSuccess: () => {
       toast({ title: "Changes saved" });
       queryClient.invalidateQueries();
@@ -340,14 +365,21 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
       }
     }
     if (Object.keys(body).length === 0) { onClose(); return; }
+    if (correctionFamily && reason.trim().length < 3) {
+      toast({ title: "Add a correction reason", description: "Record why this source value needs to change.", variant: "destructive" });
+      return;
+    }
     saveMut.mutate(body);
   };
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-md" data-testid="dialog-edit-holding">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto" data-testid="dialog-edit-holding">
         <DialogHeader>
-          <DialogTitle className="pr-6 leading-snug">Edit “{row.name}”</DialogTitle>
+          <DialogTitle className="pr-6 leading-snug">Correct “{row.name}”</DialogTitle>
         </DialogHeader>
+        <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <span className="font-medium text-foreground">Audit note.</span> {notice || "Only changed values are submitted. This correction is retained with the source record and may update valuations, returns, and allocation totals."}
+        </div>
         <div className="space-y-3">
           {fields.map((f) => {
             const def = EDIT_FIELD_DEFAULTS[f.key];
@@ -366,11 +398,17 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
               </div>
             );
           })}
+          {correctionFamily && (
+            <div>
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">Correction reason</div>
+              <Input value={reason} onChange={(e) => setReason(e.target.value)} className="h-8 text-sm" placeholder="e.g. Statement value transcribed incorrectly" data-testid="input-correction-reason" maxLength={1000} />
+            </div>
+          )}
         </div>
         <div className="flex justify-end gap-2 mt-2">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
           <Button size="sm" disabled={saveMut.isPending} onClick={save} data-testid="button-save-edit">
-            {saveMut.isPending ? "Saving…" : "Save"}
+            {saveMut.isPending ? "Saving…" : saveLabel}
           </Button>
         </div>
       </DialogContent>
@@ -378,7 +416,7 @@ function EditRowDialog({ row, fields, endpoint, method, onClose }: {
   );
 }
 
-export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
+export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseDateEndpoint, purchaseDateMethod = "PATCH", deleteEndpoint, deleteConfirmText, editEndpoint, editFields, editMethod = "PATCH", editNotice, editSaveLabel, correctionFamily, hideColumns, rowSort = "value", purchaseDateLabel = "Purchase Date", simpleColumns }: {
   rows: ChevronRow[];
   testIdPrefix?: string;
   /** Header label for the purchase-date column (e.g. "Date of Inception" for PMS). */
@@ -406,7 +444,12 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
   /** Which row fields are editable and the backing table's field names. */
   editFields?: ChevronEditField[];
   /** HTTP method for saving edits (real estate uses PUT). */
-  editMethod?: "PATCH" | "PUT";
+  editMethod?: "PATCH" | "PUT" | "POST";
+  /** Explains provenance and downstream impact in the shared correction dialog. */
+  editNotice?: string;
+  editSaveLabel?: string;
+  /** Generic append-only correction family, e.g. `equity_holding`. */
+  correctionFamily?: string;
   /** Columns that don't apply to this page (e.g. PMS mandates have no quantity/price). */
   hideColumns?: Array<"quantity" | "avgCost" | "marketPrice">;
   /** Row order within each section: descending current value (default) or alphabetical by name. */
@@ -614,7 +657,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           row={detailRow}
           onClose={() => setDetailRow(null)}
           purchaseDateLabel={purchaseDateLabel}
-          onEdit={editable ? (r) => setEditRow(r) : undefined}
+          onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
           onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
         />
         {editRow && editEndpoint && editFields && (
@@ -623,6 +666,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
             fields={editFields}
             endpoint={editEndpoint}
             method={editMethod}
+            notice={editNotice}
+            saveLabel={editSaveLabel}
+            correctionFamily={correctionFamily}
             onClose={() => setEditRow(null)}
           />
         )}
@@ -845,7 +891,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                {editable && (
+                                {editable && !h.editDisabledReason && (
                                   <DropdownMenuItem
                                     onClick={() => setEditRow(h)}
                                     data-testid={`menuitem-${testIdPrefix}-edit-${h.id}`}
@@ -900,7 +946,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
         row={detailRow}
         onClose={() => setDetailRow(null)}
         purchaseDateLabel={purchaseDateLabel}
-        onEdit={editable ? (r) => setEditRow(r) : undefined}
+          onEdit={editable && !detailRow?.editDisabledReason ? (r) => setEditRow(r) : undefined}
         onDelete={deletable ? (r) => setDeleteRow(r) : undefined}
       />
       {editRow && editable && (
@@ -910,6 +956,9 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           fields={editFields!}
           endpoint={editEndpoint!}
           method={editMethod}
+          notice={editNotice}
+          saveLabel={editSaveLabel}
+          correctionFamily={correctionFamily}
           onClose={() => setEditRow(null)}
         />
       )}

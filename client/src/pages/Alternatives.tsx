@@ -517,9 +517,6 @@ export default function Alternatives() {
             <ChevronHoldingsTable
               testIdPrefix="alt"
               purchaseDateEndpoint={(id) => `/api/portfolios/${id}`}
-              deleteEndpoint={(id) => `/api/portfolios/${id}`}
-              editEndpoint={(id) => `/api/portfolios/${id}`}
-              editFields={[{ key: "name", apiKey: "name", label: "Portfolio Name" }]}
               deleteConfirmText="This permanently removes this portfolio and all its statements. This action cannot be undone."
               rows={filtered.map((alt): ChevronRow => ({
                 id: alt.id,
@@ -624,19 +621,7 @@ export default function Alternatives() {
 
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
-                          <DeleteActionMenu
-                            itemLabel="investment"
-                            onDelete={() => setConfirmDeleteId(alt.id)}
-                            triggerTestId={`button-delete-alternative-${alt.id}`}
-                          />
-                          <button
-                            onClick={e => { e.stopPropagation(); setEditEntityAlt(alt); setEditEntityId(alt.entityId || ""); }}
-                            className="p-1.5 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
-                            data-testid={`button-edit-entity-alternative-${alt.id}`}
-                            title="Change entity"
-                          >
-                            <Pencil className="size-3.5" />
-                          </button>
+                           <span className="text-[11px] text-muted-foreground">Constituent source required</span>
                           <button
                             onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"

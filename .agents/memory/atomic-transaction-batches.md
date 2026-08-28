@@ -20,3 +20,9 @@ Ledger edits and user-visible deletes are audited corrections, not destructive r
 **Why:** Directly mutating imported evidence breaks traceability, while allowing actions on stale ancestors can apply holding effects twice.
 
 **How to apply:** Resolve current heads from reversal/correction lineage on both client and server. Linked switch corrections must lock and update both legs atomically; dividend reversals stay unit-neutral and net their cash flow to zero.
+
+Imported-holding overlays must persist only the reviewed field delta, not a copied full effective row.
+
+**Why:** Replaying a full-row correction can mask a later legitimate import or ledger transaction by restoring stale quantity, cost, or value fields.
+
+**How to apply:** Keep complete before-state separately for audit, but compose only changed fields over the latest source row when calculating the effective holding.

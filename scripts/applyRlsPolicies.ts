@@ -545,6 +545,17 @@ async function apply() {
     }
     console.log("[rls] bank cash tables: 4 policies each, RLS enabled and forced");
 
+    // ── append-only holding corrections ────────────────────────────────────
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS holding_corrections_${operation}_policy ON holding_corrections`);
+    }
+    await client.query(`CREATE POLICY holding_corrections_select_policy ON holding_corrections FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY holding_corrections_insert_policy ON holding_corrections FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id() AND actor_user_id = current_app_user_id())`);
+    // Deliberately no UPDATE/DELETE policies: correction evidence is immutable.
+    await client.query(`ALTER TABLE holding_corrections ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE holding_corrections FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] holding_corrections: SELECT+INSERT policies applied, RLS enabled and forced");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

@@ -246,7 +246,8 @@ export default function MFConsolidated() {
                         <TableHead className="text-right cursor-pointer" onClick={() => toggleSort("purchaseValue")}>Purchase</TableHead>
                         <TableHead className="text-right cursor-pointer" onClick={() => toggleSort("currentValue")}>Value</TableHead>
                         <TableHead className="text-right cursor-pointer" onClick={() => toggleSort("gainPct")}>Gain (%)</TableHead>
-                        <TableHead className="text-right">Allocation</TableHead>
+                          <TableHead className="text-right">Allocation</TableHead>
+                          <TableHead className="text-right">Record</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -264,6 +265,11 @@ export default function MFConsolidated() {
                               {h.gainPct != null ? `${h.gainPct >= 0 ? "+" : ""}${h.gainPct.toFixed(2)}%` : "--"}
                             </TableCell>
                             <TableCell className="text-right text-sm">{alloc.toFixed(2)}%</TableCell>
+                            <TableCell className="text-right">
+                              <span className="text-[11px] text-muted-foreground whitespace-nowrap" title="Consolidated rows are calculated from source portfolios">
+                                Source portfolio required
+                              </span>
+                            </TableCell>
                           </TableRow>
                         );
                       })}

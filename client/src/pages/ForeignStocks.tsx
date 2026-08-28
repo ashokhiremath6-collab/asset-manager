@@ -550,7 +550,7 @@ export default function ForeignStocks() {
             {holdingsLoading ? (
               <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
             ) : (
-              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} deleteEndpoint={(id) => `/api/holdings/${id}`} editEndpoint={(id) => `/api/holdings/${id}`} editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irr" }]} />
+              <ChevronHoldingsTable rows={chevronRows} testIdPrefix="lrs" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
             )}
           </CardContent>
         </Card>
@@ -604,14 +604,7 @@ function ForeignCard({ portfolio, onDelete }: { portfolio: any; onDelete: () => 
               {portfolio.manager && <p className="text-[10px] text-muted-foreground/70">{portfolio.manager}</p>}
             </div>
           </div>
-          <DeleteActionMenu
-            itemLabel="portfolio"
-            triggerLabel="Portfolio actions"
-            triggerTestId={`button-actions-foreign-${portfolio.id}`}
-            menuItemTestId={`button-delete-foreign-${portfolio.id}`}
-            onDelete={onDelete}
-            className="opacity-0 group-hover:opacity-100 transition-opacity"
-          />
+          <span className="text-[11px] text-muted-foreground">Use source correction</span>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">

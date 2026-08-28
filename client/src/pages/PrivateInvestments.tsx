@@ -793,13 +793,15 @@ export default function PrivateInvestments() {
                   gainPct: gp,
                   currency: inv.currency || "INR",
                   entityName: inv.entityId ? entityMap[inv.entityId] || null : null,
-                  detailActions: [{ label: "Edit", onClick: () => openEdit(inv) }],
+                  detailActions: [],
                 };
               })}
-              purchaseDateEndpoint={(id) => `/api/private-investments/${id}`}
-              deleteEndpoint={(id) => `/api/private-investments/${id}`}
-              editEndpoint={(id) => `/api/private-investments/${id}`}
-              editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }]}
+              editEndpoint={(id) => `/api/holding-corrections/private_investment/${id}`}
+              editMethod="POST"
+              correctionFamily="private_investment"
+              editNotice="The original investment record remains unchanged. This creates an audited correction overlay."
+              editSaveLabel="Record correction"
+              editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }, { key: "currentValue", apiKey: "currentValuation", label: "Current Valuation" }, { key: "purchaseDate", apiKey: "investmentDate", label: "Investment Date" }]}
             />
           </CardContent>
         </Card>
@@ -919,25 +921,7 @@ export default function PrivateInvestments() {
                             </TableCell>
                             <TableCell className="text-right pr-6">
                               <div className="flex items-center justify-end gap-1">
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="size-7"
-                                  onClick={() => openEdit(inv)}
-                                  data-testid={`button-edit-pi-${inv.id}`}
-                                >
-                                  <Pencil className="size-3" />
-                                </Button>
-                                <DeleteActionMenu
-                                  itemLabel="investment"
-                                  triggerLabel="Investment actions"
-                                  triggerTestId={`button-actions-pi-${inv.id}`}
-                                  menuItemTestId={`button-delete-pi-${inv.id}`}
-                                  onDelete={() => {
-                                    setConfirmDeleteId(inv.id);
-                                    setConfirmDeleteName(inv.companyName);
-                                  }}
-                                />
+                                <span className="text-[11px] text-muted-foreground">Use source correction</span>
                               </div>
                             </TableCell>
                           </TableRow>

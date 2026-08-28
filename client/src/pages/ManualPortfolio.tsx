@@ -839,7 +839,7 @@ export default function ManualPortfolio() {
                                       <td className="px-4 py-3">
                                         <div className="flex items-center gap-1">
                                           <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowTxHistory(h.ticker); }} data-testid={`button-equity-history-${h.ticker}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
-                                            History
+                                            Correct via history
                                           </Button>
                                           <DeleteActionMenu
                                             itemLabel="position"
@@ -1071,7 +1071,7 @@ export default function ManualPortfolio() {
                                   <td className="px-4 py-3 text-right"><XirrBadge value={h.xirr} /></td>
                                   <td className="px-4 py-3">
                                     <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); setShowMfTxHistory(key); }} data-testid={`button-mf-history-${key}`} className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground">
-                                      History
+                                      Correct via history
                                     </Button>
                                   </td>
                                 </tr>
@@ -1263,6 +1263,9 @@ export default function ManualPortfolio() {
         <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
           <SheetHeader><SheetTitle>Transaction History — {showTxHistory}</SheetTitle></SheetHeader>
           <div className="mt-4 space-y-2">
+            <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              This position is calculated from its transaction ledger. It cannot be overwritten directly; correct or remove the underlying transaction to preserve the audit trail and recalculate balances.
+            </div>
             {(() => {
               const h = equityHoldings.find(h => h.ticker === showTxHistory);
               if (!h) return null;
@@ -1300,6 +1303,9 @@ export default function ManualPortfolio() {
             </SheetTitle>
           </SheetHeader>
           <div className="mt-4 space-y-2">
+            <div className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              This position is calculated from its transaction ledger. It cannot be overwritten directly; correct or remove the underlying transaction to preserve the audit trail and recalculate units and returns.
+            </div>
             {(() => {
               const h = mfHoldings.find(h => h.schemeCode === showMfTxHistory);
               if (!h) return null;

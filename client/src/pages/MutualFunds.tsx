@@ -667,7 +667,7 @@ export default function MutualFunds() {
               {holdingsLoading ? (
                 <div className="text-center py-12 text-muted-foreground">Loading holdings...</div>
               ) : (
-                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" purchaseDateEndpoint={(id) => `/api/holdings/${id}`} deleteEndpoint={(id) => `/api/holdings/${id}`} editEndpoint={(id) => `/api/holdings/${id}`} editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "irr", apiKey: "irr" }]} />
+                <ChevronHoldingsTable rows={chevronRows} testIdPrefix="mf" rowSort="name" editEndpoint={(id) => `/api/holding-corrections/equity_holding/${id}`} editMethod="POST" correctionFamily="equity_holding" editNotice="The imported statement remains unchanged. This creates an audited correction overlay for the holding." editSaveLabel="Record correction" editFields={[{ key: "name", apiKey: "companyName" }, { key: "quantity", apiKey: "quantity", label: "Units" }, { key: "purchaseValue", apiKey: "purchaseValue" }, { key: "currentValue", apiKey: "currentValue" }, { key: "purchaseDate", apiKey: "purchaseDate", label: "Purchase Date" }]} />
               )}
             </CardContent>
           </Card>
@@ -1032,12 +1032,7 @@ function MFCard({ fund, onDelete }: { fund: any; onDelete: () => void }) {
               {fund.manager && <p className="text-[10px] text-muted-foreground/70">{fund.manager}</p>}
             </div>
           </div>
-          <DeleteActionMenu
-            itemLabel="portfolio"
-            onDelete={onDelete}
-            triggerTestId={`button-delete-mf-${fund.id}`}
-            className="size-7 opacity-0 group-hover:opacity-100 transition-opacity"
-          />
+          <span className="text-[11px] text-muted-foreground">Constituent source required</span>
         </div>
       </CardHeader>
       <CardContent className="space-y-3">

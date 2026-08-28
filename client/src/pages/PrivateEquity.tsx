@@ -805,12 +805,14 @@ export default function PrivateEquity() {
                   gainPct: gp,
                   currency: fund.currency || "INR",
                   entityName: entity ? entity.name : null,
-                  detailActions: [{ label: "Edit", onClick: () => openEdit(fund) }],
+                  detailActions: [],
                 };
               })}
               purchaseDateEndpoint={(id) => `/api/private-equity/${id}`}
-              deleteEndpoint={(id) => `/api/private-equity/${id}`}
-              editEndpoint={(id) => `/api/private-equity/${id}`}
+                      editEndpoint={(id) => `/api/private-equity/${id}`}
+                      editMethod="POST"
+                      correctionFamily="private_equity"
+                      editNotice="This imported fund is corrected through an immutable audit overlay. The source record remains unchanged and commitments, NAV, and return totals may refresh."
               editFields={[{ key: "name", apiKey: "fundName", label: "Fund Name" }, { key: "irr", apiKey: "irr" }]}
             />
           </CardContent>
@@ -920,25 +922,7 @@ export default function PrivateEquity() {
                           </TableCell>
                           <TableCell className="text-right pr-6">
                             <div className="flex items-center justify-end gap-1">
-                              <Button
-                                size="icon"
-                                variant="ghost"
-                                className="size-7"
-                                onClick={() => openEdit(fund)}
-                                data-testid={`button-edit-pe-${fund.id}`}
-                              >
-                                <Pencil className="size-3" />
-                              </Button>
-                              <DeleteActionMenu
-                                itemLabel="fund"
-                                triggerLabel="Fund actions"
-                                triggerTestId={`button-actions-pe-${fund.id}`}
-                                menuItemTestId={`button-delete-pe-${fund.id}`}
-                                onDelete={() => {
-                                  setConfirmDeleteId(fund.id);
-                                  setConfirmDeleteName(fund.fundName);
-                                }}
-                              />
+                              <span className="text-[11px] text-muted-foreground">Use source correction</span>
                             </div>
                           </TableCell>
                         </TableRow>

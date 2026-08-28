@@ -224,7 +224,7 @@ export default function RealEstate() {
           {viewMode === "chevron" ? (
             <Card>
               <CardContent className="p-0">
-                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="PUT" editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
+                <ChevronHoldingsTable testIdPrefix="re" rows={chevronRows} editEndpoint={(id) => `/api/real-estate/${id}`} editMethod="POST" correctionFamily="real_estate" editNotice="This holding is corrected through an audited overlay. The source record remains intact and purchase basis, valuation, and return totals may change." editFields={[{ key: "name", apiKey: "propertyName", label: "Property Name" }, { key: "purchaseValue", apiKey: "purchasePrice", label: "Purchase Price" }, { key: "currentValue", apiKey: "currentValue" }]} />
               </CardContent>
             </Card>
           ) : (
@@ -293,31 +293,7 @@ export default function RealEstate() {
                       </div>
                       <div className="flex gap-1 justify-end">
                         <PropertyDocumentVault property={property} />
-                        <Dialog>
-                          <DialogTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7" data-testid={`button-edit-${property.id}`}>
-                              <Edit2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent className="max-w-lg">
-                            <DialogHeader>
-                              <DialogTitle>Edit Property</DialogTitle>
-                            </DialogHeader>
-                            <PropertyForm
-                              property={property}
-                              onSave={() => queryClient.invalidateQueries({ queryKey: ["/api/real-estate"] })}
-                            />
-                          </DialogContent>
-                        </Dialog>
-                        <DeleteActionMenu
-                          itemLabel="property"
-                          triggerLabel={`${property.propertyName} actions`}
-                          triggerTestId={`button-actions-${property.id}`}
-                          menuItemTestId={`button-delete-${property.id}`}
-                          onDelete={() => {
-                             if (confirm(`Delete "${property.propertyName}" and every seller record and legal document in its vault? This cannot be undone.`)) deleteMutation.mutate(property.id);
-                          }}
-                        />
+                        <span className="text-[11px] text-muted-foreground">Use source correction</span>
                       </div>
                     </div>
                   </div>
