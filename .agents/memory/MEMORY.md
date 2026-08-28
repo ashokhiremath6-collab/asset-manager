@@ -44,3 +44,4 @@
 - [Production Google account links](production-google-account-links.md) — Google login depends on email values in production users; development email links are not copied by publishing.
 - [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.
 - [Real estate legal vault](real-estate-legal-vault.md) — seller-linked legal files require direct tenant IDs, forced RLS, and database-enforced parent/seller consistency.
+- [Atomic transaction batches](atomic-transaction-batches.md) — multi-asset saves are all-or-nothing; fund switches are value-conserving linked legs with server-derived destination units.

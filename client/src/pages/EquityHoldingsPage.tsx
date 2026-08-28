@@ -13,7 +13,7 @@ import { isFuturePurchaseDate, todayIsoInIst } from "@/lib/purchaseDate";
 import { ContractNotePanel } from "@/components/ContractNotePanel";
 import { DeleteAllButton } from "@/components/DeleteAllButton";
 import { EquityLineTradeDialog } from "@/components/EquityLineTradeDialog";
-import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { Briefcase, Building2, Wallet, Clock, Plus, Edit2, Loader2, Upload, FileText, TrendingUp, TrendingDown, List, LayoutGrid, Copy, Trash2 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import type { EquityLineHolding } from "@shared/schema";
@@ -179,9 +179,14 @@ function EquityHoldingsPage({ config }: { config: BucketConfig }) {
                 Add Holding
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
               <DialogHeader>
-                <DialogTitle>Add Holding</DialogTitle>
+                <DialogTitle>{config.bucket === "STF" ? "Add Staggered Holdings" : "Add Holdings"}</DialogTitle>
+                <DialogDescription>
+                  {config.bucket === "STF"
+                    ? "Add one or more staggered holding snapshots. These are additions to your current holdings, not buy, redemption, or switch transactions."
+                    : "Add one or more holdings and save them together."}
+                </DialogDescription>
               </DialogHeader>
               <HoldingForm
                 config={config}
@@ -507,6 +512,32 @@ function ImportPanel({ config, onDone }: { config: BucketConfig; onDone: () => v
   );
 }
 
+type HoldingFormValues = {
+  name: string;
+  entityName: string;
+  quantity: string;
+  avgCost: string;
+  marketPrice: string;
+  purchaseValue: string;
+  currentValue: string;
+  irrPct: string;
+  purchaseDate: string;
+  notes: string;
+};
+
+const emptyHoldingForm = (): HoldingFormValues => ({
+  name: "",
+  entityName: "",
+  quantity: "",
+  avgCost: "",
+  marketPrice: "",
+  purchaseValue: "",
+  currentValue: "",
+  irrPct: "",
+  purchaseDate: "",
+  notes: "",
+});
+
 function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holding?: EquityLineHolding; onSave: () => void }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
@@ -514,7 +545,7 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
     queryKey: ["entities"],
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
-  const [form, setForm] = useState({
+  const initialForm: HoldingFormValues = {
     name: holding?.name || "",
     entityName: holding?.entityName || "",
     quantity: holding?.quantity?.toString() || "",
@@ -525,25 +556,35 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
     irrPct: holding?.irrPct?.toString() || "",
     purchaseDate: holding?.purchaseDate || "",
     notes: holding?.notes || "",
+  };
+  const [rows, setRows] = useState(() => [{ key: 0, form: initialForm }]);
+  const [nextKey, setNextKey] = useState(1);
+  const dateStates = rows.map(({ form }) => {
+    const canonical = assetDateToIso(form.purchaseDate);
+    return {
+      canonical,
+      invalid: !!form.purchaseDate.trim() && !canonical,
+      future: isFuturePurchaseDate(form.purchaseDate),
+    };
   });
-  const canonicalPurchaseDate = assetDateToIso(form.purchaseDate);
-  const invalidPurchaseDate = !!form.purchaseDate.trim() && !canonicalPurchaseDate;
-  const futurePurchaseDate = isFuturePurchaseDate(form.purchaseDate);
+  const hasInvalidDate = dateStates.some((date) => date.invalid || date.future);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (invalidPurchaseDate) {
-      toast({ title: "Invalid purchase date", description: "Use DD-MM-YY.", variant: "destructive" });
+    const invalidIndex = dateStates.findIndex((date) => date.invalid);
+    if (invalidIndex >= 0) {
+      toast({ title: "Invalid purchase date", description: `Row ${invalidIndex + 1}: use DD-MM-YY.`, variant: "destructive" });
       return;
     }
-    if (futurePurchaseDate) {
-      toast({ title: "Future purchase date", description: "Purchase date cannot be in the future.", variant: "destructive" });
+    const futureIndex = dateStates.findIndex((date) => date.future);
+    if (futureIndex >= 0) {
+      toast({ title: "Future purchase date", description: `Row ${futureIndex + 1}: purchase date cannot be in the future.`, variant: "destructive" });
       return;
     }
     setSaving(true);
     try {
       const num = (v: string) => (v ? parseFloat(v) : null);
-      const body = {
+      const holdings = rows.map(({ form }, index) => ({
         name: form.name,
         entityName: form.entityName || null,
         quantity: num(form.quantity),
@@ -552,14 +593,16 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         purchaseValue: num(form.purchaseValue),
         currentValue: num(form.currentValue),
         irrPct: num(form.irrPct),
-        purchaseDate: canonicalPurchaseDate,
+        purchaseDate: dateStates[index].canonical,
         notes: form.notes || null,
-      };
+      }));
       const url = holding ? `${config.apiBase}/${holding.id}` : config.apiBase;
       const method = holding ? "PUT" : "POST";
+      const body = holding ? holdings[0] : { holdings };
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error("Save failed");
-      toast({ title: holding ? "Holding updated" : "Holding added" });
+      const result = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(result?.message || "Save failed");
+      toast({ title: holding ? "Holding updated" : `${rows.length} ${rows.length === 1 ? "holding" : "holdings"} added` });
       onSave();
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
@@ -568,20 +611,48 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
     }
   };
 
-  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }));
+  const updateRow = (index: number, key: keyof HoldingFormValues, value: string) =>
+    setRows((current) => current.map((row, rowIndex) =>
+      rowIndex === index ? { ...row, form: { ...row.form, [key]: value } } : row));
+
+  const duplicateRow = (index: number) => {
+    setRows((current) => [...current.slice(0, index + 1), { key: nextKey, form: { ...current[index].form } }, ...current.slice(index + 1)]);
+    setNextKey((key) => key + 1);
+  };
+
+  const addRow = () => {
+    setRows((current) => [...current, { key: nextKey, form: emptyHoldingForm() }]);
+    setNextKey((key) => key + 1);
+  };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
+      {rows.map(({ key, form }, index) => {
+        const dateState = dateStates[index];
+        const testId = (base: string) => index === 0 ? base : `${base}-${index}`;
+        return (
+      <div key={key} className="grid grid-cols-2 gap-3 rounded-md border p-4" data-testid={`holding-form-row-${index}`}>
+        {!holding && (
+          <div className="col-span-2 flex items-center justify-between">
+            <p className="text-sm font-semibold">Holding {index + 1}</p>
+            <div className="flex gap-1">
+              <Button type="button" variant="ghost" size="sm" onClick={() => duplicateRow(index)} data-testid={`button-duplicate-holding-${index}`}>
+                <Copy className="h-4 w-4 mr-1" /> Duplicate
+              </Button>
+              <Button type="button" variant="ghost" size="sm" disabled={rows.length === 1} onClick={() => setRows((current) => current.filter((_, rowIndex) => rowIndex !== index))} data-testid={`button-remove-holding-${index}`}>
+                <Trash2 className="h-4 w-4 mr-1" /> Remove
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="col-span-2">
           <Label>Name *</Label>
-          <Input value={form.name} onChange={set("name")} required data-testid="input-holding-name" />
+          <Input value={form.name} onChange={(e) => updateRow(index, "name", e.target.value)} required data-testid={testId("input-holding-name")} />
         </div>
         <div className="col-span-2">
           <Label>Entity / Owner</Label>
-          <Select value={form.entityName || "__none__"} onValueChange={(v) => setForm((f) => ({ ...f, entityName: v === "__none__" ? "" : v }))}>
-            <SelectTrigger data-testid="select-holding-entity"><SelectValue placeholder="Select entity..." /></SelectTrigger>
+          <Select value={form.entityName || "__none__"} onValueChange={(v) => updateRow(index, "entityName", v === "__none__" ? "" : v)}>
+            <SelectTrigger data-testid={testId("select-holding-entity")}><SelectValue placeholder="Select entity..." /></SelectTrigger>
             <SelectContent>
               <SelectItem value="__none__">— Unassigned —</SelectItem>
               {entities.map((e) => <SelectItem key={e.id} value={e.name}>{e.name}</SelectItem>)}
@@ -590,42 +661,49 @@ function HoldingForm({ config, holding, onSave }: { config: BucketConfig; holdin
         </div>
         <div>
           <Label>Quantity</Label>
-          <Input type="number" step="any" value={form.quantity} onChange={set("quantity")} data-testid="input-holding-quantity" />
+          <Input type="number" step="any" value={form.quantity} onChange={(e) => updateRow(index, "quantity", e.target.value)} data-testid={testId("input-holding-quantity")} />
         </div>
         <div>
           <Label>XIRR %</Label>
-          <Input type="number" step="any" value={form.irrPct} onChange={set("irrPct")} data-testid="input-holding-irr" />
+          <Input type="number" step="any" value={form.irrPct} onChange={(e) => updateRow(index, "irrPct", e.target.value)} data-testid={testId("input-holding-irr")} />
         </div>
         <div>
           <Label>Avg Cost (per unit)</Label>
-          <Input type="number" step="any" value={form.avgCost} onChange={set("avgCost")} data-testid="input-holding-avgcost" />
+          <Input type="number" step="any" value={form.avgCost} onChange={(e) => updateRow(index, "avgCost", e.target.value)} data-testid={testId("input-holding-avgcost")} />
         </div>
         <div>
           <Label>Market Price (per unit)</Label>
-          <Input type="number" step="any" value={form.marketPrice} onChange={set("marketPrice")} data-testid="input-holding-marketprice" />
+          <Input type="number" step="any" value={form.marketPrice} onChange={(e) => updateRow(index, "marketPrice", e.target.value)} data-testid={testId("input-holding-marketprice")} />
         </div>
         <div>
           <Label>Purchase Value</Label>
-          <Input type="number" step="any" value={form.purchaseValue} onChange={set("purchaseValue")} data-testid="input-holding-purchase" />
+          <Input type="number" step="any" value={form.purchaseValue} onChange={(e) => updateRow(index, "purchaseValue", e.target.value)} data-testid={testId("input-holding-purchase")} />
         </div>
         <div>
           <Label>Current Value</Label>
-          <Input type="number" step="any" value={form.currentValue} onChange={set("currentValue")} data-testid="input-holding-current" />
+          <Input type="number" step="any" value={form.currentValue} onChange={(e) => updateRow(index, "currentValue", e.target.value)} data-testid={testId("input-holding-current")} />
         </div>
         <div className="col-span-2">
           <Label>Valuation / Purchase Date</Label>
-          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.purchaseDate)} onChange={set("purchaseDate")} data-testid="input-holding-date" />
-          {invalidPurchaseDate && <p className="mt-1 text-sm text-destructive">Enter a valid date as DD-MM-YY.</p>}
-          {futurePurchaseDate && <p className="mt-1 text-sm text-destructive">Purchase date cannot be in the future.</p>}
+          <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(form.purchaseDate)} onChange={(e) => updateRow(index, "purchaseDate", e.target.value)} data-testid={testId("input-holding-date")} />
+          {dateState.invalid && <p className="mt-1 text-sm text-destructive">Enter a valid date as DD-MM-YY.</p>}
+          {dateState.future && <p className="mt-1 text-sm text-destructive">Purchase date cannot be in the future.</p>}
         </div>
         <div className="col-span-2">
           <Label>Notes</Label>
-          <Input value={form.notes} onChange={set("notes")} data-testid="input-holding-notes" />
+          <Input value={form.notes} onChange={(e) => updateRow(index, "notes", e.target.value)} data-testid={testId("input-holding-notes")} />
         </div>
       </div>
-      <Button type="submit" disabled={saving || invalidPurchaseDate || futurePurchaseDate} className="w-full" data-testid="button-save-holding">
+        );
+      })}
+      {!holding && (
+        <Button type="button" variant="outline" onClick={addRow} className="w-full" data-testid="button-add-holding-row">
+          <Plus className="h-4 w-4 mr-2" /> Add another holding
+        </Button>
+      )}
+      <Button type="submit" disabled={saving || hasInvalidDate} className="w-full" data-testid="button-save-holding">
         {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-        {holding ? "Update Holding" : "Add Holding"}
+        {holding ? "Update Holding" : `Save ${rows.length} ${rows.length === 1 ? "Holding" : "Holdings"}`}
       </Button>
     </form>
   );

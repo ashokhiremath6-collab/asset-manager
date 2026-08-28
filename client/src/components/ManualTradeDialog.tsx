@@ -1,228 +1,551 @@
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type ManualTransactionBatchItem } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeftRight, Check, ChevronsUpDown } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronsUpDown, Copy, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { assetDateInputValue, assetDateToIso } from "@shared/asset-date";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
 
+type DraftAction = "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT";
+type PortfolioOption = { id: string; name: string };
+
+type Draft = {
+  id: number;
+  action: DraftAction;
+  portfolioId: string;
+  holdingId: string;
+  name: string;
+  entityId: string;
+  quantity: string;
+  price: string;
+  sourceNav: string;
+  destinationNav: string;
+  tradeDate: string;
+  linkedPortfolioId: string;
+  linkedHoldingId: string;
+  linkedName: string;
+};
+
+let nextDraftId = 1;
+
+function newDraft(portfolios: PortfolioOption[]): Draft {
+  return {
+    id: nextDraftId++,
+    action: "BUY",
+    portfolioId: portfolios.length === 1 ? portfolios[0].id : "",
+    holdingId: "",
+    name: "",
+    entityId: "",
+    quantity: "",
+    price: "",
+    sourceNav: "",
+    destinationNav: "",
+    tradeDate: "",
+    linkedPortfolioId: "",
+    linkedHoldingId: "",
+    linkedName: "",
+  };
+}
+
+function usePortfolioHoldings(open: boolean, portfolioId: string, entityId: string, entityName?: string) {
+  const { data: snapshots } = useQuery<any[]>({
+    queryKey: ["manual-trade-snapshots", portfolioId],
+    queryFn: () => api.getPortfolioSnapshots(portfolioId),
+    enabled: open && !!portfolioId,
+  });
+  const ordered = sortSnapshotsByStatementDate(snapshots || []);
+  const snapshot = entityId
+    ? ordered.find((item) =>
+        (Array.isArray(item.entityIds) && item.entityIds.includes(entityId)) ||
+        (entityName && Array.isArray(item.entityNames) && item.entityNames.includes(entityName))) || ordered[0]
+    : ordered[0];
+  const { data: holdings } = useQuery<any[]>({
+    queryKey: ["manual-trade-holdings", snapshot?.id],
+    queryFn: () => api.getSnapshotHoldings(snapshot.id),
+    enabled: open && !!snapshot?.id,
+  });
+  return (holdings || []).filter((holding) => !entityId || holding.entityId === entityId);
+}
+
+function HoldingPicker({
+  holdings,
+  value,
+  onChange,
+  allowNew,
+  label,
+  testId,
+}: {
+  holdings: any[];
+  value: string;
+  onChange: (holding: any | null) => void;
+  allowNew: boolean;
+  label: string;
+  testId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const selected = holdings.find((holding) => holding.id === value);
+  return (
+    <div>
+      <Label>{label}</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" role="combobox" className="w-full justify-between font-normal" data-testid={testId}>
+            <span className="truncate">
+              {selected
+                ? `${selected.companyName}${selected.quantity != null ? ` (${selected.quantity})` : ""}`
+                : allowNew ? "New holding…" : "Search holdings…"}
+            </span>
+            <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+          <Command>
+            <CommandInput placeholder="Type to search…" />
+            <CommandList>
+              <CommandEmpty>No holding found.</CommandEmpty>
+              <CommandGroup>
+                {allowNew && (
+                  <CommandItem value="__new__" onSelect={() => { onChange(null); setOpen(false); }}>
+                    <Check className={cn("mr-2 size-4", !value ? "opacity-100" : "opacity-0")} />
+                    New holding…
+                  </CommandItem>
+                )}
+                {holdings.slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map((holding) => (
+                  <CommandItem
+                    key={holding.id}
+                    value={`${holding.companyName} ${holding.id}`}
+                    onSelect={() => { onChange(holding); setOpen(false); }}
+                  >
+                    <Check className={cn("mr-2 size-4", value === holding.id ? "opacity-100" : "opacity-0")} />
+                    <span className="truncate">{holding.companyName}{holding.quantity != null ? ` (${holding.quantity})` : ""}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+function validateDraft(draft: Draft, today: string): string[] {
+  const errors: string[] = [];
+  const date = assetDateToIso(draft.tradeDate);
+  const quantity = Number(draft.quantity);
+  const price = Number(draft.price);
+  const sourceNav = Number(draft.sourceNav);
+  const destinationNav = Number(draft.destinationNav);
+  const isSwitch = draft.action.startsWith("SWITCH");
+  if (!draft.portfolioId) errors.push("Choose a portfolio.");
+  if (!Number.isFinite(quantity) || quantity <= 0) errors.push("Quantity must be greater than zero.");
+  if (draft.price && (!Number.isFinite(price) || price < 0)) errors.push("Price must be zero or greater.");
+  if (draft.tradeDate && (!date || date > today)) {
+    errors.push(!date ? "Enter a valid date as DD-MM-YY." : "Trade date cannot be in the future.");
+  }
+  if (draft.action === "SELL" && !draft.holdingId) errors.push("Choose a holding to sell.");
+  if (draft.action === "BUY" && !draft.holdingId && !draft.name.trim()) errors.push("Enter a name or choose an existing holding.");
+  if (draft.action === "BUY" && !draft.holdingId && draft.price.trim() === "") errors.push("Price is required for a new holding.");
+  if (isSwitch) {
+    if (!draft.holdingId) errors.push("Choose the source fund.");
+    if (!draft.linkedPortfolioId) errors.push("Choose the destination portfolio.");
+    if (!draft.linkedHoldingId && !draft.linkedName.trim()) errors.push("Choose or name the destination fund.");
+    if (!Number.isFinite(sourceNav) || sourceNav <= 0) errors.push("Enter a positive source NAV.");
+    if (!Number.isFinite(destinationNav) || destinationNav <= 0) errors.push("Enter a positive destination NAV.");
+    if (Number.isFinite(quantity) && quantity > 0 && Number.isFinite(sourceNav) && sourceNav > 0 &&
+      Number.isFinite(destinationNav) && destinationNav > 0 && (quantity * sourceNav) / destinationNav <= 0) {
+      errors.push("Destination units must be greater than zero.");
+    }
+    if (draft.portfolioId === draft.linkedPortfolioId && draft.holdingId === draft.linkedHoldingId) {
+      errors.push("Source and destination funds must be different.");
+    }
+  }
+  return errors;
+}
+
+function DraftRow({
+  draft,
+  index,
+  portfolios,
+  entities,
+  isMutualFund,
+  open,
+  errors,
+  unitLabel,
+  priceLabel,
+  nameLabel,
+  testIdPrefix,
+  update,
+  duplicate,
+  remove,
+  canRemove,
+}: {
+  draft: Draft;
+  index: number;
+  portfolios: PortfolioOption[];
+  entities: any[];
+  isMutualFund: boolean;
+  open: boolean;
+  errors: string[];
+  unitLabel: string;
+  priceLabel: string;
+  nameLabel: string;
+  testIdPrefix: string;
+  update: (change: Partial<Draft>) => void;
+  duplicate: () => void;
+  remove: () => void;
+  canRemove: boolean;
+}) {
+  const selectedEntityName = entities.find((entity) => entity.id === draft.entityId)?.name;
+  const holdings = usePortfolioHoldings(open, draft.portfolioId, draft.entityId, selectedEntityName);
+  const linkedHoldings = usePortfolioHoldings(open, draft.linkedPortfolioId, draft.entityId, selectedEntityName);
+  const selectedHolding = holdings.find((holding) => holding.id === draft.holdingId);
+  const isSwitch = draft.action === "SWITCH_IN" || draft.action === "SWITCH_OUT";
+  const switchedValue = Number(draft.quantity) * Number(draft.sourceNav);
+  const destinationUnits = switchedValue / Number(draft.destinationNav);
+  const suffix = index === 0 ? "" : `-${index + 1}`;
+  const fieldId = (field: string) => `${field}-${testIdPrefix}${suffix}`;
+  const actionOptions: Array<{ value: DraftAction; label: string }> = isMutualFund
+    ? [
+        { value: "BUY", label: "Buy" },
+        { value: "SELL", label: "Redemption" },
+        { value: "SWITCH_IN", label: "Switch In" },
+        { value: "SWITCH_OUT", label: "Switch Out" },
+      ]
+    : [{ value: "BUY", label: "Buy / Add" }, { value: "SELL", label: "Sell / Reduce" }];
+
+  return (
+    <section className={cn("rounded-lg border p-4 space-y-3", errors.length && "border-destructive/60")} data-testid={`transaction-row-${index + 1}`}>
+      <div className="flex items-center gap-2">
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold">{index + 1}</div>
+        <h3 className="font-medium">Transaction {index + 1}</h3>
+        <div className="ml-auto flex gap-1">
+          <Button type="button" size="icon" variant="ghost" title="Duplicate transaction" onClick={duplicate} data-testid={`button-${testIdPrefix}-duplicate-${index + 1}`}>
+            <Copy className="size-4" />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" title="Remove transaction" onClick={remove} disabled={!canRemove} data-testid={`button-${testIdPrefix}-remove-${index + 1}`}>
+            <Trash2 className="size-4" />
+          </Button>
+        </div>
+      </div>
+
+      <div className={cn("grid gap-2", isMutualFund ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2")}>
+        {actionOptions.map((option) => (
+          <Button
+            key={option.value}
+            type="button"
+            size="sm"
+            variant={draft.action === option.value ? "default" : "outline"}
+            onClick={() => update({
+              action: option.value,
+              holdingId: "",
+              name: "",
+              linkedPortfolioId: "",
+              linkedHoldingId: "",
+              linkedName: "",
+              sourceNav: "",
+              destinationNav: "",
+            })}
+            data-testid={`button-${testIdPrefix}-${option.value.toLowerCase().replace("_", "-")}${suffix}`}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+
+      <div className={cn("grid gap-3", isSwitch ? "sm:grid-cols-2" : "")}>
+        <div>
+          <Label>{isSwitch ? "Source portfolio" : "Portfolio"}</Label>
+          <Select value={draft.portfolioId} onValueChange={(portfolioId) => update({ portfolioId, holdingId: "", name: "" })}>
+            <SelectTrigger data-testid={`select-${testIdPrefix}-portfolio${suffix}`}><SelectValue placeholder="Choose portfolio" /></SelectTrigger>
+            <SelectContent>{portfolios.map((portfolio) => <SelectItem key={portfolio.id} value={portfolio.id}>{portfolio.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        {isSwitch && (
+          <div>
+            <Label>Destination portfolio</Label>
+            <Select value={draft.linkedPortfolioId} onValueChange={(linkedPortfolioId) => update({ linkedPortfolioId, linkedHoldingId: "", linkedName: "" })}>
+              <SelectTrigger data-testid={`select-${testIdPrefix}-destination-portfolio${suffix}`}><SelectValue placeholder="Choose destination" /></SelectTrigger>
+              <SelectContent>{portfolios.map((portfolio) => <SelectItem key={portfolio.id} value={portfolio.id}>{portfolio.name}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      {entities.length > 0 && (
+        <div>
+          <Label>Owner <span className="font-normal text-muted-foreground">(optional)</span></Label>
+          <Select value={draft.entityId || "__none__"} onValueChange={(value) => update({ entityId: value === "__none__" ? "" : value, holdingId: "", linkedHoldingId: "" })}>
+            <SelectTrigger data-testid={`select-${testIdPrefix}-entity${suffix}`}><SelectValue placeholder="Choose owner" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">— No specific owner —</SelectItem>
+              {entities.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "")).map((entity) => (
+                <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {isSwitch ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <HoldingPicker
+            holdings={holdings}
+            value={draft.holdingId}
+            allowNew={false}
+            label="Source fund"
+            testId={`select-${testIdPrefix}-source-holding${suffix}`}
+            onChange={(holding) => update({ holdingId: holding?.id || "", entityId: holding?.entityId || draft.entityId })}
+          />
+          <div className="space-y-3">
+            <HoldingPicker
+              holdings={linkedHoldings}
+              value={draft.linkedHoldingId}
+              allowNew
+              label="Destination fund"
+              testId={`select-${testIdPrefix}-destination-holding${suffix}`}
+              onChange={(holding) => update({ linkedHoldingId: holding?.id || "", linkedName: "", entityId: holding?.entityId || draft.entityId })}
+            />
+            {!draft.linkedHoldingId && (
+              <div>
+                <Label>Destination {nameLabel.toLowerCase()}</Label>
+                <Input value={draft.linkedName} onChange={(event) => update({ linkedName: event.target.value })} data-testid={`input-${testIdPrefix}-destination-name${suffix}`} />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {(draft.action === "SELL" || holdings.length > 0) && (
+            <HoldingPicker
+              holdings={holdings}
+              value={draft.holdingId}
+              allowNew={draft.action === "BUY"}
+              label={draft.action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}
+              testId={`select-${testIdPrefix}-holding${suffix}`}
+              onChange={(holding) => update({ holdingId: holding?.id || "", name: "", entityId: holding?.entityId || draft.entityId })}
+            />
+          )}
+          {draft.action === "BUY" && !draft.holdingId && (
+            <div>
+              <Label>{nameLabel}</Label>
+              <Input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="Enter name" data-testid={`input-${testIdPrefix}-name${suffix}`} />
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label>{isSwitch ? "Source units" : unitLabel}</Label>
+          <Input type="number" min="0" step="any" value={draft.quantity} onChange={(event) => update({ quantity: event.target.value })} data-testid={isSwitch ? `input-${testIdPrefix}-source-units${suffix}` : `input-${testIdPrefix}-quantity${suffix}`} />
+          {(draft.action === "SELL" || isSwitch) && selectedHolding?.quantity != null && <p className="mt-1 text-xs text-muted-foreground">Held: {selectedHolding.quantity}</p>}
+        </div>
+        {isSwitch ? (
+          <div>
+            <Label>Source NAV</Label>
+            <Input type="number" min="0" step="any" value={draft.sourceNav} onChange={(event) => update({ sourceNav: event.target.value })} data-testid={`input-${testIdPrefix}-source-nav${suffix}`} />
+          </div>
+        ) : (
+          <div>
+            <Label>{priceLabel} {draft.action === "BUY" && !draft.holdingId ? null : <span className="font-normal text-muted-foreground">(optional)</span>}</Label>
+            <Input type="number" min="0" step="any" value={draft.price} onChange={(event) => update({ price: event.target.value })} data-testid={`input-${testIdPrefix}-price${suffix}`} />
+          </div>
+        )}
+      </div>
+      {isSwitch && (
+        <div className="grid grid-cols-2 gap-3 rounded-md bg-muted/40 p-3">
+          <div>
+            <Label>Destination NAV</Label>
+            <Input type="number" min="0" step="any" value={draft.destinationNav} onChange={(event) => update({ destinationNav: event.target.value })} data-testid={`input-${testIdPrefix}-destination-nav${suffix}`} />
+          </div>
+          <div>
+            <Label>Destination units</Label>
+            <Input readOnly value={Number.isFinite(destinationUnits) && destinationUnits > 0 ? String(destinationUnits) : ""} placeholder="Calculated from NAVs" data-testid={`input-${testIdPrefix}-destination-units${suffix}`} />
+            {Number.isFinite(switchedValue) && switchedValue > 0 && <p className="mt-1 text-xs text-muted-foreground">Switched value: {switchedValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>}
+          </div>
+        </div>
+      )}
+      <div>
+        <Label>Trade date <span className="font-normal text-muted-foreground">(optional, defaults to today)</span></Label>
+        <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draft.tradeDate)} onChange={(event) => update({ tradeDate: event.target.value })} data-testid={`input-${testIdPrefix}-trade-date${suffix}`} />
+      </div>
+      {errors.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive" data-testid={`errors-${testIdPrefix}-row-${index + 1}`}>
+          {errors.map((error) => <li key={error}>{error}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /**
- * Record a manual buy or sell against a statement-backed portfolio
- * (direct equity, mutual funds, LRS). The trade is applied to the
- * portfolio's latest snapshot server-side.
+ * Records one or more manual transactions against statement-backed portfolios.
+ * The first row retains the original test IDs and behavior for existing callers.
  */
-export function ManualTradeDialog({ portfolios, unitLabel = "Quantity", priceLabel = "Price per unit", nameLabel = "Name", testIdPrefix = "trade" }: {
-  portfolios: Array<{ id: string; name: string }>;
+export function ManualTradeDialog({
+  portfolios,
+  unitLabel = "Quantity",
+  priceLabel = "Price per unit",
+  nameLabel = "Name",
+  testIdPrefix = "trade",
+}: {
+  portfolios: PortfolioOption[];
   unitLabel?: string;
   priceLabel?: string;
   nameLabel?: string;
   testIdPrefix?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [action, setAction] = useState<"BUY" | "SELL">("BUY");
-  const [portfolioId, setPortfolioId] = useState<string>(portfolios.length === 1 ? portfolios[0].id : "");
-  const [holdingId, setHoldingId] = useState<string>("");
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [quantity, setQuantity] = useState("");
-  const [price, setPrice] = useState("");
-  const [tradeDate, setTradeDate] = useState("");
-  const [entityId, setEntityId] = useState<string>("");
+  const [drafts, setDrafts] = useState<Draft[]>(() => [newDraft(portfolios)]);
+  const [showErrors, setShowErrors] = useState(false);
+  const [serverErrors, setServerErrors] = useState<Record<number, string>>({});
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const isMutualFund = unitLabel.toLowerCase().includes("unit") || priceLabel.toLowerCase().includes("nav") || nameLabel.toLowerCase().includes("fund");
 
-  const effectivePortfolioId = portfolioId || (portfolios.length === 1 ? portfolios[0].id : "");
-
-  // Family entities, for attributing a holding to its owner and selecting that
-  // owner's newest available snapshot.
   const { data: entities } = useQuery<any[]>({
     queryKey: ["/entities"],
     queryFn: () => api.getEntities(),
     enabled: open,
   });
 
-  // Latest snapshot's holdings, for the SELL picker and BUY add-to-existing.
-  const { data: snapshots } = useQuery<any[]>({
-    queryKey: ["manual-trade-snapshots", effectivePortfolioId],
-    queryFn: () => api.getPortfolioSnapshots(effectivePortfolioId),
-    enabled: open && !!effectivePortfolioId,
-  });
-  const selectedEntityName = (entities || []).find((entity) => entity.id === entityId)?.name;
-  const orderedSnapshots = sortSnapshotsByStatementDate(snapshots || []);
-  // A consolidated Direct Equity register can have a newer snapshot for one
-  // owner while another owner's current holdings remain in an older snapshot.
-  const latestSnap = (entityId && selectedEntityName
-    ? orderedSnapshots.find((snapshot) =>
-        Array.isArray(snapshot.entityNames) &&
-        snapshot.entityNames.some((name: string | null) => name === selectedEntityName))
-    : null) || orderedSnapshots[0];
-  const { data: holdings } = useQuery<any[]>({
-    queryKey: ["manual-trade-holdings", latestSnap?.id],
-    queryFn: () => api.getSnapshotHoldings(latestSnap.id),
-    enabled: open && !!latestSnap?.id,
-  });
-  const visibleHoldings = (holdings || []).filter((holding) =>
-    !entityId || holding.entityId === entityId);
+  const errors = drafts.map((draft) => validateDraft(draft, todayIst));
+  const reset = () => {
+    setDrafts([newDraft(portfolios)]);
+    setShowErrors(false);
+    setServerErrors({});
+  };
 
-  const reset = () => { setAction("BUY"); setHoldingId(""); setName(""); setQuantity(""); setPrice(""); setTradeDate(""); setEntityId(""); };
-
-  // Today in IST — trade dates follow Indian market time.
-  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  const canonicalTradeDate = assetDateToIso(tradeDate);
-
-  const mut = useMutation({
-    mutationFn: () => api.manualTransaction(effectivePortfolioId, {
-      action,
-      holdingId: holdingId || undefined,
-      name: name.trim() || undefined,
-      quantity: Number(quantity),
-      price: price.trim() === "" ? null : Number(price),
-      tradeDate: canonicalTradeDate || undefined,
-      entityId: entityId || undefined,
-    }),
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const transactions: ManualTransactionBatchItem[] = [];
+      for (const draft of drafts) {
+        const common = {
+          quantity: Number(draft.quantity),
+          price: draft.price.trim() === "" ? null : Number(draft.price),
+          tradeDate: assetDateToIso(draft.tradeDate) || undefined,
+          entityId: draft.entityId || undefined,
+        };
+        if (draft.action === "BUY" || draft.action === "SELL") {
+          transactions.push({
+            portfolioId: draft.portfolioId,
+            action: draft.action,
+            holdingId: draft.holdingId || undefined,
+            name: draft.name.trim() || undefined,
+            ...common,
+          });
+        } else {
+          const switchPairId = `switch-${draft.id}`;
+          const sourceNav = Number(draft.sourceNav);
+          const destinationNav = Number(draft.destinationNav);
+          const destinationQuantity = (Number(draft.quantity) * sourceNav) / destinationNav;
+          transactions.push({
+            portfolioId: draft.portfolioId,
+            action: "SWITCH_OUT",
+            holdingId: draft.holdingId,
+            switchPairId,
+            ...common,
+            price: sourceNav,
+          });
+          transactions.push({
+            portfolioId: draft.linkedPortfolioId,
+            action: "SWITCH_IN",
+            holdingId: draft.linkedHoldingId || undefined,
+            name: draft.linkedName.trim() || undefined,
+            switchPairId,
+            ...common,
+            quantity: destinationQuantity,
+            price: destinationNav,
+          });
+        }
+      }
+      return api.manualTransactions(transactions);
+    },
     onSuccess: () => {
       queryClient.invalidateQueries();
-      toast({ title: action === "BUY" ? "Purchase recorded" : "Sale recorded" });
+      toast({
+        title: drafts.length === 1 ? "Transaction recorded" : `${drafts.length} transactions recorded`,
+      });
       setOpen(false);
       reset();
     },
-    onError: (e: any) => toast({ title: "Could not record transaction", description: e?.message, variant: "destructive" }),
+    onError: (error: any) => {
+      const match = /transactions\[(\d+)\]:\s*(.+)/.exec(error?.message || "");
+      if (match) {
+        const requestIndex = Number(match[1]);
+        let seen = 0;
+        let draftIndex = 0;
+        for (; draftIndex < drafts.length; draftIndex++) {
+          const legCount = drafts[draftIndex].action.startsWith("SWITCH") ? 2 : 1;
+          if (requestIndex < seen + legCount) break;
+          seen += legCount;
+        }
+        setServerErrors({ [Math.min(draftIndex, drafts.length - 1)]: match[2] });
+        setShowErrors(true);
+      }
+      toast({ title: "Could not record transactions", description: error?.message, variant: "destructive" });
+    },
   });
 
-  const qtyNum = Number(quantity);
-  const selectedHolding = (holdings || []).find(h => h.id === holdingId);
-  const isNewHolding = action === "BUY" && !holdingId;
-  const canSubmit = !!effectivePortfolioId && isFinite(qtyNum) && qtyNum > 0 &&
-    (action === "BUY" ? (!!name.trim() || !!holdingId) : !!holdingId) &&
-    (!isNewHolding || price.trim() !== "") &&
-    (!tradeDate || (!!canonicalTradeDate && canonicalTradeDate <= todayIst)) &&
-    !mut.isPending;
+  const save = () => {
+    setShowErrors(true);
+    setServerErrors({});
+    if (errors.some((row) => row.length > 0)) return;
+    mutation.mutate();
+  };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
+    <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value && !mutation.isPending) reset(); }}>
       <DialogTrigger asChild>
         <Button variant="outline" data-testid={`button-${testIdPrefix}-open`}>
-          <ArrowLeftRight className="w-4 h-4 mr-2" /> Record Buy / Sell
+          <ArrowLeftRight className="mr-2 size-4" /> Record Buy / Sell
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader><DialogTitle>Record a Buy or Sell</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="flex gap-2">
-            <Button type="button" size="sm" variant={action === "BUY" ? "default" : "outline"} className="flex-1" onClick={() => { setAction("BUY"); }} data-testid={`button-${testIdPrefix}-buy`}>Buy / Add</Button>
-            <Button type="button" size="sm" variant={action === "SELL" ? "default" : "outline"} className="flex-1" onClick={() => { setAction("SELL"); setName(""); }} data-testid={`button-${testIdPrefix}-sell`}>Sell / Reduce</Button>
-          </div>
-          {portfolios.length > 1 && (
-            <div>
-              <Label>Portfolio</Label>
-              <Select value={portfolioId} onValueChange={(v) => { setPortfolioId(v); setHoldingId(""); }}>
-                <SelectTrigger data-testid={`select-${testIdPrefix}-portfolio`}><SelectValue placeholder="Choose portfolio" /></SelectTrigger>
-                <SelectContent>
-                  {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          {(entities || []).length > 0 && (
-            <div>
-              <Label>Family member <span className="text-muted-foreground font-normal">(optional)</span></Label>
-              <Select
-                value={entityId || "__none__"}
-                onValueChange={(v) => {
-                  setEntityId(v === "__none__" ? "" : v);
-                  if (action === "SELL") setHoldingId("");
-                }}
-              >
-                <SelectTrigger data-testid={`select-${testIdPrefix}-entity`}>
-                  <SelectValue placeholder="Choose entity" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">— No specific entity —</SelectItem>
-                  {(entities || []).slice().sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(e => (
-                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          {action === "SELL" || (action === "BUY" && visibleHoldings.length > 0) ? (
-            <div>
-              <Label>{action === "SELL" ? "Holding to sell" : "Existing holding (optional)"}</Label>
-              <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" role="combobox" className="w-full justify-between font-normal" data-testid={`select-${testIdPrefix}-holding`}>
-                    <span className="truncate">
-                      {selectedHolding ? `${selectedHolding.companyName}${selectedHolding.quantity ? ` (${selectedHolding.quantity})` : ""}` : (action === "BUY" ? "New holding…" : "Search holdings…")}
-                    </span>
-                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
-                  <Command>
-                    <CommandInput placeholder="Type to search…" data-testid={`input-${testIdPrefix}-holding-search`} />
-                    <CommandList>
-                      <CommandEmpty>No holding found.</CommandEmpty>
-                      <CommandGroup>
-                        {action === "BUY" && (
-                          <CommandItem value="__new__" onSelect={() => { setHoldingId(""); setPickerOpen(false); }}>
-                            <Check className={cn("mr-2 h-4 w-4", !holdingId ? "opacity-100" : "opacity-0")} />
-                            New holding…
-                          </CommandItem>
-                        )}
-                        {visibleHoldings.slice().sort((a, b) => (a.companyName || "").localeCompare(b.companyName || "")).map(h => (
-                          <CommandItem key={h.id} value={`${h.companyName} ${h.id}`} onSelect={() => { setHoldingId(h.id); setEntityId(h.entityId || ""); setName(""); setPickerOpen(false); }}>
-                            <Check className={cn("mr-2 h-4 w-4", holdingId === h.id ? "opacity-100" : "opacity-0")} />
-                            <span className="truncate">{h.companyName}{h.quantity ? ` (${h.quantity})` : ""}</span>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                </PopoverContent>
-              </Popover>
-            </div>
-          ) : null}
-          {action === "BUY" && !holdingId && (
-            <div>
-              <Label>{nameLabel}</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. HDFC Bank" data-testid={`input-${testIdPrefix}-name`} />
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label>{unitLabel}</Label>
-              <Input type="number" min="0" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} data-testid={`input-${testIdPrefix}-quantity`} />
-              {action === "SELL" && selectedHolding?.quantity != null && (
-                <p className="text-xs text-muted-foreground mt-1">Held: {selectedHolding.quantity}</p>
-              )}
-            </div>
-            <div>
-              <Label>{priceLabel} {isNewHolding ? null : <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
-              <Input type="number" min="0" step="any" value={price} onChange={(e) => setPrice(e.target.value)} data-testid={`input-${testIdPrefix}-price`} />
-            </div>
-          </div>
-          <div>
-            <Label>Trade date <span className="text-muted-foreground font-normal">(optional, defaults to today)</span></Label>
-            <Input type="text" placeholder="DD-MM-YY" value={assetDateInputValue(tradeDate)} onChange={(e) => setTradeDate(e.target.value)} data-testid={`input-${testIdPrefix}-trade-date`} />
-            {tradeDate && (!canonicalTradeDate || canonicalTradeDate > todayIst) && (
-              <p className="text-xs text-destructive mt-1">
-                {!canonicalTradeDate ? "Enter a valid date as DD-MM-YY" : "Trade date cannot be in the future"}
-              </p>
-            )}
-          </div>
+      <DialogContent className="max-h-[90vh] overflow-hidden sm:max-w-2xl">
+        <DialogHeader><DialogTitle>Record transactions</DialogTitle></DialogHeader>
+        <div className="space-y-3 overflow-y-auto pr-1">
+          {drafts.map((draft, index) => (
+            <DraftRow
+              key={draft.id}
+              draft={draft}
+              index={index}
+              portfolios={portfolios}
+              entities={entities || []}
+              isMutualFund={isMutualFund}
+              open={open}
+              errors={showErrors ? [...errors[index], ...(serverErrors[index] ? [serverErrors[index]] : [])] : []}
+              unitLabel={unitLabel}
+              priceLabel={priceLabel}
+              nameLabel={nameLabel}
+              testIdPrefix={testIdPrefix}
+              update={(change) => setDrafts((current) => current.map((item) => item.id === draft.id ? { ...item, ...change } : item))}
+              duplicate={() => setDrafts((current) => {
+                const position = current.findIndex((item) => item.id === draft.id);
+                const copy = { ...draft, id: nextDraftId++ };
+                return [...current.slice(0, position + 1), copy, ...current.slice(position + 1)];
+              })}
+              remove={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))}
+              canRemove={drafts.length > 1}
+            />
+          ))}
+          <Button type="button" variant="outline" className="w-full" onClick={() => setDrafts((current) => [...current, newDraft(portfolios)])} data-testid={`button-${testIdPrefix}-add-row`}>
+            <Plus className="mr-2 size-4" /> Add transaction
+          </Button>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)} data-testid={`button-${testIdPrefix}-cancel`}>Cancel</Button>
-          <Button onClick={() => mut.mutate()} disabled={!canSubmit} data-testid={`button-${testIdPrefix}-save`}>
-            {mut.isPending ? "Saving…" : action === "BUY" ? "Record Purchase" : "Record Sale"}
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-cancel`}>Cancel</Button>
+          <Button onClick={save} disabled={mutation.isPending} data-testid={`button-${testIdPrefix}-save`}>
+            {mutation.isPending ? "Saving…" : `Save ${drafts.length} transaction${drafts.length === 1 ? "" : "s"}`}
           </Button>
         </DialogFooter>
       </DialogContent>

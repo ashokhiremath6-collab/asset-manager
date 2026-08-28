@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, Plus, TrendingUp, ChevronDown, ChevronRight,
-  Search, X, RefreshCw,
+  Search, RefreshCw, Copy, Trash2,
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { cn } from "@/lib/utils";
@@ -139,6 +139,56 @@ interface StockSearchResult {
   currency: string;
 }
 
+type EquityRow = {
+  id: string;
+  transactionType: "buy" | "sell";
+  date: string;
+  ticker: string;
+  name: string;
+  exchange: string;
+  search: string;
+  quantity: string;
+  pricePerUnit: string;
+  brokerage: string;
+  brokerageMode: "flat" | "pct";
+  notes: string;
+};
+
+type MfTransactionType = "buy" | "redeem" | "switch_in" | "switch_out";
+type MfRow = {
+  id: string;
+  transactionType: MfTransactionType;
+  date: string;
+  sourceSchemeCode: string;
+  sourceName: string;
+  sourceFundHouse: string;
+  sourceSearch: string;
+  destinationSchemeCode: string;
+  destinationName: string;
+  destinationFundHouse: string;
+  destinationSearch: string;
+  amount: string;
+  units: string;
+  sourceNav: string;
+  destinationNav: string;
+  notes: string;
+};
+
+let manualRowSequence = 0;
+const nextRowId = () => `manual-row-${++manualRowSequence}`;
+const today = () => new Date().toISOString().slice(0, 10);
+const newEquityRow = (): EquityRow => ({
+  id: nextRowId(), transactionType: "buy", date: today(), ticker: "", name: "",
+  exchange: "NSE", search: "", quantity: "", pricePerUnit: "", brokerage: "0",
+  brokerageMode: "flat", notes: "",
+});
+const newMfRow = (): MfRow => ({
+  id: nextRowId(), transactionType: "buy", date: today(),
+  sourceSchemeCode: "", sourceName: "", sourceFundHouse: "", sourceSearch: "",
+  destinationSchemeCode: "", destinationName: "", destinationFundHouse: "", destinationSearch: "",
+  amount: "", units: "", sourceNav: "", destinationNav: "", notes: "",
+});
+
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
 function XirrBadge({ value }: { value?: number | null }) {
@@ -181,47 +231,21 @@ export default function ManualPortfolio() {
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null);
   const [showTxHistory, setShowTxHistory] = useState<string | null>(null);
   const [showClosedPositions, setShowClosedPositions] = useState(false);
-  const [txForm, setTxForm] = useState({
-    transactionType: "buy",
-    date: new Date().toISOString().slice(0, 10),
-    ticker: "",
-    name: "",
-    exchange: "NSE",
-    quantity: "",
-    pricePerUnit: "",
-    brokerage: "0",
-    notes: "",
-  });
-  const [stockSearch, setStockSearch] = useState("");
+  const [equityRows, setEquityRows] = useState<EquityRow[]>(() => [newEquityRow()]);
+  const [activeEquitySearchRow, setActiveEquitySearchRow] = useState<string | null>(null);
   const [stockSearchResults, setStockSearchResults] = useState<StockSearchResult[]>([]);
   const [stockSearchLoading, setStockSearchLoading] = useState(false);
-  const [priceLoading, setPriceLoading] = useState(false);
-  const [selectedStock, setSelectedStock] = useState<StockSearchResult | null>(null);
-  const [brokerageMode, setBrokerageMode] = useState<"flat" | "pct">("flat");
-  const autoFetchRef = useRef(false);
+  const [priceLoadingRow, setPriceLoadingRow] = useState<string | null>(null);
 
   // ── MF state ──
   const [showAddMfTx, setShowAddMfTx] = useState(false);
   const [expandedScheme, setExpandedScheme] = useState<string | null>(null);
   const [showMfTxHistory, setShowMfTxHistory] = useState<string | null>(null);
-  const [mfTxForm, setMfTxForm] = useState({
-    transactionType: "buy",
-    date: new Date().toISOString().slice(0, 10),
-    schemeCode: "",
-    name: "",
-    fundHouse: "",
-    amountInvested: "", // ₹ for buy
-    units: "",           // for redeem, or auto-calculated for buy
-    nav: "",
-    notes: "",
-  });
-  const [mfSearch, setMfSearch] = useState("");
+  const [mfRows, setMfRows] = useState<MfRow[]>(() => [newMfRow()]);
+  const [activeMfSearch, setActiveMfSearch] = useState<{ rowId: string; side: "source" | "destination" } | null>(null);
   const [mfSearchResults, setMfSearchResults] = useState<MfFundResult[]>([]);
   const [mfSearchLoading, setMfSearchLoading] = useState(false);
-  const [mfNavLoading, setMfNavLoading] = useState(false);
-  const [selectedMfFund, setSelectedMfFund] = useState<MfFundResult | null>(null);
-
-  // autoFetchRef kept for fetch button de-bounce only (no silent auto-fetch)
+  const [mfNavLoadingKey, setMfNavLoadingKey] = useState<string | null>(null);
 
   // ── Queries ──
   const { data: portfolios = [], isLoading: portfoliosLoading } = useQuery<ManualPortfolio[]>({
@@ -307,11 +331,11 @@ export default function ManualPortfolio() {
   });
 
   const addTransactionMutation = useMutation({
-    mutationFn: async (data: object) => {
+    mutationFn: async (transactions: object[]) => {
       const res = await fetch(`/api/manual-portfolios/${selectedPortfolioId}/transactions`, {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ transactions }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ message: "Failed to add transaction" }));
@@ -324,17 +348,17 @@ export default function ManualPortfolio() {
       queryClient.invalidateQueries({ queryKey: ["/api/manual-portfolios", selectedPortfolioId, "total-summary"] });
       setShowAddTx(false);
       resetTxForm();
-      toast({ title: "Transaction added" });
+      toast({ title: "Transactions added" });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
 
   const addMfTransactionMutation = useMutation({
-    mutationFn: async (data: object) => {
+    mutationFn: async (transactions: object[]) => {
       const res = await fetch(`/api/manual-portfolios/${selectedPortfolioId}/transactions`, {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ transactions }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ message: "Failed to add transaction" }));
@@ -347,7 +371,7 @@ export default function ManualPortfolio() {
       queryClient.invalidateQueries({ queryKey: ["/api/manual-portfolios", selectedPortfolioId, "total-summary"] });
       setShowAddMfTx(false);
       resetMfTxForm();
-      toast({ title: "MF transaction added" });
+      toast({ title: "MF transactions added" });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -386,12 +410,16 @@ export default function ManualPortfolio() {
 
   // ── Equity helpers ──
   function resetTxForm() {
-    setTxForm({ transactionType: "buy", date: new Date().toISOString().slice(0, 10), ticker: "", name: "", exchange: "NSE", quantity: "", pricePerUnit: "", brokerage: "0", notes: "" });
-    setStockSearch(""); setStockSearchResults([]); setSelectedStock(null);
+    setEquityRows([newEquityRow()]);
+    setActiveEquitySearchRow(null); setStockSearchResults([]);
   }
 
-  async function handleStockSearch(q: string) {
-    setStockSearch(q);
+  const updateEquityRow = (id: string, patch: Partial<EquityRow>) =>
+    setEquityRows(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
+
+  async function handleStockSearch(rowId: string, q: string) {
+    updateEquityRow(rowId, { search: q, ticker: "", name: "" });
+    setActiveEquitySearchRow(rowId);
     if (q.length < 2) { setStockSearchResults([]); return; }
     setStockSearchLoading(true);
     try {
@@ -400,26 +428,25 @@ export default function ManualPortfolio() {
     } finally { setStockSearchLoading(false); }
   }
 
-  function handleSelectStock(s: StockSearchResult) {
-    setSelectedStock(s);
-    setStockSearch(s.name);
+  function handleSelectStock(rowId: string, s: StockSearchResult) {
     setStockSearchResults([]);
-    setTxForm(f => ({ ...f, ticker: s.ticker, name: s.name, exchange: s.exchange }));
+    setActiveEquitySearchRow(null);
+    updateEquityRow(rowId, { search: s.name, ticker: s.ticker, name: s.name, exchange: s.exchange });
   }
 
-  async function fetchHistoricalPrice() {
-    const canonicalDate = assetDateToIso(txForm.date);
-    if (!txForm.ticker || !canonicalDate) {
+  async function fetchHistoricalPrice(row: EquityRow) {
+    const canonicalDate = assetDateToIso(row.date);
+    if (!row.ticker || !canonicalDate) {
       toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" });
       return;
     }
-    setPriceLoading(true);
+    setPriceLoadingRow(row.id);
     try {
-      const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(txForm.ticker)}&date=${canonicalDate}`, { credentials: "include" });
+      const res = await fetch(`/api/historical-price?ticker=${encodeURIComponent(row.ticker)}&date=${canonicalDate}`, { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.price) {
-          setTxForm(f => ({ ...f, pricePerUnit: String(data.price.toFixed(2)) }));
+          updateEquityRow(row.id, { pricePerUnit: String(data.price.toFixed(2)) });
           toast({ title: "Price fetched", description: `₹${data.price.toFixed(2)} on ${formatAssetDate(canonicalDate)}` });
         } else {
           toast({ title: "No price found", description: "Try a different date or enter manually", variant: "destructive" });
@@ -427,40 +454,44 @@ export default function ManualPortfolio() {
       }
     } catch {
       toast({ title: "Failed to fetch price", variant: "destructive" });
-    } finally { setPriceLoading(false); }
+    } finally { setPriceLoadingRow(null); }
   }
 
   function handleSubmitTx() {
-    const canonicalDate = assetDateToIso(txForm.date);
-    if (!canonicalDate) { toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" }); return; }
-    if (!txForm.ticker || !txForm.name) { toast({ title: "Select a stock first", variant: "destructive" }); return; }
-    if (!txForm.quantity || isNaN(Number(txForm.quantity))) { toast({ title: "Enter a valid quantity", variant: "destructive" }); return; }
-    if (!txForm.pricePerUnit || isNaN(Number(txForm.pricePerUnit))) { toast({ title: "Enter a valid price", variant: "destructive" }); return; }
-    addTransactionMutation.mutate({
-      assetType: "equity",
-      transactionType: txForm.transactionType,
-      date: canonicalDate,
-      ticker: txForm.ticker,
-      name: txForm.name,
-      exchange: txForm.exchange,
-      quantity: Number(txForm.quantity),
-      pricePerUnit: Number(txForm.pricePerUnit),
-      brokerage: brokerageMode === "pct"
-        ? (Number(txForm.brokerage) / 100) * (Number(txForm.quantity) * Number(txForm.pricePerUnit))
-        : Number(txForm.brokerage) || 0,
-      notes: txForm.notes || undefined,
-    });
+    const transactions = [];
+    for (let index = 0; index < equityRows.length; index++) {
+      const row = equityRows[index];
+      const date = assetDateToIso(row.date);
+      if (!date || !row.ticker || !row.name || !(Number(row.quantity) > 0) || !(Number(row.pricePerUnit) > 0)) {
+        toast({ title: `Complete equity row ${index + 1}`, description: "Date, stock, quantity and price are required.", variant: "destructive" }); return;
+      }
+      const value = Number(row.quantity) * Number(row.pricePerUnit);
+      transactions.push({
+        assetType: "equity", transactionType: row.transactionType, date,
+        ticker: row.ticker, name: row.name, exchange: row.exchange,
+        quantity: Number(row.quantity), pricePerUnit: Number(row.pricePerUnit),
+        brokerage: row.brokerageMode === "pct" ? Number(row.brokerage || 0) / 100 * value : Number(row.brokerage) || 0,
+        notes: row.notes || undefined,
+      });
+    }
+    addTransactionMutation.mutate(transactions);
   }
 
   // ── MF helpers ──
   function resetMfTxForm() {
-    setMfTxForm({ transactionType: "buy", date: new Date().toISOString().slice(0, 10), schemeCode: "", name: "", fundHouse: "", amountInvested: "", units: "", nav: "", notes: "" });
-    setMfSearch(""); setMfSearchResults([]); setSelectedMfFund(null);
+    setMfRows([newMfRow()]);
+    setActiveMfSearch(null); setMfSearchResults([]);
   }
 
+  const updateMfRow = (id: string, patch: Partial<MfRow>) =>
+    setMfRows(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
+
   const mfSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  async function handleMfSearch(q: string) {
-    setMfSearch(q);
+  async function handleMfSearch(rowId: string, side: "source" | "destination", q: string) {
+    updateMfRow(rowId, side === "source"
+      ? { sourceSearch: q, sourceSchemeCode: "", sourceName: "", sourceFundHouse: "" }
+      : { destinationSearch: q, destinationSchemeCode: "", destinationName: "", destinationFundHouse: "" });
+    setActiveMfSearch({ rowId, side });
     if (q.length < 2) { setMfSearchResults([]); return; }
     if (mfSearchTimer.current) clearTimeout(mfSearchTimer.current);
     mfSearchTimer.current = setTimeout(async () => {
@@ -472,33 +503,30 @@ export default function ManualPortfolio() {
     }, 300);
   }
 
-  function handleSelectMfFund(f: MfFundResult) {
-    setSelectedMfFund(f);
-    setMfSearch(f.schemeName);
+  function handleSelectMfFund(rowId: string, side: "source" | "destination", f: MfFundResult) {
     setMfSearchResults([]);
-    setMfTxForm(prev => ({ ...prev, schemeCode: f.schemeCode, name: f.schemeName, fundHouse: f.fundHouse || "" }));
+    setActiveMfSearch(null);
+    updateMfRow(rowId, side === "source"
+      ? { sourceSearch: f.schemeName, sourceSchemeCode: f.schemeCode, sourceName: f.schemeName, sourceFundHouse: f.fundHouse || "" }
+      : { destinationSearch: f.schemeName, destinationSchemeCode: f.schemeCode, destinationName: f.schemeName, destinationFundHouse: f.fundHouse || "" });
   }
 
-  async function fetchNavOnDate() {
-    const canonicalDate = assetDateToIso(mfTxForm.date);
-    if (!mfTxForm.schemeCode || !canonicalDate) {
+  async function fetchNavOnDate(row: MfRow, side: "source" | "destination") {
+    const canonicalDate = assetDateToIso(row.date);
+    const schemeCode = side === "source" ? row.sourceSchemeCode : row.destinationSchemeCode;
+    if (!schemeCode || !canonicalDate) {
       toast({ title: "Select a fund and date first", variant: "destructive" }); return;
     }
-    setMfNavLoading(true);
+    setMfNavLoadingKey(`${row.id}-${side}`);
     try {
-      const res = await fetch(`/api/mf-nav-on-date?schemeCode=${encodeURIComponent(mfTxForm.schemeCode)}&date=${canonicalDate}`, { credentials: "include" });
+      const res = await fetch(`/api/mf-nav-on-date?schemeCode=${encodeURIComponent(schemeCode)}&date=${canonicalDate}`, { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
         if (data.nav) {
           const nav = data.nav;
-          setMfTxForm(f => {
-            const newF = { ...f, nav: String(nav.toFixed(4)) };
-            if (f.transactionType === "buy" && f.amountInvested) {
-              const units = Number(f.amountInvested) / nav;
-              newF.units = units.toFixed(4);
-            }
-            return newF;
-          });
+          updateMfRow(row.id, side === "source"
+            ? { sourceNav: String(nav.toFixed(4)) }
+            : { destinationNav: String(nav.toFixed(4)) });
           toast({ title: "NAV fetched", description: `NAV: ₹${nav.toFixed(4)} (${formatAssetDate(data.date)})` });
         } else {
           toast({ title: "NAV not found", description: "Try a different date or enter manually", variant: "destructive" });
@@ -506,46 +534,40 @@ export default function ManualPortfolio() {
       }
     } catch {
       toast({ title: "Failed to fetch NAV", variant: "destructive" });
-    } finally { setMfNavLoading(false); }
+    } finally { setMfNavLoadingKey(null); }
   }
 
   function handleSubmitMfTx() {
-    const canonicalDate = assetDateToIso(mfTxForm.date);
-    if (!canonicalDate) { toast({ title: "Enter a valid date as DD-MM-YY", variant: "destructive" }); return; }
-    if (!mfTxForm.schemeCode || !mfTxForm.name) { toast({ title: "Select a fund first", variant: "destructive" }); return; }
-    if (!mfTxForm.nav || isNaN(Number(mfTxForm.nav))) { toast({ title: "Enter or fetch NAV", variant: "destructive" }); return; }
-
-    if (mfTxForm.transactionType === "buy") {
-      const units = mfTxForm.units ? Number(mfTxForm.units) : (Number(mfTxForm.amountInvested) / Number(mfTxForm.nav));
-      if (!units || isNaN(units) || units <= 0) { toast({ title: "Enter amount invested or units", variant: "destructive" }); return; }
-      const nav = Number(mfTxForm.nav);
-      addMfTransactionMutation.mutate({
-        assetType: "mutual_fund",
-        transactionType: "buy",
-        date: canonicalDate,
-        schemeCode: mfTxForm.schemeCode,
-        name: mfTxForm.name,
-        quantity: units,
-        pricePerUnit: nav,
-        amount: units * nav,
-        notes: mfTxForm.notes || undefined,
-      });
-    } else {
-      const units = Number(mfTxForm.units);
-      if (!units || isNaN(units) || units <= 0) { toast({ title: "Enter units to redeem", variant: "destructive" }); return; }
-      const nav = Number(mfTxForm.nav);
-      addMfTransactionMutation.mutate({
-        assetType: "mutual_fund",
-        transactionType: "redeem",
-        date: canonicalDate,
-        schemeCode: mfTxForm.schemeCode,
-        name: mfTxForm.name,
-        quantity: units,
-        pricePerUnit: nav,
-        amount: units * nav,
-        notes: mfTxForm.notes || undefined,
-      });
+    const transactions: object[] = [];
+    for (let index = 0; index < mfRows.length; index++) {
+      const row = mfRows[index];
+      const date = assetDateToIso(row.date);
+      const isSwitch = row.transactionType === "switch_in" || row.transactionType === "switch_out";
+      const sourceNav = Number(row.sourceNav);
+      const units = Number(row.units) || (Number(row.amount) > 0 && sourceNav > 0 ? Number(row.amount) / sourceNav : 0);
+      if (!date || !row.sourceSchemeCode || !row.sourceName || !(sourceNav > 0) || !(units > 0)) {
+        toast({ title: `Complete mutual fund row ${index + 1}`, description: "Date, fund, units/amount and NAV are required.", variant: "destructive" }); return;
+      }
+      if (isSwitch) {
+        const destinationNav = Number(row.destinationNav);
+        if (!row.destinationSchemeCode || !row.destinationName || !(destinationNav > 0) || row.destinationSchemeCode === row.sourceSchemeCode) {
+          toast({ title: `Complete switch row ${index + 1}`, description: "Choose different source and destination funds and enter both NAVs.", variant: "destructive" }); return;
+        }
+        const switchPairId = `switch-${row.id}`;
+        const switchAmount = units * sourceNav;
+        transactions.push(
+          { assetType: "mutual_fund", transactionType: "switch_out", date, schemeCode: row.sourceSchemeCode, name: row.sourceName, quantity: units, pricePerUnit: sourceNav, amount: switchAmount, switchPairId, notes: row.notes || undefined },
+          { assetType: "mutual_fund", transactionType: "switch_in", date, schemeCode: row.destinationSchemeCode, name: row.destinationName, quantity: switchAmount / destinationNav, pricePerUnit: destinationNav, amount: switchAmount, switchPairId, notes: row.notes || undefined },
+        );
+      } else {
+        transactions.push({
+          assetType: "mutual_fund", transactionType: row.transactionType, date,
+          schemeCode: row.sourceSchemeCode, name: row.sourceName, quantity: units,
+          pricePerUnit: sourceNav, amount: units * sourceNav, notes: row.notes || undefined,
+        });
+      }
     }
+    addMfTransactionMutation.mutate(transactions);
   }
 
   const selectedPortfolio = portfolios.find(p => p.id === selectedPortfolioId);
@@ -553,16 +575,6 @@ export default function ManualPortfolio() {
   const openHoldings = equityHoldings.filter(h => !h.isClosed);
   const closedHoldings = equityHoldings.filter(h => h.isClosed);
   const mfHoldings = mfSummary?.holdings ?? [];
-
-  // Calculated MF buy units/amount preview
-  const mfCalcUnits = mfTxForm.transactionType === "buy" && mfTxForm.units
-    ? Number(mfTxForm.units)
-    : (mfTxForm.transactionType === "buy" && mfTxForm.amountInvested && mfTxForm.nav
-      ? Number(mfTxForm.amountInvested) / Number(mfTxForm.nav)
-      : null);
-  const mfCalcProceeds = mfTxForm.transactionType === "redeem" && mfTxForm.units && mfTxForm.nav
-    ? Number(mfTxForm.units) * Number(mfTxForm.nav)
-    : null;
 
   function handleRefresh() {
     refetchTotal();
@@ -1125,134 +1137,58 @@ export default function ManualPortfolio() {
 
       {/* ── Add Equity Transaction Sheet ── */}
       <Sheet open={showAddTx} onOpenChange={v => { if (!v) { setShowAddTx(false); resetTxForm(); } }}>
-        <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
-          <SheetHeader><SheetTitle>Add Equity Transaction</SheetTitle></SheetHeader>
-          <div className="space-y-5 mt-6 pb-4">
-            <div>
-              <Label>Transaction Type</Label>
-              <Select value={txForm.transactionType} onValueChange={v => setTxForm(f => ({ ...f, transactionType: v }))}>
-                <SelectTrigger data-testid="select-tx-type" className="mt-1"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="buy">Buy</SelectItem>
-                  <SelectItem value="sell">Sell</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>Date</Label>
-              <Input type="text" placeholder="DD-MM-YY" data-testid="input-tx-date" value={assetDateInputValue(txForm.date)} onChange={e => setTxForm(f => ({ ...f, date: e.target.value }))} className="mt-1" />
-              {txForm.date && !assetDateToIso(txForm.date) && <p className="text-xs text-destructive mt-1">Enter a valid date as DD-MM-YY</p>}
-            </div>
-            <div>
-              <Label>Stock</Label>
-              <div className="relative mt-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-                  <Input data-testid="input-stock-search" placeholder="Search by name or ticker…" value={stockSearch} onChange={e => handleStockSearch(e.target.value)} className="pl-9 pr-8" />
-                  {stockSearchLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 size-4 animate-spin text-muted-foreground" />}
-                  {!stockSearchLoading && stockSearch && (
-                    <button onClick={() => { setStockSearch(""); setStockSearchResults([]); setSelectedStock(null); setTxForm(f => ({ ...f, ticker: "", name: "" })); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </div>
-                {stockSearchResults.length > 0 && (
-                  <div className="absolute z-50 w-full mt-1 bg-background border border-border rounded-lg shadow-lg max-h-48 overflow-y-auto">
-                    {stockSearchResults.map(s => (
-                      <button key={s.ticker} data-testid={`option-stock-${s.ticker}`} onClick={() => handleSelectStock(s)} className="w-full text-left px-4 py-2.5 hover:bg-muted/50 flex items-center justify-between">
-                        <div>
-                          <p className="text-sm font-medium leading-none">{s.name}</p>
-                          <p className="text-xs text-muted-foreground mt-0.5">{s.ticker} · {s.exchange}</p>
-                        </div>
-                        <Badge variant="outline" className="text-xs">{s.market}</Badge>
-                      </button>
-                    ))}
+        <SheetContent className="w-full sm:max-w-4xl overflow-y-auto">
+          <SheetHeader><SheetTitle>Add Equity Transactions</SheetTitle></SheetHeader>
+          <div className="space-y-4 mt-6 pb-4">
+            {equityRows.map((row, index) => (
+              <Card key={row.id} className="overflow-visible" data-testid={`equity-transaction-row-${index + 1}`}>
+                <CardContent className="p-4 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold">Row {index + 1}</span>
+                    <div className="flex gap-1">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setEquityRows(rows => [...rows.slice(0, index + 1), { ...row, id: nextRowId() }, ...rows.slice(index + 1)])} data-testid={`button-equity-duplicate-row-${index + 1}`}>
+                        <Copy className="size-3.5 mr-1" /> Duplicate
+                      </Button>
+                      <Button type="button" variant="ghost" size="sm" className="text-destructive" disabled={equityRows.length === 1} onClick={() => setEquityRows(rows => rows.filter(r => r.id !== row.id))} data-testid={`button-equity-remove-row-${index + 1}`}>
+                        <Trash2 className="size-3.5 mr-1" /> Remove
+                      </Button>
+                    </div>
                   </div>
-                )}
-              </div>
-              {selectedStock && <p className="text-xs text-muted-foreground mt-1">Selected: <span className="font-medium text-foreground">{selectedStock.name}</span> ({selectedStock.ticker})</p>}
-            </div>
-            <div>
-              <Label>Exchange</Label>
-              <Select value={txForm.exchange} onValueChange={v => setTxForm(f => ({ ...f, exchange: v }))}>
-                <SelectTrigger data-testid="select-exchange" className="mt-1"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NSE">NSE</SelectItem>
-                  <SelectItem value="BSE">BSE</SelectItem>
-                  <SelectItem value="NYSE">NYSE</SelectItem>
-                  <SelectItem value="NASDAQ">NASDAQ</SelectItem>
-                  <SelectItem value="OTHER">Other</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>Quantity (Shares)</Label>
-              <Input data-testid="input-quantity" type="number" min="0" step="any" placeholder="Number of shares" value={txForm.quantity} onChange={e => setTxForm(f => ({ ...f, quantity: e.target.value }))} className="mt-1" />
-            </div>
-            <div>
-              <div className="flex items-center justify-between">
-                <Label>Price per Share (₹)</Label>
-                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchHistoricalPrice} disabled={!txForm.ticker || !assetDateToIso(txForm.date) || priceLoading} data-testid="button-fetch-price">
-                  {priceLoading ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
-                  Use closing price on this date
-                </Button>
-              </div>
-              <Input data-testid="input-price" type="number" min="0" step="any" placeholder="Enter your execution price" value={txForm.pricePerUnit} onChange={e => setTxForm(f => ({ ...f, pricePerUnit: e.target.value }))} className="mt-1" />
-              <p className="text-xs text-muted-foreground mt-1">Type your actual buy/sell price — or use the button above to fill in the day's closing price.</p>
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <Label>Brokerage / Charges</Label>
-                <div className="flex items-center bg-muted rounded-md p-0.5 text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => setBrokerageMode("flat")}
-                    className={`px-2 py-0.5 rounded transition-colors ${brokerageMode === "flat" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  >₹</button>
-                  <button
-                    type="button"
-                    onClick={() => setBrokerageMode("pct")}
-                    className={`px-2 py-0.5 rounded transition-colors ${brokerageMode === "pct" ? "bg-background shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  >%</button>
-                </div>
-              </div>
-              <div className="relative">
-                <Input
-                  data-testid="input-brokerage"
-                  type="number" min="0" step="any" placeholder="0"
-                  value={txForm.brokerage}
-                  onChange={e => setTxForm(f => ({ ...f, brokerage: e.target.value }))}
-                  className={brokerageMode === "pct" ? "pr-8" : ""}
-                />
-                {brokerageMode === "pct" && (
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
-                )}
-              </div>
-              {brokerageMode === "pct" && txForm.brokerage && txForm.quantity && txForm.pricePerUnit && (
-                <p className="text-xs text-muted-foreground mt-1">
-                  = ₹{((Number(txForm.brokerage) / 100) * Number(txForm.quantity) * Number(txForm.pricePerUnit)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                </p>
-              )}
-            </div>
-            <div>
-              <Label>Notes (optional)</Label>
-              <Input data-testid="input-tx-notes" placeholder="Any notes" value={txForm.notes} onChange={e => setTxForm(f => ({ ...f, notes: e.target.value }))} className="mt-1" />
-            </div>
-            {txForm.quantity && txForm.pricePerUnit && (
-              <div className="bg-muted/50 rounded-lg px-4 py-3 text-sm">
-                <p className="text-muted-foreground">Total Amount</p>
-                <p className="font-mono font-semibold mt-0.5">₹{(() => {
-                  const tradeValue = Number(txForm.quantity) * Number(txForm.pricePerUnit);
-                  const brok = brokerageMode === "pct"
-                    ? (Number(txForm.brokerage || 0) / 100) * tradeValue
-                    : Number(txForm.brokerage || 0);
-                  return (tradeValue + brok).toLocaleString("en-IN", { maximumFractionDigits: 2 });
-                })()}</p>
-              </div>
-            )}
+                  <div className="grid md:grid-cols-4 gap-3">
+                    <div><Label>Type</Label><Select value={row.transactionType} onValueChange={v => updateEquityRow(row.id, { transactionType: v as EquityRow["transactionType"] })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="buy">Buy</SelectItem><SelectItem value="sell">Sell</SelectItem></SelectContent></Select></div>
+                    <div><Label>Date</Label><Input className="mt-1" placeholder="DD-MM-YY" value={assetDateInputValue(row.date)} onChange={e => updateEquityRow(row.id, { date: e.target.value })} /></div>
+                    <div className="md:col-span-2">
+                      <Label>Stock</Label>
+                      <div className="relative mt-1">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                        <Input className="pl-9" placeholder="Search by name or ticker…" value={row.search} onChange={e => handleStockSearch(row.id, e.target.value)} />
+                        {stockSearchLoading && activeEquitySearchRow === row.id && <Loader2 className="absolute right-3 top-3 size-4 animate-spin" />}
+                        {activeEquitySearchRow === row.id && stockSearchResults.length > 0 && (
+                          <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                            {stockSearchResults.map(s => <button type="button" key={`${s.exchange}-${s.ticker}`} onClick={() => handleSelectStock(row.id, s)} className="w-full text-left px-3 py-2 hover:bg-muted"><span className="font-medium text-sm">{s.name}</span><span className="text-xs text-muted-foreground ml-2">{s.ticker} · {s.exchange}</span></button>)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div><Label>Exchange</Label><Select value={row.exchange} onValueChange={exchange => updateEquityRow(row.id, { exchange })}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger><SelectContent>{["NSE", "BSE", "NYSE", "NASDAQ", "OTHER"].map(x => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></div>
+                    <div><Label>Quantity</Label><Input className="mt-1" type="number" min="0" step="any" value={row.quantity} onChange={e => updateEquityRow(row.id, { quantity: e.target.value })} /></div>
+                    <div>
+                      <div className="flex justify-between"><Label>Price per share</Label><button type="button" className="text-xs text-primary" disabled={!row.ticker || !assetDateToIso(row.date)} onClick={() => fetchHistoricalPrice(row)}>{priceLoadingRow === row.id ? "Fetching…" : "Fetch close"}</button></div>
+                      <Input className="mt-1" type="number" min="0" step="any" value={row.pricePerUnit} onChange={e => updateEquityRow(row.id, { pricePerUnit: e.target.value })} />
+                    </div>
+                    <div>
+                      <div className="flex justify-between"><Label>Charges</Label><button type="button" className="text-xs text-primary" onClick={() => updateEquityRow(row.id, { brokerageMode: row.brokerageMode === "flat" ? "pct" : "flat" })}>{row.brokerageMode === "flat" ? "₹ flat" : "% value"}</button></div>
+                      <Input className="mt-1" type="number" min="0" step="any" value={row.brokerage} onChange={e => updateEquityRow(row.id, { brokerage: e.target.value })} />
+                    </div>
+                    <div className="md:col-span-4"><Label>Notes (optional)</Label><Input className="mt-1" value={row.notes} onChange={e => updateEquityRow(row.id, { notes: e.target.value })} /></div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            <Button type="button" variant="outline" onClick={() => setEquityRows(rows => [...rows, newEquityRow()])} data-testid="button-equity-add-row"><Plus className="size-4 mr-1" /> Add row</Button>
             <Button data-testid="button-submit-equity-tx" className="w-full" onClick={handleSubmitTx} disabled={addTransactionMutation.isPending}>
               {addTransactionMutation.isPending && <Loader2 className="size-4 mr-1 animate-spin" />}
-              Add {txForm.transactionType.charAt(0).toUpperCase() + txForm.transactionType.slice(1)} Transaction
+              Submit {equityRows.length} transaction{equityRows.length === 1 ? "" : "s"}
             </Button>
           </div>
         </SheetContent>
@@ -1260,160 +1196,63 @@ export default function ManualPortfolio() {
 
       {/* ── Add MF Transaction Sheet ── */}
       <Sheet open={showAddMfTx} onOpenChange={v => { if (!v) { setShowAddMfTx(false); resetMfTxForm(); } }}>
-        <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
-          <SheetHeader><SheetTitle>Add Mutual Fund Transaction</SheetTitle></SheetHeader>
-          <div className="space-y-5 mt-6 pb-4">
-            <div>
-              <Label>Transaction Type</Label>
-              <Select value={mfTxForm.transactionType} onValueChange={v => setMfTxForm(f => ({ ...f, transactionType: v, units: "", nav: "" }))}>
-                <SelectTrigger data-testid="select-mf-tx-type" className="mt-1"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="buy">Buy / SIP</SelectItem>
-                  <SelectItem value="redeem">Redeem</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>Date</Label>
-              <Input type="text" placeholder="DD-MM-YY" data-testid="input-mf-date" value={assetDateInputValue(mfTxForm.date)} onChange={e => setMfTxForm(f => ({ ...f, date: e.target.value, nav: "", units: "" }))} className="mt-1" />
-              {mfTxForm.date && !assetDateToIso(mfTxForm.date) && <p className="text-xs text-destructive mt-1">Enter a valid date as DD-MM-YY</p>}
-            </div>
-            <div>
-              <Label>Mutual Fund</Label>
-              <div className="relative mt-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-                  <Input data-testid="input-mf-search" placeholder="Search fund name…" value={mfSearch} onChange={e => handleMfSearch(e.target.value)} onBlur={() => setTimeout(() => setMfSearchResults([]), 150)} className="pl-9 pr-8" />
-                  {mfSearchLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 size-4 animate-spin text-muted-foreground" />}
-                  {!mfSearchLoading && mfSearch && (
-                    <button onClick={() => { setMfSearch(""); setMfSearchResults([]); setSelectedMfFund(null); setMfTxForm(f => ({ ...f, schemeCode: "", name: "", fundHouse: "" })); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </div>
-                {mfSearchResults.length > 0 && (
-                  <div className="absolute z-50 w-full mt-1 bg-background border border-border rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                    {mfSearchResults.map(f => (
-                      <button key={f.schemeCode} data-testid={`option-mf-${f.schemeCode}`} onClick={() => handleSelectMfFund(f)} className="w-full text-left px-4 py-2.5 hover:bg-muted/50">
-                        <p className="text-sm font-medium leading-snug">{f.schemeName}</p>
-                        {f.fundHouse && <p className="text-xs text-muted-foreground mt-0.5">{f.fundHouse}</p>}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {selectedMfFund && <p className="text-xs text-muted-foreground mt-1">Code: <span className="font-mono">{selectedMfFund.schemeCode}</span></p>}
-            </div>
-
-            {mfTxForm.transactionType === "buy" ? (
-              <>
-                <div>
-                  <Label>Amount Invested (₹)</Label>
-                  <Input
-                    data-testid="input-mf-amount"
-                    type="number" min="0" step="any"
-                    placeholder="e.g. 5000"
-                    value={mfTxForm.amountInvested}
-                    onChange={e => {
-                      const amt = e.target.value;
-                      setMfTxForm(f => {
-                        const newF = { ...f, amountInvested: amt };
-                        if (f.nav && amt) newF.units = (Number(amt) / Number(f.nav)).toFixed(4);
-                        return newF;
-                      });
-                    }}
-                    className="mt-1"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between">
-                    <Label>Units Allotted</Label>
-                    <span className="text-xs text-muted-foreground">Auto-calculated or enter manually</span>
-                  </div>
-                  <Input
-                    data-testid="input-mf-units-buy"
-                    type="number" min="0" step="any"
-                    placeholder="e.g. 76.543 (auto-filled from amount ÷ NAV)"
-                    value={mfTxForm.units}
-                    onChange={e => {
-                      const units = e.target.value;
-                      setMfTxForm(f => {
-                        const newF = { ...f, units };
-                        if (f.nav && units) newF.amountInvested = (Number(units) * Number(f.nav)).toFixed(2);
-                        return newF;
-                      });
-                    }}
-                    className="mt-1"
-                  />
-                </div>
-              </>
-            ) : (
-              <div>
-                <Label>Units to Redeem</Label>
-                <Input data-testid="input-mf-units" type="number" min="0" step="any" placeholder="e.g. 45.678" value={mfTxForm.units} onChange={e => setMfTxForm(f => ({ ...f, units: e.target.value }))} className="mt-1" />
-              </div>
-            )}
-
-            <div>
-              <div className="flex items-center justify-between">
-                <Label>NAV (₹)</Label>
-                <Button variant="ghost" size="sm" className="text-xs h-6 px-2" onClick={fetchNavOnDate} disabled={!mfTxForm.schemeCode || !assetDateToIso(mfTxForm.date) || mfNavLoading} data-testid="button-fetch-nav">
-                  {mfNavLoading ? <Loader2 className="size-3 animate-spin mr-1" /> : null}
-                  Fetch NAV on this date
-                </Button>
-              </div>
-              <Input
-                data-testid="input-mf-nav"
-                type="number" min="0" step="any"
-                placeholder="Net Asset Value"
-                value={mfTxForm.nav}
-                onChange={e => {
-                  const nav = e.target.value;
-                  setMfTxForm(f => {
-                    const newF = { ...f, nav };
-                    if (f.transactionType === "buy" && f.amountInvested && nav) {
-                      newF.units = (Number(f.amountInvested) / Number(nav)).toFixed(4);
-                    }
-                    return newF;
-                  });
-                }}
-                className="mt-1"
-              />
-            </div>
-
-            {/* Calculated preview */}
-            {mfTxForm.transactionType === "buy" && mfCalcUnits != null && !isNaN(mfCalcUnits) && mfCalcUnits > 0 && (
-              <div className="bg-muted/50 rounded-lg px-4 py-3 text-sm space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Units to be allotted</span>
-                  <span className="font-mono font-semibold">{mfCalcUnits.toFixed(4)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Amount invested</span>
-                  <span className="font-mono">₹{Number(mfTxForm.amountInvested).toLocaleString("en-IN")}</span>
-                </div>
-              </div>
-            )}
-            {mfTxForm.transactionType === "redeem" && mfCalcProceeds != null && !isNaN(mfCalcProceeds) && mfCalcProceeds > 0 && (
-              <div className="bg-muted/50 rounded-lg px-4 py-3 text-sm space-y-1">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Redemption proceeds</span>
-                  <span className="font-mono font-semibold">₹{mfCalcProceeds.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Units × NAV</span>
-                  <span className="font-mono text-xs">{mfTxForm.units} × ₹{Number(mfTxForm.nav).toFixed(4)}</span>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <Label>Notes (optional)</Label>
-              <Input data-testid="input-mf-notes" placeholder="e.g. SIP April 2024" value={mfTxForm.notes} onChange={e => setMfTxForm(f => ({ ...f, notes: e.target.value }))} className="mt-1" />
-            </div>
+        <SheetContent className="w-full sm:max-w-4xl overflow-y-auto">
+          <SheetHeader><SheetTitle>Add Mutual Fund Transactions</SheetTitle></SheetHeader>
+          <p className="text-xs text-muted-foreground mt-2">Equity, debt and liquid funds all use the mutual fund category and the choices below.</p>
+          <div className="space-y-4 mt-5 pb-4">
+            {mfRows.map((row, index) => {
+              const isSwitch = row.transactionType === "switch_in" || row.transactionType === "switch_out";
+              const fundSearch = (side: "source" | "destination") => {
+                const search = side === "source" ? row.sourceSearch : row.destinationSearch;
+                const selectedCode = side === "source" ? row.sourceSchemeCode : row.destinationSchemeCode;
+                return <div className="relative">
+                  <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+                  <Input className="pl-9" placeholder="Search fund name…" value={search} onChange={e => handleMfSearch(row.id, side, e.target.value)} data-testid={`input-mf-${side}-fund-${index + 1}`} />
+                  {mfSearchLoading && activeMfSearch?.rowId === row.id && activeMfSearch.side === side && <Loader2 className="absolute right-3 top-3 size-4 animate-spin" />}
+                  {activeMfSearch?.rowId === row.id && activeMfSearch.side === side && mfSearchResults.length > 0 && <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-52 overflow-y-auto">
+                    {mfSearchResults.map(f => <button type="button" key={f.schemeCode} onClick={() => handleSelectMfFund(row.id, side, f)} className="w-full text-left px-3 py-2 hover:bg-muted"><p className="text-sm font-medium">{f.schemeName}</p>{f.fundHouse && <p className="text-xs text-muted-foreground">{f.fundHouse}</p>}</button>)}
+                  </div>}
+                  {selectedCode && <p className="text-[11px] text-muted-foreground mt-1">Scheme code: {selectedCode}</p>}
+                </div>;
+              };
+              const navInput = (side: "source" | "destination") => {
+                const value = side === "source" ? row.sourceNav : row.destinationNav;
+                const code = side === "source" ? row.sourceSchemeCode : row.destinationSchemeCode;
+                return <div>
+                  <div className="flex justify-between"><Label>{side === "source" && !isSwitch ? "NAV" : `${side === "source" ? "Source" : "Destination"} NAV`}</Label><button type="button" className="text-xs text-primary" disabled={!code || !assetDateToIso(row.date)} onClick={() => fetchNavOnDate(row, side)}>{mfNavLoadingKey === `${row.id}-${side}` ? "Fetching…" : "Fetch NAV"}</button></div>
+                  <Input className="mt-1" type="number" min="0" step="any" value={value} onChange={e => updateMfRow(row.id, side === "source" ? { sourceNav: e.target.value } : { destinationNav: e.target.value })} data-testid={`input-mf-${side}-nav-${index + 1}`} />
+                </div>;
+              };
+              return (
+                <Card key={row.id} className="overflow-visible" data-testid={`mf-transaction-row-${index + 1}`}>
+                  <CardContent className="p-4 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold">Row {index + 1}</span>
+                      <div className="flex gap-1">
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setMfRows(rows => [...rows.slice(0, index + 1), { ...row, id: nextRowId() }, ...rows.slice(index + 1)])} data-testid={`button-mf-duplicate-row-${index + 1}`}><Copy className="size-3.5 mr-1" /> Duplicate</Button>
+                        <Button type="button" variant="ghost" size="sm" className="text-destructive" disabled={mfRows.length === 1} onClick={() => setMfRows(rows => rows.filter(r => r.id !== row.id))} data-testid={`button-mf-remove-row-${index + 1}`}><Trash2 className="size-3.5 mr-1" /> Remove</Button>
+                      </div>
+                    </div>
+                    <div className="grid md:grid-cols-4 gap-3">
+                      <div><Label>Type</Label><Select value={row.transactionType} onValueChange={v => updateMfRow(row.id, { transactionType: v as MfTransactionType })}><SelectTrigger className="mt-1" data-testid={`select-mf-type-${index + 1}`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="buy">Buy / SIP</SelectItem><SelectItem value="redeem">Redemption</SelectItem><SelectItem value="switch_in">Switch In</SelectItem><SelectItem value="switch_out">Switch Out</SelectItem></SelectContent></Select></div>
+                      <div><Label>Date</Label><Input className="mt-1" placeholder="DD-MM-YY" value={assetDateInputValue(row.date)} onChange={e => updateMfRow(row.id, { date: e.target.value })} data-testid={`input-mf-date-${index + 1}`} /></div>
+                      <div className="md:col-span-2"><Label>{isSwitch ? "Source fund" : "Mutual / liquid fund"}</Label><div className="mt-1">{fundSearch("source")}</div></div>
+                      {isSwitch && <div className="md:col-span-2"><Label>Destination fund</Label><div className="mt-1">{fundSearch("destination")}</div></div>}
+                      <div><Label>{row.transactionType === "buy" ? "Amount invested (₹)" : "Amount (optional)"}</Label><Input className="mt-1" type="number" min="0" step="any" value={row.amount} onChange={e => updateMfRow(row.id, { amount: e.target.value })} data-testid={`input-mf-amount-${index + 1}`} /></div>
+                      <div><Label>{row.transactionType === "buy" ? "Units (or auto from amount)" : "Source units"}</Label><Input className="mt-1" type="number" min="0" step="any" value={row.units} onChange={e => updateMfRow(row.id, { units: e.target.value })} data-testid={`input-mf-units-${index + 1}`} /></div>
+                      <div>{navInput("source")}</div>
+                      {isSwitch && <div>{navInput("destination")}</div>}
+                      <div className="md:col-span-4"><Label>Notes (optional)</Label><Input className="mt-1" placeholder="e.g. SIP April 2024" value={row.notes} onChange={e => updateMfRow(row.id, { notes: e.target.value })} /></div>
+                    </div>
+                    {isSwitch && Number(row.units) > 0 && Number(row.sourceNav) > 0 && Number(row.destinationNav) > 0 && <div className="rounded-md bg-muted/50 px-3 py-2 text-xs">Linked switch: {row.units} units leave the source; {(Number(row.units) * Number(row.sourceNav) / Number(row.destinationNav)).toFixed(4)} units enter the destination.</div>}
+                  </CardContent>
+                </Card>
+              );
+            })}
+            <Button type="button" variant="outline" onClick={() => setMfRows(rows => [...rows, newMfRow()])} data-testid="button-mf-add-row"><Plus className="size-4 mr-1" /> Add row</Button>
             <Button data-testid="button-submit-mf-tx" className="w-full" onClick={handleSubmitMfTx} disabled={addMfTransactionMutation.isPending}>
               {addMfTransactionMutation.isPending && <Loader2 className="size-4 mr-1 animate-spin" />}
-              {mfTxForm.transactionType === "buy" ? "Add Buy / SIP" : "Add Redemption"}
+              Submit batch ({mfRows.reduce((count, row) => count + (row.transactionType.startsWith("switch_") ? 2 : 1), 0)} linked transaction{mfRows.length === 1 && !mfRows[0].transactionType.startsWith("switch_") ? "" : "s"})
             </Button>
           </div>
         </SheetContent>

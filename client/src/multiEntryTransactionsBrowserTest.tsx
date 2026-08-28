@@ -1,0 +1,31 @@
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "@/components/ui/toaster";
+import { ManualTradeDialog } from "@/components/ManualTradeDialog";
+
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function Fixture() {
+  return (
+    <main className="p-6 space-y-4">
+      <ManualTradeDialog portfolios={[{ id: "portfolio-a", name: "Portfolio A" }]} testIdPrefix="browser-trade" />
+      <ManualTradeDialog
+        portfolios={[
+          { id: "portfolio-a", name: "Portfolio A" },
+          { id: "portfolio-b", name: "Portfolio B" },
+        ]}
+        unitLabel="Units"
+        priceLabel="NAV"
+        nameLabel="Fund name"
+        testIdPrefix="browser-mf-trade"
+      />
+    </main>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={client}>
+    <Toaster />
+    <Fixture />
+  </QueryClientProvider>,
+);

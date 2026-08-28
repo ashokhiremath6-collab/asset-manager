@@ -101,6 +101,24 @@ export type ResearchReport = {
   updatedAt: string;
 };
 
+export type ManualTransactionInput = {
+  action: "BUY" | "SELL" | "SWITCH_IN" | "SWITCH_OUT";
+  holdingId?: string;
+  name?: string;
+  ticker?: string;
+  quantity: number;
+  price?: number | null;
+  entityId?: string | null;
+  currency?: string | null;
+  tradeDate?: string | null;
+  /** Associates the two legs of a mutual-fund switch in a batch. */
+  switchPairId?: string;
+};
+
+export type ManualTransactionBatchItem = ManualTransactionInput & {
+  portfolioId: string;
+};
+
 export const api = {
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
@@ -217,8 +235,13 @@ export const api = {
     const qs = query.toString();
     return fetchAPI(`/period-performance/coverage${qs ? `?${qs}` : ""}`);
   },
-  manualTransaction: (portfolioId: string, body: { action: "BUY" | "SELL"; holdingId?: string; name?: string; ticker?: string; quantity: number; price?: number | null; entityId?: string | null; currency?: string | null; tradeDate?: string | null }) =>
+  manualTransaction: (portfolioId: string, body: ManualTransactionInput) =>
     fetchAPI(`/portfolios/${portfolioId}/manual-transaction`, { method: "POST", body: JSON.stringify(body) }),
+  manualTransactions: (transactions: ManualTransactionBatchItem[]) =>
+    fetchAPI(`/portfolios/${encodeURIComponent(transactions[0]?.portfolioId || "")}/manual-transaction`, {
+      method: "POST",
+      body: JSON.stringify({ transactions }),
+    }),
   updateEntityDob: (id: string, dateOfBirth: string) =>
     fetchAPI(`/entities/${id}/dob`, { method: "PATCH", body: JSON.stringify({ dateOfBirth }) }),
   getEntityAliases: () => fetchAPI("/entity-aliases"),

@@ -318,9 +318,9 @@ export interface IStorage {
   getManualPortfolio(id: string): Promise<ManualPortfolio | undefined>;
   createManualPortfolio(data: InsertManualPortfolio): Promise<ManualPortfolio>;
   deleteManualPortfolio(id: string): Promise<void>;
-  getManualTransactions(portfolioId: string): Promise<ManualTransaction[]>;
+  getManualTransactions(portfolioId: string, tx?: DbClient): Promise<ManualTransaction[]>;
   getManualTransaction(id: string): Promise<ManualTransaction | undefined>;
-  createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction>;
+  createManualTransaction(data: InsertManualTransaction, tx?: DbClient): Promise<ManualTransaction>;
   deleteManualTransaction(id: string): Promise<void>;
   deleteManualTransactionsByPosition(portfolioId: string, positionKey: string): Promise<void>;
   getTradeTransactions(tenantId: string, tx?: DbClient): Promise<TradeTransaction[]>;
@@ -1788,15 +1788,15 @@ export class DatabaseStorage implements IStorage {
     await db.delete(manualPortfolios).where(eq(manualPortfolios.id, id));
   }
   // ─── Manual Transactions ─────────────────────────────────
-  async getManualTransactions(portfolioId: string): Promise<ManualTransaction[]> {
-    return db.select().from(manualTransactions).where(eq(manualTransactions.portfolioId, portfolioId)).orderBy(manualTransactions.date);
+  async getManualTransactions(portfolioId: string, tx: DbClient = db): Promise<ManualTransaction[]> {
+    return tx.select().from(manualTransactions).where(eq(manualTransactions.portfolioId, portfolioId)).orderBy(manualTransactions.date);
   }
   async getManualTransaction(id: string): Promise<ManualTransaction | undefined> {
     const [row] = await db.select().from(manualTransactions).where(eq(manualTransactions.id, id));
     return row;
   }
-  async createManualTransaction(data: InsertManualTransaction): Promise<ManualTransaction> {
-    const [row] = await db.insert(manualTransactions).values(data).returning();
+  async createManualTransaction(data: InsertManualTransaction, tx: DbClient = db): Promise<ManualTransaction> {
+    const [row] = await tx.insert(manualTransactions).values(data).returning();
     return row;
   }
   async deleteManualTransaction(id: string): Promise<void> {

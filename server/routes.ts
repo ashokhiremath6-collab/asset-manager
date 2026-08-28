@@ -299,7 +299,8 @@ const realEstateDocumentMetadataSchema = sifZ.object({
   notes: sifZ.string().trim().max(2000).nullish(),
 });
 
-// Validation schema for equity line-holding write payloads (Promoter / IIFL).
+// Validation schema for shared equity line-holding write payloads
+// (Promoter / IIFL / Short Term Funds).
 // tenantId/userId/bucket are injected server-side (never trusted from the client)
 // so they're omitted. Numeric fields use plain numbers to avoid drizzle-zod's
 // 8,388,607 cap on `real` columns (₹ crore values exceed it).
@@ -705,6 +706,158 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
       const actorUserId = (req.user as any)?.id || "";
+      const isBatch = Array.isArray(req.body?.transactions);
+      if (isBatch) {
+        const inputs: any[] = req.body.transactions;
+        const fail = (row: number, message: string, status = 400) =>
+          res.status(status).json({ message: `transactions[${row}]: ${message}`, row });
+        if (!inputs.length) { fail(0, "at least one transaction is required"); return; }
+        const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const tenantEntities = await storage.getEntities(undefined, tenantId);
+        const rows: any[] = [];
+        for (let index = 0; index < inputs.length; index++) {
+          const input = inputs[index];
+          if (!input || typeof input !== "object" || Array.isArray(input)) { fail(index, "transaction must be an object"); return; }
+          const { action, holdingId, name, quantity, price, entityName, tradeDate } = input;
+          if (!["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"].includes(action)) {
+            fail(index, "action must be BUY, SELL, SWITCH_IN, or SWITCH_OUT"); return;
+          }
+          const qty = Number(quantity);
+          const px = price != null && price !== "" ? Number(price) : null;
+          if (!Number.isFinite(qty) || qty <= 0) { fail(index, "quantity must be a positive number"); return; }
+          if (px != null && (!Number.isFinite(px) || px < 0)) { fail(index, "price must be a non-negative number"); return; }
+          const date = typeof tradeDate === "string" && tradeDate ? tradeDate : todayIst;
+          if (!isValidIso(date) || date > todayIst) { fail(index, "tradeDate must be a valid non-future date"); return; }
+          const owner = typeof entityName === "string" ? entityName.trim() : "";
+          const entity = owner ? tenantEntities.find(e => e.name.toLowerCase() === owner.toLowerCase()) : null;
+          if (owner && !entity) { fail(index, "Invalid entity for this workspace"); return; }
+          const rawPairId = input.switchPairId ?? input.pairId ?? input.pairedTransactionId;
+          rows.push({
+            index, action, holdingId, name: typeof name === "string" ? name.trim() : "",
+            qty, px, owner, entity, date,
+            pairId: rawPairId == null || rawPairId === "" ? null : String(rawPairId),
+          });
+        }
+        const switchPairs = new Map<string, any[]>();
+        for (const row of rows) {
+          if (row.action !== "SWITCH_IN" && row.action !== "SWITCH_OUT") continue;
+          if (!row.pairId) { fail(row.index, "SWITCH_IN and SWITCH_OUT require switchPairId"); return; }
+          const pair = switchPairs.get(row.pairId) || [];
+          pair.push(row);
+          switchPairs.set(row.pairId, pair);
+        }
+        for (const [pairId, pair] of Array.from(switchPairs.entries())) {
+          const outgoing = pair.filter(row => row.action === "SWITCH_OUT");
+          const incoming = pair.filter(row => row.action === "SWITCH_IN");
+          if (pair.length !== 2 || outgoing.length !== 1 || incoming.length !== 1) {
+            fail(pair[0].index, `switch pair '${pairId}' must contain exactly one SWITCH_OUT and one SWITCH_IN`); return;
+          }
+          const out = outgoing[0];
+          const incomingRow = incoming[0];
+          if (out.date !== incomingRow.date) {
+            fail(incomingRow.index, `switch pair '${pairId}' must use the same tradeDate`); return;
+          }
+          if (out.px == null || out.px <= 0 || incomingRow.px == null || incomingRow.px <= 0) {
+            fail(incomingRow.index, `switch pair '${pairId}' requires positive source and destination NAVs`); return;
+          }
+          incomingRow.qty = out.qty * out.px / incomingRow.px;
+        }
+        class StfRowError extends Error {
+          constructor(readonly row: number, readonly status: number, message: string) { super(message); }
+        }
+        try {
+          const results = await withTenantDbContext(actorUserId, tenantId, async (tx) => {
+            // Lock every affected position in a stable order before reading any balances.
+            const preRows = await storage.getEquityLineHoldings("STF", undefined, tenantId, tx);
+            const lockKeys = rows.map(row => stfTradeIdentityLockKey({
+              tenantId,
+              holding: row.holdingId ? preRows.find(h => h.id === row.holdingId) || null : null,
+              requestedName: row.name || null,
+              requestedEntityName: row.owner,
+            })).sort();
+            for (const key of Array.from(new Set(lockKeys))) {
+              await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+            }
+            const results: any[] = [];
+            for (const row of rows) {
+              const holdings = await storage.getEquityLineHoldings("STF", undefined, tenantId, tx);
+              let existing = row.holdingId
+                ? holdings.find(h => h.id === row.holdingId)
+                : holdings.find(h => h.name.toLowerCase() === row.name.toLowerCase() &&
+                    String(h.entityName || "").toLowerCase() === row.owner.toLowerCase());
+              if (row.holdingId && !existing) throw new StfRowError(row.index, 404, "Short Term Fund holding not found");
+              if (existing && row.owner && String(existing.entityName || "").toLowerCase() !== row.owner.toLowerCase()) {
+                throw new StfRowError(row.index, 400, "Selected holding does not belong to the chosen entity");
+              }
+              const entity = existing?.entityName
+                ? tenantEntities.find(e => e.name.toLowerCase() === String(existing!.entityName).toLowerCase()) || row.entity
+                : row.entity;
+              let ledgerPrice = row.px;
+              let avgCostAtSale: number | null = null;
+              let realizedGain: number | null = null;
+              let resultHolding: any = null;
+              if (row.action === "BUY" || row.action === "SWITCH_IN") {
+                if (!existing && !row.name) throw new StfRowError(row.index, 400, "name is required for a new holding");
+                if (!existing && row.px == null) throw new StfRowError(row.index, 400, "price is required for a new holding");
+                if (existing) {
+                  const oldQty = existing.quantity || 0;
+                  const unitCost = row.px ?? existing.avgCost ?? existing.marketPrice;
+                  if (unitCost == null) throw new StfRowError(row.index, 400, "price is required when the holding has no existing cost");
+                  ledgerPrice = unitCost;
+                  const newQty = oldQty + row.qty;
+                  const purchaseValue = (existing.purchaseValue ?? oldQty * (existing.avgCost || 0)) + row.qty * unitCost;
+                  const marketPrice = existing.marketPrice ?? row.px ?? unitCost;
+                  resultHolding = await storage.updateEquityLineHolding(existing.id, {
+                    quantity: newQty, avgCost: purchaseValue / newQty, marketPrice, purchaseValue,
+                    currentValue: newQty * marketPrice, irrPct: null, purchaseDate: existing.purchaseDate || row.date,
+                  }, tx);
+                } else {
+                  const value = row.qty * row.px!;
+                  resultHolding = await storage.createEquityLineHolding({
+                    userId: actorUserId, tenantId, bucket: "STF", name: row.name, entityName: entity?.name || null,
+                    quantity: row.qty, avgCost: row.px, marketPrice: row.px, purchaseValue: value, currentValue: value,
+                    irrPct: null, purchaseDate: row.date, source: "Manual transaction", needsReview: false,
+                  }, tx);
+                }
+              } else {
+                if (!existing) throw new StfRowError(row.index, 400, "holdingId is required for a sale");
+                const oldQty = existing.quantity || 0;
+                if (row.qty > oldQty) throw new StfRowError(row.index, 400, `Cannot sell ${row.qty}: only ${oldQty} held`);
+                avgCostAtSale = existing.avgCost ?? (existing.purchaseValue != null && oldQty ? existing.purchaseValue / oldQty : null);
+                ledgerPrice = row.px ?? existing.marketPrice ?? null;
+                realizedGain = ledgerPrice != null && avgCostAtSale != null ? (ledgerPrice - avgCostAtSale) * row.qty : null;
+                const newQty = oldQty - row.qty;
+                if (newQty <= 0) await storage.deleteEquityLineHolding(existing.id, tx);
+                else {
+                  const purchaseValue = existing.purchaseValue != null ? existing.purchaseValue * newQty / oldQty : null;
+                  const marketPrice = existing.marketPrice ?? ledgerPrice;
+                  resultHolding = await storage.updateEquityLineHolding(existing.id, {
+                    quantity: newQty, purchaseValue, currentValue: marketPrice != null ? newQty * marketPrice : null, irrPct: null,
+                  }, tx);
+                }
+              }
+              await storage.createTradeTransaction({
+                tenantId, portfolioId: null, portfolioName: "Short Term Funds", portfolioType: "SHORT_TERM_FUNDS",
+                entityId: entity?.id || null, entityName: entity?.name || existing?.entityName || null, action: row.action,
+                name: existing?.name || row.name, ticker: existing?.ticker || null, isin: existing?.isin || null,
+                exchange: existing?.exchange || null, series: existing?.series || null, assetType: "short_term_fund",
+                quantity: row.qty, price: ledgerPrice, amount: ledgerPrice != null ? row.qty * ledgerPrice : null,
+                avgCostAtSale, realizedGain, currency: "INR", tradeDate: row.date, needsReview: false,
+                rawSourceText: row.pairId ? `Switch pair: ${row.pairId}` : null,
+                rawIdentifiers: row.pairId ? { switchPairId: row.pairId } : null,
+              }, tx);
+              results.push({ holding: resultHolding, soldOut: (row.action === "SELL" || row.action === "SWITCH_OUT") && !resultHolding });
+            }
+            return results;
+          });
+          invalidateScorecardCache(tenantId);
+          res.json({ ok: true, transactions: results });
+        } catch (error) {
+          if (error instanceof StfRowError) { fail(error.row, error.message, error.status); return; }
+          throw error;
+        }
+        return;
+      }
 
       const { action, holdingId, name, quantity, price, entityName, tradeDate } = req.body || {};
       if (action !== "BUY" && action !== "SELL") {
@@ -903,12 +1056,37 @@ function registerEquityBucketRoutes(app: Express, prefix: string, bucket: "PROMO
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-      const parsed = equityLineBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "Invalid holding", errors: parsed.error.flatten() });
-      const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
-      if (dateError) return res.status(400).json({ message: dateError });
-      const row = await storage.createEquityLineHolding({ ...parsed.data, bucket, userId: (req.user as any)?.id || "", tenantId });
-      res.json(row);
+      const isBatch = Array.isArray(req.body?.holdings);
+      const inputs: unknown[] = isBatch ? req.body.holdings : [req.body];
+      if (inputs.length === 0) return res.status(400).json({ message: "No holdings to save" });
+      if (inputs.length > 100) return res.status(400).json({ message: "A maximum of 100 holdings can be saved at once" });
+
+      const parsedHoldings = [];
+      for (let index = 0; index < inputs.length; index++) {
+        const parsed = equityLineBodySchema.safeParse(inputs[index]);
+        if (!parsed.success) {
+          return res.status(400).json({
+            message: isBatch ? `Invalid holding at row ${index + 1}` : "Invalid holding",
+            row: isBatch ? index : undefined,
+            errors: parsed.error.flatten(),
+          });
+        }
+        const dateError = purchaseDateValidationError(parsed.data.purchaseDate);
+        if (dateError) {
+          return res.status(400).json({ message: isBatch ? `Row ${index + 1}: ${dateError}` : dateError, row: isBatch ? index : undefined });
+        }
+        parsedHoldings.push(parsed.data);
+      }
+
+      const userId = (req.user as any)?.id || "";
+      const rows = await withTenantDbContext(userId, tenantId, async (tx) => {
+        const created = [];
+        for (const holding of parsedHoldings) {
+          created.push(await storage.createEquityLineHolding({ ...holding, bucket, userId, tenantId }, tx));
+        }
+        return created;
+      });
+      res.json(isBatch ? { holdings: rows, created: rows.length } : rows[0]);
     } catch (err: any) {
       res.status(400).json({ message: err.message });
     }
@@ -4910,57 +5088,130 @@ export async function registerRoutes(
   app.post("/api/portfolios/:id/manual-transaction", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const portfolio = await storage.getPortfolio(param(req, "id"));
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    const pathPortfolioId = param(req, "id");
+    const pathPortfolio = await storage.getPortfolio(pathPortfolioId);
+    if (!pathPortfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
+    if (!assertRecordBelongsToTenant(pathPortfolio, tenantId, res)) return;
 
-    const { action, holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = req.body || {};
-    if (action !== "BUY" && action !== "SELL") { res.status(400).json({ message: "action must be BUY or SELL" }); return; }
-    const qty = Number(quantity);
-    const px = price != null && price !== "" ? Number(price) : null;
-    if (!isFinite(qty) || qty <= 0) { res.status(400).json({ message: "quantity must be a positive number" }); return; }
-    if (px != null && (!isFinite(px) || px < 0)) { res.status(400).json({ message: "price must be a non-negative number" }); return; }
-    const tenantEntities = entityId ? await storage.getEntities(undefined, tenantId) : [];
-    if (entityId && !tenantEntities.some(e => e.id === entityId)) {
-      res.status(400).json({ message: "Invalid entity for this workspace" }); return;
+    const isBatch = Array.isArray(req.body?.transactions);
+    const rows: any[] = isBatch ? req.body.transactions : [req.body || {}];
+    const rowError = (index: number, message: string, status = 400) =>
+      res.status(status).json({ message: `transactions[${index}]: ${message}`, row: index });
+    if (isBatch && rows.length === 0) { rowError(0, "at least one transaction is required"); return; }
+    const requestedPortfolioIds: string[] = [];
+    for (let index = 0; index < rows.length; index++) {
+      const input = rows[index];
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        rowError(index, "transaction must be an object"); return;
+      }
+      if (input.portfolioId != null && (typeof input.portfolioId !== "string" || !input.portfolioId.trim())) {
+        rowError(index, "portfolioId must be a non-empty string"); return;
+      }
+      requestedPortfolioIds.push(input.portfolioId?.trim() || pathPortfolioId);
     }
-
-    // Trade date in Indian time (IST), not UTC — FY grouping (Apr–Mar) depends on it.
-    // An optional backdated tradeDate (YYYY-MM-DD) is accepted; it must not be in the future.
+    const uniquePortfolioIds = Array.from(new Set(requestedPortfolioIds));
+    const fetchedPortfolios = await Promise.all(uniquePortfolioIds.map(id => storage.getPortfolio(id)));
+    const portfolioById = new Map(fetchedPortfolios.filter(Boolean).map(portfolio => [portfolio!.id, portfolio!]));
+    const supportedPortfolioTypes = new Set(["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"]);
+    for (let index = 0; index < requestedPortfolioIds.length; index++) {
+      const portfolio = portfolioById.get(requestedPortfolioIds[index]);
+      if (!portfolio) { rowError(index, "Portfolio not found", 404); return; }
+      if (portfolio.tenantId !== tenantId) { rowError(index, "Portfolio does not belong to this workspace", 403); return; }
+      if (!supportedPortfolioTypes.has(portfolio.type)) {
+        rowError(index, `Portfolio type '${portfolio.type}' does not support manual transactions`); return;
+      }
+    }
     const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    let todayIso = todayIsoIst;
-    if (tradeDate != null && tradeDate !== "") {
-      if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
-        res.status(400).json({ message: "tradeDate must be in YYYY-MM-DD format" }); return;
+    const tenantEntities = await storage.getEntities(undefined, tenantId);
+    const normalized: any[] = [];
+    for (let index = 0; index < rows.length; index++) {
+      const input = rows[index];
+      const portfolio = portfolioById.get(requestedPortfolioIds[index])!;
+      const { action, holdingId, name, ticker, quantity, price, entityId, currency, tradeDate } = input;
+      const allowedActions = portfolio.type === "MUTUAL_FUND"
+        ? ["BUY", "SELL", "SWITCH_IN", "SWITCH_OUT"]
+        : ["BUY", "SELL"];
+      if (!allowedActions.includes(action)) {
+        rowError(index, `action must be ${allowedActions.join(", ")}`); return;
       }
-      const [y, m, d] = tradeDate.split("-").map(Number);
-      const parsed = new Date(Date.UTC(y, m - 1, d));
-      if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
-        res.status(400).json({ message: "tradeDate is not a valid calendar date" }); return;
+      const qty = Number(quantity);
+      const px = price != null && price !== "" ? Number(price) : null;
+      if (!Number.isFinite(qty) || qty <= 0) { rowError(index, "quantity must be a positive number"); return; }
+      if (px != null && (!Number.isFinite(px) || px < 0)) { rowError(index, "price must be a non-negative number"); return; }
+      if (entityId && !tenantEntities.some(e => e.id === entityId)) {
+        rowError(index, "Invalid entity for this workspace"); return;
       }
-      if (tradeDate > todayIsoIst) { res.status(400).json({ message: "tradeDate cannot be in the future" }); return; }
-      todayIso = tradeDate;
+      let todayIso = todayIsoIst;
+      if (tradeDate != null && tradeDate !== "") {
+        if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+          rowError(index, "tradeDate must be in YYYY-MM-DD format"); return;
+        }
+        const [y, m, d] = tradeDate.split("-").map(Number);
+        const parsed = new Date(Date.UTC(y, m - 1, d));
+        if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) {
+          rowError(index, "tradeDate is not a valid calendar date"); return;
+        }
+        if (tradeDate > todayIsoIst) { rowError(index, "tradeDate cannot be in the future"); return; }
+        todayIso = tradeDate;
+      }
+      const todayStr = new Date(`${todayIso}T00:00:00Z`).toLocaleDateString("en-GB", {
+        day: "2-digit", month: "short", year: "numeric", timeZone: "UTC",
+      }).replace(/ /g, "-");
+      const pairId = input.switchPairId ?? input.pairId ?? input.pairedTransactionId;
+      normalized.push({ index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
+        todayIso, todayStr, pairId: pairId == null ? null : String(pairId) });
     }
-    // Display-format date (dd-MMM-yyyy) matching the effective trade date.
-    const todayStr = new Date(`${todayIso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).replace(/ /g, "-");
-    const ledgerAssetType = portfolio!.type === "MUTUAL_FUND" ? "mutual_fund"
-      : portfolio!.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
-    const ledgerCurrency = portfolio!.currency || "INR";
+    const switchPairs = new Map<string, any[]>();
+    for (const row of normalized) {
+      if (row.action !== "SWITCH_IN" && row.action !== "SWITCH_OUT") continue;
+      if (!row.pairId) { rowError(row.index, "SWITCH_IN and SWITCH_OUT require switchPairId"); return; }
+      const pair = switchPairs.get(row.pairId) || [];
+      pair.push(row);
+      switchPairs.set(row.pairId, pair);
+    }
+    for (const [pairId, pair] of Array.from(switchPairs.entries())) {
+      const outgoing = pair.filter(row => row.action === "SWITCH_OUT");
+      const incoming = pair.filter(row => row.action === "SWITCH_IN");
+      if (pair.length !== 2 || outgoing.length !== 1 || incoming.length !== 1) {
+        rowError(pair[0].index, `switch pair '${pairId}' must contain exactly one SWITCH_OUT and one SWITCH_IN`); return;
+      }
+      const out = outgoing[0];
+      const incomingRow = incoming[0];
+      if (out.portfolio.type !== "MUTUAL_FUND" || incomingRow.portfolio.type !== "MUTUAL_FUND" ||
+          out.todayIso !== incomingRow.todayIso) {
+        rowError(incomingRow.index, `switch pair '${pairId}' must use mutual-fund portfolios with the same tradeDate`); return;
+      }
+      if (out.px == null || out.px <= 0 || incomingRow.px == null || incomingRow.px <= 0) {
+        rowError(incomingRow.index, `switch pair '${pairId}' requires positive source and destination NAVs`); return;
+      }
+      incomingRow.qty = out.qty * out.px / incomingRow.px;
+    }
     const resolveEntityName = async (eid: string | null | undefined): Promise<string | null> => {
       if (!eid) return null;
-      const tenantEntities = await storage.getEntities(undefined, tenantId);
       return tenantEntities.find(e => e.id === eid)?.name || null;
     };
-    // Permanent ledger row — written after the holding mutation succeeds.
-    let ledgerRow: Omit<Parameters<typeof storage.createTradeTransaction>[0], "tenantId"> | null = null;
+    class RowValidationError extends Error {
+      constructor(readonly row: number, readonly status: number, message: string) { super(message); }
+    }
 
     // Snapshot selection/creation, holding mutation, snapshot total, and
     // ledger insert all run in ONE tenant-context transaction: any failure
     // rolls back the whole trade (no orphan snapshots, no missing ledger
     // rows), and SET LOCAL app.active_tenant_id satisfies the
     // trade_transactions RLS policies on the same connection.
+    try {
     const result = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
-    await acquirePortfolioWriteLock(tx, tenantId, portfolio!.id);
+    for (const portfolioId of uniquePortfolioIds.sort()) {
+      await acquirePortfolioWriteLock(tx, tenantId, portfolioId);
+    }
+    const results: Array<{ snapshotId: string; total: number; count: number }> = [];
+    for (const row of normalized) {
+    const { index, portfolio, action, holdingId, name, ticker, qty, px, entityId, currency,
+      todayIso, todayStr, pairId } = row;
+    const ledgerAssetType = portfolio.type === "MUTUAL_FUND" ? "mutual_fund"
+      : portfolio.type === "FOREIGN_STOCKS" ? "foreign_stock" : "equity";
+    const ledgerCurrency = portfolio.currency || "INR";
+    let ledgerRow: Omit<Parameters<typeof storage.createTradeTransaction>[0], "tenantId"> | null = null;
 
     // Direct Equity owners can have independently dated snapshots. Select the
     // newest statement containing the requested holding/owner rather than the
@@ -5002,7 +5253,7 @@ export async function registerRoutes(
       tradeAmount: number | null; newCurrentValue: number | null;
     }): number | null => computeOpenPositionIrr({ ...opts, tradeDateIso: todayIso });
 
-    if (action === "BUY") {
+    if (action === "BUY" || action === "SWITCH_IN") {
       const requestedName = typeof name === "string" ? name.trim() : "";
       // Match an existing line by id, or by name/ticker (case-insensitive).
       const selectedHolding = holdingId
@@ -5034,9 +5285,9 @@ export async function registerRoutes(
           sameSecurity(h, selectedHolding!));
       }
       const nm = requestedName || selectedHolding?.companyName?.trim() || "";
-      if (!existing && !nm) { res.status(400).json({ message: "name is required for a new holding" }); return null; }
+      if (!existing && !nm) { throw new RowValidationError(index, 400, "name is required for a new holding"); }
       // A brand-new line with no price would be valued at zero forever — reject.
-      if (!existing && px == null) { res.status(400).json({ message: "price is required when adding a new holding" }); return null; }
+      if (!existing && px == null) { throw new RowValidationError(index, 400, "price is required when adding a new holding"); }
       if (existing) {
         const newQty = (existing.quantity || 0) + qty;
         const unitPx = px ?? existing.marketPrice ?? existing.avgCost ?? 0;
@@ -5062,10 +5313,12 @@ export async function registerRoutes(
           portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
           entityId: existing.entityId || portfolio!.entityId || null,
           entityName: await resolveEntityName(existing.entityId || portfolio!.entityId),
-          action: "BUY", name: existing.companyName, ticker: existing.ticker || null,
+          action, name: existing.companyName, ticker: existing.ticker || null,
           assetType: ledgerAssetType, quantity: qty, price: px ?? existing.avgCost ?? null,
           amount: px != null ? qty * px : (existing.avgCost != null ? qty * existing.avgCost : null),
           currency: ledgerCurrency, tradeDate: todayIso,
+          rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
+          rawIdentifiers: pairId ? { switchPairId: pairId } : null,
         };
       } else {
         const value = px != null ? qty * px : null;
@@ -5089,20 +5342,30 @@ export async function registerRoutes(
           portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
           entityId: entityId || portfolio!.entityId || null,
           entityName: await resolveEntityName(entityId || portfolio!.entityId),
-          action: "BUY", name: nm, ticker: ticker || selectedHolding?.ticker || null,
+          action, name: nm, ticker: ticker || selectedHolding?.ticker || null,
           assetType: ledgerAssetType, quantity: qty, price: px,
           amount: px != null ? qty * px : null,
           currency: ledgerCurrency, tradeDate: todayIso,
+          rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
+          rawIdentifiers: pairId ? { switchPairId: pairId } : null,
         };
       }
     } else {
-      const existing = holdings.find(h => h.id === holdingId);
-      if (!existing) { res.status(404).json({ message: "Holding to sell not found in the latest snapshot" }); return null; }
+      const requestedName = typeof name === "string" ? name.trim().toLowerCase() : "";
+      const existing = holdingId
+        ? holdings.find(h => h.id === holdingId)
+        : holdings.find(h =>
+            (!entityId || (h.entityId || portfolio!.entityId || null) === entityId) &&
+            ((requestedName && h.companyName?.toLowerCase() === requestedName) ||
+              (ticker && h.ticker?.toLowerCase() === String(ticker).toLowerCase())));
+      if (!existing) { throw new RowValidationError(index, 404, "Holding to sell not found in the latest snapshot"); }
       const existingEntityId = existing.entityId || portfolio!.entityId || null;
       if (entityId && existingEntityId !== entityId) {
-        res.status(400).json({ message: "Selected holding does not belong to the chosen entity" }); return null;
+        throw new RowValidationError(index, 400, "Selected holding does not belong to the chosen entity");
       }
-      if (qty > (existing.quantity || 0)) { res.status(400).json({ message: `Cannot sell ${qty}: only ${existing.quantity} held` }); return null; }
+      if (qty > (existing.quantity || 0)) {
+        throw new RowValidationError(index, 400, `Cannot ${action === "SWITCH_OUT" ? "switch out" : "sell"} ${qty}: only ${existing.quantity} held`);
+      }
       // Capture cost basis BEFORE mutating/deleting the holding.
       const avgCostAtSale = existing.avgCost ?? (existing.purchaseValue != null && existing.quantity ? existing.purchaseValue / existing.quantity : null);
       const sellPx = px ?? existing.marketPrice ?? null;
@@ -5110,12 +5373,14 @@ export async function registerRoutes(
         portfolioId: portfolio!.id, portfolioName: portfolio!.name, portfolioType: portfolio!.type,
         entityId: existing.entityId || portfolio!.entityId || null,
         entityName: await resolveEntityName(existing.entityId || portfolio!.entityId),
-        action: "SELL", name: existing.companyName, ticker: existing.ticker || null,
+        action, name: existing.companyName, ticker: existing.ticker || null,
         assetType: ledgerAssetType, quantity: qty, price: sellPx,
         amount: sellPx != null ? qty * sellPx : null,
         avgCostAtSale,
         realizedGain: sellPx != null && avgCostAtSale != null ? (sellPx - avgCostAtSale) * qty : null,
         currency: ledgerCurrency, tradeDate: todayIso,
+        rawSourceText: pairId ? `Switch pair: ${pairId}` : null,
+        rawIdentifiers: pairId ? { switchPairId: pairId } : null,
       };
       const newQty = (existing.quantity || 0) - qty;
       if (newQty <= 0) {
@@ -5147,11 +5412,26 @@ export async function registerRoutes(
     const total = after.reduce((s, h) => s + (h.currentValue || 0), 0);
     await storage.updateSnapshotTotalValue(snapshot.id, total, tx);
     if (ledgerRow) await storage.createTradeTransaction({ ...ledgerRow, tenantId }, tx);
-    return { snapshotId: snapshot.id, total, count: after.length };
+    results.push({ snapshotId: snapshot.id, total, count: after.length });
+    }
+    return results;
     }); // end withTenantDbContext transaction
 
-    if (!result) return; // a validation error response was already sent (transaction rolled back)
-    res.json({ ok: true, snapshotId: result.snapshotId, totalValue: result.total, holdings: result.count });
+    if (isBatch) {
+      res.json({ ok: true, transactions: result.map(item => ({
+        snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count,
+      })) });
+    } else {
+      const item = result[0];
+      res.json({ ok: true, snapshotId: item.snapshotId, totalValue: item.total, holdings: item.count });
+    }
+    } catch (error) {
+      if (error instanceof RowValidationError) {
+        rowError(error.row, error.message, error.status);
+        return;
+      }
+      throw error;
+    }
   });
 
   // ─── Trade Transactions (permanent buy/sell ledger) ────────────────
@@ -15372,6 +15652,18 @@ Respond with ONLY valid JSON:
   });
 
   // ─── Manual Portfolios ─────────────────────────────────────────────────
+  const getAuthorizedManualPortfolio = async (req: Request, res: Response, write = false) => {
+    const tenantId = await resolveActiveTenantId(req, res);
+    if (!tenantId) return null;
+    if (write && !await checkTenantRole(req, res, tenantId, "analyst")) return null;
+    const portfolio = await storage.getManualPortfolio(param(req, "id"));
+    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return null; }
+    if (!portfolio.tenantId || portfolio.tenantId !== tenantId) {
+      res.status(404).json({ message: "Portfolio not found" });
+      return null;
+    }
+    return { tenantId, portfolio };
+  };
   app.get("/api/manual-portfolios", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const data = await storage.getManualPortfolios(undefined, tenantId);
@@ -15389,126 +15681,182 @@ Respond with ONLY valid JSON:
   });
 
   app.delete("/api/manual-portfolios/:id", async (req: Request, res: Response) => {
-    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
-    await storage.deleteManualPortfolio(req.params.id);
+    const authorized = await getAuthorizedManualPortfolio(req, res, true);
+    if (!authorized) return;
+    await storage.deleteManualPortfolio(authorized.portfolio.id);
     res.json({ message: "Deleted" });
   });
 
   // ─── Manual Transactions ───────────────────────────────────────────────
   app.get("/api/manual-portfolios/:id/transactions", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
-    const txs = await storage.getManualTransactions(req.params.id);
+    const authorized = await getAuthorizedManualPortfolio(req, res);
+    if (!authorized) return;
+    const txs = await storage.getManualTransactions(authorized.portfolio.id);
     res.json(txs);
   });
 
   app.post("/api/manual-portfolios/:id/transactions", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
-    const { assetType, transactionType, date, ticker, name, quantity, pricePerUnit, brokerage, currency, notes, exchange, schemeCode } = req.body;
-    if (!transactionType || !date || !name || quantity == null || pricePerUnit == null) {
-      res.status(400).json({ message: "transactionType, date, name, quantity, pricePerUnit are required" }); return;
-    }
-    const assetTypeCurrent = assetType || "equity";
-    const validEquityTypes = ["buy", "sell"];
-    const validMfTypes = ["buy", "redeem"];
-    if (assetTypeCurrent === "equity" && !validEquityTypes.includes(transactionType)) {
-      res.status(400).json({ message: `Invalid transaction type '${transactionType}' for equity. Allowed: buy, sell` }); return;
-    }
-    if (assetTypeCurrent === "mutual_fund" && !validMfTypes.includes(transactionType)) {
-      res.status(400).json({ message: `Invalid transaction type '${transactionType}' for mutual_fund. Allowed: buy, redeem` }); return;
-    }
-    const qty = Number(quantity);
+    const portfolioId = param(req, "id");
+    const authorized = await getAuthorizedManualPortfolio(req, res, true);
+    if (!authorized) return;
+    const { portfolio } = authorized;
+    const isBatch = Array.isArray(req.body?.transactions);
+    const rows: any[] = isBatch ? req.body.transactions : [req.body || {}];
+    const rowError = (index: number, message: string) =>
+      res.status(400).json({ message: `transactions[${index}]: ${message}`, row: index });
+    if (isBatch && rows.length === 0) { rowError(0, "at least one transaction is required"); return; }
 
-    // For equity sells: verify sufficient shares held for this ticker
-    if (assetTypeCurrent === "equity" && transactionType === "sell" && ticker) {
-      const existingTxs = await storage.getManualTransactions(req.params.id);
-      const symbolTxs = existingTxs.filter(t => t.assetType === "equity" && (t.ticker || t.name) === (ticker || name));
-      let heldQty = 0;
-      for (const t of symbolTxs) {
-        if (t.transactionType === "buy") heldQty += t.quantity;
-        else if (t.transactionType === "sell") heldQty -= t.quantity;
+    const normalized: Array<any> = [];
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        rowError(index, "transaction must be an object"); return;
       }
-      if (qty > heldQty + 1e-6) {
-        res.status(400).json({ message: `Cannot sell ${qty} shares — only ${heldQty.toFixed(4)} held` });
+      const { assetType, transactionType, date, ticker, name, quantity, pricePerUnit, brokerage,
+        currency, notes, exchange, schemeCode } = row;
+      if (!transactionType || !date || !name || quantity == null || pricePerUnit == null) {
+        rowError(index, "transactionType, date, name, quantity, pricePerUnit are required"); return;
+      }
+      const assetTypeCurrent = assetType || "equity";
+      const validTypes = assetTypeCurrent === "equity"
+        ? ["buy", "sell"]
+        : assetTypeCurrent === "mutual_fund"
+          ? ["buy", "sell", "redeem", "switch_in", "switch_out"]
+          : [];
+      if (!validTypes.includes(transactionType)) {
+        rowError(index, `Invalid transaction type '${transactionType}' for ${assetTypeCurrent}. Allowed: ${validTypes.join(", ") || "none"}`);
         return;
       }
+      const qty = Number(quantity);
+      const price = Number(pricePerUnit);
+      const brok = brokerage == null || brokerage === "" ? 0 : Number(brokerage);
+      if (!Number.isFinite(qty) || qty <= 0) { rowError(index, "quantity must be a positive number"); return; }
+      if (!Number.isFinite(price) || price < 0) { rowError(index, "pricePerUnit must be a non-negative number"); return; }
+      if (!Number.isFinite(brok) || brok < 0) { rowError(index, "brokerage must be a non-negative number"); return; }
+      const pairId = row.switchPairId ?? row.pairId ?? row.pairedTransactionId;
+      const pairNote = pairId == null || pairId === "" ? "" : `Switch pair: ${String(pairId)}`;
+      const combinedNotes = [typeof notes === "string" ? notes.trim() : "", pairNote].filter(Boolean).join("\n") || null;
+      normalized.push({
+        index, assetTypeCurrent, transactionType, date, ticker, name: String(name).trim(),
+        qty, price, brok, currency, notes: combinedNotes, exchange, schemeCode,
+        pairId: pairId == null || pairId === "" ? null : String(pairId),
+      });
     }
-    // For MF redeems: verify sufficient units held for this fund
-    if (assetTypeCurrent === "mutual_fund" && transactionType === "redeem") {
-      const existingTxs = await storage.getManualTransactions(req.params.id);
-      const fundKey = schemeCode || name;
-      const fundTxs = existingTxs.filter(t => t.assetType === "mutual_fund" && (t.schemeCode || t.name) === fundKey);
-      let heldUnits = 0;
-      for (const t of fundTxs) {
-        if (t.transactionType === "buy") heldUnits += t.quantity;
-        else if (t.transactionType === "redeem") heldUnits -= t.quantity;
+
+    class RowValidationError extends Error {
+      constructor(readonly row: number, message: string) { super(message); }
+    }
+    const switchPairs = new Map<string, typeof normalized>();
+    for (const row of normalized) {
+      if (row.transactionType !== "switch_in" && row.transactionType !== "switch_out") continue;
+      if (!row.pairId) { rowError(row.index, "switch_in and switch_out require switchPairId"); return; }
+      const pair = switchPairs.get(row.pairId) || [];
+      pair.push(row);
+      switchPairs.set(row.pairId, pair);
+    }
+    for (const [pairId, pair] of Array.from(switchPairs.entries())) {
+      const outgoing = pair.filter(row => row.transactionType === "switch_out");
+      const incoming = pair.filter(row => row.transactionType === "switch_in");
+      if (pair.length !== 2 || outgoing.length !== 1 || incoming.length !== 1) {
+        rowError(pair[0].index, `switch pair '${pairId}' must contain exactly one switch_out and one switch_in`); return;
       }
-      if (qty > heldUnits + 1e-6) {
-        res.status(400).json({ message: `Cannot redeem ${qty} units — only ${heldUnits.toFixed(4)} held` });
+      const [out, incomingRow] = [outgoing[0], incoming[0]];
+      if (out.assetTypeCurrent !== "mutual_fund" || incomingRow.assetTypeCurrent !== "mutual_fund" || out.date !== incomingRow.date) {
+        rowError(incomingRow.index, `switch pair '${pairId}' must be mutual funds with the same date`); return;
+      }
+      if (incomingRow.price <= 0) {
+        rowError(incomingRow.index, `switch pair '${pairId}' requires a positive destination NAV`); return;
+      }
+      const sourceAmount = out.qty * out.price - out.brok;
+      const destinationAmount = sourceAmount - incomingRow.brok;
+      if (destinationAmount <= 0) { rowError(incomingRow.index, `switch pair '${pairId}' has no value available for the destination`); return; }
+      incomingRow.qty = destinationAmount / incomingRow.price;
+      if (!Number.isFinite(incomingRow.qty) || incomingRow.qty <= 0) {
+        rowError(incomingRow.index, `switch pair '${pairId}' requires a positive destination NAV`); return;
+      }
+    }
+    try {
+      const created = await db.transaction(async (dbTx) => {
+        await dbTx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"manual-portfolio:" + portfolioId}))`);
+        const existingTxs = await storage.getManualTransactions(portfolioId, dbTx);
+        const running = [...existingTxs];
+        const results = [];
+        for (const row of normalized) {
+          const key = row.assetTypeCurrent === "mutual_fund"
+            ? (row.schemeCode || row.name)
+            : (row.ticker || row.name);
+          const matching = running.filter(t =>
+            t.assetType === row.assetTypeCurrent &&
+            (row.assetTypeCurrent === "mutual_fund" ? (t.schemeCode || t.name) : (t.ticker || t.name)) === key);
+          let held = 0;
+          for (const t of matching) {
+            if (t.transactionType === "buy" || t.transactionType === "switch_in") held += t.quantity;
+            if (t.transactionType === "sell" || t.transactionType === "redeem" || t.transactionType === "switch_out") held -= t.quantity;
+          }
+          const isDisposal = row.transactionType === "sell" || row.transactionType === "redeem" || row.transactionType === "switch_out";
+          if (isDisposal && row.qty > held + 1e-6) {
+            const verb = row.transactionType === "sell" ? "sell" : row.transactionType === "redeem" ? "redeem" : "switch out";
+            throw new RowValidationError(row.index, `Cannot ${verb} ${row.qty} ${row.assetTypeCurrent === "equity" ? "shares" : "units"} — only ${held.toFixed(4)} held`);
+          }
+          const isInflow = row.transactionType === "buy" || row.transactionType === "switch_in";
+          const inserted = await storage.createManualTransaction({
+            portfolioId,
+            assetType: row.assetTypeCurrent,
+            transactionType: row.transactionType,
+            date: row.date,
+            ticker: row.ticker || null,
+            name: row.name,
+            quantity: row.qty,
+            pricePerUnit: row.price,
+            amount: isInflow ? row.qty * row.price + row.brok : row.qty * row.price - row.brok,
+            brokerage: row.brok,
+            currency: row.currency || portfolio.currency || "INR",
+            notes: row.notes,
+            exchange: row.exchange || null,
+            schemeCode: row.schemeCode || null,
+          }, dbTx);
+          running.push(inserted);
+          results.push(inserted);
+        }
+        return results;
+      });
+      res.json(isBatch ? { transactions: created } : created[0]);
+    } catch (error) {
+      if (error instanceof RowValidationError) {
+        rowError(error.row, error.message);
         return;
       }
+      throw error;
     }
-    const price = Number(pricePerUnit);
-    const brok = Number(brokerage) || 0;
-    const computedAmount = transactionType === "buy" ? qty * price + brok : qty * price - brok;
-    const tx = await storage.createManualTransaction({
-      portfolioId: req.params.id,
-      assetType: assetTypeCurrent,
-      transactionType,
-      date,
-      ticker: ticker || null,
-      name,
-      quantity: qty,
-      pricePerUnit: price,
-      amount: computedAmount,
-      brokerage: brok,
-      currency: currency || portfolio.currency || "INR",
-      notes,
-      exchange: exchange || null,
-      schemeCode: schemeCode || null,
-    });
-    res.json(tx);
   });
 
   app.delete("/api/manual-portfolios/:id/transactions/:txId", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
-    const tx = await storage.getManualTransaction(req.params.txId);
+    const authorized = await getAuthorizedManualPortfolio(req, res, true);
+    if (!authorized) return;
+    const portfolioId = authorized.portfolio.id;
+    const tx = await storage.getManualTransaction(param(req, "txId"));
     if (!tx) { res.status(404).json({ message: "Transaction not found" }); return; }
-    if (tx.portfolioId !== req.params.id) { res.status(403).json({ message: "Transaction does not belong to this portfolio" }); return; }
-    await storage.deleteManualTransaction(req.params.txId);
+    if (tx.portfolioId !== portfolioId) { res.status(403).json({ message: "Transaction does not belong to this portfolio" }); return; }
+    await storage.deleteManualTransaction(tx.id);
     res.json({ message: "Deleted" });
   });
 
   app.delete("/api/manual-portfolios/:id/positions/:key", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
-    const positionKey = decodeURIComponent(req.params.key);
-    await storage.deleteManualTransactionsByPosition(req.params.id, positionKey);
+    const authorized = await getAuthorizedManualPortfolio(req, res, true);
+    if (!authorized) return;
+    const portfolioId = authorized.portfolio.id;
+    const positionKey = decodeURIComponent(param(req, "key"));
+    await storage.deleteManualTransactionsByPosition(portfolioId, positionKey);
     res.json({ message: "Position deleted" });
   });
 
   // ─── Manual Portfolio Equity Summary (with live prices & XIRR) ─────────
   app.get("/api/manual-portfolios/:id/equity-summary", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const authorized = await getAuthorizedManualPortfolio(req, res);
+    if (!authorized) return;
+    const portfolio = authorized.portfolio;
 
-    const allTxs = await storage.getManualTransactions(req.params.id);
+    const allTxs = await storage.getManualTransactions(portfolio.id);
     const equityTxs = allTxs.filter(t => t.assetType === "equity");
 
     const grouped: Record<string, typeof equityTxs> = {};
@@ -15753,12 +16101,11 @@ Respond with ONLY valid JSON:
 
   // ─── Manual Portfolio MF Summary (with live NAVs & XIRR) ───────────────
   app.get("/api/manual-portfolios/:id/mf-summary", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const authorized = await getAuthorizedManualPortfolio(req, res);
+    if (!authorized) return;
+    const portfolio = authorized.portfolio;
 
-    const allTxs = await storage.getManualTransactions(req.params.id);
+    const allTxs = await storage.getManualTransactions(portfolio.id);
     const mfTxs = allTxs.filter(t => t.assetType === "mutual_fund");
 
     const grouped: Record<string, typeof mfTxs> = {};
@@ -15786,12 +16133,12 @@ Respond with ONLY valid JSON:
 
       for (const tx of sorted) {
         const txDate = new Date(tx.date);
-        if (tx.transactionType === "buy") {
+        if (tx.transactionType === "buy" || tx.transactionType === "switch_in") {
           const amt = tx.amount ?? tx.quantity * tx.pricePerUnit;
           netUnits += tx.quantity;
           investedAmount += amt;
           cashflows.push({ date: txDate, amount: -amt });
-        } else if (tx.transactionType === "redeem") {
+        } else if (tx.transactionType === "redeem" || tx.transactionType === "sell" || tx.transactionType === "switch_out") {
           const avgCostPerUnit = netUnits > 0 ? investedAmount / netUnits : 0;
           investedAmount -= tx.quantity * avgCostPerUnit;
           netUnits -= tx.quantity;
@@ -15875,12 +16222,11 @@ Respond with ONLY valid JSON:
 
   // ─── Manual Portfolio Total Summary (equity + MF combined XIRR) ─────────
   app.get("/api/manual-portfolios/:id/total-summary", async (req: Request, res: Response) => {
-    const userId = getUserId(req);
-    const portfolio = await storage.getManualPortfolio(req.params.id);
-    if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
-    if (portfolio.userId !== userId) { res.status(403).json({ message: "Forbidden" }); return; }
+    const authorized = await getAuthorizedManualPortfolio(req, res);
+    if (!authorized) return;
+    const portfolio = authorized.portfolio;
 
-    const allTxs = await storage.getManualTransactions(req.params.id);
+    const allTxs = await storage.getManualTransactions(portfolio.id);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -15948,11 +16294,11 @@ Respond with ONLY valid JSON:
       const cfs: { date: Date; amount: number }[] = [];
       for (const tx of sorted) {
         const d = new Date(tx.date);
-        if (tx.transactionType === "buy") {
+        if (tx.transactionType === "buy" || tx.transactionType === "switch_in") {
           const amt = tx.amount ?? tx.quantity * tx.pricePerUnit;
           netUnits += tx.quantity; investedAmt += amt;
           cfs.push({ date: d, amount: -amt });
-        } else if (tx.transactionType === "redeem") {
+        } else if (tx.transactionType === "redeem" || tx.transactionType === "sell" || tx.transactionType === "switch_out") {
           const avg = netUnits > 0 ? investedAmt / netUnits : 0;
           investedAmt -= tx.quantity * avg; netUnits -= tx.quantity;
           cfs.push({ date: d, amount: tx.amount ?? tx.quantity * tx.pricePerUnit });
