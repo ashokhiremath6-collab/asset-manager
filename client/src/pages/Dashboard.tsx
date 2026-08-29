@@ -71,6 +71,7 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
+  const [showReconciliation, setShowReconciliation] = useState(false);
   const [range, setRange] = useState(() => ({ startDate: isoToday(-6), endDate: isoToday() }));
   const [draftRange, setDraftRange] = useState(() => ({
     startDate: formatAssetDate(isoToday(-6)),
@@ -251,11 +252,31 @@ export default function Dashboard() {
               : <>Consolidated view across {data.portfolioCount || 0} portfolios</>}
           </p>
         </div>
-        {entitySelect}
+        <div className="flex w-full items-center gap-2 md:w-auto">
+          <Button
+            variant="outline"
+            onClick={() => setShowReconciliation(true)}
+            className="shrink-0"
+            data-testid="button-open-reconciliation"
+          >
+            <Landmark className="mr-2 size-4" />
+            Reco
+          </Button>
+          <div className="min-w-0 flex-1 md:flex-none">{entitySelect}</div>
+        </div>
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
 
+      <Dialog open={showReconciliation} onOpenChange={setShowReconciliation}>
+        <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-7xl overflow-y-auto p-0 sm:w-[calc(100vw-2rem)]">
+          <DialogHeader className="border-b px-5 py-4 text-left">
+            <DialogTitle className="flex items-center gap-2">
+              <Landmark className="size-4 text-primary" />
+              Reconciliation
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 p-3 sm:p-5">
        <section className="rounded-xl border border-primary/20 bg-primary/[0.035] shadow-sm" data-testid="section-net-worth-bridge">
          <div className="flex flex-col gap-4 border-b border-primary/15 px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
            <div>
@@ -365,6 +386,9 @@ export default function Dashboard() {
              <SignedAmount value={Number(item.amount || 0)} currency={item.currency || "INR"} />
            </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
        </section>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
