@@ -14,8 +14,13 @@ import {
   bankCashAccounts,
   bankCashBalances,
   bankCashStatementImports,
+  debtFunds,
   entities,
+  fixedIncomeHoldings,
+  insurancePolicies,
   pmsCashFlows,
+  privateEquityFunds,
+  privateInvestments,
   snapshots,
   equityHoldings,
   externalCashEvents,
@@ -87,7 +92,7 @@ import {
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage, type PeriodTradeTxn } from "./period-performance";
-import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses } from "@shared/dashboard-bridge";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
@@ -6578,16 +6583,27 @@ export async function registerRoutes(
       const includeUnassigned = req.query.includeUnassigned === "1";
 
       const baseData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
-        const [txns, entities, ports, snaps, promoterRows, iiflRows, bankAccounts, bankBalances, properties] = await Promise.all([
+        const [
+          txns, entities, ports, snaps, promoterRows, iiflRows, legacyCashRows, shortTermFundRows,
+          bankAccounts, bankBalances, properties, privateInvestmentRows, privateEquityRows,
+          insuranceRows, debtFundRows, fixedIncomeRows,
+        ] = await Promise.all([
           storage.getTradeTransactions(tenantId, tx),
           storage.getEntities(undefined, tenantId, tx),
           storage.getPortfolios(undefined, tenantId, tx),
           storage.getSnapshotsByTenantId(tenantId, tx),
           storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
           storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+          storage.getEquityLineHoldings("CASH", undefined, tenantId, tx),
+          storage.getEquityLineHoldings("STF", undefined, tenantId, tx),
           tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId)),
           tx.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantId)),
           tx.select().from(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)),
+          tx.select().from(privateInvestments).where(eq(privateInvestments.tenantId, tenantId)),
+          tx.select().from(privateEquityFunds).where(eq(privateEquityFunds.tenantId, tenantId)),
+          tx.select().from(insurancePolicies).where(eq(insurancePolicies.tenantId, tenantId)),
+          tx.select().from(debtFunds).where(eq(debtFunds.tenantId, tenantId)),
+          tx.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)),
         ]);
         const eligible = ports.filter((p) =>
           ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
@@ -6603,7 +6619,15 @@ export async function registerRoutes(
         await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
           holdings.set(snapshotId, await storage.getHoldingsBySnapshot(snapshotId, tx));
         }));
-        return { txns, entities, ports, snaps, promoterRows, iiflRows, bankAccounts, bankBalances, properties, holdings };
+        const pmsPortfolioIds = ports.filter((portfolio) => portfolio.type === "PMS").map((portfolio) => portfolio.id);
+        const pmsFlowRows = pmsPortfolioIds.length
+          ? await tx.select().from(pmsCashFlows).where(inArray(pmsCashFlows.portfolioId, pmsPortfolioIds))
+          : [];
+        return {
+          txns, entities, ports, snaps, promoterRows, iiflRows, legacyCashRows, shortTermFundRows,
+          bankAccounts, bankBalances, properties, privateInvestmentRows, privateEquityRows,
+          insuranceRows, debtFundRows, fixedIncomeRows, holdings, pmsFlowRows,
+        };
       });
       const ledgerData = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
         const [cashEventRows, improvementRows] = await Promise.all([
@@ -6641,15 +6665,12 @@ export async function registerRoutes(
           },
         );
 
-      const pmsPortfolios = dbData.ports.filter((p) => p.type === "PMS");
-      const pmsCashFlows = (await Promise.all(pmsPortfolios.map(async (p) =>
-        (await storage.getPmsCashFlows(p.id)).map((flow) => ({
-          portfolioId: p.id,
-          date: flow.date,
-          amount: flow.amount,
-          type: flow.type,
-        })),
-      ))).flat();
+      const pmsCashFlowRows = dbData.pmsFlowRows.map((flow) => ({
+        portfolioId: flow.portfolioId,
+        date: flow.date,
+        amount: flow.amount,
+        type: flow.type,
+      }));
 
       const report = await buildPeriodPerformanceReport({
         startDate,
@@ -6663,10 +6684,13 @@ export async function registerRoutes(
             ? txn.switchLinkState
             : null,
         })),
-        pmsCashFlows,
+        pmsCashFlows: pmsCashFlowRows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
-        requireExactPmsBoundaries: req.path.endsWith("/dashboard/bridge"),
+        // PMS statements are normally monthly. Use the nearest disclosed
+        // statement within the report's freshness window and return its actual
+        // valuation date rather than requiring an artificial daily statement.
+        requireExactPmsBoundaries: false,
       });
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
@@ -6677,6 +6701,41 @@ export async function registerRoutes(
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
+      const currentOnlyCoverage = unsupportedCurrentAssetClasses([
+        {
+          assetClass: "PRIVATE_INVESTMENT",
+          count: dbData.privateInvestmentRows.filter((row) =>
+            row.status === "Active" && matchesEntity(row.entityId, null)).length,
+        },
+        {
+          assetClass: "PRIVATE_EQUITY",
+          count: dbData.privateEquityRows.filter((row) =>
+            (row.status === "Active" || row.status === "Partially Realized") && matchesEntity(row.entityId, null)).length,
+        },
+        {
+          assetClass: "INSURANCE_INVESTMENT",
+          count: dbData.insuranceRows.filter((row) =>
+            !row.archivedAt && insuranceInvestmentValue(row) > 0 && matchesEntity(row.entityId, null)).length,
+        },
+        {
+          assetClass: "DEBT_FUND",
+          count: dbData.debtFundRows.filter((row) => matchesEntity(row.entityId, null)).length,
+        },
+        {
+          assetClass: "FIXED_INCOME",
+          count: dbData.fixedIncomeRows.filter((row) => matchesEntity(row.entityId, null)).length,
+        },
+        {
+          assetClass: "LEGACY_BANK_CASH",
+          count: dbData.legacyCashRows.filter((row) => matchesEntity(null, row.entityName)).length,
+        },
+        {
+          assetClass: "SHORT_TERM_FUNDS",
+          count: dbData.shortTermFundRows.filter((row) => matchesEntity(null, row.entityName)).length,
+        },
+      ]);
+      const alreadyExcluded = new Set(report.excludedAssetClasses.map((row) => row.assetClass));
+      report.excludedAssetClasses.push(...currentOnlyCoverage.filter((row) => !alreadyExcluded.has(row.assetClass)));
       if (req.path.endsWith("/dashboard/bridge")) {
         const supplementalRows: PeriodInvestmentRow[] = [];
         const boundaryBalance = (accountId: string, boundary: string) => dbData.bankBalances
@@ -6714,7 +6773,7 @@ export async function registerRoutes(
           supplementalRows.push({
             key: `alternative:${portfolio.id}`,
             name: portfolio.name,
-            assetClass: `ALTERNATIVES::${category}`,
+            assetClass: canonicalDashboardAssetClass(`ALTERNATIVES::${category}`),
             currency: portfolio.currency || "INR",
             entityId: portfolio.entityId, entityName: dbData.entities.find((entity) => entity.id === portfolio.entityId)?.name || null,
             accountId: portfolio.id, accountName: portfolio.name,

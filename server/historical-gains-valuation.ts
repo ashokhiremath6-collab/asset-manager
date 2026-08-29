@@ -263,7 +263,7 @@ async function stockValueOnDate(
   const expectedCurrency = ((holding.currency || portfolio.currency || "INR") as string).toUpperCase();
 
   for (const symbol of candidates) {
-    const key = `stock:${symbol}:${boundaryDate}`;
+    const key = `stock:${symbol}:${boundaryDate}:${expectedCurrency}`;
     if (priceCache.has(key)) {
       const cached = priceCache.get(key)!;
       if (cached) return { ...cached, marketValue: cached.marketValue * holding.quantity };

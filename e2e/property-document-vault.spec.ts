@@ -108,7 +108,7 @@ test("rejects a property document larger than 50 MB before upload", async ({ pag
   await writeFile(oversizedFile, Buffer.alloc(50 * 1024 * 1024 + 1));
   await page.getByTestId("input-document-file").setInputFiles(oversizedFile);
 
-  await expect(page.getByText("Property documents can be up to 50 MB.")).toBeVisible();
+  await expect(page.getByText("Property documents can be up to 50 MB.", { exact: true })).toBeVisible();
   await expect(page.getByTestId("input-document-file")).toHaveValue("");
   await expect(page.getByTestId("button-document-upload")).toBeDisabled();
   expect(uploadRequested).toBe(false);

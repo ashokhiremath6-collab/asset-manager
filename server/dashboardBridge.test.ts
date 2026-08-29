@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardBridge, effectiveAppendOnlyRows } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 
 test("India business date does not depend on the runtime timezone", () => {
@@ -117,11 +117,12 @@ test("supplemental Bank Cash and Art use dated boundaries while missing valuatio
     ],
   });
   const bank = report.assetClasses.find((asset) => asset.assetClass === "Bank Cash")!;
-  const art = report.assetClasses.find((asset) => asset.assetClass === "ALTERNATIVES::Art")!;
+  const art = report.assetClasses.find((asset) => asset.assetClass === "Alternatives — Art")!;
   const property = report.assetClasses.find((asset) => asset.assetClass === "Real Estate")!;
   assert.equal(bank.opening, 100);
   assert.equal(art.details[0].closing, 70);
   assert.equal(art.complete, false);
+  assert.equal(art.totalDelta, null);
   assert.equal(property.details[0].status, "unavailable");
   assert.match(property.details[0].reasons[0], /exact dated valuation evidence/);
   const total = report.currencyTotals[0];
@@ -130,6 +131,49 @@ test("supplemental Bank Cash and Art use dated boundaries while missing valuatio
   assert.equal(total.closing, null);
   assert.equal(total.changeInValue, null);
   assert.equal(total.informationalPurchases, 0);
+});
+
+test("alternative category variants share one canonical dashboard class", () => {
+  const row = (key: string, assetClass: string) => ({
+    key, name: key, assetClass, currency: "INR", entityId: "entity", entityName: "Entity",
+    accountId: key, accountName: key, status: "ok" as const, reasons: [],
+    startValue: 10, endValue: 12, startValuationDate: "2026-03-31", endValuationDate: "2026-04-30",
+    invested: 0, withdrawn: 0, gain: 2, irrPct: null, flows: [],
+  });
+  const report = buildDashboardBridge({
+    startDate: "2026-04-01", endDate: "2026-04-30", openingDate: "2026-03-31",
+    investments: [], assetClasses: [], totals: [], excludedAssetClasses: [], warnings: [],
+    supplementalRows: [
+      row("one", "ALTERNATIVES::Commodity"),
+      row("two", "ALTERNATIVES:: commodity "),
+    ],
+  });
+  const alternatives = report.assetClasses.filter((asset) => asset.assetClass === "Alternatives — Commodity");
+  assert.equal(alternatives.length, 1);
+  assert.equal(alternatives[0].investmentCount, 2);
+  assert.equal(alternatives[0].opening, 20);
+  assert.equal(alternatives[0].closing, 24);
+});
+
+test("current-only holdings become authoritative unavailable coverage rows", () => {
+  const excluded = unsupportedCurrentAssetClasses([
+    { assetClass: "PRIVATE_INVESTMENT", count: 2 },
+    { assetClass: "PRIVATE_EQUITY", count: 0 },
+    { assetClass: "INSURANCE_INVESTMENT", count: 1 },
+  ]);
+  assert.deepEqual(excluded.map((row) => row.assetClass), ["PRIVATE_INVESTMENT", "INSURANCE_INVESTMENT"]);
+
+  const report = buildDashboardBridge({
+    startDate: "2026-04-01", endDate: "2026-04-30", openingDate: "2026-03-31",
+    investments: [], assetClasses: [], totals: [], warnings: [],
+    excludedAssetClasses: excluded,
+  });
+  assert.deepEqual(
+    report.assetClasses.map((row) => row.assetClass),
+    ["Private Investments", "Insurance Investments"],
+  );
+  assert.ok(report.assetClasses.every((row) => row.complete === false && row.totalDelta === null));
+  assert.equal(report.currencyTotals[0].complete, false);
 });
 
 test("an excluded supported class suppresses numeric INR aggregate values", () => {

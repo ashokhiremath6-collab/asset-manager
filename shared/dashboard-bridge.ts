@@ -8,7 +8,52 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
   BANK_CASH: "Bank Cash",
   REAL_ESTATE: "Real Estate",
+  PRIVATE_INVESTMENT: "Private Investments",
+  PRIVATE_EQUITY: "Private Equity",
+  INSURANCE_INVESTMENT: "Insurance Investments",
+  DEBT_FUND: "Debt Funds",
+  FIXED_INCOME: "Fixed Income",
+  LEGACY_BANK_CASH: "Bank Cash — legacy records",
+  SHORT_TERM_FUNDS: "Short Term Funds",
 };
+
+const ALTERNATIVE_CATEGORY_LABELS: Record<string, string> = {
+  ART: "Art",
+  COMMODITY: "Commodity",
+  DEBENTURES: "Debentures",
+  INVITS: "InvITs",
+  JEWELLERY: "Jewellery",
+  UNCATEGORIZED: "Uncategorized",
+};
+
+export function canonicalDashboardAssetClass(assetClass: string): string {
+  if (!assetClass.startsWith("ALTERNATIVES::")) return assetClass;
+  const category = assetClass.slice("ALTERNATIVES::".length).trim().replace(/\s+/g, " ").toUpperCase();
+  return `ALTERNATIVES::${category || "UNCATEGORIZED"}`;
+}
+
+export function dashboardAssetClassLabel(assetClass: string): string {
+  const canonical = canonicalDashboardAssetClass(assetClass);
+  if (DASHBOARD_ASSET_CLASS_LABELS[canonical]) return DASHBOARD_ASSET_CLASS_LABELS[canonical];
+  if (canonical.startsWith("ALTERNATIVES::")) {
+    const category = canonical.slice("ALTERNATIVES::".length);
+    const label = ALTERNATIVE_CATEGORY_LABELS[category]
+      || category.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+    return `Alternatives — ${label}`;
+  }
+  return canonical;
+}
+
+export function unsupportedCurrentAssetClasses(
+  sources: Array<{ assetClass: string; count: number }>,
+): Array<{ assetClass: string; reason: string }> {
+  return sources
+    .filter((source) => source.count > 0)
+    .map((source) => ({
+      assetClass: source.assetClass,
+      reason: `${source.count} current holding${source.count === 1 ? "" : "s"} exist, but no dated opening and closing valuation history is stored for this range.`,
+    }));
+}
 
 export type DashboardBridgeInput = {
   startDate: string;
@@ -51,7 +96,8 @@ export function effectiveAppendOnlyRows<T extends { id: string; supersedesId: st
 }
 
 export function buildDashboardBridge(report: DashboardBridgeInput) {
-  const investments = [...report.investments, ...(report.supplementalRows || [])];
+  const investments = [...report.investments, ...(report.supplementalRows || [])]
+    .map((row) => ({ ...row, assetClass: canonicalDashboardAssetClass(row.assetClass) }));
   const supplemented = (report.supplementalRows || []).length > 0;
   const aggregateBy = (rows: PeriodInvestmentRow[], assetClass: string, currency: string): PeriodAggregateRow => {
     const ok = rows.filter((row) => row.status === "ok");
@@ -81,6 +127,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
   const currencies = new Set([
     ...supplementedTotals.map((row) => row.currency),
     ...(report.externalCashEvents || []).map((row) => row.currency),
+    ...(report.excludedAssetClasses.length > 0 ? ["INR"] : []),
   ]);
   const currencyTotals = Array.from(currencies).map((currency) => {
     const row = supplementedTotals.find((total) => total.currency === currency);
@@ -134,15 +181,15 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   const assetClasses: Array<Record<string, any>> = supplementedAssetClasses.map((aggregate) => ({
     ...aggregate,
-    assetClass: DASHBOARD_ASSET_CLASS_LABELS[aggregate.assetClass] || aggregate.assetClass,
+    assetClass: dashboardAssetClassLabel(aggregate.assetClass),
     opening: aggregate.startValue,
     closing: aggregate.endValue,
-    totalDelta: aggregate.endValue - aggregate.startValue,
+    totalDelta: aggregate.complete ? aggregate.endValue - aggregate.startValue : null,
     details: investments
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({
         ...row,
-        assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.assetClass] || row.assetClass,
+        assetClass: dashboardAssetClassLabel(row.assetClass),
         opening: row.startValue,
         closing: row.endValue,
       })),
@@ -150,7 +197,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   for (const excluded of report.excludedAssetClasses) {
     assetClasses.push({
-      assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+      assetClass: dashboardAssetClassLabel(excluded.assetClass),
       currency: "INR",
       startValue: null,
       endValue: null,
@@ -167,7 +214,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       details: [{
         key: `excluded:${excluded.assetClass}`,
         name: "Historical bridge unavailable",
-        assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+        assetClass: dashboardAssetClassLabel(excluded.assetClass),
         currency: "INR",
         entityId: null,
         entityName: null,

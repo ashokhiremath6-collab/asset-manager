@@ -210,37 +210,10 @@ export default function Dashboard() {
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
   }));
-  const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
-    ? [
-        ...(bridgeQuery.data.assetClasses || []),
-        ...Object.keys(data.typeBreakdown || {})
-          .filter((name) => !(bridgeQuery.data.assetClasses || []).some((row: BridgeClass) => row.assetClass === name))
-          .map((name) => ({
-            assetClass: name,
-            currency: "INR",
-            startValue: null,
-            endValue: null,
-            invested: null,
-            withdrawn: null,
-            gain: null,
-            totalDelta: null,
-            investmentCount: 0,
-            excludedCount: 1,
-            complete: false,
-            details: [{
-              key: `unavailable:${name}`,
-              name: "Historical bridge unavailable",
-              status: "unavailable",
-              reasons: [`${name} does not yet have dated opening and closing history for this range.`],
-              startValue: null,
-              endValue: null,
-              invested: 0,
-              withdrawn: 0,
-              gain: null,
-            }],
-          })),
-      ]
-    : [];
+  // The bridge is authoritative for historical coverage. Current dashboard
+  // labels use different grouping rules and must not manufacture duplicate,
+  // zero-record historical rows.
+  const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data?.assetClasses || [];
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
