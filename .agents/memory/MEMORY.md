@@ -49,4 +49,5 @@
 - [Dashboard performance](dashboard-performance.md) — batch tenant correction overlays and parallelize independent reads; never restore per-holding correction queries.
 - [Private investment unit pricing](private-investment-unit-pricing.md) — complete unit pairs own totals; zero is meaningful; manual provenance prevents import overwrites.
 - [Dashboard projections](dashboard-projections.md) — bridge/feed stay read-time projections; exact boundaries and native-currency separation outrank forced reconciliation.
+- [Dashboard tally integrity](dashboard-tally-integrity.md) — current totals must be projections of one contribution list; statement headers and live adjustments stay separately auditable.
 - [Destructive action menus](destructive-action-menus.md) — hide row-level delete actions inside a consistent three-dot menu; never show standalone trash buttons.

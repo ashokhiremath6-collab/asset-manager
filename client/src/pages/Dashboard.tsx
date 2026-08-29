@@ -62,6 +62,22 @@ type BridgeClass = {
   recordCount?: number; knownOpening?: number | null; knownClosing?: number | null;
   knownCurrentValue?: number | null;
 };
+type DashboardAccountTally = {
+  id: string; name: string; currency: string; statementDate: string | null; rowCount: number;
+  sourceValueInr: number; rowValueInr: number; adjustmentInr: number; dashboardValueInr: number;
+  statementRowVarianceInr: number | null; equationVarianceInr: number;
+  sourceFamily: "statement" | "source_rows"; status: "tallied" | "adjusted" | "review"; notes?: string[];
+};
+type DashboardClassTally = {
+  assetClass: string; sourceValueInr: number; rowValueInr: number; adjustmentInr: number;
+  dashboardValueInr: number; statementRowVarianceInr: number; accountCount: number; rowCount: number;
+  status: "tallied" | "adjusted" | "review"; accounts: DashboardAccountTally[];
+};
+type DashboardTally = {
+  status: "tallied" | "review"; toleranceInr: number; totalValue: number;
+  classVarianceInr: number; portfolioVarianceInr: number; entityVarianceInr: number;
+  duplicateIds: string[]; reviewReasons: string[]; assetClasses: DashboardClassTally[];
+};
 
 function isoToday(offsetDays = 0) {
   return currentIstIsoDate(new Date(), offsetDays);
@@ -217,6 +233,7 @@ export default function Dashboard() {
   // labels use different grouping rules and must not manufacture duplicate,
   // zero-record historical rows.
   const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data?.assetClasses || [];
+  const dashboardTally = data.tally as DashboardTally | undefined;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -433,17 +450,41 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent>
             <AmountWithTooltip value={data.totalValue} className="text-2xl font-bold font-mono tracking-tight" testId="text-total-value" />
-            <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} holdings + {data.privateInvestmentsCount || 0} private investments</p>
+             <p className="text-xs text-muted-foreground mt-1" data-testid="text-total-positions">{data.holdingsCount} source records included</p>
+             {dashboardTally && <div className="mt-2">
+               <Badge
+                 variant="outline"
+                 className={dashboardTally.status === "tallied"
+                   ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700"
+                   : "border-amber-600/30 bg-amber-500/10 text-amber-800"}
+                 data-testid="badge-dashboard-tally"
+               >
+                 {dashboardTally.status === "tallied" ? "All source totals tally" : "Source variance needs review"}
+               </Badge>
+             </div>}
             <p className="text-[10px] text-primary mt-1" data-testid="text-click-breakup">Click for breakup</p>
           </CardContent>
         </Card>
 
         <Dialog open={showBreakup} onOpenChange={setShowBreakup}>
-          <DialogContent className="max-w-lg">
+          <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto">
             <DialogHeader>
               <DialogTitle data-testid="text-breakup-title">Total Investments Breakup</DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
+               {dashboardTally && <div className={`rounded-lg border px-3 py-2 text-xs ${dashboardTally.status === "tallied" ? "border-emerald-600/25 bg-emerald-500/5 text-emerald-800" : "border-amber-600/25 bg-amber-500/10 text-amber-900"}`}>
+                 <div className="flex items-center gap-2 font-semibold">
+                   {dashboardTally.status === "tallied" ? <CircleAlert className="size-4 text-emerald-700" /> : <AlertCircle className="size-4" />}
+                   {dashboardTally.status === "tallied"
+                     ? "Verified: source totals + disclosed market adjustments equal the dashboard."
+                     : "Not verified: one or more source or aggregate checks needs review."}
+                 </div>
+                 <p className="mt-1 opacity-80">Allowed rounding tolerance: {formatCurrencyExact(dashboardTally.toleranceInr)}. Open the affected class below to see the account and variance.</p>
+                 {dashboardTally.status === "review" && <ul className="mt-2 list-disc space-y-0.5 pl-5">
+                   {dashboardTally.reviewReasons.map(reason => <li key={reason}>{reason}</li>)}
+                   {dashboardTally.duplicateIds.map(id => <li key={id}>Duplicate source: <span className="font-mono">{id}</span></li>)}
+                 </ul>}
+               </div>}
               <div className="flex items-center justify-between py-2 border-b">
                 <span className="text-sm font-medium">Grand Total</span>
                 <AmountWithTooltip value={data.totalValue} className="text-lg font-bold font-mono" testId="text-breakup-grand-total" />
@@ -488,6 +529,48 @@ export default function Dashboard() {
                   </div>
                 ))}
               </div>
+               {dashboardTally?.assetClasses?.length ? <div className="space-y-2 border-t pt-4" data-testid="section-dashboard-tally">
+                 <div>
+                   <h4 className="text-sm font-semibold">Statement-to-dashboard audit</h4>
+                   <p className="text-[11px] text-muted-foreground">Source is the full statement header when comparable; filtered or merged views use only the selected source rows.</p>
+                 </div>
+                 <div className="grid grid-cols-[minmax(150px,1fr)_100px_100px_100px_100px_26px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                   <span>Asset class</span><span className="text-right">Source</span><span className="text-right">Rows</span><span className="text-right">Market adj.</span><span className="text-right">Dashboard</span><span />
+                 </div>
+                 {dashboardTally.assetClasses.map(asset => <details key={asset.assetClass} className={`group overflow-hidden rounded-lg border ${asset.status === "review" ? "border-amber-600/40 bg-amber-500/5" : "border-border"}`}>
+                   <summary className="grid cursor-pointer list-none grid-cols-[minmax(150px,1fr)_100px_100px_100px_100px_26px] items-center gap-2 px-2 py-2.5">
+                     <span className="min-w-0">
+                       <span className="block truncate text-xs font-semibold">{asset.assetClass}</span>
+                       <span className={`text-[10px] ${asset.status === "review" ? "text-amber-800" : "text-muted-foreground"}`}>
+                         {asset.rowCount} records · {asset.accountCount} sources · {asset.status === "review" ? "needs review" : asset.status === "adjusted" ? "tallied after market update" : "tallied"}
+                       </span>
+                     </span>
+                     <AmountWithTooltip value={asset.sourceValueInr} className="text-right text-[11px] font-mono" />
+                     <AmountWithTooltip value={asset.rowValueInr} className="text-right text-[11px] font-mono" />
+                     <span className="text-right text-[11px]">{Math.abs(asset.adjustmentInr) <= dashboardTally.toleranceInr ? "—" : <SignedAmount value={asset.adjustmentInr} />}</span>
+                     <AmountWithTooltip value={asset.dashboardValueInr} className="text-right text-[11px] font-mono font-semibold" />
+                     <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+                   </summary>
+                   <div className="border-t bg-background/70 px-3 py-2">
+                     <div className="grid grid-cols-[minmax(160px,1fr)_90px_90px_90px_90px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground">
+                       <span>Account / source</span><span className="text-right">Statement</span><span className="text-right">Rows</span><span className="text-right">Adjustment</span><span className="text-right">Final</span>
+                     </div>
+                     {asset.accounts.map(account => <div key={account.id} className="grid grid-cols-[minmax(160px,1fr)_90px_90px_90px_90px] gap-2 border-b border-border/60 py-2 last:border-0">
+                       <div className="min-w-0">
+                         <p className="truncate text-xs font-medium">{account.name}</p>
+                         <p className="text-[10px] text-muted-foreground">{account.rowCount} rows · {account.statementDate ? formatAssetDate(account.statementDate) : "current source rows"}</p>
+                         {account.status === "review" && account.statementRowVarianceInr != null && <p className="text-[10px] font-medium text-amber-800">Holding rows differ from statement by <SignedAmount value={account.statementRowVarianceInr} /></p>}
+                         {Math.abs(account.equationVarianceInr) > dashboardTally.toleranceInr && <p className="text-[10px] font-medium text-amber-800">Source + adjustment differs from final by <SignedAmount value={account.equationVarianceInr} /></p>}
+                         {account.notes?.map(note => <p key={note} className="text-[10px] text-muted-foreground">{note}</p>)}
+                       </div>
+                       <span className="self-center text-right text-[11px] font-mono">{account.sourceFamily === "statement" ? <AmountWithTooltip value={account.sourceValueInr} /> : "—"}</span>
+                       <AmountWithTooltip value={account.rowValueInr} className="self-center text-right text-[11px] font-mono" />
+                       <span className="self-center text-right text-[11px]">{Math.abs(account.adjustmentInr) <= dashboardTally.toleranceInr ? "—" : <SignedAmount value={account.adjustmentInr} />}</span>
+                       <AmountWithTooltip value={account.dashboardValueInr} className="self-center text-right text-[11px] font-mono font-semibold" />
+                     </div>)}
+                   </div>
+                 </details>)}
+               </div> : null}
             </div>
           </DialogContent>
         </Dialog>

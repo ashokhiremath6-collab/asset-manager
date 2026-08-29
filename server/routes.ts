@@ -93,6 +93,7 @@ import {
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage, type PeriodTradeTxn } from "./period-performance";
 import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
+import { buildDashboardTally, dashboardTypeLabel, projectDashboardPortfolioBreakdown, type DashboardValuationContribution } from "@shared/dashboard-tally";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
@@ -8737,7 +8738,7 @@ export async function registerRoutes(
 
     let grandTotal = 0;
     let allHoldings: any[] = [];
-    const portfolioBreakdown: {
+    let portfolioBreakdown: {
       name: string;
       type: string;
       value: number;
@@ -8750,7 +8751,8 @@ export async function registerRoutes(
       priceDate?: string | null;
       valuationStale?: boolean;
     }[] = [];
-    const typeBreakdown: Record<string, number> = {};
+    let typeBreakdown: Record<string, number> = {};
+    const tallyContributions: DashboardValuationContribution[] = [];
 
     const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
     const fxRates: Record<string, number> = { INR: 1 };
@@ -8910,6 +8912,13 @@ export async function registerRoutes(
     for (const entry of portfolioEntries) {
       const { portfolio, latest, holdings } = entry;
       const isPartial = !!(entry as any).partial;
+      const rowTotal = holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0);
+      const comparableStatementTotal = !isPartial
+        && latest.totalValue != null
+        && Number.isFinite(latest.totalValue)
+        ? Number(latest.totalValue)
+        : null;
+      const sourceTotal = comparableStatementTotal ?? rowTotal;
       let pValue: number;
       let valuationSource: PortfolioValuationSource | undefined;
       let priceDate: string | null = null;
@@ -8919,20 +8928,22 @@ export async function registerRoutes(
         let pricedHoldings = 0;
         let eligibleHoldings = 0;
         const cachedDates: string[] = [];
-        pValue = 0;
+        let marketAdjustment = 0;
         for (const h of holdings) {
+          const storedValue = h.currentValue || 0;
           if ((h.quantity || 0) > 0) eligibleHoldings++;
           const sym = holdingQuoteSymbol(h, portfolio);
           const livePrice = sym ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined;
           const liveValue = livePrice ? livePrice * h.quantity : null;
-          if (liveValue) {
+          if (liveValue != null && Number.isFinite(liveValue)) {
             h.currentValue = Math.round(liveValue * 100) / 100;
             pricedHoldings++;
             const cached = sym ? liveQuoteCache.get(sym) : undefined;
             if (cached) cachedDates.push(new Date(cached.ts).toISOString());
           }
-          pValue += liveValue ?? (h.currentValue || 0);
+          marketAdjustment += (h.currentValue || 0) - storedValue;
         }
+        pValue = sourceTotal + marketAdjustment;
         valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);
         if (valuationSource && valuationSource !== "statement") {
           priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
@@ -8942,14 +8953,15 @@ export async function registerRoutes(
         // Snapshot base + persisted AMFI NAV delta; unmatched holdings keep
         // statement values. Mutates matched holdings' currentValue so the
         // entity breakdown below stays consistent with the repriced total.
-        const base = isPartial
-          ? holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0)
-          : (latest.totalValue || 0);
-        const { delta, eligibleHoldings, pricedLive, latestNavDate } = computeMfLiveDelta(mfOverlay, holdings, {
+        const { eligibleHoldings, pricedLive, latestNavDate } = computeMfLiveDelta(mfOverlay, holdings, {
           mutateHoldings: true,
           portfolioCurrency: portfolio.currency,
         });
-        pValue = base + delta;
+        // Use the exact rounded values written to the visible holdings, not the
+        // overlay's higher-precision delta, so statement + adjustment = final
+        // to the paise when the statement rows themselves tally.
+        const repricedRowTotal = holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0);
+        pValue = sourceTotal + (repricedRowTotal - rowTotal);
         valuationSource = classifyValuationSource(pricedLive, eligibleHoldings);
         if (valuationSource && valuationSource !== "statement") {
           priceDate = latestNavDate;
@@ -8959,7 +8971,7 @@ export async function registerRoutes(
         // Entity filter kept only some holdings: total those, never the full snapshot.
         pValue = holdings.reduce((sum, h) => sum + (h.currentValue || 0), 0);
       } else {
-        pValue = latest.totalValue || 0;
+        pValue = sourceTotal;
       }
       const currency = (portfolio.currency || "INR").toUpperCase();
       const fxRate = fxRates[currency] || 1;
@@ -8997,20 +9009,55 @@ export async function registerRoutes(
         });
       }
 
-      const typeLabel = portfolio.type === "DIRECT_EQUITY" ? "Direct Equity"
-        : portfolio.type === "PMS" ? "PMS"
-        : portfolio.type === "MUTUAL_FUND" ? "Mutual Funds"
-        : portfolio.type === "PRIVATE_INVESTMENT" ? "Private Investments"
-        : portfolio.type === "PRIVATE_EQUITY" ? "Private Equity"
-        : portfolio.type === "FOREIGN_STOCKS" ? "LRS"
-        // Alternatives are split by subcategory (portfolios.category) so the
-        // dashboard mirrors the Wealth Register report's structure.
-        : portfolio.type === "ALTERNATIVES"
-          ? ((portfolio.category || "").trim()
-              ? `Alternatives — ${(portfolio.category as string).trim()}`
-              : "Alternatives (uncategorized)")
-        : portfolio.type;
+      const typeLabel = dashboardTypeLabel(portfolio.type, portfolio.category);
       typeBreakdown[typeLabel] = (typeBreakdown[typeLabel] || 0) + valueInr;
+
+      const entityValuesInr: Record<string, number> = {};
+      for (const holding of holdings) {
+        const owner = holding.entityId
+          ? entityMap[holding.entityId] || "Unassigned"
+          : (portfolio.entityId ? entityMap[portfolio.entityId] || "Unassigned" : "Unassigned");
+        entityValuesInr[owner] = (entityValuesInr[owner] || 0) + (holding.currentValue || 0) * fxRate;
+      }
+      const allocatedValue = Object.values(entityValuesInr).reduce((sum, value) => sum + value, 0);
+      const allocationResidual = valueInr - allocatedValue;
+      if (Math.abs(allocationResidual) > 0.000001 || Object.keys(entityValuesInr).length === 0) {
+        const residualOwner = portfolio.entityId
+          ? entityMap[portfolio.entityId] || "Unassigned"
+          : "Unassigned";
+        entityValuesInr[residualOwner] = (entityValuesInr[residualOwner] || 0) + allocationResidual;
+      }
+      tallyContributions.push({
+        id: `snapshot:${portfolio.id}:${latest.id}`,
+        name: displayName,
+        assetClass: typeLabel,
+        sourceFamily: comparableStatementTotal == null ? "source_rows" : "statement",
+        currency,
+        fxRate,
+        statementDate: latest.asOfDate || null,
+        statementTotal: comparableStatementTotal,
+        rowTotal,
+        sourceTotal,
+        marketAdjustment: pValue - sourceTotal,
+        finalValue: pValue,
+        rowCount: holdings.length,
+        notes: isPartial
+          ? ["This filtered or merged total uses only the selected statement rows; the full statement header is not comparable."]
+          : [],
+        entityValuesInr,
+        portfolioGroup: {
+          key: portfolio.type === "ALTERNATIVES" ? `alternatives:${typeLabel}` : `portfolio:${portfolio.id}`,
+          name: portfolio.type === "ALTERNATIVES" ? typeLabel : displayName,
+          type: portfolio.type,
+          snapshotDate: latest.asOfDate || null,
+          currency,
+          market: portfolio.market || "India",
+          fxRate,
+          valuationSource,
+          priceDate,
+          valuationStale,
+        },
+      });
 
       allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
     }
@@ -9041,6 +9088,26 @@ export async function registerRoutes(
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
       const piKey = entityName || "Private Investments";
       piByEntity[piKey] = (piByEntity[piKey] || 0) + valInr;
+      tallyContributions.push({
+        id: `private-investment:${pi.id}`,
+        name: pi.companyName,
+        assetClass: "Private Investments",
+        sourceFamily: "source_rows",
+        currency: piCurrency,
+        fxRate: piFxRate,
+        statementDate: null,
+        statementTotal: null,
+        rowTotal: pi.currentValuation || 0,
+        sourceTotal: pi.currentValuation || 0,
+        marketAdjustment: 0,
+        finalValue: pi.currentValuation || 0,
+        rowCount: 1,
+        entityValuesInr: { [entityName]: valInr },
+        portfolioGroup: {
+          key: `private-investments:${entityName}`, name: `Private Investments — ${entityName}`,
+          type: "PRIVATE_INVESTMENT", snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     for (const [piName, piVal] of Object.entries(piByEntity)) {
       portfolioBreakdown.push({
@@ -9071,6 +9138,26 @@ export async function registerRoutes(
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + valInr;
       const peKey = entityName || "Private Equity";
       peByEntity[peKey] = (peByEntity[peKey] || 0) + valInr;
+      tallyContributions.push({
+        id: `private-equity:${pe.id}`,
+        name: pe.fundName,
+        assetClass: "Private Equity",
+        sourceFamily: "source_rows",
+        currency: peCurrency,
+        fxRate: peFxRate,
+        statementDate: null,
+        statementTotal: null,
+        rowTotal: pe.nav || 0,
+        sourceTotal: pe.nav || 0,
+        marketAdjustment: 0,
+        finalValue: pe.nav || 0,
+        rowCount: 1,
+        entityValuesInr: { [entityName]: valInr },
+        portfolioGroup: {
+          key: `private-equity:${entityName}`, name: `Private Equity — ${entityName}`,
+          type: "PRIVATE_EQUITY", snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     for (const [peName, peVal] of Object.entries(peByEntity)) {
       portfolioBreakdown.push({
@@ -9106,6 +9193,17 @@ export async function registerRoutes(
       const value = insuranceInvestmentValue(policy);
       insuranceInvestmentTotal += value;
       if (value) addEntityValue(policy.entityId, value);
+      const owner = policy.entityId ? entityMap[policy.entityId] || "Unassigned" : "Unassigned";
+      tallyContributions.push({
+        id: `insurance:${policy.id}`, name: policy.provider || policy.policyName || "Insurance policy",
+        assetClass: "Insurance Investments", sourceFamily: "source_rows", currency: "INR", fxRate: 1,
+        statementDate: null, statementTotal: null, rowTotal: value, sourceTotal: value,
+        marketAdjustment: 0, finalValue: value, rowCount: 1, entityValuesInr: { [owner]: value },
+        portfolioGroup: {
+          key: "insurance-investments", name: "Insurance Investments", type: "INSURANCE_INVESTMENT",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (insuranceInvestmentTotal > 0) {
       grandTotal += insuranceInvestmentTotal;
@@ -9128,6 +9226,17 @@ export async function registerRoutes(
       const dfVal = df.currentValue || 0;
       debtFundsTotal += dfVal;
       if (dfVal) addEntityValue(df.entityId, dfVal);
+      const owner = df.entityId ? entityMap[df.entityId] || "Unassigned" : "Unassigned";
+      tallyContributions.push({
+        id: `debt-fund:${df.id}`, name: df.fundName, assetClass: "Debt Funds",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: null,
+        statementTotal: null, rowTotal: dfVal, sourceTotal: dfVal, marketAdjustment: 0,
+        finalValue: dfVal, rowCount: 1, entityValuesInr: { [owner]: dfVal },
+        portfolioGroup: {
+          key: "debt-funds", name: "Debt Funds", type: "DEBT_FUND",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (debtFundsTotal > 0) {
       grandTotal += debtFundsTotal;
@@ -9150,6 +9259,17 @@ export async function registerRoutes(
       const reVal = re.currentValue || 0;
       realEstateTotal += reVal;
       if (reVal) addEntityValue(re.entityId, reVal);
+      const owner = re.entityId ? entityMap[re.entityId] || "Unassigned" : "Unassigned";
+      tallyContributions.push({
+        id: `real-estate:${re.id}`, name: re.propertyName, assetClass: "Real Estate",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: null,
+        statementTotal: null, rowTotal: reVal, sourceTotal: reVal, marketAdjustment: 0,
+        finalValue: reVal, rowCount: 1, entityValuesInr: { [owner]: reVal },
+        portfolioGroup: {
+          key: "real-estate", name: "Real Estate", type: "REAL_ESTATE",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (realEstateTotal > 0) {
       grandTotal += realEstateTotal;
@@ -9172,6 +9292,17 @@ export async function registerRoutes(
       const fiVal = fi.currentValue || 0;
       fixedIncomeTotal += fiVal;
       if (fiVal) addEntityValue(fi.entityId, fiVal);
+      const owner = fi.entityId ? entityMap[fi.entityId] || "Unassigned" : "Unassigned";
+      tallyContributions.push({
+        id: `fixed-income:${fi.id}`, name: fi.name, assetClass: "Fixed Income",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: null,
+        statementTotal: null, rowTotal: fiVal, sourceTotal: fiVal, marketAdjustment: 0,
+        finalValue: fiVal, rowCount: 1, entityValuesInr: { [owner]: fiVal },
+        portfolioGroup: {
+          key: "fixed-income", name: "Fixed Income", type: "FIXED_INCOME",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (fixedIncomeTotal > 0) {
       grandTotal += fixedIncomeTotal;
@@ -9197,6 +9328,17 @@ export async function registerRoutes(
         const en = resolveEntityNameText(ph.entityName);
         entityBreakdown[en] = (entityBreakdown[en] || 0) + phVal;
       }
+      const owner = resolveEntityNameText(ph.entityName);
+      tallyContributions.push({
+        id: `promoter:${ph.id}`, name: ph.name, assetClass: "Promoter Investments",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: ph.purchaseDate || null,
+        statementTotal: null, rowTotal: phVal, sourceTotal: phVal, marketAdjustment: 0,
+        finalValue: phVal, rowCount: 1, entityValuesInr: { [owner]: phVal },
+        portfolioGroup: {
+          key: "promoter", name: "Promoter Investments", type: "PROMOTER",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (promoterTotal > 0) {
       grandTotal += promoterTotal;
@@ -9222,6 +9364,17 @@ export async function registerRoutes(
         const en = resolveEntityNameText(ih.entityName);
         entityBreakdown[en] = (entityBreakdown[en] || 0) + ihVal;
       }
+      const owner = resolveEntityNameText(ih.entityName);
+      tallyContributions.push({
+        id: `iifl:${ih.id}`, name: ih.name, assetClass: "IIFL",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: ih.purchaseDate || null,
+        statementTotal: null, rowTotal: ihVal, sourceTotal: ihVal, marketAdjustment: 0,
+        finalValue: ihVal, rowCount: 1, entityValuesInr: { [owner]: ihVal },
+        portfolioGroup: {
+          key: "iifl", name: "IIFL", type: "IIFL",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (iiflTotal > 0) {
       grandTotal += iiflTotal;
@@ -9247,6 +9400,17 @@ export async function registerRoutes(
         const en = resolveEntityNameText(ch.entityName);
         entityBreakdown[en] = (entityBreakdown[en] || 0) + chVal;
       }
+      const owner = resolveEntityNameText(ch.entityName);
+      tallyContributions.push({
+        id: `legacy-cash:${ch.id}`, name: ch.name, assetClass: "Bank Cash",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: ch.purchaseDate || null,
+        statementTotal: null, rowTotal: chVal, sourceTotal: chVal, marketAdjustment: 0,
+        finalValue: chVal, rowCount: 1, entityValuesInr: { [owner]: chVal },
+        portfolioGroup: {
+          key: "legacy-cash", name: "Bank Cash", type: "CASH",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (cashTotal > 0) {
       grandTotal += cashTotal;
@@ -9272,6 +9436,17 @@ export async function registerRoutes(
         const en = resolveEntityNameText(sh.entityName);
         entityBreakdown[en] = (entityBreakdown[en] || 0) + shVal;
       }
+      const owner = resolveEntityNameText(sh.entityName);
+      tallyContributions.push({
+        id: `stf:${sh.id}`, name: sh.name, assetClass: "Short Term Funds",
+        sourceFamily: "source_rows", currency: "INR", fxRate: 1, statementDate: sh.purchaseDate || null,
+        statementTotal: null, rowTotal: shVal, sourceTotal: shVal, marketAdjustment: 0,
+        finalValue: shVal, rowCount: 1, entityValuesInr: { [owner]: shVal },
+        portfolioGroup: {
+          key: "short-term-funds", name: "Short Term Funds", type: "STF",
+          snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
+        },
+      });
     }
     if (stfTotal > 0) {
       grandTotal += stfTotal;
@@ -9288,6 +9463,15 @@ export async function registerRoutes(
       });
     }
 
+    // The displayed portfolio lines are a projection of the same contribution
+    // list as the class and grand totals. There is no second aggregation path.
+    portfolioBreakdown = projectDashboardPortfolioBreakdown(tallyContributions);
+    const displayedPortfolioTotalInr = portfolioBreakdown.reduce((sum, row) => sum + row.valueInr, 0);
+    const dashboardTally = buildDashboardTally(tallyContributions, displayedPortfolioTotalInr);
+    grandTotal = dashboardTally.totalValue;
+    typeBreakdown = dashboardTally.typeBreakdown;
+    entityBreakdown = dashboardTally.entityBreakdown;
+
     const pendingDecisions = decisions.filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
 
     const topPositions = [...allHoldings]
@@ -9301,14 +9485,13 @@ export async function registerRoutes(
     const marketPricedRows = portfolioBreakdown.filter((p) => p.valuationSource);
 
     const responseBody = {
-      hasSnapshot: entityFilter
-        ? (allHoldings.length > 0 || grandTotal > 0)
-        : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
+      hasSnapshot: tallyContributions.length > 0,
       totalValue: grandTotal,
-      holdingsCount: allHoldings.length,
+      holdingsCount: tallyContributions.reduce((sum, contribution) => sum + contribution.rowCount, 0),
       portfolioBreakdown,
       typeBreakdown,
       entityBreakdown,
+      tally: dashboardTally,
       topPositions,
       biggestMovers,
       pendingReviews: pendingDecisions.length,
