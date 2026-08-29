@@ -557,7 +557,7 @@ async function apply() {
     console.log("[rls] holding_corrections: SELECT+INSERT policies applied, RLS enabled and forced");
 
     // ── reconciliation source ledgers (append-only) ────────────────────────
-    for (const table of ["external_cash_events", "property_capital_improvements"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
       }
@@ -578,8 +578,8 @@ async function apply() {
     `);
     await client.query(`GRANT reconciliation_ledger_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO reconciliation_ledger_runtime`);
-    await client.query(`GRANT SELECT ON entities, real_estate_properties TO reconciliation_ledger_runtime`);
-    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT ON entities, real_estate_properties, private_investments, private_equity_funds, insurance_policies, debt_funds, fixed_income_holdings, equity_line_holdings TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations TO reconciliation_ledger_runtime`);
     await client.query(`
       CREATE OR REPLACE FUNCTION enforce_reconciliation_ledger_consistency()
       RETURNS trigger
@@ -588,11 +588,16 @@ async function apply() {
       SET search_path = public
       AS $$
       BEGIN
-        IF NOT EXISTS (
-          SELECT 1 FROM entities
-          WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
-        ) THEN
-          RAISE EXCEPTION 'Ledger entity and tenant do not match' USING ERRCODE = '23514';
+        -- Equity-line registers carry a tenant-scoped free-text owner rather
+        -- than an entity FK. Their valuation rows legitimately have no
+        -- entity_id and are validated against the authoritative parent below.
+        IF TG_TABLE_NAME <> 'asset_valuation_observations' OR NEW.entity_id IS NOT NULL THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM entities
+            WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
+          ) THEN
+            RAISE EXCEPTION 'Ledger entity and tenant do not match' USING ERRCODE = '23514';
+          END IF;
         END IF;
 
         IF TG_TABLE_NAME = 'external_cash_events' THEN
@@ -647,11 +652,44 @@ async function apply() {
             RAISE EXCEPTION 'Improvement parent, property, entity, and tenant do not match' USING ERRCODE = '23514';
           END IF;
         END IF;
+
+        IF TG_TABLE_NAME = 'asset_valuation_observations' THEN
+          IF NEW.entity_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM entities WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
+          ) THEN
+            RAISE EXCEPTION 'Valuation entity and tenant do not match' USING ERRCODE = '23514';
+          END IF;
+          IF NOT (
+            (NEW.asset_class = 'REAL_ESTATE' AND EXISTS (SELECT 1 FROM real_estate_properties WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class = 'PRIVATE_INVESTMENT' AND EXISTS (SELECT 1 FROM private_investments WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class = 'PRIVATE_EQUITY' AND EXISTS (SELECT 1 FROM private_equity_funds WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class = 'INSURANCE_INVESTMENT' AND EXISTS (SELECT 1 FROM insurance_policies WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class = 'DEBT_FUND' AND EXISTS (SELECT 1 FROM debt_funds WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class = 'FIXED_INCOME' AND EXISTS (SELECT 1 FROM fixed_income_holdings WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id AND entity_id IS NOT DISTINCT FROM NEW.entity_id)) OR
+            (NEW.asset_class IN ('PROMOTER','IIFL','LEGACY_BANK_CASH','SHORT_TERM_FUNDS') AND EXISTS (
+              SELECT 1 FROM equity_line_holdings
+              WHERE id = NEW.asset_id AND tenant_id = NEW.tenant_id
+                AND bucket = CASE NEW.asset_class
+                  WHEN 'PROMOTER' THEN 'PROMOTER' WHEN 'IIFL' THEN 'IIFL'
+                  WHEN 'LEGACY_BANK_CASH' THEN 'CASH' ELSE 'STF' END
+            ))
+          ) THEN
+            RAISE EXCEPTION 'Valuation asset, entity, class, and tenant do not match' USING ERRCODE = '23514';
+          END IF;
+          IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM asset_valuation_observations
+            WHERE id = NEW.supersedes_id AND tenant_id = NEW.tenant_id
+              AND asset_class = NEW.asset_class AND asset_id = NEW.asset_id
+              AND currency = NEW.currency
+          ) THEN
+            RAISE EXCEPTION 'Valuation correction parent and asset do not match' USING ERRCODE = '23514';
+          END IF;
+        END IF;
         RETURN NEW;
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_consistency ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_consistency BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_ledger_consistency()`);
     }
@@ -671,7 +709,7 @@ async function apply() {
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_immutable ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_immutable BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION reject_reconciliation_ledger_mutation()`);
     }

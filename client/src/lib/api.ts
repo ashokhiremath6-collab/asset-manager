@@ -134,6 +134,8 @@ export type ExternalCashEvent = {
   entityName?: string | null;
   eventDate: string;
   amount: number;
+  externalInflows: number;
+  externalOutflows: number;
   currency: string;
   type: ExternalCashEventType;
   month?: string | null;
@@ -182,6 +184,14 @@ export type PropertyImprovementInput = {
   description: string;
   notes?: string | null;
 };
+export type AssetValuationInput = {
+  assetClass: string;
+  assetId: string;
+  valuationDate: string;
+  amount: number;
+  currency: string;
+  evidenceReference?: string | null;
+};
 
 export const api = {
   // Bank & cash account register
@@ -224,6 +234,14 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/activity?${query.toString()}`);
   },
+  getAssetValuations: (assetClass: string, assetId: string) =>
+    fetchAPI(`/asset-valuations?assetClass=${encodeURIComponent(assetClass)}&assetId=${encodeURIComponent(assetId)}`),
+  createAssetValuation: (data: AssetValuationInput) =>
+    fetchAPI("/asset-valuations", { method: "POST", body: JSON.stringify(data) }),
+  correctAssetValuation: (id: string, data: AssetValuationInput) =>
+    fetchAPI(`/asset-valuations/${encodeURIComponent(id)}/corrections`, { method: "POST", body: JSON.stringify(data) }),
+  reverseAssetValuation: (id: string) =>
+    fetchAPI(`/asset-valuations/${encodeURIComponent(id)}/reversals`, { method: "POST", body: "{}" }),
 
   // Permanent, auditable external-flow source records
   getExternalCashEvents: (params?: { startDate?: string; endDate?: string; entityIds?: string[] | null }) => {

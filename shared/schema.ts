@@ -1171,6 +1171,49 @@ export const propertyCapitalImprovements = pgTable("property_capital_improvement
 
 export const insertPropertyCapitalImprovementSchema = createInsertSchema(propertyCapitalImprovements).omit({ id: true, createdAt: true });
 export type PropertyCapitalImprovement = typeof propertyCapitalImprovements.$inferSelect;
+
+// Append-only dated evidence for asset classes whose source registers otherwise
+// retain only one undated current value. assetClass + assetId is validated
+// against the authoritative tenant-owned parent by applyRlsPolicies.ts.
+export const assetValuationObservations = pgTable("asset_valuation_observations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
+  assetClass: text("asset_class").notNull(),
+  assetId: varchar("asset_id").notNull(),
+  assetName: text("asset_name").notNull(),
+  valuationDate: text("valuation_date").notNull(),
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  externalInflows: numeric("external_inflows", { precision: 15, scale: 2 }).notNull().default("0"),
+  externalOutflows: numeric("external_outflows", { precision: 15, scale: 2 }).notNull().default("0"),
+  currency: text("currency").notNull(),
+  sourceType: text("source_type").notNull(), // MANUAL | STATEMENT | IMPORT
+  evidenceReference: text("evidence_reference"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  sourceFingerprint: text("source_fingerprint"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_asset_valuations_boundary").on(t.tenantId, t.assetClass, t.assetId, t.currency, t.valuationDate),
+  index("idx_asset_valuations_entity").on(t.tenantId, t.entityId, t.valuationDate),
+  uniqueIndex("uq_asset_valuations_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_asset_valuations_source_fingerprint")
+    .on(t.tenantId, t.sourceFingerprint)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.sourceFingerprint} IS NOT NULL`),
+  check("asset_valuations_class_check", sql`${t.assetClass} IN ('REAL_ESTATE','PRIVATE_INVESTMENT','PRIVATE_EQUITY','INSURANCE_INVESTMENT','DEBT_FUND','FIXED_INCOME','PROMOTER','IIFL','LEGACY_BANK_CASH','SHORT_TERM_FUNDS')`),
+  check("asset_valuations_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
+  check("asset_valuations_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("asset_valuations_amount_check", sql`${t.amount} >= 0`),
+  check("asset_valuations_flows_check", sql`${t.externalInflows} >= 0 AND ${t.externalOutflows} >= 0`),
+  check("asset_valuations_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("asset_valuations_date_check", sql`${t.valuationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("asset_valuations_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+]);
+export const insertAssetValuationObservationSchema = createInsertSchema(assetValuationObservations).omit({ id: true, createdAt: true });
+export type AssetValuationObservation = typeof assetValuationObservations.$inferSelect;
+export type InsertAssetValuationObservation = z.infer<typeof insertAssetValuationObservationSchema>;
 export type InsertPropertyCapitalImprovement = z.infer<typeof insertPropertyCapitalImprovementSchema>;
 
 export const realEstateSellers = pgTable("real_estate_sellers", {

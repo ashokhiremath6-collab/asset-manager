@@ -51,3 +51,4 @@
 - [Dashboard projections](dashboard-projections.md) — bridge/feed stay read-time projections; exact boundaries and native-currency separation outrank forced reconciliation.
 - [Dashboard tally integrity](dashboard-tally-integrity.md) — current totals must be projections of one contribution list; statement headers and live adjustments stay separately auditable.
 - [Destructive action menus](destructive-action-menus.md) — hide row-level delete actions inside a consistent three-dot menu; never show standalone trash buttons.
+- [Dated valuation evidence](dated-valuation-evidence.md) — historical boundaries are append-only observations; never prefill from current value; attach segment flows and use fixed-point math.

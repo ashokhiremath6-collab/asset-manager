@@ -1,4 +1,5 @@
 import type { PeriodAggregateRow, PeriodInvestmentRow } from "./period-report";
+import { sumMoney } from "./fixed-money";
 
 export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
@@ -123,23 +124,23 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     const knownCurrentRows = rows.filter((row) => row.knownCurrentValue != null);
     return {
       assetClass, currency,
-      startValue: ok.reduce((sum, row) => sum + (row.startValue || 0), 0),
-      endValue: ok.reduce((sum, row) => sum + (row.endValue || 0), 0),
-      invested: ok.reduce((sum, row) => sum + row.invested, 0),
-      withdrawn: ok.reduce((sum, row) => sum + row.withdrawn, 0),
-      gain: ok.reduce((sum, row) => sum + (row.gain || 0), 0),
+      startValue: sumMoney(ok.map((row) => row.startValue)),
+      endValue: sumMoney(ok.map((row) => row.endValue)),
+      invested: sumMoney(ok.map((row) => row.invested)),
+      withdrawn: sumMoney(ok.map((row) => row.withdrawn)),
+      gain: sumMoney(ok.map((row) => row.gain)),
       irrPct: null, investmentCount: ok.length,
       excludedCount: rows.length - ok.length,
       complete: rows.length > 0 && ok.length === rows.length,
       recordCount: rows.length,
       knownOpening: knownOpeningRows.length
-        ? knownOpeningRows.reduce((sum, row) => sum + Number(row.startValue), 0)
+        ? sumMoney(knownOpeningRows.map((row) => row.startValue))
         : null,
       knownClosing: knownClosingRows.length
-        ? knownClosingRows.reduce((sum, row) => sum + Number(row.endValue), 0)
+        ? sumMoney(knownClosingRows.map((row) => row.endValue))
         : null,
       knownCurrentValue: knownCurrentRows.length
-        ? knownCurrentRows.reduce((sum, row) => sum + Number(row.knownCurrentValue), 0)
+        ? sumMoney(knownCurrentRows.map((row) => row.knownCurrentValue))
         : null,
     };
   };
@@ -223,6 +224,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   const assetClasses: Array<Record<string, any>> = supplementedAssetClasses.map((aggregate) => ({
     ...aggregate,
+    assetClassKey: aggregate.assetClass,
     assetClass: dashboardAssetClassLabel(aggregate.assetClass),
     opening: aggregate.startValue,
     closing: aggregate.endValue,
@@ -235,6 +237,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({
         ...row,
+        assetClassKey: row.assetClass,
         assetClass: dashboardAssetClassLabel(row.assetClass),
         opening: row.startValue,
         closing: row.endValue,

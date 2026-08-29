@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
@@ -12,14 +12,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert, MoreHorizontal } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
 import { currentIstIsoDate } from "../../../shared/ist-date";
+import { useToast } from "@/hooks/use-toast";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -52,12 +54,15 @@ const SECTOR_COLORS = [
 
 type BridgeDetail = {
   key: string; name: string; entityName?: string | null; accountName?: string | null; status?: string | null;
+  accountId?: string | null;
+  assetClassKey?: string;
   reasons?: string[]; startValue: number | null; endValue: number | null; invested: number; withdrawn: number; gain: number | null;
   startValuationDate?: string | null; endValuationDate?: string | null;
   knownCurrentValue?: number | null;
 };
 type BridgeClass = {
   assetClass: string; currency: string; startValue: number | null; endValue: number | null; invested: number | null; withdrawn: number | null;
+  assetClassKey?: string;
   gain: number | null; totalDelta: number | null; investmentCount: number; excludedCount: number; complete: boolean; details: BridgeDetail[];
   recordCount?: number; knownOpening?: number | null; knownClosing?: number | null;
   knownCurrentValue?: number | null;
@@ -98,6 +103,10 @@ export default function Dashboard() {
     endDate: formatAssetDate(isoToday()),
   }));
   const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
+  const [valuationTarget, setValuationTarget] = useState<{ assetClass: string; assetId: string; name: string; currency: string } | null>(null);
+  const [valuationForm, setValuationForm] = useState({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
+  const [valuationCorrectionId, setValuationCorrectionId] = useState<string | null>(null);
+  const { toast } = useToast();
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
   const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
@@ -130,6 +139,43 @@ export default function Dashboard() {
     queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
     staleTime: 60 * 1000,
     enabled: range.startDate <= range.endDate,
+  });
+  const valuationHistoryQuery = useQuery({
+    queryKey: ["asset-valuations", valuationTarget?.assetClass, valuationTarget?.assetId],
+    queryFn: () => api.getAssetValuations(valuationTarget!.assetClass, valuationTarget!.assetId),
+    enabled: !!valuationTarget,
+  });
+  const valuationMutation = useMutation({
+    mutationFn: () => {
+      const input = {
+      assetClass: valuationTarget!.assetClass,
+      assetId: valuationTarget!.assetId,
+      valuationDate: valuationForm.valuationDate,
+      amount: Number(valuationForm.amount),
+      externalInflows: Number(valuationForm.externalInflows),
+      externalOutflows: Number(valuationForm.externalOutflows),
+      currency: valuationTarget!.currency,
+      evidenceReference: valuationForm.evidenceReference.trim() || null,
+      };
+      return valuationCorrectionId
+        ? api.correctAssetValuation(valuationCorrectionId, input)
+        : api.createAssetValuation(input);
+    },
+    onSuccess: async () => {
+      toast({ title: valuationCorrectionId ? "Valuation correction saved" : "Dated valuation saved" });
+      setValuationCorrectionId(null);
+      setValuationForm({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
+      await Promise.all([bridgeQuery.refetch(), valuationHistoryQuery.refetch()]);
+    },
+    onError: (error: any) => toast({ title: "Could not save valuation", description: error.message, variant: "destructive" }),
+  });
+  const reverseValuationMutation = useMutation({
+    mutationFn: (id: string) => api.reverseAssetValuation(id),
+    onSuccess: async () => {
+      toast({ title: "Valuation reversed" });
+      await Promise.all([bridgeQuery.refetch(), valuationHistoryQuery.refetch()]);
+    },
+    onError: (error: any) => toast({ title: "Could not reverse valuation", description: error.message, variant: "destructive" }),
   });
 
   const activityQuery = useQuery({
@@ -392,11 +438,19 @@ export default function Dashboard() {
                        </button>
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
                            <div className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span className="text-right">Current value</span></div>
-                           {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b border-border/60 py-2 last:border-0">
-                           <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
-                            <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
+                            {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b border-border/60 py-2 last:border-0">
+                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}
+                              {detail.accountId && ["REAL_ESTATE", "PRIVATE_INVESTMENT", "PRIVATE_EQUITY", "INSURANCE_INVESTMENT", "DEBT_FUND", "FIXED_INCOME", "PROMOTER", "IIFL", "LEGACY_BANK_CASH", "SHORT_TERM_FUNDS"].includes(detail.assetClassKey || asset.assetClassKey || "")
+                                ? <Button type="button" variant="link" size="sm" className="mt-1 h-auto p-0 text-[10px]" onClick={() => {
+                                    setValuationTarget({ assetClass: detail.assetClassKey || asset.assetClassKey!, assetId: detail.accountId!, name: detail.name, currency: asset.currency });
+                                    setValuationCorrectionId(null);
+                                    setValuationForm({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
+                                  }}>Add dated valuation</Button>
+                                : null}
+                            </div>
+                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <><AmountWithTooltip value={detail.startValue} currency={asset.currency} /><span className="block text-[8px] font-sans text-muted-foreground">{detail.startValuationDate ? formatAssetDate(detail.startValuationDate) : ""}</span></>}</span>
                             <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
-                             <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
+                              <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <><AmountWithTooltip value={detail.endValue} currency={asset.currency} /><span className="block text-[8px] font-sans text-muted-foreground">{detail.endValuationDate ? formatAssetDate(detail.endValuationDate) : ""}</span></>}</span>
                               <span className="self-center text-right text-[11px] font-mono">{detail.knownCurrentValue == null ? "—" : <><AmountWithTooltip value={detail.knownCurrentValue} currency={asset.currency} /><span className="block text-[8px] font-sans text-muted-foreground">undated</span></>}</span>
                          </div>) : <p className="py-2 text-xs text-muted-foreground">No underlying records were returned for this asset class.</p>}
                        </div>}
@@ -438,6 +492,54 @@ export default function Dashboard() {
              <SignedAmount value={Number(item.amount || 0)} currency={item.currency || "INR"} />
            </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
        </section>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!valuationTarget} onOpenChange={(open) => { if (!open) setValuationTarget(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle>{valuationCorrectionId ? "Correct dated valuation" : "Add dated valuation"}</DialogTitle></DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); valuationMutation.mutate(); }}>
+            <div><p className="text-sm font-medium">{valuationTarget?.name}</p><p className="text-xs text-muted-foreground">This is append-only valuation evidence. The current value is not used as a historical date unless you save it here with an explicit as-of date.</p></div>
+            <label className="grid gap-1 text-xs font-medium">As-of date
+              <Input type="date" required max={isoToday()} value={valuationForm.valuationDate} onChange={(event) => setValuationForm(current => ({ ...current, valuationDate: event.target.value }))} />
+            </label>
+            <label className="grid gap-1 text-xs font-medium">Amount ({valuationTarget?.currency})
+              <Input type="number" required min="0" step="0.01" value={valuationForm.amount} onChange={(event) => setValuationForm(current => ({ ...current, amount: event.target.value }))} />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="grid gap-1 text-xs font-medium">External capital added
+                <Input type="number" required min="0" step="0.01" value={valuationForm.externalInflows} onChange={(event) => setValuationForm(current => ({ ...current, externalInflows: event.target.value }))} />
+              </label>
+              <label className="grid gap-1 text-xs font-medium">External capital withdrawn
+                <Input type="number" required min="0" step="0.01" value={valuationForm.externalOutflows} onChange={(event) => setValuationForm(current => ({ ...current, externalOutflows: event.target.value }))} />
+              </label>
+            </div>
+            <p className="-mt-2 text-[10px] text-muted-foreground">Enter flows since the preceding dated valuation. Internal reallocations stay at zero.</p>
+            <label className="grid gap-1 text-xs font-medium">Evidence reference <span className="font-normal text-muted-foreground">(optional)</span>
+              <Input placeholder="Statement name, valuation report, or note" value={valuationForm.evidenceReference} onChange={(event) => setValuationForm(current => ({ ...current, evidenceReference: event.target.value }))} />
+            </label>
+            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => {
+              if (valuationCorrectionId) {
+                setValuationCorrectionId(null);
+                setValuationForm({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
+              } else setValuationTarget(null);
+            }}>{valuationCorrectionId ? "Cancel correction" : "Close"}</Button><Button type="submit" disabled={valuationMutation.isPending || !valuationForm.valuationDate || valuationForm.amount === ""}>{valuationMutation.isPending ? "Saving…" : valuationCorrectionId ? "Append correction" : "Save valuation"}</Button></div>
+          </form>
+          <div className="border-t pt-4">
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Valuation history</p>
+            {valuationHistoryQuery.isLoading ? <Skeleton className="h-14 w-full" /> : valuationHistoryQuery.data?.length
+              ? <div className="max-h-48 space-y-1 overflow-y-auto">{valuationHistoryQuery.data.map((row: any) => <div key={row.id} className="flex items-center justify-between gap-2 rounded-md border px-2 py-2">
+                  <div className="min-w-0"><p className="text-xs font-medium">{formatAssetDate(row.valuationDate)} · <AmountWithTooltip value={Number(row.amount)} currency={row.currency} /></p><p className="truncate text-[10px] text-muted-foreground">{row.entryKind}{row.effective ? " · active" : " · superseded"}{row.evidenceReference ? ` · ${row.evidenceReference}` : ""}</p></div>
+                  {row.effective && <div className="flex shrink-0 items-center gap-1">
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-[10px]" onClick={() => {
+                      setValuationCorrectionId(row.id);
+                      setValuationForm({ valuationDate: row.valuationDate, amount: String(row.amount), externalInflows: String(row.externalInflows || 0), externalOutflows: String(row.externalOutflows || 0), evidenceReference: row.evidenceReference || "" });
+                    }}>Correct</Button>
+                    <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-7"><MoreHorizontal className="size-4" /><span className="sr-only">Valuation actions</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem className="text-destructive" disabled={reverseValuationMutation.isPending} onClick={() => reverseValuationMutation.mutate(row.id)}>Reverse valuation</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+                  </div>}
+                </div>)}</div>
+              : <p className="text-xs text-muted-foreground">No dated valuations have been recorded yet.</p>}
           </div>
         </DialogContent>
       </Dialog>
