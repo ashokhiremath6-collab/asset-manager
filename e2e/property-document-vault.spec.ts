@@ -29,6 +29,10 @@ test("both property views open the vault for that property", async ({ page }) =>
   await page.getByTestId("button-re-row-action-documents-property-1").click();
   await expect(page.getByRole("dialog")).toContainText("Test Residency");
   await expect(page.getByTestId("document-step-type")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Actions for Original Owner" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete seller" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Actions for Original Owner" }).click();
+  await expect(page.getByRole("menuitem", { name: "Delete seller" })).toBeVisible();
 });
 
 test("the wizard gates steps, keeps values when going back, and resets after closing", async ({ page }) => {
