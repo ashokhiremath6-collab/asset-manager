@@ -56,8 +56,8 @@ test("archived policies and their retained documents are immutable", () => {
 });
 
 test("AI portfolio context requires and applies the active tenant", () => {
-  assert.match(aiInsights, /buildPortfolioContext\(tenantId: string\)/);
+  assert.match(aiInsights, /buildPortfolioContext\(tenantId: string, userId: string\)/);
   assert.match(aiInsights, /getInsurancePolicies\(undefined, tenantId\)/);
   assert.doesNotMatch(aiInsights, /storage\.get(?:Portfolios|Entities|PrivateInvestments|PrivateEquityFunds|Decisions|Goals|Watchlist|DebtFunds|FixedIncomeHoldings|InsurancePolicies)\(\)/);
-  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId\)/);
+  assert.match(routes, /generateInsight\(\{ type, question \}, tenantId, getUserId\(req\)\)/);
 });

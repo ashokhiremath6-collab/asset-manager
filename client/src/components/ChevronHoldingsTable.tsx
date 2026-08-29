@@ -138,6 +138,8 @@ function HoldingDetailDialog({ row, onClose, purchaseDateLabel = "Purchase Date"
     ["Purchase Value", row.purchaseValue != null ? fmtMoneyFull(row.purchaseValue, cur) : "—"],
     ["Current Value", row.currentValue != null ? `${fmtMoneyFull(row.currentValue, cur)}${row.priceDate ? ` (as on ${formatAssetDate(row.priceDate)})` : ""}` : "—"],
     ["Quantity / Units", row.quantity != null ? row.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"],
+    ["Average Cost", row.avgCost != null ? fmtMoneyFull(row.avgCost, cur) : "—"],
+    ["Current Market Price", row.marketPrice != null ? fmtMoneyFull(row.marketPrice, cur) : "—"],
     ["Un-realized Gain/Loss", row.purchaseValue != null && row.currentValue != null
       ? <span className={posNeg(gain)}>{fmtMoneyFull(gain, cur)}{row.gainPct != null ? ` (${row.gainPct.toFixed(2)}%)` : ""}</span> : "—"],
   ];
@@ -282,7 +284,7 @@ const EDIT_FIELD_DEFAULTS: Record<ChevronEditField["key"], { label: string; nume
   purchaseDate: { label: "Purchase Date", numeric: false },
   quantity: { label: "Quantity / Units", numeric: true },
   avgCost: { label: "Average Cost", numeric: true },
-  marketPrice: { label: "Market Price", numeric: true },
+  marketPrice: { label: "Current Market Price", numeric: true },
   purchaseValue: { label: "Purchase Value", numeric: true },
   currentValue: { label: "Current Value", numeric: true },
   irr: { label: "XIRR %", numeric: true },
@@ -342,6 +344,10 @@ function EditRowDialog({ row, fields, endpoint, method, onClose, notice, saveLab
         const n = Number(raw.replace(/,/g, ""));
         if (!isFinite(n)) {
           toast({ title: `${f.label || def.label} must be a number`, variant: "destructive" });
+          return;
+        }
+        if (n < 0 && ["quantity", "avgCost", "marketPrice", "purchaseValue", "currentValue"].includes(f.key)) {
+          toast({ title: `${f.label || def.label} must not be negative`, variant: "destructive" });
           return;
         }
         body[f.apiKey] = n;
@@ -691,7 +697,7 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
           <tr className="border-b border-border/60">
             {([
               ["", null], ["XIRR %", null], [purchaseDateLabel, null],
-              ["Quantity", "quantity"], ["Average Cost", "avgCost"], ["Market Price", "marketPrice"],
+              ["Quantity / Units", "quantity"], ["Average Cost", "avgCost"], ["Current Market Price", "marketPrice"],
               ["Purchase Value", null], ["Current Value", null], ["Un-realized Gain/Loss", null], ["Gain/Loss %", null], ["Alloc %", null],
               ...(hasRowMenu ? [["", null]] : []),
             ] as Array<[string, string | null]>)

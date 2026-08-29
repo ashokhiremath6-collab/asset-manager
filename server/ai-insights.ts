@@ -2,6 +2,8 @@ import OpenAI from "openai";
 import { storage } from "./storage";
 import { getExchangeRate } from "./financial-data";
 import { insuranceInvestmentValue, resolvedInsurancePurpose } from "@shared/insurance-policy";
+import { overlayHoldingRows } from "./holding-corrections";
+import { withTenantDbContext } from "./tenantContext";
 
 function fmt(val: number, divisor = 100000, unit = "L") {
   return `₹${(val / divisor).toFixed(1)}${unit}`;
@@ -12,7 +14,7 @@ const openai = new OpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
 });
 
-export async function buildPortfolioContext(tenantId: string): Promise<string> {
+export async function buildPortfolioContext(tenantId: string, userId: string): Promise<string> {
   const portfolios = await storage.getPortfolios(undefined, tenantId);
   const entities = await storage.getEntities(undefined, tenantId);
   const entityMap = Object.fromEntries(entities.map(e => [e.id, e.name]));
@@ -60,7 +62,14 @@ export async function buildPortfolioContext(tenantId: string): Promise<string> {
     }
   }
 
-  const piList = await storage.getPrivateInvestments(undefined, tenantId);
+  // Both the source read and correction query are tenant-scoped, so generated
+  // research context uses the same effective values shown in the application.
+  const piSource = await storage.getPrivateInvestments(undefined, tenantId);
+  const piList = await withTenantDbContext(
+    userId,
+    tenantId,
+    tx => overlayHoldingRows(tx, tenantId, "private_investment", piSource),
+  );
   const activePi = piList.filter(i => i.status === "Active");
   let piTotal = 0;
   for (const pi of activePi) {
@@ -70,7 +79,7 @@ export async function buildPortfolioContext(tenantId: string): Promise<string> {
     }
     const val = (pi.currentValuation || 0) * (fxRates[cur] || 1);
     piTotal += val;
-    const moic = pi.investedAmount && pi.investedAmount > 0 ? ((pi.currentValuation || 0) / pi.investedAmount).toFixed(2) : "N/A";
+    const moic = pi.amountInvested && pi.amountInvested > 0 ? ((pi.currentValuation || 0) / pi.amountInvested).toFixed(2) : "N/A";
     portfolioSummaries.push(`- PI: ${pi.companyName} (${pi.stage || "N/A"}, MOIC: ${moic}x): ₹${(val / 10000000).toFixed(2)} Cr`);
   }
   totalValueInr += piTotal;
@@ -237,8 +246,8 @@ const TYPE_PROMPTS: Record<string, string> = {
 9. Specific risk mitigation recommendations`,
 };
 
-export async function generateInsight(request: InsightRequest, tenantId: string) {
-  const context = await buildPortfolioContext(tenantId);
+export async function generateInsight(request: InsightRequest, tenantId: string, userId: string) {
+  const context = await buildPortfolioContext(tenantId, userId);
   const typePrompt = request.type === "custom" ? (request.question || "Analyze my portfolio") : TYPE_PROMPTS[request.type];
   const userMessage = request.type === "custom"
     ? `Based on my portfolio data below, answer this question:\n\n${request.question}\n\n--- PORTFOLIO DATA ---\n${context}`

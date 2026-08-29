@@ -480,7 +480,13 @@ export const privateInvestments = pgTable("private_investments", {
   sector: text("sector"),
   stage: text("stage"),
   instrumentType: text("instrument_type"),
+  // Explicit provenance lets manual records be updated directly while legacy
+  // null-source records remain conservatively treated as imported.
+  source: text("source"),
   investmentDate: text("investment_date"),
+  quantity: real("quantity"),
+  avgCost: real("avg_cost"),
+  marketPrice: real("market_price"),
   amountInvested: real("amount_invested"),
   currentValuation: real("current_valuation"),
   stakePct: real("stake_pct"),

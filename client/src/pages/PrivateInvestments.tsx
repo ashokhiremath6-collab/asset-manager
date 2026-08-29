@@ -45,6 +45,9 @@ const EMPTY_FORM = {
   stage: "",
   instrumentType: "Equity",
   investmentDate: "",
+  quantity: "",
+  avgCost: "",
+  marketPrice: "",
   amountInvested: "",
   currentValuation: "",
   stakePct: "",
@@ -72,7 +75,7 @@ function fmtCurrency(val: number | null | undefined, currency: string = "INR") {
 }
 
 function fmtMoic(val: number | null | undefined) {
-  if (val == null || val === 0) return "—";
+  if (val == null) return "—";
   return `${val.toFixed(2)}x`;
 }
 
@@ -161,7 +164,12 @@ export default function PrivateInvestments() {
       setShowImport(false);
       setImportData(null);
       setImportSelected(new Set());
-      toast({ title: `Imported ${data.imported} investments` });
+      toast({
+        title: `Imported ${data.imported} investments`,
+        description: data.skippedManual
+          ? `${data.skippedManual} manual investment${data.skippedManual === 1 ? "" : "s"} skipped to preserve manual entries.`
+          : undefined,
+      });
     },
     onError: (err: any) => toast({ title: "Import failed", description: err.message, variant: "destructive" }),
   });
@@ -230,23 +238,38 @@ export default function PrivateInvestments() {
       toast({ title: "Invalid date", description: "Use DD-MM-YY.", variant: "destructive" });
       return;
     }
-    const payload: any = {
-      companyName: form.companyName,
-      entityId: form.entityId || null,
-      sector: form.sector || null,
-      stage: form.stage || null,
-      instrumentType: form.instrumentType || null,
-      investmentDate,
-      amountInvested: form.amountInvested ? parseFloat(form.amountInvested) : null,
-      currentValuation: form.currentValuation ? parseFloat(form.currentValuation) : null,
-      stakePct: form.stakePct ? parseFloat(form.stakePct) : null,
-      currency: form.currency || "INR",
-      status: form.status || "Active",
-      exitDate,
-      exitAmount: form.exitAmount ? parseFloat(form.exitAmount) : null,
-      notes: form.notes || null,
-      contactPerson: form.contactPerson || null,
+    const numericValue = (raw: string, label: string) => {
+      if (!raw.trim()) return null;
+      const value = Number(raw.replace(/,/g, ""));
+      if (!Number.isFinite(value) || value < 0) throw new Error(`${label} must be a nonnegative finite number`);
+      return value;
     };
+    let payload: any;
+    try {
+      payload = {
+        companyName: form.companyName,
+        entityId: form.entityId || null,
+        sector: form.sector || null,
+        stage: form.stage || null,
+        instrumentType: form.instrumentType || null,
+        investmentDate,
+        quantity: numericValue(form.quantity, "Quantity / Units"),
+        avgCost: numericValue(form.avgCost, "Average Cost"),
+        marketPrice: numericValue(form.marketPrice, "Current Market Price"),
+        amountInvested: numericValue(form.amountInvested, "Amount Invested"),
+        currentValuation: numericValue(form.currentValuation, "Current Valuation"),
+        stakePct: numericValue(form.stakePct, "Stake %"),
+        currency: form.currency || "INR",
+        status: form.status || "Active",
+        exitDate,
+        exitAmount: numericValue(form.exitAmount, "Exit Amount"),
+        notes: form.notes || null,
+        contactPerson: form.contactPerson || null,
+      };
+    } catch (error: any) {
+      toast({ title: "Invalid amount", description: error.message, variant: "destructive" });
+      return;
+    }
     if (editingId) {
       updateMutation.mutate({ id: editingId, data: payload });
     } else {
@@ -262,6 +285,9 @@ export default function PrivateInvestments() {
       stage: inv.stage || "",
       instrumentType: inv.instrumentType || "Equity",
       investmentDate: inv.investmentDate || "",
+      quantity: inv.quantity?.toString() ?? "",
+      avgCost: inv.avgCost?.toString() ?? "",
+      marketPrice: inv.marketPrice?.toString() ?? "",
       amountInvested: inv.amountInvested?.toString() || "",
       currentValuation: inv.currentValuation?.toString() || "",
       stakePct: inv.stakePct?.toString() || "",
@@ -435,10 +461,44 @@ export default function PrivateInvestments() {
                 />
               </div>
               <div>
+                <Label>Quantity / Units</Label>
+                <Input
+                  data-testid="input-pi-quantity"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.quantity}
+                  onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Average Cost</Label>
+                <Input
+                  data-testid="input-pi-avg-cost"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.avgCost}
+                  onChange={(e) => setForm({ ...form, avgCost: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Current Market Price</Label>
+                <Input
+                  data-testid="input-pi-market-price"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={form.marketPrice}
+                  onChange={(e) => setForm({ ...form, marketPrice: e.target.value })}
+                />
+              </div>
+              <div>
                 <Label>Amount Invested</Label>
                 <Input
                   data-testid="input-pi-amount"
                   type="number"
+                  min="0"
                   placeholder="e.g., 5000000"
                   value={form.amountInvested}
                   onChange={(e) => setForm({ ...form, amountInvested: e.target.value })}
@@ -449,6 +509,7 @@ export default function PrivateInvestments() {
                 <Input
                   data-testid="input-pi-valuation"
                   type="number"
+                  min="0"
                   placeholder="e.g., 15000000"
                   value={form.currentValuation}
                   onChange={(e) => setForm({ ...form, currentValuation: e.target.value })}
@@ -459,6 +520,7 @@ export default function PrivateInvestments() {
                 <Input
                   data-testid="input-pi-stake"
                   type="number"
+                  min="0"
                   step="0.01"
                   placeholder="e.g., 2.5"
                   value={form.stakePct}
@@ -508,6 +570,7 @@ export default function PrivateInvestments() {
                     <Input
                       data-testid="input-pi-exit-amount"
                       type="number"
+                      min="0"
                       placeholder="Exit proceeds"
                       value={form.exitAmount}
                       onChange={(e) => setForm({ ...form, exitAmount: e.target.value })}
@@ -587,8 +650,11 @@ export default function PrivateInvestments() {
                       </TableHead>
                       <TableHead>Company</TableHead>
                       <TableHead>Entity</TableHead>
+                      <TableHead className="text-right">Quantity / Units</TableHead>
+                      <TableHead className="text-right">Average Cost</TableHead>
+                      <TableHead className="text-right">Current Market Price</TableHead>
                       <TableHead className="text-right">Invested</TableHead>
-                      <TableHead className="text-right">Current Value</TableHead>
+                      <TableHead className="text-right">Current Valuation</TableHead>
                       <TableHead className="text-right">MOIC</TableHead>
                       <TableHead className="text-right">XIRR %</TableHead>
                       <TableHead>Currency</TableHead>
@@ -606,14 +672,17 @@ export default function PrivateInvestments() {
                         </TableCell>
                         <TableCell className="font-medium text-sm">{inv.companyName}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">{inv.entityName || "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{inv.quantity != null ? inv.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{inv.avgCost != null ? fmtCurrency(inv.avgCost, inv.currency || "INR") : "—"}</TableCell>
+                        <TableCell className="text-right font-mono text-sm">{inv.marketPrice != null ? fmtCurrency(inv.marketPrice, inv.currency || "INR") : "—"}</TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.amountInvested ? <AmountWithTooltip value={inv.amountInvested} currency={inv.currency || "INR"} display={fmtCurrency(inv.amountInvested, inv.currency || "INR")} /> : "—"}
+                          {inv.amountInvested != null ? <AmountWithTooltip value={inv.amountInvested} currency={inv.currency || "INR"} display={fmtCurrency(inv.amountInvested, inv.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.currentValuation ? <AmountWithTooltip value={inv.currentValuation} currency={inv.currency || "INR"} display={fmtCurrency(inv.currentValuation, inv.currency || "INR")} /> : "—"}
+                          {inv.currentValuation != null ? <AmountWithTooltip value={inv.currentValuation} currency={inv.currency || "INR"} display={fmtCurrency(inv.currentValuation, inv.currency || "INR")} /> : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
-                          {inv.moic ? `${inv.moic.toFixed(2)}x` : "—"}
+                          {inv.moic != null ? `${inv.moic.toFixed(2)}x` : "—"}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           {inv.irr != null ? `${inv.irr.toFixed(2)}%` : "—"}
@@ -783,9 +852,9 @@ export default function PrivateInvestments() {
                   groupLabel: inv.sector || "Other",
                   irr: inv.irr ?? null,
                   purchaseDate: inv.investmentDate || null,
-                  quantity: null,
-                  avgCost: null,
-                  marketPrice: null,
+                  quantity: inv.quantity ?? null,
+                  avgCost: inv.avgCost ?? null,
+                  marketPrice: inv.marketPrice ?? null,
                   priceDate: null,
                   purchaseValue: purchase ?? null,
                   currentValue: current ?? null,
@@ -801,7 +870,7 @@ export default function PrivateInvestments() {
               correctionFamily="private_investment"
               editNotice="The original investment record remains unchanged. This creates an audited correction overlay."
               editSaveLabel="Record correction"
-              editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }, { key: "currentValue", apiKey: "currentValuation", label: "Current Valuation" }, { key: "purchaseDate", apiKey: "investmentDate", label: "Investment Date" }]}
+              editFields={[{ key: "name", apiKey: "companyName", label: "Company Name" }, { key: "quantity", apiKey: "quantity", label: "Quantity / Units" }, { key: "avgCost", apiKey: "avgCost", label: "Average Cost" }, { key: "marketPrice", apiKey: "marketPrice", label: "Current Market Price" }, { key: "purchaseValue", apiKey: "amountInvested", label: "Amount Invested" }, { key: "currentValue", apiKey: "currentValuation", label: "Current Valuation" }, { key: "purchaseDate", apiKey: "investmentDate", label: "Investment Date" }]}
             />
           </CardContent>
         </Card>
@@ -852,8 +921,11 @@ export default function PrivateInvestments() {
                         <TableHead className="pl-6">Company</TableHead>
                         <TableHead>Stage</TableHead>
                         <TableHead>Instrument</TableHead>
+                        <TableHead className="text-right">Quantity / Units</TableHead>
+                        <TableHead className="text-right">Average Cost</TableHead>
+                        <TableHead className="text-right">Current Market Price</TableHead>
                         <TableHead className="text-right">Invested</TableHead>
-                        <TableHead className="text-right">Current Value</TableHead>
+                        <TableHead className="text-right">Current Valuation</TableHead>
                         <TableHead className="text-right">MOIC</TableHead>
                         <TableHead className="text-right">Gain %</TableHead>
                         <TableHead className="text-right">XIRR %</TableHead>
@@ -880,6 +952,9 @@ export default function PrivateInvestments() {
                               {inv.stage && <Badge variant="outline" className="text-[10px] font-normal">{inv.stage}</Badge>}
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground">{inv.instrumentType || "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{inv.quantity != null ? inv.quantity.toLocaleString("en-IN", { maximumFractionDigits: 4 }) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{inv.avgCost != null ? fmtCurrency(inv.avgCost, inv.currency) : "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">{inv.marketPrice != null ? fmtCurrency(inv.marketPrice, inv.currency) : "—"}</TableCell>
                             <TableCell className="text-right font-mono text-xs">
                               {inv.amountInvested != null
                                 ? <AmountWithTooltip value={inv.amountInvested} currency={inv.currency} display={fmtCurrency(inv.amountInvested, inv.currency)} />

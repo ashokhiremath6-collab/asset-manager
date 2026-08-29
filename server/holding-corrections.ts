@@ -17,6 +17,12 @@ import {
 } from "@shared/schema";
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext } from "./tenantContext";
 import { purchaseDateValidationError } from "./purchase-date-validation";
+import {
+  calculatePrivateInvestmentMetrics,
+  isManualPrivateInvestmentSource,
+  normalizePrivateInvestmentPricing,
+  privateInvestmentMetricsAreInvalidated,
+} from "@shared/private-investment-domain";
 
 export type HoldingFamily =
   | "equity_holding"
@@ -41,7 +47,7 @@ const directTenantRecord = (table: any) =>
   };
 
 const importedWhenSource = (row: Record<string, unknown>) =>
-  typeof row.source === "string" && row.source.trim().toLowerCase() === "manual"
+  isManualPrivateInvestmentSource(row.source)
     ? "MANUAL" as const
     : "IMPORTED" as const;
 
@@ -79,8 +85,8 @@ const adapters: Record<HoldingFamily, Adapter> = {
   },
   private_investment: {
     table: privateInvestments,
-    editable: ["companyName", "entityId", "sector", "stage", "instrumentType", "investmentDate", "amountInvested", "currentValuation", "stakePct", "currency", "status", "notes"],
-    sourceKind: conservativeImported,
+    editable: ["companyName", "entityId", "sector", "stage", "instrumentType", "investmentDate", "quantity", "avgCost", "marketPrice", "amountInvested", "currentValuation", "stakePct", "currency", "status", "exitDate", "exitAmount", "notes"],
+    sourceKind: importedWhenSource,
     tenantRecord: directTenantRecord(privateInvestments),
   },
   private_equity: {
@@ -106,11 +112,22 @@ const adapters: Record<HoldingFamily, Adapter> = {
 export function applyHoldingCorrectionOverlay(
   source: Record<string, unknown>,
   corrections: Array<{ afterValues: unknown }>,
+  family?: HoldingFamily,
 ): Record<string, unknown> {
-  return corrections.reduce((value, correction) => ({
+  const overlaid = corrections.reduce((value, correction) => ({
     ...value,
     ...(correction.afterValues && typeof correction.afterValues === "object" ? correction.afterValues : {}),
   }), { ...source });
+  // Derive after replaying delta-only corrections. This keeps quantity/price
+  // corrections responsive to future source refreshes without persisting a
+  // stale copied total in the correction delta.
+  if (family !== "private_investment") return overlaid;
+  const priced = normalizePrivateInvestmentPricing(overlaid);
+  // A stated/imported IRR remains evidence until a correction changes an input
+  // used by the return calculation. Then all effective metrics move together.
+  return privateInvestmentMetricsAreInvalidated(corrections)
+    ? { ...priced, ...calculatePrivateInvestmentMetrics(priced) }
+    : priced;
 }
 
 export function validateHoldingChanges(editable: readonly string[], input: unknown): Record<string, unknown> {
@@ -124,9 +141,13 @@ export function validateHoldingChanges(editable: readonly string[], input: unkno
     "purchasePrice", "rentalIncome", "loanOutstanding", "amountInvested",
     "currentValuation", "stakePct", "committedCapital", "calledCapital",
     "distributions", "nav", "faceValuePerUnit", "investedAmount", "units",
+    "exitAmount",
   ]);
   const requiredNames = new Set(["companyName", "name", "propertyName", "fundName", "instrumentName"]);
   for (const [key, value] of entries) {
+    if (nonnegativeFields.has(key) && value !== null && typeof value !== "number") {
+      throw new Error(`${key} must be a number or null`);
+    }
     if (typeof value === "number" && !Number.isFinite(value)) throw new Error(`${key} must be finite`);
     if (typeof value === "number" && nonnegativeFields.has(key) && value < 0) {
       throw new Error(`${key} must not be negative`);
@@ -194,10 +215,14 @@ export async function overlayHoldingRows(
   }
   return rows.map(sourceValues => {
     const corrections = byHolding.get(sourceValues.id) || [];
-    if (!corrections.length) return sourceValues;
+    if (!corrections.length) {
+      return family === "private_investment"
+        ? normalizePrivateInvestmentPricing(sourceValues)
+        : sourceValues;
+    }
     const latest = corrections[corrections.length - 1];
     return {
-      ...applyHoldingCorrectionOverlay(sourceValues, corrections),
+      ...applyHoldingCorrectionOverlay(sourceValues, corrections, family),
       correction: {
         version: latest.version,
         mode: latest.correctionMode,
@@ -241,10 +266,14 @@ export async function overlayHoldingRowSets(
   }
   return sets.map(({ family, rows }) => rows.map(sourceValues => {
     const corrections = byHolding.get(`${family}:${sourceValues.id}`) || [];
-    if (!corrections.length) return sourceValues;
+    if (!corrections.length) {
+      return family === "private_investment"
+        ? normalizePrivateInvestmentPricing(sourceValues)
+        : sourceValues;
+    }
     const latest = corrections[corrections.length - 1];
     return {
-      ...applyHoldingCorrectionOverlay(sourceValues, corrections),
+      ...applyHoldingCorrectionOverlay(sourceValues, corrections, family),
       correction: {
         version: latest.version,
         mode: latest.correctionMode,
@@ -292,7 +321,7 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         version: corrections.length ? corrections[corrections.length - 1].version : 0,
         editableFields: adapters[family].editable,
         sourceValues: source,
-        effectiveValues: applyHoldingCorrectionOverlay(source, corrections),
+        effectiveValues: applyHoldingCorrectionOverlay(source, corrections, family),
         corrections,
       };
     });
@@ -353,11 +382,25 @@ export function registerHoldingCorrectionRoutes(app: Express) {
         if (version !== parsed.data.expectedVersion) {
           return { conflict: true as const, version };
         }
-        const before = applyHoldingCorrectionOverlay(source, history);
-        const after = { ...before, ...changes };
+         const before = applyHoldingCorrectionOverlay(source, history, family);
+         const after = family === "private_investment"
+           ? applyHoldingCorrectionOverlay(before, [{ afterValues: changes }], family)
+           : { ...before, ...changes };
         const mode = adapters[family].sourceKind(source) === "MANUAL" ? "DIRECT" : "OVERLAY";
         if (mode === "DIRECT") {
-          await tx.update(adapters[family].table).set(changes).where(eq(adapters[family].table.id, source.id));
+          const directChanges = family === "private_investment"
+            ? {
+                ...changes,
+                quantity: after.quantity,
+                avgCost: after.avgCost,
+                marketPrice: after.marketPrice,
+                amountInvested: after.amountInvested,
+                currentValuation: after.currentValuation,
+                moic: after.moic,
+                irr: after.irr,
+              }
+            : changes;
+          await tx.update(adapters[family].table).set(directChanges).where(eq(adapters[family].table.id, source.id));
         }
         const [correction] = await tx.insert(holdingCorrections).values({
           tenantId,

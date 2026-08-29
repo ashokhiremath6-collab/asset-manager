@@ -85,6 +85,11 @@ import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
+  calculatePrivateInvestmentMetrics,
+  isManualPrivateInvestmentSource,
+  normalizePrivateInvestmentPricing,
+} from "@shared/private-investment-domain";
+import {
   resolveSnapshotImportDate,
   sameDatedSnapshotExists,
   snapshotHoldingDedupKey,
@@ -10254,7 +10259,10 @@ export async function registerRoutes(
         if (!inPrivateSection) continue;
 
         const qty = row[colQuantity];
-        if (typeof qty !== "number" || qty <= 0) continue;
+        // Zero is a valid terminal position (for example, fully exited or
+        // written off). Only missing, non-finite, or negative quantities are
+        // excluded from the private-investment section.
+        if (typeof qty !== "number" || !Number.isFinite(qty) || qty < 0) continue;
 
         const holdingText = firstCell;
         const entityRegex = /\(([^)]*?:[^)]*?:[^)]*?)\)/g;
@@ -10371,16 +10379,31 @@ export async function registerRoutes(
       }
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      let normalizedInvestments: any[];
+      try {
+        normalizedInvestments = investments.map((investment: any) => normalizePrivateInvestmentPricing(investment));
+      } catch (error: any) {
+        res.status(400).json({ message: error.message });
+        return;
+      }
       const allExistingInvestments = await storage.getPrivateInvestments(undefined, tenantId);
       const created: any[] = [];
-      for (const inv of investments) {
+      const skippedManual: Array<{ id: string; companyName: string; entityId: string | null }> = [];
+      for (const inv of normalizedInvestments) {
         if (!inv.companyName) continue;
         const existing = allExistingInvestments.find(
           (e) => e.companyName.toLowerCase() === inv.companyName.toLowerCase() && e.entityId === inv.entityId
         );
         if (existing) {
+          if (isManualPrivateInvestmentSource(existing.source)) {
+            skippedManual.push({ id: existing.id, companyName: existing.companyName, entityId: existing.entityId });
+            continue;
+          }
           const mergedForIRR = {
             ...existing,
+            quantity: inv.quantity ?? existing.quantity,
+            avgCost: inv.avgCost ?? existing.avgCost,
+            marketPrice: inv.marketPrice ?? existing.marketPrice,
             currentValuation: inv.currentValuation ?? existing.currentValuation,
             amountInvested: inv.amountInvested ?? existing.amountInvested,
             investmentDate: inv.investmentDate ?? existing.investmentDate,
@@ -10388,13 +10411,16 @@ export async function registerRoutes(
             exitDate: inv.exitDate ?? existing.exitDate,
             exitAmount: inv.exitAmount ?? existing.exitAmount,
           };
+          const pricedMerged = normalizePrivateInvestmentPricing(mergedForIRR);
           const updateData: any = {
-            currentValuation: mergedForIRR.currentValuation,
-            amountInvested: mergedForIRR.amountInvested,
-            moic: mergedForIRR.amountInvested && mergedForIRR.currentValuation && mergedForIRR.amountInvested > 0
-              ? mergedForIRR.currentValuation / mergedForIRR.amountInvested : (existing.moic ?? null),
-            irr: computePrivateInvestmentIRR(mergedForIRR) ?? (existing.irr ?? null),
+            quantity: pricedMerged.quantity,
+            avgCost: pricedMerged.avgCost,
+            marketPrice: pricedMerged.marketPrice,
+            currentValuation: pricedMerged.currentValuation,
+            amountInvested: pricedMerged.amountInvested,
+            ...calculatePrivateInvestmentMetrics(pricedMerged),
             currency: inv.currency || existing.currency,
+            source: "Import",
           };
           if (inv.investmentDate) updateData.investmentDate = inv.investmentDate;
           if (inv.status) updateData.status = inv.status;
@@ -10408,19 +10434,24 @@ export async function registerRoutes(
             entityId: inv.entityId || null,
             currency: inv.currency || "INR",
             instrumentType: inv.instrumentType || "Equity",
+            source: "Import",
             investmentDate: inv.investmentDate || null,
+            quantity: inv.quantity ?? null,
+            avgCost: inv.avgCost ?? null,
+            marketPrice: inv.marketPrice ?? null,
             amountInvested: inv.amountInvested,
             currentValuation: inv.currentValuation,
-            moic: inv.amountInvested && inv.currentValuation && inv.amountInvested > 0
-              ? inv.currentValuation / inv.amountInvested : (inv.moic ?? null),
-            irr: computePrivateInvestmentIRR(inv),
             status: inv.status || "Active",
+            exitDate: inv.exitDate ?? null,
+            exitAmount: inv.exitAmount ?? null,
           };
-          const c = await storage.createPrivateInvestment({ ...data, userId: getUserId(req), tenantId });
+          const pricedData = normalizePrivateInvestmentPricing(data);
+          Object.assign(pricedData, calculatePrivateInvestmentMetrics(pricedData));
+          const c = await storage.createPrivateInvestment({ ...pricedData, userId: getUserId(req), tenantId });
           created.push({ ...c, action: "created" });
         }
       }
-      res.json({ imported: created.length, investments: created });
+      res.json({ imported: created.length, investments: created, skippedManual: skippedManual.length, skippedManualDetails: skippedManual });
     } catch (err: any) {
       console.error("[pi-bulk-create] Error:", err);
       res.status(500).json({ message: err.message });
@@ -10510,27 +10541,7 @@ export async function registerRoutes(
   });
 
   function computePrivateInvestmentIRR(inv: any): number | null {
-    const invested = inv.amountInvested;
-    if (!invested || invested <= 0) return null;
-
-    const endValue = inv.status === "Exited" && inv.exitAmount ? inv.exitAmount : inv.currentValuation;
-    if (!endValue || endValue <= 0) return null;
-
-    const startDateStr = inv.investmentDate;
-    if (!startDateStr) return null;
-
-    const endDateStr = inv.status === "Exited" && inv.exitDate ? inv.exitDate : null;
-    const startDate = new Date(startDateStr);
-    if (isNaN(startDate.getTime())) return null;
-
-    const endDate = endDateStr ? new Date(endDateStr) : new Date();
-    if (isNaN(endDate.getTime())) return null;
-
-    const years = (endDate.getTime() - startDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
-    if (years <= 0.01) return null;
-
-    const irr = (Math.pow(endValue / invested, 1 / years) - 1) * 100;
-    return Math.round(irr * 100) / 100;
+    return calculatePrivateInvestmentMetrics(inv).irr;
   }
 
   app.post("/api/private-investments", async (req: Request, res: Response) => {
@@ -10550,7 +10561,11 @@ export async function registerRoutes(
         sector: body.sector || null,
         stage: body.stage || null,
         instrumentType: body.instrumentType || null,
+        source: "Manual",
         investmentDate: body.investmentDate || null,
+        quantity: body.quantity,
+        avgCost: body.avgCost,
+        marketPrice: body.marketPrice,
         amountInvested: body.amountInvested != null ? Number(body.amountInvested) : null,
         currentValuation: body.currentValuation != null ? Number(body.currentValuation) : null,
         stakePct: body.stakePct != null ? Number(body.stakePct) : null,
@@ -10562,10 +10577,13 @@ export async function registerRoutes(
         contactPerson: body.contactPerson || null,
         irr: body.irr != null ? Number(body.irr) : null,
       };
-      if (data.amountInvested && data.currentValuation && data.amountInvested > 0) {
-        data.moic = data.currentValuation / data.amountInvested;
+      try {
+        Object.assign(data, normalizePrivateInvestmentPricing(data));
+      } catch (error: any) {
+        res.status(400).json({ message: error.message });
+        return;
       }
-      data.irr = computePrivateInvestmentIRR(data);
+      Object.assign(data, calculatePrivateInvestmentMetrics(data));
       const created = await storage.createPrivateInvestment({ ...data, userId: getUserId(req), tenantId });
       res.json(created);
     } catch (err: any) {
@@ -10595,6 +10613,9 @@ export async function registerRoutes(
       if (body.investmentDate !== undefined) data.investmentDate = body.investmentDate || null;
       // Shared chevron table edits send `purchaseDate`; map it to investmentDate.
       if (body.purchaseDate !== undefined) data.investmentDate = body.purchaseDate || null;
+      if (body.quantity !== undefined) data.quantity = body.quantity;
+      if (body.avgCost !== undefined) data.avgCost = body.avgCost;
+      if (body.marketPrice !== undefined) data.marketPrice = body.marketPrice;
       if (body.amountInvested !== undefined) data.amountInvested = body.amountInvested != null ? Number(body.amountInvested) : null;
       if (body.currentValuation !== undefined) data.currentValuation = body.currentValuation != null ? Number(body.currentValuation) : null;
       if (body.stakePct !== undefined) data.stakePct = body.stakePct != null ? Number(body.stakePct) : null;
@@ -10605,13 +10626,17 @@ export async function registerRoutes(
       if (body.notes !== undefined) data.notes = body.notes || null;
       if (body.contactPerson !== undefined) data.contactPerson = body.contactPerson || null;
       if (body.irr !== undefined) data.irr = body.irr != null ? Number(body.irr) : null;
-      const invested = data.amountInvested ?? existing.amountInvested;
-      const valuation = data.currentValuation ?? existing.currentValuation;
-      if (invested && valuation && invested > 0) {
-        data.moic = valuation / invested;
+      let merged: any;
+      try {
+        merged = normalizePrivateInvestmentPricing({ ...existing, ...data });
+      } catch (error: any) {
+        res.status(400).json({ message: error.message });
+        return;
       }
-      const merged = { ...existing, ...data };
-      data.irr = computePrivateInvestmentIRR(merged);
+      for (const field of ["quantity", "avgCost", "marketPrice", "amountInvested", "currentValuation"]) {
+        data[field] = merged[field];
+      }
+      Object.assign(data, calculatePrivateInvestmentMetrics(merged));
       const updated = await storage.updatePrivateInvestment(param(req, "id"), data);
       res.json(updated);
     } catch (err: any) {
@@ -12712,7 +12737,7 @@ RULES:
       }
 
       const { generateInsight, getInsightTitle } = await import("./ai-insights");
-      const stream = await generateInsight({ type, question }, tenantId);
+      const stream = await generateInsight({ type, question }, tenantId, getUserId(req));
 
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
