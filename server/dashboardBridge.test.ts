@@ -188,4 +188,8 @@ test("an excluded supported class suppresses numeric INR aggregate values", () =
   assert.equal(report.totals?.endValue, null);
   assert.equal(report.totals?.gain, null);
   assert.equal(report.totals?.totalDelta, null);
+  assert.equal(report.currencyTotals[0].coveredOpening, 100);
+  assert.equal(report.currencyTotals[0].coveredClosing, 120);
+  assert.equal(report.currencyTotals[0].coveredNetChange, 20);
+  assert.equal(report.currencyTotals[0].coveredInformationalPurchases, 0);
 });

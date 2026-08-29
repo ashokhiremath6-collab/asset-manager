@@ -145,6 +145,8 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     const taxes = sumEventType(cashEvents, "TAX");
     const otherInflows = sumEventType(cashEvents, "OTHER_INFLOW");
     const otherOutflows = sumEventType(cashEvents, "OTHER_OUTFLOW");
+    const coveredOpening = row?.startValue ?? null;
+    const coveredClosing = row?.endValue ?? null;
     return {
       ...(row || {
         assetClass: "ALL", currency, startValue: null, endValue: null,
@@ -161,6 +163,16 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       taxes,
       otherInflows,
       otherOutflows,
+      // Keep auditable known subtotals available even when another holding
+      // makes the full currency reconciliation incomplete. Consumers must
+      // label these as covered/partial, never as complete net worth.
+      coveredOpening,
+      coveredClosing,
+      coveredNetChange: coveredOpening != null && coveredClosing != null
+        ? coveredClosing - coveredOpening
+        : null,
+      coveredInformationalPurchases: row?.invested ?? 0,
+      coveredInformationalSales: row?.withdrawn ?? 0,
       // External ledgers, rather than security trades, define the aggregate
       // bridge. This residual guarantees the disclosed accounting identity.
       changeInValue: complete

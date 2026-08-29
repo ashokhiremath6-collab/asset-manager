@@ -302,18 +302,22 @@ export default function Dashboard() {
                    && reportedOpening != null
                    && reportedClosing != null
                    && reportedChange != null;
-                 const opening = complete ? reportedOpening : null;
-                 const freshInfusions = complete ? reportedFreshInfusions : null;
-                 const spending = complete ? reportedSpending : null;
-                 const taxes = complete ? reportedTaxes : null;
-                 const otherInflows = complete ? reportedOtherInflows : null;
-                 const otherOutflows = complete ? reportedOtherOutflows : null;
-                 const changeInValue = complete ? reportedChange : null;
-                 const closing = complete ? reportedClosing : null;
-                 const purchases = complete ? (total.informationalPurchases ?? total.purchases ?? total.invested ?? null) : null;
-                 const sales = complete ? (total.informationalSales ?? total.salesRedemptions ?? total.sales ?? total.withdrawn ?? null) : null;
+                  const opening = complete ? reportedOpening : (total.coveredOpening ?? null);
+                  const freshInfusions = reportedFreshInfusions;
+                  const spending = reportedSpending;
+                  const taxes = reportedTaxes;
+                  const otherInflows = reportedOtherInflows;
+                  const otherOutflows = reportedOtherOutflows;
+                  const changeInValue = complete ? reportedChange : (total.coveredNetChange ?? null);
+                  const closing = complete ? reportedClosing : (total.coveredClosing ?? null);
+                  const purchases = complete
+                    ? (total.informationalPurchases ?? total.purchases ?? total.invested ?? null)
+                    : (total.coveredInformationalPurchases ?? total.informationalPurchases ?? null);
+                  const sales = complete
+                    ? (total.informationalSales ?? total.salesRedemptions ?? total.sales ?? total.withdrawn ?? null)
+                    : (total.coveredInformationalSales ?? total.informationalSales ?? null);
                  const cards: Array<[string, number | null, string]> = [
-                   ["Opening", opening, bridgeQuery.data.openingDate],
+                    [complete ? "Opening" : "Covered opening", opening, bridgeQuery.data.openingDate],
                    ["Fresh infusions", freshInfusions, "External capital"],
                  ];
                  if (otherInflows != null && Number(otherInflows) !== 0) cards.push(["Other inflows", otherInflows, "External flow"]);
@@ -322,7 +326,10 @@ export default function Dashboard() {
                    ["Taxes", taxes == null ? null : -Number(taxes), "Actual tax paid"],
                  );
                  if (otherOutflows != null && Number(otherOutflows) !== 0) cards.push(["Other outflows", -Number(otherOutflows), "External flow"]);
-                 cards.push(["Change in value", changeInValue, "Valuation movement"], ["Closing", closing, bridgeQuery.data.endDate]);
+                  cards.push(
+                    [complete ? "Change in value" : "Covered net change", changeInValue, complete ? "Valuation movement" : "Known holdings only"],
+                    [complete ? "Closing" : "Covered closing", closing, bridgeQuery.data.endDate],
+                  );
                  return <div key={total.currency}>
                  {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</span></div>}
                  <div className={`grid gap-px border-y border-border bg-border sm:grid-cols-2 ${cards.length > 6 ? "xl:grid-cols-8" : "xl:grid-cols-6"}`}>
@@ -332,7 +339,9 @@ export default function Dashboard() {
                     <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
                   </div>)}
                 </div>
-                 <p className="px-5 py-2 text-[10px] text-muted-foreground">Opening + Fresh infusions{otherInflows != null && Number(otherInflows) !== 0 ? " + Other inflows" : ""} − Household spending − Taxes{otherOutflows != null && Number(otherOutflows) !== 0 ? " − Other outflows" : ""} + Change in value = Closing</p>
+                  <p className="px-5 py-2 text-[10px] text-muted-foreground">{complete
+                    ? `Opening + Fresh infusions${otherInflows != null && Number(otherInflows) !== 0 ? " + Other inflows" : ""} − Household spending − Taxes${otherOutflows != null && Number(otherOutflows) !== 0 ? " − Other outflows" : ""} + Change in value = Closing`
+                    : "Covered figures include only holdings with valid boundary evidence. They are shown for inspection and are not a complete net-worth reconciliation."}</p>
                  <div className="flex flex-wrap gap-x-8 gap-y-2 border-b bg-muted/20 px-5 py-2.5 text-xs">
                    <span className="font-medium text-muted-foreground">Internal activity (informational only)</span>
                    <span>Purchases: {purchases == null ? "Unavailable" : <AmountWithTooltip value={Number(purchases)} currency={total.currency} className="font-mono" />}</span>
@@ -343,7 +352,7 @@ export default function Dashboard() {
              <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px]">
                <div className="p-3">
                   <div className="mb-2 grid grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                    <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Gain / loss</span><span className="text-right">Closing</span><span />
+                     <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span />
                  </div>
                  <div className="space-y-1">
                     {bridgeAssetClasses.map((asset: BridgeClass) => {
@@ -351,14 +360,14 @@ export default function Dashboard() {
                       const open = !!expandedClasses[rowKey];
                      return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
                          <button type="button" className="grid w-full grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
-                         <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {asset.investmentCount} records{asset.complete ? "" : " · needs review"}</span></span>
+                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {asset.investmentCount} records{asset.complete ? "" : " · needs review"}</span>{asset.startValue != null && asset.endValue != null && asset.startValue !== asset.endValue ? <span className="block text-[10px] text-muted-foreground">Net change <SignedAmount value={asset.endValue - asset.startValue} currency={asset.currency} />{asset.invested ? <> · added <AmountWithTooltip value={asset.invested} currency={asset.currency} /></> : null}{asset.withdrawn ? <> · withdrawn <AmountWithTooltip value={asset.withdrawn} currency={asset.currency} /></> : null}</span> : null}</span>
                           <span className="text-right text-xs font-mono">{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency={asset.currency} />}</span>
                           <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
                           <span className="text-right text-xs font-mono font-semibold">{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency={asset.currency} />}</span>
                          {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                        </button>
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
-                          <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Gain / loss</span><span className="text-right">Closing</span></div>
+                           <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span></div>
                           {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
