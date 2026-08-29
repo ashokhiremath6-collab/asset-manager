@@ -83,6 +83,8 @@ import {
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
+import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
+import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
   calculatePrivateInvestmentMetrics,
@@ -5537,6 +5539,90 @@ export async function registerRoutes(
     res.json(data);
   });
 
+  // A computed projection over the permanent ledger. No feed or rollup rows
+  // are stored: the default seven-day window is only a presentation policy.
+  app.get("/api/dashboard/activity", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const todayIst = currentIstIsoDate();
+    const defaultStart = addDaysIso(todayIst, -6);
+    const startDate = typeof req.query.startDate === "string" ? req.query.startDate : defaultStart;
+    const endDate = typeof req.query.endDate === "string" ? req.query.endDate : todayIst;
+    if (!isValidIso(startDate) || !isValidIso(endDate) || startDate > endDate || endDate > todayIst) {
+      res.status(400).json({ message: "Choose a valid date range ending today or earlier" });
+      return;
+    }
+    const rawEntityIds = typeof req.query.entityIds === "string"
+      ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
+      : null;
+    const includeUnassigned = req.query.includeUnassigned === "1";
+    const dbData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const [transactions, workspaceEntities, tenantPortfolios] = await Promise.all([
+        storage.getTradeTransactions(tenantId, tx),
+        storage.getEntities(undefined, tenantId, tx),
+        storage.getPortfolios(undefined, tenantId, tx),
+      ]);
+      return { transactions, workspaceEntities, tenantPortfolios };
+    });
+    const validEntityIds = new Set(dbData.workspaceEntities.map((entity) => entity.id));
+    if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
+      res.status(400).json({ message: "One or more selected entities are not in this workspace" });
+      return;
+    }
+    const selectedEntityIds = rawEntityIds ? new Set(rawEntityIds) : null;
+    const uniqueNames = new Set<string>();
+    const nameCounts = new Map<string, number>();
+    dbData.workspaceEntities.forEach((entity) => {
+      const name = entity.name.trim().toUpperCase();
+      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+    });
+    dbData.workspaceEntities.forEach((entity) => {
+      const name = entity.name.trim().toUpperCase();
+      if ((!selectedEntityIds || selectedEntityIds.has(entity.id)) && nameCounts.get(name) === 1) uniqueNames.add(name);
+    });
+    const matchesEntity = (entityId: string | null, entityName: string | null) =>
+      matchesIdentitySafeEntityScope(
+        { entityId, entityName },
+        { entityIds: selectedEntityIds, uniqueEntityNames: selectedEntityIds ? uniqueNames : null, includeUnassigned },
+      );
+    const accountNames = new Map(dbData.tenantPortfolios.map((portfolio) => [portfolio.id, portfolio.name]));
+    const items = dbData.transactions
+      .filter((row) => row.tradeDate >= startDate && row.tradeDate <= endDate)
+      .filter((row) => matchesEntity(row.entityId, row.entityName))
+      .map((row) => {
+        const charges = Number.isFinite(row.charges) ? Number(row.charges) : 0;
+        const rawAmount = Number.isFinite(row.amount) ? Number(row.amount) : 0;
+        const isInflow = row.action === "SELL" || row.action === "SWITCH_OUT" || row.action === "DIVIDEND";
+        const forwardAmount = isInflow ? rawAmount - charges : -(rawAmount + charges);
+        return {
+          id: row.id,
+          date: row.tradeDate,
+          recordedAt: row.createdAt,
+          action: row.action,
+          name: row.name,
+          assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.portfolioType || ""]
+            || DASHBOARD_ASSET_CLASS_LABELS[row.assetType === "equity" ? "DIRECT_EQUITY" : row.assetType === "mutual_fund" ? "MUTUAL_FUND" : row.assetType === "foreign_stock" ? "FOREIGN_STOCKS" : ""]
+            || row.portfolioType || row.assetType || "Investment",
+          amount: row.reversalOfTransactionId ? -forwardAmount : forwardAmount,
+          currency: (row.currency || "INR").toUpperCase(),
+          entityId: row.entityId,
+          entityName: row.entityName,
+          accountName: row.portfolioName || (row.portfolioId ? accountNames.get(row.portfolioId) : null),
+          source: row.contractNoteImportId ? "Contract note" : "Manual ledger",
+          isCorrection: !!row.correctionOfTransactionId,
+          isReversal: !!row.reversalOfTransactionId,
+          notes: row.notes,
+        };
+      });
+    res.json({
+      startDate,
+      endDate,
+      defaultWindow: { days: 7, startDate: defaultStart, endDate: todayIst },
+      items,
+      warnings: [],
+      storagePolicy: "computed-on-demand",
+    });
+  });
+
   class LedgerCorrectionError extends Error {
     constructor(readonly status: number, message: string, readonly fields?: Record<string, string>) { super(message); }
   }
@@ -6211,7 +6297,7 @@ export async function registerRoutes(
   // Period performance report: money-weighted IRR (XIRR) between two dates,
   // per investment, per asset class, and combined — with explicit
   // unavailability instead of guessed values.
-  app.get("/api/period-performance", async (req: Request, res: Response) => {
+  const periodPerformanceHandler = async (req: Request, res: Response) => {
     try {
       const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
       const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -6222,8 +6308,8 @@ export async function registerRoutes(
         res.status(400).json({ message: "startDate and endDate must be valid YYYY-MM-DD dates" });
         return;
       }
-      if (startDate >= endDate) {
-        res.status(400).json({ message: "startDate must be before endDate" });
+      if (startDate > endDate) {
+        res.status(400).json({ message: "startDate cannot be after endDate" });
         return;
       }
       if (endDate > todayIst) {
@@ -6309,6 +6395,7 @@ export async function registerRoutes(
         pmsCashFlows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
+        requireExactPmsBoundaries: req.path.endsWith("/dashboard/bridge"),
       });
 
       const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
@@ -6319,12 +6406,14 @@ export async function registerRoutes(
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
-      res.json(report);
+      res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge(report) : report);
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(500).json({ message: err.message || "Failed to build period performance report" });
     }
-  });
+  };
+  app.get("/api/period-performance", periodPerformanceHandler);
+  app.get("/api/dashboard/bridge", periodPerformanceHandler);
 
   // Statement-date coverage per asset class — no holdings loads, no price
   // lookups, so this is safe to serve on page load.

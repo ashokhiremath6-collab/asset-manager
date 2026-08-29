@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
@@ -11,11 +11,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Link } from "wouter";
+import { Input } from "@/components/ui/input";
+import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
+import { currentIstIsoDate } from "../../../shared/ist-date";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -46,13 +49,47 @@ const SECTOR_COLORS = [
   "#a855f7", "#0ea5e9", "#d946ef", "#22c55e", "#eab308",
 ];
 
+type BridgeDetail = {
+  key: string; name: string; entityName?: string | null; accountName?: string | null; status?: string | null;
+  reasons?: string[]; startValue: number | null; endValue: number | null; invested: number; withdrawn: number; gain: number | null;
+  startValuationDate?: string | null; endValuationDate?: string | null;
+};
+type BridgeClass = {
+  assetClass: string; currency: string; startValue: number | null; endValue: number | null; invested: number | null; withdrawn: number | null;
+  gain: number | null; totalDelta: number | null; investmentCount: number; excludedCount: number; complete: boolean; details: BridgeDetail[];
+};
+
+function isoToday(offsetDays = 0) {
+  return currentIstIsoDate(new Date(), offsetDays);
+}
+
+function SignedAmount({ value, currency = "INR" }: { value: number; currency?: string }) {
+  const positive = value >= 0;
+  return <span className={`font-mono tabular-nums ${positive ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-private>{positive ? "+" : ""}{formatCurrency(value, currency)}</span>;
+}
+
 
 export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
+  const [range, setRange] = useState(() => ({ startDate: isoToday(-6), endDate: isoToday() }));
+  const [draftRange, setDraftRange] = useState(() => ({
+    startDate: formatAssetDate(isoToday(-6)),
+    endDate: formatAssetDate(isoToday()),
+  }));
+  const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
   const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
-  const idsKey = (entityIds ? [...entityIds].sort().join(",") : "") + (includeUnassigned ? ":u1" : "");
+  const idsKey = useMemo(() => (entityIds ? [...entityIds].sort().join(",") : "") + (includeUnassigned ? ":u1" : ""), [entityIds, includeUnassigned]);
+  const draftStartIso = assetDateToIso(draftRange.startDate);
+  const draftEndIso = assetDateToIso(draftRange.endDate);
+  const draftRangeError = !draftStartIso || !draftEndIso
+    ? "Enter dates as DD-MM-YY"
+    : draftStartIso > draftEndIso
+      ? "End date must be on or after the start date"
+      : draftEndIso > isoToday()
+        ? "End date cannot be in the future"
+        : null;
 
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard", idsKey],
@@ -65,6 +102,20 @@ export default function Dashboard() {
     queryKey: ["dashboard-classification", idsKey],
     queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
     staleTime: 5 * 60 * 1000,
+  });
+
+  const bridgeQuery = useQuery({
+    queryKey: ["dashboard-bridge", range.startDate, range.endDate, idsKey],
+    queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
+    staleTime: 60 * 1000,
+    enabled: range.startDate <= range.endDate,
+  });
+
+  const activityQuery = useQuery({
+    queryKey: ["dashboard-activity", range.startDate, range.endDate, idsKey],
+    queryFn: () => api.getDashboardActivity(range.startDate, range.endDate, entityIds, includeUnassigned),
+    staleTime: 60 * 1000,
+    enabled: range.startDate <= range.endDate,
   });
 
   const activeEntityName = isActive ? label : undefined;
@@ -126,10 +177,8 @@ export default function Dashboard() {
             Import your first equity register snapshot to see portfolio analytics, track positions, and start your research workflow.
           </p>
         </div>
-        <Link href="/portfolio">
-          <Button size="lg" data-testid="button-import-first">
+        <Link href="/portfolio" className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90" data-testid="button-import-first">
             <Upload className="mr-2 h-4 w-4" /> Import Portfolio Snapshot
-          </Button>
         </Link>
       </div>
     );
@@ -159,6 +208,37 @@ export default function Dashboard() {
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
   }));
+  const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data
+    ? [
+        ...(bridgeQuery.data.assetClasses || []),
+        ...Object.keys(data.typeBreakdown || {})
+          .filter((name) => !(bridgeQuery.data.assetClasses || []).some((row: BridgeClass) => row.assetClass === name))
+          .map((name) => ({
+            assetClass: name,
+            currency: "INR",
+            startValue: null,
+            endValue: null,
+            invested: null,
+            withdrawn: null,
+            gain: null,
+            totalDelta: null,
+            investmentCount: 0,
+            excludedCount: 1,
+            complete: false,
+            details: [{
+              key: `unavailable:${name}`,
+              name: "Historical bridge unavailable",
+              status: "unavailable",
+              reasons: [`${name} does not yet have dated opening and closing history for this range.`],
+              startValue: null,
+              endValue: null,
+              invested: 0,
+              withdrawn: 0,
+              gain: null,
+            }],
+          })),
+      ]
+    : [];
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -175,6 +255,116 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
+
+       <section className="rounded-xl border border-primary/20 bg-primary/[0.035] shadow-sm" data-testid="section-net-worth-bridge">
+         <div className="flex flex-col gap-4 border-b border-primary/15 px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
+           <div>
+             <div className="mb-1 flex items-center gap-2">
+               <Landmark className="size-4 text-primary" />
+               <h3 className="text-base font-semibold tracking-tight">Net-worth reconciliation</h3>
+               <Badge variant="outline" className="border-primary/20 bg-background/60 text-[10px] font-semibold uppercase tracking-[0.12em]">Movement ledger</Badge>
+             </div>
+             <p className="text-xs text-muted-foreground">Opening value, external capital, and market movement — reconciled across every asset class.</p>
+           </div>
+           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+               From
+                <Input aria-label="Bridge start date" type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draftRange.startDate)} onChange={(event) => setDraftRange(current => ({ ...current, startDate: event.target.value }))} className="h-8 w-full bg-background text-xs sm:w-[142px]" />
+             </label>
+             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+               To
+                <Input aria-label="Bridge end date" type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draftRange.endDate)} onChange={(event) => setDraftRange(current => ({ ...current, endDate: event.target.value }))} className="h-8 w-full bg-background text-xs sm:w-[142px]" />
+             </label>
+              <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
+                if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
+              }} data-testid="button-apply-bridge-range">Reconcile</Button>
+           </div>
+         </div>
+
+         {draftRangeError && <div className="mx-5 mt-3 flex items-center gap-2 text-xs text-destructive"><CircleAlert className="size-3.5" /> {draftRangeError}.</div>}
+
+         {bridgeQuery.isLoading ? (
+           <div className="grid gap-px bg-border md:grid-cols-4">{[1, 2, 3, 4].map(item => <div key={item} className="bg-card p-5"><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 h-7 w-32" /><Skeleton className="mt-3 h-3 w-20" /></div>)}</div>
+         ) : bridgeQuery.isError ? (
+           <div className="flex flex-col items-start gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+             <div><p className="text-sm font-medium">The reconciliation could not be loaded.</p><p className="text-xs text-muted-foreground">Your consolidated dashboard remains available while this is retried.</p></div>
+             <Button variant="outline" size="sm" onClick={() => bridgeQuery.refetch()}><RefreshCw className="mr-2 size-3.5" />Retry</Button>
+           </div>
+         ) : bridgeQuery.data ? (
+           <>
+              {(bridgeQuery.data.currencyTotals || []).length > 0 ? (bridgeQuery.data.currencyTotals || []).map((total: any) => (
+                <div key={total.currency} className="grid gap-px border-y border-border bg-border md:grid-cols-4">
+                  {[
+                    ["Opening", total.startValue, bridgeQuery.data.openingDate],
+                    ["Capital added", total.invested, "Investments"],
+                    ["Capital withdrawn", -total.withdrawn, "Withdrawals"],
+                    ["Closing", total.endValue, bridgeQuery.data.endDate],
+                  ].map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-5 py-4 ${index === 3 ? "md:bg-primary/[0.055]" : ""}`}>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
+                    <div className="mt-1 text-lg font-semibold tracking-tight"><AmountWithTooltip value={Number(value)} currency={total.currency} className="font-mono tabular-nums" /></div>
+                    <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
+                  </div>)}
+                </div>
+              )) : <div className="border-y border-border p-5 text-sm text-muted-foreground">No complete currency total is available for this period. Review the coverage notes below.</div>}
+             <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px]">
+               <div className="p-3">
+                 <div className="mb-2 grid grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                   <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Capital</span><span className="text-right">Gain</span><span className="text-right">Closing</span><span className="text-right">Net move</span><span />
+                 </div>
+                 <div className="space-y-1">
+                    {bridgeAssetClasses.map((asset: BridgeClass) => {
+                      const rowKey = `${asset.assetClass}-${asset.currency}`;
+                      const open = !!expandedClasses[rowKey];
+                      const netCapital = asset.invested == null || asset.withdrawn == null ? null : asset.invested - asset.withdrawn;
+                     return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
+                        <button type="button" className="grid w-full grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
+                         <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {asset.investmentCount} records{asset.complete ? "" : " · needs review"}</span></span>
+                          <span className="text-right text-xs font-mono">{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency={asset.currency} />}</span>
+                          <span className="text-right text-xs">{netCapital == null ? "—" : <SignedAmount value={netCapital} currency={asset.currency} />}</span>
+                          <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
+                          <span className="text-right text-xs font-mono font-semibold">{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency={asset.currency} />}</span>
+                          <span className="text-right text-xs">{asset.totalDelta == null ? "—" : <SignedAmount value={asset.totalDelta} currency={asset.currency} />}</span>
+                         {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
+                       </button>
+                       {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
+                         {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
+                           <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
+                            <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
+                            <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
+                            <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
+                         </div>) : <p className="py-2 text-xs text-muted-foreground">No underlying records were returned for this asset class.</p>}
+                       </div>}
+                     </div>;
+                   })}
+                 </div>
+                  {bridgeAssetClasses.length === 0 && <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No valuations were available for this period. Try a wider date range.</div>}
+               </div>
+               <aside className="border-t border-border bg-muted/20 p-4 xl:border-l xl:border-t-0">
+                 <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Reconciliation notes</p>
+                 <div className="mt-3 space-y-2">
+                   {(bridgeQuery.data.warnings || []).map((warning: string, index: number) => <div key={`${warning}-${index}`} className="flex gap-2 text-xs leading-relaxed text-muted-foreground"><AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-700" />{warning}</div>)}
+                   {(bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) => <div key={excluded.assetClass} className="rounded-md border border-amber-700/20 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-800">Excluded: {excluded.assetClass} — {excluded.reason}</div>)}
+                   {!(bridgeQuery.data.warnings || []).length && !(bridgeQuery.data.excludedAssetClasses || []).length && <p className="text-xs leading-relaxed text-muted-foreground">All returned asset classes are represented. Open a row to audit the records behind its movement.</p>}
+                 </div>
+               </aside>
+             </div>
+           </>
+         ) : null}
+       </section>
+
+       <section className="rounded-xl border bg-card shadow-sm" data-testid="section-action-feed">
+         <div className="flex items-center justify-between border-b px-5 py-3">
+           <div><h3 className="text-sm font-semibold">Rolling action feed</h3><p className="text-[11px] text-muted-foreground">{formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)} · corrections and reversals remain visible</p></div>
+           {activityQuery.isFetching && <RefreshCw className="size-3.5 animate-spin text-muted-foreground" />}
+         </div>
+         {activityQuery.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map(item => <Skeleton key={item} className="h-10 w-full" />)}</div> :
+           activityQuery.isError ? <div className="flex items-center justify-between p-5"><p className="text-sm text-muted-foreground">The action feed is temporarily unavailable.</p><Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>Retry</Button></div> :
+           activityQuery.data?.items?.length ? <div className="divide-y">{activityQuery.data.items.map((item: any) => <div key={item.id} className="grid grid-cols-[82px_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5 transition-colors hover:bg-muted/35">
+             <span className="text-[11px] font-mono text-muted-foreground">{formatAssetDate(item.date)}</span>
+             <div className="min-w-0"><div className="flex items-center gap-2"><span className="truncate text-xs font-semibold">{item.name}</span><Badge variant="outline" className="h-4 rounded-sm px-1 text-[9px] font-medium">{item.action}</Badge>{item.isCorrection && <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">Correction</span>}{item.isReversal && <span className="text-[9px] font-semibold uppercase tracking-wide text-red-600">Reversal</span>}</div><p className="truncate text-[10px] text-muted-foreground">{[item.assetClass, item.entityName, item.accountName, item.source].filter(Boolean).join(" · ")}</p></div>
+             <SignedAmount value={Number(item.amount || 0)} currency={item.currency || "INR"} />
+           </div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-medium">No recorded actions in this window</p><p className="mt-1 text-xs text-muted-foreground">Change the reconciliation dates to inspect another period.</p></div>}
+       </section>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>

@@ -396,6 +396,28 @@ test("PMS cash flow after the end statement makes the row unavailable", async ()
   assert.ok(row.reasons.some((r) => r.includes("after its 2026-06-15 statement")));
 });
 
+test("dashboard bridge requires exact PMS boundaries and excludes pre-period flows", async () => {
+  const pms: GainsPortfolio = { id: "pms1", name: "Marcellus", type: "PMS", currency: "INR", entityId: "e1" };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [pms],
+    snapshots: [
+      { id: "ps1", portfolioId: "pms1", asOfDate: "2025-12-15", createdAt: new Date("2025-12-20"), totalValue: 1000000 },
+      { id: "ps2", portfolioId: "pms1", asOfDate: END, createdAt: new Date("2026-07-01"), totalValue: 1100000 },
+    ],
+    pmsCashFlows: [
+      { portfolioId: "pms1", date: "2025-12-20", amount: 200000, type: "INVESTMENT" },
+      { portfolioId: "pms1", date: "2026-03-01", amount: 100000, type: "INVESTMENT" },
+    ],
+    requireExactPmsBoundaries: true,
+  }));
+
+  const row = report.investments.find((candidate) => candidate.assetClass === "PMS")!;
+  assert.equal(row.status, "unavailable");
+  assert.ok(row.reasons.some((reason) => reason.includes(`not ${OPENING}`)));
+  assert.deepEqual(row.flows, [{ date: "2026-03-01", amount: -100000 }]);
+  assert.equal(row.invested, 100000);
+});
+
 test("uncovered asset classes are listed as excluded, never valued", async () => {
   const pe: GainsPortfolio = { id: "pe1", name: "PE Fund", type: "PRIVATE_EQUITY", currency: "INR", entityId: "e1" };
   const report = await buildPeriodPerformanceReport(baseOptions({

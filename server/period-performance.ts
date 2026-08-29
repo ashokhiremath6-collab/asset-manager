@@ -88,6 +88,8 @@ export interface PeriodPerformanceOptions {
   maxSnapshotAgeDays?: number;
   /** Workspace entities, used to attach display names to per-entity rows. */
   entities?: Array<{ id: string; name: string }>;
+  /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
+  requireExactPmsBoundaries?: boolean;
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
@@ -270,6 +272,7 @@ export async function buildPeriodPerformanceReport(
     maxSnapshotAgeDays = 7,
     maxPmsSnapshotAgeDays = 60,
     entities = [],
+    requireExactPmsBoundaries = false,
   } = options;
   const openingDate = addDaysIso(startDate, -1);
   const warnings = new Set<string>();
@@ -806,6 +809,14 @@ export async function buildPeriodPerformanceReport(
       status = "unavailable";
       reasons.push(`${portfolio.name}: no PMS statement within ${maxPmsSnapshotAgeDays} days before ${endDate}`);
     }
+    if (requireExactPmsBoundaries && startSnap && startSnap.date !== openingDate) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: opening value is only available as of ${startSnap.date}, not ${openingDate}`);
+    }
+    if (requireExactPmsBoundaries && endSnap && endSnap.date !== endDate) {
+      status = "unavailable";
+      reasons.push(`${portfolio.name}: closing value is only available as of ${endSnap.date}, not ${endDate}`);
+    }
     const endValue = endSnap?.value ?? 0;
     const endAnchor = endSnap?.date ?? endDate;
 
@@ -823,7 +834,7 @@ export async function buildPeriodPerformanceReport(
     }
 
     const flows: PeriodCashFlow[] = flowsAll
-      .filter((f) => f.iso > startAnchor && f.iso <= endAnchor)
+      .filter((f) => f.iso > (requireExactPmsBoundaries ? openingDate : startAnchor) && f.iso <= endAnchor)
       .map((f) => {
         if (f.type === "INVESTMENT") return { date: f.iso, amount: -f.amount };
         if (f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION") return { date: f.iso, amount: f.amount };

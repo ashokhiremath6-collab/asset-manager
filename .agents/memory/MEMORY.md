@@ -48,3 +48,4 @@
 - [Atomic transaction batches](atomic-transaction-batches.md) — multi-asset saves are all-or-nothing; fund switches are value-conserving linked legs with server-derived destination units.
 - [Dashboard performance](dashboard-performance.md) — batch tenant correction overlays and parallelize independent reads; never restore per-holding correction queries.
 - [Private investment unit pricing](private-investment-unit-pricing.md) — complete unit pairs own totals; zero is meaningful; manual provenance prevents import overwrites.
+- [Dashboard projections](dashboard-projections.md) — bridge/feed stay read-time projections; exact boundaries and native-currency separation outrank forced reconciliation.

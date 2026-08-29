@@ -1,0 +1,95 @@
+import type { PeriodAggregateRow, PeriodInvestmentRow } from "./period-report";
+
+export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
+  DIRECT_EQUITY: "Direct Equity",
+  MUTUAL_FUND: "Mutual Funds",
+  FOREIGN_STOCKS: "LRS",
+  PMS: "PMS",
+  PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
+};
+
+export type DashboardBridgeInput = {
+  startDate: string;
+  endDate: string;
+  openingDate: string;
+  investments: PeriodInvestmentRow[];
+  assetClasses: PeriodAggregateRow[];
+  totals: PeriodAggregateRow[];
+  excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
+  warnings: string[];
+};
+
+export function buildDashboardBridge(report: DashboardBridgeInput) {
+  const currencyTotals = report.totals.map((row) => ({
+    ...row,
+    totalDelta: row.endValue - row.startValue,
+  }));
+  const primaryTotal = currencyTotals.find((row) => row.currency === "INR")
+    ?? (currencyTotals.length === 1 ? currencyTotals[0] : null);
+  const warnings = [...report.warnings];
+  if (currencyTotals.length > 1) {
+    warnings.push("Currency groups are not added together. Each asset-class row remains in its native currency.");
+  }
+
+  const assetClasses: Array<Record<string, any>> = report.assetClasses.map((aggregate) => ({
+    ...aggregate,
+    assetClass: DASHBOARD_ASSET_CLASS_LABELS[aggregate.assetClass] || aggregate.assetClass,
+    totalDelta: aggregate.endValue - aggregate.startValue,
+    details: report.investments
+      .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
+      .map((row) => ({
+        ...row,
+        assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.assetClass] || row.assetClass,
+      })),
+  }));
+
+  for (const excluded of report.excludedAssetClasses) {
+    assetClasses.push({
+      assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+      currency: "INR",
+      startValue: null,
+      endValue: null,
+      invested: null,
+      withdrawn: null,
+      gain: null,
+      irrPct: null,
+      totalDelta: null,
+      investmentCount: 0,
+      excludedCount: 1,
+      complete: false,
+      details: [{
+        key: `excluded:${excluded.assetClass}`,
+        name: "Historical bridge unavailable",
+        assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
+        currency: "INR",
+        entityId: null,
+        entityName: null,
+        accountId: null,
+        accountName: null,
+        status: "unavailable" as const,
+        reasons: [excluded.reason],
+        startValue: null,
+        endValue: null,
+        startValuationDate: null,
+        endValuationDate: null,
+        invested: 0,
+        withdrawn: 0,
+        gain: null,
+        irrPct: null,
+        flows: [],
+      }],
+    });
+  }
+
+  return {
+    startDate: report.startDate,
+    endDate: report.endDate,
+    openingDate: report.openingDate,
+    assetClasses,
+    totals: primaryTotal,
+    currencyTotals,
+    warnings,
+    excludedAssetClasses: report.excludedAssetClasses,
+    storagePolicy: "computed-on-demand" as const,
+  };
+}
