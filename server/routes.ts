@@ -138,7 +138,9 @@ const dashboardResponseCache = new DashboardResponseCache<any>();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const INSURANCE_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+const REAL_ESTATE_DOCUMENT_MAX_BYTES = 50 * 1024 * 1024;
 const insuranceDocumentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: INSURANCE_DOCUMENT_MAX_BYTES, files: 1 } });
+const realEstateDocumentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: REAL_ESTATE_DOCUMENT_MAX_BYTES, files: 1 } });
 const receiveInsuranceDocument = (req: Request, res: Response, next: NextFunction) => {
   insuranceDocumentUpload.single("document")(req, res, (err: any) => {
     if (!err) return next();
@@ -148,7 +150,15 @@ const receiveInsuranceDocument = (req: Request, res: Response, next: NextFunctio
     return res.status(400).json({ message: err.message || "Invalid document upload" });
   });
 };
-const receiveRealEstateDocument = receiveInsuranceDocument;
+const receiveRealEstateDocument = (req: Request, res: Response, next: NextFunction) => {
+  realEstateDocumentUpload.single("document")(req, res, (err: any) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ message: "Property document must not exceed 50 MB" });
+    }
+    return res.status(400).json({ message: err.message || "Invalid property document upload" });
+  });
+};
 
 type ContractNoteParseSession = {
   tenantId: string;

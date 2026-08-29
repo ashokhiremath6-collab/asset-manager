@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/real-estate/property-1/vault", async (route) => {
@@ -83,4 +84,28 @@ test("upload is submitted only from the final file step", async ({ page }) => {
   await expect.poll(() => submittedBody).toContain("TITLE_PAPERS");
   await expect.poll(() => submittedBody).toContain("Title search");
   await expect(page.getByTestId("document-step-type")).toBeVisible();
+});
+
+test("rejects a property document larger than 50 MB before upload", async ({ page }, testInfo) => {
+  let uploadRequested = false;
+  await page.route("**/api/real-estate/property-1/documents", async (route) => {
+    uploadRequested = true;
+    await route.abort();
+  });
+
+  await page.getByTestId("button-property-documents-property-1").click();
+  await page.getByTestId("button-document-type-title_papers").click();
+  await page.getByTestId("button-document-next").click();
+  await page.getByTestId("button-document-next").click();
+  await page.getByTestId("button-document-next").click();
+  await expect(page.getByTestId("document-step-file")).toContainText("maximum 50 MB");
+
+  const oversizedFile = testInfo.outputPath("oversized-deed.pdf");
+  await writeFile(oversizedFile, Buffer.alloc(50 * 1024 * 1024 + 1));
+  await page.getByTestId("input-document-file").setInputFiles(oversizedFile);
+
+  await expect(page.getByText("Property documents can be up to 50 MB.")).toBeVisible();
+  await expect(page.getByTestId("input-document-file")).toHaveValue("");
+  await expect(page.getByTestId("button-document-upload")).toBeDisabled();
+  expect(uploadRequested).toBe(false);
 });
