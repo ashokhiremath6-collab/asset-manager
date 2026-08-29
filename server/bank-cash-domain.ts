@@ -78,6 +78,16 @@ export function latestBankBalancesByAccount<T extends BankBalanceRecord>(
   return latest;
 }
 
+/** Selects the newest append-only balance that existed on or before a boundary. */
+export function bankBalancesOnOrBefore<T extends BankBalanceRecord>(
+  balances: T[],
+  boundary: string,
+): Map<string, T> {
+  return latestBankBalancesByAccount(
+    balances.filter((balance) => balance.balanceDate <= boundary),
+  );
+}
+
 export function bankParseSessionBelongsTo<T extends BankParseSessionBinding>(
   session: T | null | undefined,
   tenantId: string,

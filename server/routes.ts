@@ -53,6 +53,7 @@ import { parseAiAnalysisRequest, loadTranscript } from "./ai-analysis-request";
 import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
 import {
+  bankBalancesOnOrBefore,
   bankParseSessionBelongsTo,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
@@ -1534,7 +1535,70 @@ function registerBankCashRoutes(app: Express) {
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
+    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     res.json(await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, true, tx)));
+  });
+  app.get("/api/bank-cash/bridge-setup", async (req, res) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const openingDate = typeof req.query.openingDate === "string" ? req.query.openingDate : "";
+    if (!isValidIso(openingDate)) {
+      return res.status(400).json({ message: "openingDate must be a valid date" });
+    }
+    const userId = (req.user as any).id;
+    const result = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      const accounts = await bankAccountSummaries(tenantId, false, tx);
+      const balances = await tx.select().from(bankCashBalances)
+        .where(eq(bankCashBalances.tenantId, tenantId));
+      const boundaryBalances = bankBalancesOnOrBefore(balances, openingDate);
+      return accounts.map((account: any) => {
+        const balance = boundaryBalances.get(account.id);
+        return {
+          ...account,
+          openingDate,
+          boundaryBalance: balance ? {
+            balanceDate: balance.balanceDate,
+            latestBalance: balance.latestBalance,
+            source: balance.source,
+          } : null,
+          openingCovered: openingDate <= todayIst && balance?.balanceDate === openingDate,
+        };
+      });
+    });
+    res.json(result);
+  });
+  app.post("/api/bank-cash/:id/opening-balance", async (req, res) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = sifZ.object({
+        openingDate: isoDateField,
+        balanceDate: isoDateField,
+        latestBalance: sifZ.string().regex(/^-?\d+(?:\.\d{1,2})?$/),
+      }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Enter a valid dated balance with no more than two decimal places" });
+      const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      if (parsed.data.openingDate > todayIst) return res.status(400).json({ message: "Opening boundary cannot be in the future" });
+      if (parsed.data.balanceDate > parsed.data.openingDate) {
+        return res.status(400).json({ message: "Balance date cannot be after the opening boundary" });
+      }
+      const id = param(req, "id");
+      const userId = (req.user as any).id;
+      const saved = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+        const [account] = await tx.select().from(bankCashAccounts).where(and(
+          eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId),
+        ));
+        if (!account) return null;
+        const [balance] = await tx.insert(bankCashBalances).values({
+          tenantId, accountId: id, balanceDate: parsed.data.balanceDate,
+          latestBalance: parsed.data.latestBalance, source: "manual_opening",
+        }).returning();
+        return balance;
+      });
+      if (!saved) return res.status(404).json({ message: "Bank account not found" });
+      res.status(201).json(saved);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Could not save opening balance" });
+    }
   });
   app.get("/api/bank-cash/:id", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
@@ -2870,6 +2934,13 @@ export async function registerRoutes(
             }
           }
         }
+        const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const statementDates = (await Promise.all(sortedSnaps.map(async (snapshot: any) => {
+          if (snapshot.sourceName !== "PMS Statement") return null;
+          const hasAttachment = await storage.hasStatementAttachment(snapshot.id);
+          const statementDate = hasAttachment ? parseSnapshotAsOf(snapshot.asOfDate) : null;
+          return statementDate && statementDate <= todayIst ? statementDate : null;
+        }))).filter((date): date is string => !!date);
         return {
           id: pms.id,
           name: pms.name,
@@ -2887,6 +2958,7 @@ export async function registerRoutes(
           gainValue: investedValue != null ? latestValue - investedValue : null,
           gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
           purchaseDate: pms.purchaseDate || null,
+          statementDates: Array.from(new Set(statementDates)),
         };
       }));
       res.json(results);

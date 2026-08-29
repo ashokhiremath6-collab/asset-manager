@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bankParseSessionBelongsTo,
+  bankBalancesOnOrBefore,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
 } from "./bank-cash-domain";
@@ -33,6 +34,16 @@ test("latest bank balance is selected by balance date then insertion time", () =
   ]);
   assert.equal((latest.get("account-a") as any).id, "manual-correction");
   assert.equal((latest.get("account-b") as any).id, "other");
+});
+
+test("bank opening coverage ignores balances after the requested boundary", () => {
+  const balances = bankBalancesOnOrBefore([
+    { id: "opening", accountId: "account-a", balanceDate: "2026-08-28", createdAt: "2026-08-28T10:00:00Z" },
+    { id: "future", accountId: "account-a", balanceDate: "2026-08-29", createdAt: "2026-08-29T10:00:00Z" },
+    { id: "old", accountId: "account-b", balanceDate: "2026-08-20", createdAt: "2026-08-20T10:00:00Z" },
+  ], "2026-08-28");
+  assert.equal((balances.get("account-a") as any).id, "opening");
+  assert.equal((balances.get("account-b") as any).id, "old");
 });
 
 test("parse sessions are bound to both tenant and user and expire", () => {

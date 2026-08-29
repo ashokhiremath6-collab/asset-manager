@@ -37,6 +37,15 @@ export type BankCashAccount = {
     createdAt: string;
   }>;
 };
+export type BankBridgeSetupAccount = BankCashAccount & {
+  openingDate: string;
+  openingCovered: boolean;
+  boundaryBalance: null | {
+    balanceDate: string;
+    latestBalance: string;
+    source: string;
+  };
+};
 export type BankCashAccountInput = {
   entityId: string;
   bankName: string;
@@ -196,6 +205,10 @@ export type AssetValuationInput = {
 export const api = {
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
+  getBankBridgeSetup: (openingDate: string) =>
+    fetchAPI(`/bank-cash/bridge-setup?openingDate=${encodeURIComponent(openingDate)}`) as Promise<BankBridgeSetupAccount[]>,
+  createBankOpeningBalance: (id: string, data: { openingDate: string; balanceDate: string; latestBalance: string }) =>
+    fetchAPI(`/bank-cash/${encodeURIComponent(id)}/opening-balance`, { method: "POST", body: JSON.stringify(data) }),
   getBankCashAccount: (id: string) => fetchAPI(`/bank-cash/${encodeURIComponent(id)}`),
   createBankCash: (data: BankCashAccountInput) =>
     fetchAPI("/bank-cash", { method: "POST", body: JSON.stringify(data) }),
@@ -304,6 +317,7 @@ export const api = {
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
   getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
+  getPmsList: () => fetchAPI("/portfolios/pms-list"),
   uploadPmsWealthRegister: async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type BankBridgeSetupAccount } from "@/lib/api";
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert, MoreHorizontal } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert, MoreHorizontal, Banknote, Check, FileUp, Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -90,6 +90,17 @@ function isoToday(offsetDays = 0) {
   return currentIstIsoDate(new Date(), offsetDays);
 }
 
+function previousIsoDate(date: string) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() - 1);
+  return value.toISOString().slice(0, 10);
+}
+
+type PmsSetupItem = {
+  id: string; name: string; manager?: string | null; entityId?: string | null;
+  entityName?: string | null; currency: string; asOfDate?: string | null; statementDates?: string[];
+};
+
 function SignedAmount({ value, currency = "INR" }: { value: number; currency?: string }) {
   const positive = value >= 0;
   return <span className={`font-mono tabular-nums ${positive ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-private>{positive ? "+" : ""}{formatCurrency(value, currency)}</span>;
@@ -97,6 +108,7 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 
 
 export default function Dashboard() {
+  const queryClient = useQueryClient();
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [range, setRange] = useState(() => ({ startDate: isoToday(-6), endDate: isoToday() }));
@@ -108,6 +120,11 @@ export default function Dashboard() {
   const [valuationTarget, setValuationTarget] = useState<{ assetClass: string; assetId: string; name: string; currency: string } | null>(null);
   const [valuationForm, setValuationForm] = useState({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
   const [valuationCorrectionId, setValuationCorrectionId] = useState<string | null>(null);
+  const [bridgeSetupOpen, setBridgeSetupOpen] = useState(false);
+  const setupStartDate = "2026-09-01";
+  const setupUploadsAvailable = setupStartDate <= isoToday();
+  const [bankBalanceTarget, setBankBalanceTarget] = useState<BankBridgeSetupAccount | null>(null);
+  const [bankBalanceForm, setBankBalanceForm] = useState({ amount: "", balanceDate: "" });
   const { toast } = useToast();
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
@@ -141,6 +158,48 @@ export default function Dashboard() {
     queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
     staleTime: 60 * 1000,
     enabled: range.startDate <= range.endDate,
+  });
+  const setupOpeningDate = previousIsoDate(setupStartDate);
+  const bankSetupQuery = useQuery({
+    queryKey: ["bank-bridge-setup", setupOpeningDate],
+    queryFn: () => api.getBankBridgeSetup(setupOpeningDate),
+    enabled: bridgeSetupOpen && !!setupOpeningDate,
+  });
+  const pmsSetupQuery = useQuery<PmsSetupItem[]>({
+    queryKey: ["pms-list"],
+    queryFn: api.getPmsList,
+    enabled: bridgeSetupOpen,
+  });
+  const visibleBankAccounts = useMemo(
+    () => (bankSetupQuery.data || []).filter(account =>
+      (!entityIds || entityIds.includes(account.entityId || ""))
+      && (account.entityId != null || includeUnassigned)),
+    [bankSetupQuery.data, entityIds, includeUnassigned],
+  );
+  const missingBankAccounts = visibleBankAccounts.filter(account => !account.openingCovered);
+  const coveredBankAccounts = visibleBankAccounts.filter(account => account.openingCovered);
+  const visiblePms = (pmsSetupQuery.data || []).filter(item =>
+    (!entityIds || entityIds.includes(item.entityId || ""))
+    && (item.entityId != null || includeUnassigned));
+  const coveredPms = visiblePms.filter(item => (item.statementDates || []).includes(setupOpeningDate));
+  const missingPms = visiblePms.filter(item => !(item.statementDates || []).includes(setupOpeningDate));
+  const bankOpeningMutation = useMutation({
+    mutationFn: () => api.createBankOpeningBalance(bankBalanceTarget!.id, {
+      openingDate: setupOpeningDate,
+      balanceDate: bankBalanceForm.balanceDate,
+      latestBalance: bankBalanceForm.amount,
+    }),
+    onSuccess: async () => {
+      toast({ title: "Opening balance recorded" });
+      setBankBalanceTarget(null);
+      setBankBalanceForm({ amount: "", balanceDate: "" });
+      await Promise.all([
+        bankSetupQuery.refetch(),
+        bridgeQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["/api/bank-cash"] }),
+      ]);
+    },
+    onError: (error: any) => toast({ title: "Could not save opening balance", description: error.message, variant: "destructive" }),
   });
   const valuationHistoryQuery = useQuery({
     queryKey: ["asset-valuations", valuationTarget?.assetClass, valuationTarget?.assetId],
@@ -188,6 +247,33 @@ export default function Dashboard() {
   });
 
   const activeEntityName = isActive ? label : undefined;
+  const bankBalanceDialog = (
+    <Dialog open={!!bankBalanceTarget} onOpenChange={(open) => { if (!open) setBankBalanceTarget(null); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Enter opening bank balance</DialogTitle></DialogHeader>
+        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); bankOpeningMutation.mutate(); }}>
+          <div><p className="text-sm font-medium">{bankBalanceTarget?.bankName}</p><p className="text-xs text-muted-foreground">{bankBalanceTarget?.entityName} · {bankBalanceTarget?.currency} · opening boundary {formatAssetDate(setupOpeningDate)}</p></div>
+          <label className="grid gap-1 text-xs font-medium">Balance date
+            <Input type="date" required min={setupOpeningDate} max={setupOpeningDate} value={bankBalanceForm.balanceDate} onChange={(event) => setBankBalanceForm(current => ({ ...current, balanceDate: event.target.value }))} />
+          </label>
+          <label className="grid gap-1 text-xs font-medium">Balance ({bankBalanceTarget?.currency})
+            <Input type="number" required step="0.01" value={bankBalanceForm.amount} onChange={(event) => setBankBalanceForm(current => ({ ...current, amount: event.target.value }))} />
+          </label>
+          <p className="text-[10px] text-muted-foreground">This appends dated evidence. Existing balance history is not overwritten.</p>
+          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setBankBalanceTarget(null)}>Cancel</Button><Button type="submit" disabled={bankOpeningMutation.isPending || !bankBalanceForm.balanceDate || bankBalanceForm.amount === ""}>{bankOpeningMutation.isPending && <Loader2 className="mr-2 size-3.5 animate-spin" />}Save balance</Button></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+  const emptyBridgeSetup = bridgeSetupOpen ? (
+    <section className="w-full max-w-3xl rounded-xl border border-primary/20 bg-background p-4 text-left" data-testid="section-empty-bridge-setup">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Complete bridge setup</h3><p className="text-xs text-muted-foreground">Bridge starts {formatAssetDate(setupStartDate)}. Opening evidence must be dated {formatAssetDate(setupOpeningDate)}.</p></div><Badge variant="secondary">Fixed opening boundary</Badge></div>
+      <div className="space-y-4">
+        <div><p className="text-sm font-semibold">1. Bank balances</p><div className="mt-2 space-y-2">{bankSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingBankAccounts.length ? missingBankAccounts.map(account => <div key={account.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{account.boundaryBalance ? `Latest: ${formatAssetDate(account.boundaryBalance.balanceDate)}` : "No eligible balance"} · needs {formatAssetDate(setupOpeningDate)}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={!setupUploadsAvailable} onClick={() => { setBankBalanceTarget(account); setBankBalanceForm({ amount: "", balanceDate: setupOpeningDate }); }}>Enter balance</Button><Link href={setupUploadsAvailable ? `/bank-cash?upload=${encodeURIComponent(account.id)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}>Upload</Button></Link></div></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visibleBankAccounts.length ? "All bank accounts are covered." : "No bank accounts yet."} {!visibleBankAccounts.length && (setupUploadsAvailable ? <Link href="/bank-cash?upload=new" className="ml-1 underline">Upload statement</Link> : <span className="ml-1 text-muted-foreground">Uploads open on 1 September.</span>)}</p>}</div></div>
+        <div><p className="text-sm font-semibold">2. Monthly PMS statements</p><div className="mt-2 space-y-2">{pmsSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingPms.length ? missingPms.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{item.asOfDate ? `Latest: ${formatAssetDate(item.asOfDate)}` : "No statement"} · needs {formatAssetDate(setupOpeningDate)}</p></div><Link href={setupUploadsAvailable ? `/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(setupOpeningDate)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}>Upload statement</Button></Link></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visiblePms.length ? "All PMS mandates are covered." : "No PMS mandates are available yet."}</p>}</div></div>
+      </div>
+    </section>
+  ) : null;
 
   if (isLoading) {
     return (
@@ -229,7 +315,10 @@ export default function Dashboard() {
         </div>
         <div className="flex flex-col items-center justify-center min-h-[40vh] text-center text-muted-foreground">
           <p>Nothing is tagged to this entity yet. Choose another entity or switch back to All entities.</p>
+          <Button className="mt-5" onClick={() => setBridgeSetupOpen(current => !current)}><Banknote className="mr-2 size-4" />Complete bridge setup</Button>
+          <div className="mt-4">{emptyBridgeSetup}</div>
         </div>
+        {bankBalanceDialog}
       </div>
     );
   }
@@ -246,9 +335,12 @@ export default function Dashboard() {
             Import your first equity register snapshot to see portfolio analytics, track positions, and start your research workflow.
           </p>
         </div>
-        <Link href="/portfolio" className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90" data-testid="button-import-first">
-            <Upload className="mr-2 h-4 w-4" /> Import Portfolio Snapshot
-        </Link>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Link href="/portfolio" className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow transition-colors hover:bg-primary/90" data-testid="button-import-first"><Upload className="mr-2 h-4 w-4" /> Import Portfolio Snapshot</Link>
+          <Button variant="outline" onClick={() => setBridgeSetupOpen(current => !current)}><Banknote className="mr-2 size-4" />Complete bridge setup</Button>
+        </div>
+        {emptyBridgeSetup}
+        {bankBalanceDialog}
       </div>
     );
   }
@@ -329,7 +421,10 @@ export default function Dashboard() {
              </div>
               <p className="text-xs text-muted-foreground">Opening plus actual external flows and value change — reconciled across every asset class.</p>
            </div>
-           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setBridgeSetupOpen(current => !current)} data-testid="button-open-bridge-setup">
+                <Banknote className="mr-2 size-3.5" />Complete bridge setup
+              </Button>
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                From
                  <AssetDateInput
@@ -355,6 +450,51 @@ export default function Dashboard() {
          </div>
 
          {draftRangeError && <div className="mx-5 mt-3 flex items-center gap-2 text-xs text-destructive"><CircleAlert className="size-3.5" /> {draftRangeError}.</div>}
+
+          {bridgeSetupOpen && bridgeQuery.data && (
+            <section className="m-3 overflow-hidden rounded-xl border border-primary/20 bg-background sm:m-5" data-testid="section-bridge-setup">
+              <div className="flex flex-col gap-2 border-b bg-primary/[0.035] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold">Complete bridge setup</h4>
+                  <p className="text-xs text-muted-foreground">One section at a time. Target bridge start: {formatAssetDate(setupStartDate)}; opening evidence: {formatAssetDate(setupOpeningDate)}.</p>
+                </div>
+                <Badge variant="secondary">Bridge starts {formatAssetDate(setupStartDate)}</Badge>
+              </div>
+              <div className="grid gap-3 p-4">
+                <div className="rounded-lg border p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">1</span>
+                    <div className="flex-1"><p className="text-sm font-semibold">Bank balances</p><p className="text-[11px] text-muted-foreground">A balance dated exactly on {formatAssetDate(setupOpeningDate)} completes an account.</p></div>
+                    <Badge variant={missingBankAccounts.length ? "outline" : "secondary"}>{coveredBankAccounts.length}/{visibleBankAccounts.length} ready</Badge>
+                  </div>
+                  {bankSetupQuery.isLoading ? <Skeleton className="mt-3 h-20 w-full" /> : bankSetupQuery.isError ? (
+                    <div className="mt-3 flex items-center justify-between rounded-lg border border-destructive/30 p-3 text-xs"><span>Bank setup could not be loaded.</span><Button size="sm" variant="outline" onClick={() => bankSetupQuery.refetch()}>Retry</Button></div>
+                  ) : visibleBankAccounts.length === 0 ? (
+                    <div className="mt-3 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">No dedicated bank accounts are available in this entity view. {setupUploadsAvailable ? <Link href="/bank-cash?upload=new" className="font-medium text-primary underline">Review a statement to add one.</Link> : "Statement uploads open on 1 September."}</div>
+                  ) : (
+                    <div className="mt-3 space-y-2">
+                      {missingBankAccounts.map(account => <div key={account.id} className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`bridge-bank-missing-${account.id}`}>
+                        <div className="min-w-0"><p className="truncate text-xs font-semibold">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{account.accountNumberMasked || account.crnMasked || "Account identifier not recorded"} · {account.currency}</p><p className="mt-1 text-[10px] text-amber-800">{account.boundaryBalance ? `Latest eligible balance is dated ${formatAssetDate(account.boundaryBalance.balanceDate)}.` : "No eligible balance exists."} Needed: {formatAssetDate(setupOpeningDate)}.</p></div>
+                        <div className="flex shrink-0 gap-2"><Button size="sm" variant="outline" disabled={!setupUploadsAvailable} title={!setupUploadsAvailable ? "Available from 1 September" : undefined} onClick={() => { setBankBalanceTarget(account); setBankBalanceForm({ amount: "", balanceDate: setupOpeningDate }); }}>Enter balance</Button><Link href={setupUploadsAvailable ? `/bank-cash?upload=${encodeURIComponent(account.id)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}><FileUp className="mr-1.5 size-3.5" />Upload</Button></Link></div>
+                      </div>)}
+                      {coveredBankAccounts.length > 0 && <details className="rounded-lg border bg-muted/20 px-3 py-2">
+                        <summary className="cursor-pointer text-xs font-medium text-emerald-700"><Check className="mr-1.5 inline size-3.5" />Already covered ({coveredBankAccounts.length})</summary>
+                        <div className="mt-2 space-y-1">{coveredBankAccounts.map(account => <div key={account.id} className="flex justify-between gap-3 text-[11px]"><span className="truncate">{account.bankName} · {account.entityName}</span><span className="shrink-0 text-muted-foreground">{account.currency} · {formatAssetDate(account.boundaryBalance!.balanceDate)}</span></div>)}</div>
+                      </details>}
+                    </div>
+                  )}
+                </div>
+                <div className="rounded-lg border p-3" data-testid="section-pms-setup">
+                  <div className="flex items-center gap-2"><span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">2</span><div className="flex-1"><p className="text-sm font-semibold">Monthly PMS statements</p><p className="text-[11px] text-muted-foreground">Upload each mandate’s August closing statement for the {formatAssetDate(setupOpeningDate)} opening.</p></div><Badge variant={missingPms.length ? "outline" : "secondary"}>{coveredPms.length}/{visiblePms.length} ready</Badge></div>
+                  {pmsSetupQuery.isLoading ? <Skeleton className="mt-3 h-16 w-full" /> : visiblePms.length === 0 ? <p className="mt-3 text-xs text-muted-foreground">No PMS mandates are available in this entity view.</p> : <div className="mt-3 space-y-2">
+                    {missingPms.map(item => <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-semibold">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-amber-800">{item.asOfDate ? `Latest statement: ${formatAssetDate(item.asOfDate)}` : "No statement recorded"} · Needed: {formatAssetDate(setupOpeningDate)}</p></div><Link href={setupUploadsAvailable ? `/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(setupOpeningDate)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable} title={!setupUploadsAvailable ? "Available from 1 September" : undefined}><FileUp className="mr-1.5 size-3.5" />Upload statement</Button></Link></div>)}
+                    {coveredPms.length > 0 && <details className="rounded-lg border bg-muted/20 px-3 py-2"><summary className="cursor-pointer text-xs font-medium text-emerald-700"><Check className="mr-1.5 inline size-3.5" />Already covered ({coveredPms.length})</summary><div className="mt-2 space-y-1">{coveredPms.map(item => <div key={item.id} className="flex justify-between text-[11px]"><span>{item.name}</span><span className="text-muted-foreground">{formatAssetDate(item.asOfDate!)}</span></div>)}</div></details>}
+                  </div>}
+                </div>
+                <aside className="flex flex-wrap gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"><span className="font-semibold">Later:</span><span>Equity identity exceptions</span><span>·</span><span>LRS identifiers & currencies</span><span>·</span><span>Non-market valuations</span></aside>
+              </div>
+            </section>
+          )}
 
          {bridgeQuery.isLoading ? (
            <div className="grid gap-px bg-border md:grid-cols-4">{[1, 2, 3, 4].map(item => <div key={item} className="bg-card p-5"><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 h-7 w-32" /><Skeleton className="mt-3 h-3 w-20" /></div>)}</div>
@@ -556,6 +696,8 @@ export default function Dashboard() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {bankBalanceDialog}
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>

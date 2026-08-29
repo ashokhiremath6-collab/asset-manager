@@ -64,6 +64,14 @@ export default function BankCash() {
   const [importOpen, setImportOpen] = useState(false);
   const [statementAccount, setStatementAccount] = useState<BankCashAccount | null>(null);
   const { data, isLoading, isError, error, refetch } = useQuery<BankCashAccount[]>({ queryKey: ["/api/bank-cash"], queryFn: api.getBankCash });
+  useEffect(() => {
+    if (!data) return;
+    const requested = new URLSearchParams(window.location.search).get("upload");
+    if (!requested) return;
+    setStatementAccount(data.find(account => account.id === requested) || null);
+    setImportOpen(true);
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [data]);
   const accounts = useMemo(() => (data || []).filter(a => filter.matchesId(a.entityId) && filter.matchesName(a.entityName)), [data, filter]);
   const totals = useMemo(() => {
     const byCurrency = new Map<string, bigint>();
