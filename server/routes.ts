@@ -93,7 +93,8 @@ import {
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
-import { canLegacyDirectHoldingUpdate, overlayHoldingRows, registerHoldingCorrectionRoutes } from "./holding-corrections";
+import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
+import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
 import {
   destinationUnits,
@@ -120,6 +121,8 @@ async function overlayHoldingRead(
   return withTenantDbContext((req.user as any).id, tenantId,
     tx => overlayHoldingRows(tx, tenantId, family, rows));
 }
+
+const dashboardResponseCache = new DashboardResponseCache<any>();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const INSURANCE_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -8074,9 +8077,21 @@ export async function registerRoutes(
 
   // ─── Dashboard Summary ─────────────────────────────
   app.get("/api/dashboard", async (req: Request, res: Response) => {
+    const requestStartedAt = Date.now();
+    const timings: Record<string, number> = {};
+    let phaseStartedAt = requestStartedAt;
+    const phase = (name: string) => {
+      const now = Date.now();
+      timings[name] = now - phaseStartedAt;
+      phaseStartedAt = now;
+    };
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
-    const allPortfolios = await storage.getPortfolios(undefined, tenantId);
-    const allEntities = await storage.getEntities(undefined, tenantId);
+    phase("tenant");
+    const [allPortfolios, allEntities] = await Promise.all([
+      storage.getPortfolios(undefined, tenantId),
+      storage.getEntities(undefined, tenantId),
+    ]);
+    phase("scope_data");
     const entityMap = Object.fromEntries(allEntities.map(e => [e.id, e.name]));
 
     // Optional entity filter: ?entityId=<id> narrows every dashboard number to
@@ -8110,6 +8125,12 @@ export async function registerRoutes(
       allKnownEntityNames,
       includeUnassigned,
     );
+    const responseCacheKey = dashboardScopeKey(tenantId, requestedEntityIds, includeUnassigned);
+    const cachedResponse = dashboardResponseCache.get(responseCacheKey);
+    if (cachedResponse) {
+      console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=hit total=${Date.now() - requestStartedAt}ms`);
+      return res.json(cachedResponse);
+    }
 
     const isConsolidatedPortfolio = (p: any) => {
       const n = (p.name || "").trim().toUpperCase();
@@ -8145,7 +8166,41 @@ export async function registerRoutes(
     // Phase 1: gather latest snapshot + holdings for every portfolio so listed
     // equity holdings can be batch re-priced from persisted closing quotes.
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
-    const dashCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+    const [
+      dashboardCompanies,
+      snapshotEntriesByPortfolio,
+      rawPiInvestments,
+      rawPeFunds,
+      insurancePolicies,
+      rawDebtFunds,
+      rawRealEstateItems,
+      rawFixedIncomeItems,
+      rawPromoterHoldings,
+      rawIiflHoldings,
+      rawCashHoldings,
+      rawStfHoldings,
+      decisions,
+      watchlistItems,
+      themes,
+    ] = await Promise.all([
+      storage.getCompanies(),
+      loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id)),
+      storage.getPrivateInvestments(undefined, tenantId),
+      storage.getPrivateEquityFunds(undefined, tenantId),
+      storage.getInsurancePolicies(undefined, tenantId),
+      storage.getDebtFunds(undefined, tenantId),
+      storage.getRealEstateProperties(undefined, tenantId),
+      storage.getFixedIncomeHoldings(undefined, tenantId),
+      storage.getEquityLineHoldings("PROMOTER", undefined, tenantId),
+      storage.getEquityLineHoldings("IIFL", undefined, tenantId),
+      storage.getEquityLineHoldings("CASH", undefined, tenantId),
+      storage.getEquityLineHoldings("STF", undefined, tenantId),
+      storage.getDecisions(undefined, tenantId),
+      storage.getWatchlist(undefined, tenantId),
+      storage.getThemes(undefined, tenantId),
+    ]);
+    phase("bulk_load");
+    const dashCompanyTickers = buildCompanyTickerMap(dashboardCompanies);
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
       (h.quantity || 0) > 0 ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market) : undefined;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
@@ -8158,7 +8213,6 @@ export async function registerRoutes(
       livePortfolioGroups.get(key)!.push(portfolio);
     }
     const processedLivePortfolioIds = new Set<string>();
-    const snapshotEntriesByPortfolio = await loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id));
     for (const portfolio of dashboardPortfolios) {
       let candidatePortfolios = [portfolio];
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
@@ -8184,10 +8238,35 @@ export async function registerRoutes(
       );
       if (selected) {
         const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? portfolio;
-        const correctedHoldings = await overlayHoldingRead(req, tenantId, "equity_holding", selected.holdings);
-        portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected, holdings: correctedHoldings });
+        portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected });
       }
     }
+    const correctionSets = [
+      ...portfolioEntriesRaw.map(entry => ({ family: "equity_holding" as const, rows: entry.holdings })),
+      { family: "private_investment" as const, rows: rawPiInvestments },
+      { family: "private_equity" as const, rows: rawPeFunds },
+      { family: "debt_fund" as const, rows: rawDebtFunds },
+      { family: "real_estate" as const, rows: rawRealEstateItems },
+      { family: "fixed_income" as const, rows: rawFixedIncomeItems },
+      { family: "equity_line" as const, rows: rawPromoterHoldings },
+      { family: "equity_line" as const, rows: rawIiflHoldings },
+      { family: "equity_line" as const, rows: rawCashHoldings },
+      { family: "equity_line" as const, rows: rawStfHoldings },
+    ];
+    const correctedSets = await withTenantDbContext((req.user as any).id, tenantId,
+      tx => overlayHoldingRowSets(tx, tenantId, correctionSets));
+    let correctedSetIndex = 0;
+    for (const entry of portfolioEntriesRaw) entry.holdings = correctedSets[correctedSetIndex++];
+    const piInvestments = correctedSets[correctedSetIndex++];
+    const peFunds = correctedSets[correctedSetIndex++];
+    const debtFunds = correctedSets[correctedSetIndex++];
+    const realEstateItems = correctedSets[correctedSetIndex++];
+    const fixedIncomeItems = correctedSets[correctedSetIndex++];
+    const promoterHoldings = correctedSets[correctedSetIndex++];
+    const iiflHoldings = correctedSets[correctedSetIndex++];
+    const cashHoldings = correctedSets[correctedSetIndex++];
+    const stfHoldings = correctedSets[correctedSetIndex++];
+    phase("corrections");
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
     let portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
@@ -8222,6 +8301,7 @@ export async function registerRoutes(
     // /api/portfolios/mf-consolidated so Dashboard MF totals stay in sync.
     const hasMfPortfolios = portfolioEntries.some(e => e.portfolio.type === "MUTUAL_FUND");
     const mfOverlay = hasMfPortfolios ? await buildMfLiveNavOverlay() : null;
+    phase("market_overlays");
 
     // One consolidated dashboard line per Alternatives subcategory (e.g. all
     // jewellery items roll up into "Alternatives — Jewellery").
@@ -8344,13 +8424,11 @@ export async function registerRoutes(
 
     let entityBreakdown: Record<string, number> = {};
     for (const h of allHoldings) {
-      const entity = allEntities.find(e => e.id === h.entityId);
-      const entityName = entity?.name || "Unassigned";
+      const entityName = (h.entityId && entityMap[h.entityId]) || "Unassigned";
       entityBreakdown[entityName] = (entityBreakdown[entityName] || 0) + ((h.currentValue || 0) * (h.fxRate || 1));
     }
 
     // Include private investments in aggregation (FX-normalized to INR)
-    const piInvestments = await overlayHoldingRead(req, tenantId, "private_investment", await storage.getPrivateInvestments(undefined, tenantId));
     const activePi = piInvestments.filter(i => i.status === "Active" && rowMatches(i.entityId));
     const piByEntity: Record<string, number> = {};
     for (const pi of activePi) {
@@ -8381,7 +8459,6 @@ export async function registerRoutes(
     }
 
     // Include private equity funds in aggregation (FX-normalized to INR)
-    const peFunds = await overlayHoldingRead(req, tenantId, "private_equity", await storage.getPrivateEquityFunds(undefined, tenantId));
     const activePe = peFunds.filter(f => (f.status === "Active" || f.status === "Partially Realized") && rowMatches(f.entityId));
     const peByEntity: Record<string, number> = {};
     for (const pe of activePe) {
@@ -8425,7 +8502,6 @@ export async function registerRoutes(
       entityBreakdown[name] = (entityBreakdown[name] || 0) + val;
     };
 
-    const insurancePolicies = await storage.getInsurancePolicies(undefined, tenantId);
     let insuranceInvestmentTotal = 0;
     for (const policy of insurancePolicies) {
       if (policy.archivedAt) continue;
@@ -8449,7 +8525,6 @@ export async function registerRoutes(
       });
     }
 
-    const debtFunds = await overlayHoldingRead(req, tenantId, "debt_fund", await storage.getDebtFunds(undefined, tenantId));
     let debtFundsTotal = 0;
     for (const df of debtFunds) {
       if (!rowMatches(df.entityId)) continue;
@@ -8472,7 +8547,6 @@ export async function registerRoutes(
       });
     }
 
-    const realEstateItems = await overlayHoldingRead(req, tenantId, "real_estate", await storage.getRealEstateProperties(undefined, tenantId));
     let realEstateTotal = 0;
     for (const re of realEstateItems) {
       if (re.status === "Sold" || !rowMatches(re.entityId)) continue;
@@ -8495,7 +8569,6 @@ export async function registerRoutes(
       });
     }
 
-    const fixedIncomeItems = await overlayHoldingRead(req, tenantId, "fixed_income", await storage.getFixedIncomeHoldings(undefined, tenantId));
     let fixedIncomeTotal = 0;
     for (const fi of fixedIncomeItems) {
       if (!rowMatches(fi.entityId)) continue;
@@ -8518,7 +8591,6 @@ export async function registerRoutes(
       });
     }
 
-    const promoterHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("PROMOTER", undefined, tenantId));
     let promoterTotal = 0;
     for (const ph of promoterHoldings) {
       if (!rowNameMatches(ph.entityName)) continue;
@@ -8544,7 +8616,6 @@ export async function registerRoutes(
       });
     }
 
-    const iiflHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("IIFL", undefined, tenantId));
     let iiflTotal = 0;
     for (const ih of iiflHoldings) {
       if (!rowNameMatches(ih.entityName)) continue;
@@ -8570,7 +8641,6 @@ export async function registerRoutes(
       });
     }
 
-    const cashHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("CASH", undefined, tenantId));
     let cashTotal = 0;
     for (const ch of cashHoldings) {
       if (!rowNameMatches(ch.entityName)) continue;
@@ -8596,7 +8666,6 @@ export async function registerRoutes(
       });
     }
 
-    const stfHoldings = await overlayHoldingRead(req, tenantId, "equity_line", await storage.getEquityLineHoldings("STF", undefined, tenantId));
     let stfTotal = 0;
     for (const sh of stfHoldings) {
       if (!rowNameMatches(sh.entityName)) continue;
@@ -8622,9 +8691,7 @@ export async function registerRoutes(
       });
     }
 
-    const pendingDecisions = (await storage.getDecisions(undefined, tenantId)).filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
-    const watchlistItems = await storage.getWatchlist(undefined, tenantId);
-    const themes = await storage.getThemes(undefined, tenantId);
+    const pendingDecisions = decisions.filter(d => d.reviewDate && new Date(d.reviewDate) <= new Date());
 
     const topPositions = [...allHoldings]
       .sort((a, b) => (b.currentValue || 0) - (a.currentValue || 0))
@@ -8636,7 +8703,7 @@ export async function registerRoutes(
       .slice(0, 5);
     const marketPricedRows = portfolioBreakdown.filter((p) => p.valuationSource);
 
-    res.json({
+    const responseBody = {
       hasSnapshot: entityFilter
         ? (allHoldings.length > 0 || grandTotal > 0)
         : (allHoldings.length > 0 || piInvestments.length > 0 || peFunds.length > 0 || debtFunds.length > 0 || fixedIncomeItems.length > 0),
@@ -8663,7 +8730,11 @@ export async function registerRoutes(
         latestMarketPriceAt: latestValuationDate(marketPricedRows.map((p) => p.priceDate)),
         refreshPending: false,
       },
-    });
+    };
+    phase("aggregate");
+    dashboardResponseCache.set(responseCacheKey, responseBody);
+    console.log(`[dashboard-timing] tenant=${tenantId} scope=${responseCacheKey} cache=miss total=${Date.now() - requestStartedAt}ms phases=${JSON.stringify(timings)}`);
+    res.json(responseBody);
   });
 
   // ─── Performance Scorecard ───────────────────────────

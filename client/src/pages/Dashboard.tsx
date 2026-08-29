@@ -64,7 +64,6 @@ export default function Dashboard() {
   const { data: classData, isLoading: classLoading } = useQuery({
     queryKey: ["dashboard-classification", idsKey],
     queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
-    enabled: !!data?.hasSnapshot,
     staleTime: 5 * 60 * 1000,
   });
 

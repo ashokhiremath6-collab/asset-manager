@@ -46,3 +46,4 @@
 - [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.
 - [Real estate legal vault](real-estate-legal-vault.md) — seller-linked legal files require direct tenant IDs, forced RLS, and database-enforced parent/seller consistency.
 - [Atomic transaction batches](atomic-transaction-batches.md) — multi-asset saves are all-or-nothing; fund switches are value-conserving linked legs with server-derived destination units.
+- [Dashboard performance](dashboard-performance.md) — batch tenant correction overlays and parallelize independent reads; never restore per-holding correction queries.

@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   debtFunds,
@@ -18,7 +18,7 @@ import {
 import { resolveActiveTenantId, checkTenantRole, withTenantDbContext } from "./tenantContext";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 
-type Family =
+export type HoldingFamily =
   | "equity_holding"
   | "equity_line"
   | "real_estate"
@@ -50,7 +50,7 @@ const importedWhenSource = (row: Record<string, unknown>) =>
 // unknown source row; new manual records with a reliable source can use DIRECT.
 const conservativeImported = () => "IMPORTED" as const;
 
-const adapters: Record<Family, Adapter> = {
+const adapters: Record<HoldingFamily, Adapter> = {
   equity_holding: {
     table: equityHoldings,
     editable: ["companyName", "entityId", "quantity", "avgCost", "purchaseValue", "marketPrice", "currentValue", "purchaseDate"],
@@ -152,17 +152,17 @@ const requestSchema = z.object({
   changes: z.record(z.unknown()),
 }).strict();
 
-const familyOf = (value: string): Family | null =>
-  Object.prototype.hasOwnProperty.call(adapters, value) ? value as Family : null;
+const familyOf = (value: string): HoldingFamily | null =>
+  Object.prototype.hasOwnProperty.call(adapters, value) ? value as HoldingFamily : null;
 
 // Legacy update endpoints cannot prove provenance for several older tables.
 // Only rows with an explicit, trustworthy manual marker may still use them;
 // every ambiguous or imported row must use the correction endpoint.
-export function canLegacyDirectHoldingUpdate(family: Family, row: Record<string, unknown>): boolean {
+export function canLegacyDirectHoldingUpdate(family: HoldingFamily, row: Record<string, unknown>): boolean {
   return adapters[family].sourceKind(row) === "MANUAL";
 }
 
-async function correctionsFor(tx: any, tenantId: string, family: Family, holdingId: string) {
+async function correctionsFor(tx: any, tenantId: string, family: HoldingFamily, holdingId: string) {
   return tx.select().from(holdingCorrections)
     .where(and(
       eq(holdingCorrections.tenantId, tenantId),
@@ -175,7 +175,7 @@ async function correctionsFor(tx: any, tenantId: string, family: Family, holding
 export async function overlayHoldingRows(
   tx: any,
   tenantId: string,
-  family: Family,
+  family: HoldingFamily,
   rows: Array<Record<string, any>>,
 ): Promise<Array<Record<string, any>>> {
   if (!rows.length) return rows;
@@ -206,6 +206,53 @@ export async function overlayHoldingRows(
       },
     };
   });
+}
+
+/**
+ * Overlay several holding row sets with one tenant-scoped correction query.
+ * Aggregate endpoints use this to avoid a transaction/query per portfolio.
+ */
+export async function overlayHoldingRowSets(
+  tx: any,
+  tenantId: string,
+  sets: Array<{ family: HoldingFamily; rows: Array<Record<string, any>> }>,
+): Promise<Array<Array<Record<string, any>>>> {
+  const populated = sets.filter(set => set.rows.length > 0);
+  if (!populated.length) return sets.map(set => set.rows);
+  const idsByFamily: Partial<Record<HoldingFamily, Set<string>>> = {};
+  for (const set of populated) {
+    const ids = idsByFamily[set.family] || new Set<string>();
+    set.rows.forEach(row => ids.add(row.id));
+    idsByFamily[set.family] = ids;
+  }
+  const predicates = Object.entries(idsByFamily).map(([family, ids]) => and(
+    eq(holdingCorrections.holdingFamily, family),
+    inArray(holdingCorrections.holdingId, Array.from(ids)),
+  ));
+  const history = await tx.select().from(holdingCorrections)
+    .where(and(eq(holdingCorrections.tenantId, tenantId), or(...predicates)))
+    .orderBy(holdingCorrections.version);
+  const byHolding = new Map<string, typeof history>();
+  for (const correction of history) {
+    const key = `${correction.holdingFamily}:${correction.holdingId}`;
+    const list = byHolding.get(key) || [];
+    list.push(correction);
+    byHolding.set(key, list);
+  }
+  return sets.map(({ family, rows }) => rows.map(sourceValues => {
+    const corrections = byHolding.get(`${family}:${sourceValues.id}`) || [];
+    if (!corrections.length) return sourceValues;
+    const latest = corrections[corrections.length - 1];
+    return {
+      ...applyHoldingCorrectionOverlay(sourceValues, corrections),
+      correction: {
+        version: latest.version,
+        mode: latest.correctionMode,
+        correctedAt: latest.createdAt,
+        sourceValues,
+      },
+    };
+  }));
 }
 
 export function registerHoldingCorrectionRoutes(app: Express) {
