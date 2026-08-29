@@ -1,6 +1,7 @@
 import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, useQueries } from "@tanstack/react-query";
+import { api, type PropertyImprovement } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -12,14 +13,19 @@ import { useToast } from "@/hooks/use-toast";
 import { isFuturePurchaseDate, purchaseDateToIso } from "@/lib/purchaseDate";
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
-import { Home, Plus, Edit2, Loader2, TrendingUp, TrendingDown, List, LayoutGrid } from "lucide-react";
+import { Home, Plus, Loader2, TrendingUp, TrendingDown, List, LayoutGrid, Hammer } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PropertyDocumentVault } from "@/components/PropertyDocumentVault";
 import type { RealEstateProperty } from "@shared/schema";
 
 function fmtINR(val: number | null | undefined) {
   if (val == null) return "—";
   return "₹" + Math.round(val).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+function fmtMoney(val: number | null | undefined, currency = "INR") {
+  if (val == null) return "—";
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 }).format(val);
 }
 
 function gainPct(purchase?: number | null, current?: number | null): number | null {
@@ -56,6 +62,7 @@ export default function RealEstate() {
   const [showAdd, setShowAdd] = useState(false);
   const [viewMode, setViewMode] = useState<"chevron" | "flat">("chevron");
   const [vaultProperty, setVaultProperty] = useState<RealEstateProperty | null>(null);
+  const [improvementProperty, setImprovementProperty] = useState<RealEstateProperty | null>(null);
 
   const { data: allProperties = [], isLoading } = useQuery<RealEstateProperty[]>({
     queryKey: ["/api/real-estate"],
@@ -63,6 +70,20 @@ export default function RealEstate() {
   });
   const globalEntityFilter = useEntityFilter();
   const properties = allProperties.filter((p) => globalEntityFilter.matchesId((p as any).entityId));
+  const improvementQueries = useQueries({
+    queries: allProperties.map(property => ({
+      queryKey: ["real-estate-improvements", property.id],
+      queryFn: () => api.getPropertyImprovements(property.id),
+      staleTime: 60_000,
+    })),
+  });
+  const improvementsByProperty = new Map<string, PropertyImprovement[]>(
+    allProperties.map((property, index) => [property.id, improvementQueries[index]?.data || []]),
+  );
+  const activeImprovementCost = (propertyId: string) =>
+    (improvementsByProperty.get(propertyId) || [])
+      .filter(item => item.currency === "INR" && item.effective !== false && item.entryKind !== "REVERSAL" && item.status !== "REVERSED")
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
@@ -82,17 +103,17 @@ export default function RealEstate() {
   });
 
   const totalCurrent = properties.reduce((s, p) => s + (p.currentValue || 0), 0);
-  const totalPurchase = properties.reduce((s, p) => s + (p.purchasePrice || 0), 0);
+  const totalPurchase = properties.reduce((s, p) => s + (p.purchasePrice || 0) + activeImprovementCost(p.id), 0);
   const totalLoan = properties.reduce((s, p) => s + (p.loanOutstanding || 0), 0);
   const totalGain = totalCurrent - totalPurchase;
   const totalGainPct = totalPurchase > 0 ? (totalGain / totalPurchase) * 100 : null;
 
   const chevronRows: ChevronRow[] = properties.map((p): ChevronRow => {
     const groupLabel = p.propertyType || "Other";
-    const purchaseValue = p.purchasePrice ?? null;
+    const purchaseValue = p.purchasePrice == null ? null : p.purchasePrice + activeImprovementCost(p.id);
     const gainValue = purchaseValue != null && p.currentValue != null ? p.currentValue - purchaseValue : null;
-    const gainPctVal = gainPct(p.purchasePrice, p.currentValue);
-    const irr = annualizedIRR(p.purchasePrice, p.currentValue, p.purchaseDate);
+    const gainPctVal = gainPct(purchaseValue, p.currentValue);
+    const irr = activeImprovementCost(p.id) > 0 ? null : annualizedIRR(purchaseValue, p.currentValue, p.purchaseDate);
     return {
       id: p.id,
       name: p.propertyName,
@@ -110,7 +131,10 @@ export default function RealEstate() {
       gainValue,
       gainPct: gainPctVal,
       currency: "INR",
-      rowActions: [{ label: "Documents", onClick: () => setVaultProperty(p) }],
+      rowActions: [
+        { label: "Capital improvements", onClick: () => setImprovementProperty(p) },
+        { label: "Documents", onClick: () => setVaultProperty(p) },
+      ],
     };
   });
 
@@ -122,7 +146,7 @@ export default function RealEstate() {
             <Home className="h-6 w-6" />
             Real Estate
           </h1>
-          <p className="text-muted-foreground text-sm mt-1">Track your property holdings with purchase and current values</p>
+           <p className="text-muted-foreground text-sm mt-1">Track invested cost, capital improvements, and independent market values</p>
         </div>
         <div className="flex gap-2">
           <Dialog open={showAdd} onOpenChange={setShowAdd}>
@@ -230,8 +254,10 @@ export default function RealEstate() {
           ) : (
           <>
           {properties.map((property) => {
-            const g = gainPct(property.purchasePrice, property.currentValue);
-            const irr = annualizedIRR(property.purchasePrice, property.currentValue, property.purchaseDate);
+             const improvementCost = activeImprovementCost(property.id);
+             const investedCost = property.purchasePrice == null ? null : property.purchasePrice + improvementCost;
+             const g = gainPct(investedCost, property.currentValue);
+             const irr = improvementCost > 0 ? null : annualizedIRR(investedCost, property.currentValue, property.purchaseDate);
             return (
               <Card key={property.id} data-testid={`card-property-${property.id}`}>
                 <CardContent className="py-4">
@@ -263,8 +289,9 @@ export default function RealEstate() {
                           <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-date-${property.id}`}>{fmtDate(property.purchaseDate)}</div>
                         </div>
                         <div className="text-right">
-                          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Purchase</div>
-                          <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-purchase-${property.id}`}>{fmtINR(property.purchasePrice)}</div>
+                           <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">Invested Cost</div>
+                           <div className="text-base font-semibold font-mono tabular-nums tracking-tight mt-0.5" data-testid={`text-property-purchase-${property.id}`}>{fmtINR(investedCost)}</div>
+                           {improvementCost > 0 && <div className="text-[10px] text-muted-foreground">includes {fmtINR(improvementCost)} INR improvements</div>}
                         </div>
                         <div className="text-right">
                           <div
@@ -292,6 +319,7 @@ export default function RealEstate() {
                         </div>
                       </div>
                       <div className="flex gap-1 justify-end">
+                         <Button variant="ghost" size="sm" onClick={() => setImprovementProperty(property)} data-testid={`button-property-improvements-${property.id}`}><Hammer className="mr-1 size-3.5" /> Improvements</Button>
                         <PropertyDocumentVault property={property} />
                         <span className="text-[11px] text-muted-foreground">Use source correction</span>
                       </div>
@@ -313,7 +341,104 @@ export default function RealEstate() {
           hideTrigger
         />
       )}
+      {improvementProperty && (
+        <CapitalImprovementDialog
+          property={improvementProperty}
+          improvements={improvementsByProperty.get(improvementProperty.id) || []}
+          open
+          onOpenChange={(nextOpen) => { if (!nextOpen) setImprovementProperty(null); }}
+        />
+      )}
     </div>
+  );
+}
+
+function CapitalImprovementDialog({
+  property,
+  improvements,
+  open,
+  onOpenChange,
+}: {
+  property: RealEstateProperty;
+  improvements: PropertyImprovement[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({ improvementDate: "", amount: "", currency: "INR", description: "", notes: "" });
+  const [correcting, setCorrecting] = useState<PropertyImprovement | null>(null);
+  const [reversing, setReversing] = useState<PropertyImprovement | null>(null);
+  const create = useMutation({
+    mutationFn: () => {
+      const data = {
+        entityId: (property as any).entityId,
+        improvementDate: purchaseDateToIso(form.improvementDate)!,
+        amount: Number(form.amount),
+        currency: form.currency,
+        description: form.description.trim(),
+        notes: form.notes.trim() || null,
+      };
+      return correcting
+        ? api.correctPropertyImprovement(property.id, correcting.id, data)
+        : api.createPropertyImprovement(property.id, data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["real-estate-improvements", property.id] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-bridge"] });
+      setForm({ improvementDate: "", amount: "", currency: "INR", description: "", notes: "" });
+      setCorrecting(null);
+      toast({ title: correcting ? "Audited correction recorded" : "Capital improvement recorded", description: "Invested cost was updated; current market value was not changed." });
+    },
+    onError: (error: Error) => toast({ title: "Could not record improvement", description: error.message, variant: "destructive" }),
+  });
+  const reverse = useMutation({
+    mutationFn: (item: PropertyImprovement) => api.reversePropertyImprovement(property.id, item.id, "Reversed from property improvement review"),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["real-estate-improvements", property.id] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-bridge"] });
+      setReversing(null);
+      toast({ title: "Audited reversal recorded" });
+    },
+    onError: (error: Error) => toast({ title: "Could not reverse improvement", description: error.message, variant: "destructive" }),
+  });
+  const effectiveImprovements = improvements
+    .filter(item => item.effective !== false && item.entryKind !== "REVERSAL" && item.status !== "REVERSED")
+  const totalsByCurrency = effectiveImprovements.reduce<Record<string, number>>((totals, item) => {
+    totals[item.currency] = (totals[item.currency] || 0) + Number(item.amount || 0);
+    return totals;
+  }, {});
+  const validDate = purchaseDateToIso(form.improvementDate);
+  const beginCorrection = (item: PropertyImprovement) => {
+    setCorrecting(item);
+    setForm({ improvementDate: item.improvementDate, amount: String(item.amount), currency: item.currency, description: item.description, notes: item.notes || "" });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Capital Improvements — {property.propertyName}</DialogTitle>
+          <DialogDescription>Improvements increase invested cost only. Record market value separately when independent valuation evidence is available.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-3 rounded-lg border p-3">
+            <div className="flex items-center justify-between"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{correcting ? "Correct improvement" : "Add improvement"}</p>{correcting && <Button size="sm" variant="ghost" onClick={() => { setCorrecting(null); setForm({ improvementDate: "", amount: "", currency: "INR", description: "", notes: "" }); }}>Cancel</Button>}</div>
+            <div><Label>Date *</Label><Input value={assetDateInputValue(form.improvementDate)} onChange={e => setForm({ ...form, improvementDate: e.target.value })} placeholder="DD-MM-YY" data-testid="input-improvement-date" /></div>
+            <div className="grid grid-cols-[1fr_100px] gap-2"><div><Label>Amount *</Label><Input inputMode="decimal" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} data-testid="input-improvement-amount" /></div><div><Label>Currency</Label><Select value={form.currency} onValueChange={currency => setForm({ ...form, currency })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="INR">INR</SelectItem><SelectItem value="USD">USD</SelectItem></SelectContent></Select></div></div>
+            <div><Label>Description *</Label><Input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder="Renovation, extension, structural work…" data-testid="input-improvement-description" /></div>
+            <div><Label>Notes / evidence</Label><Input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Invoice or evidence reference" /></div>
+            <Button size="sm" disabled={!(property as any).entityId || !validDate || isFuturePurchaseDate(form.improvementDate) || Number(form.amount) <= 0 || !form.description.trim() || create.isPending} onClick={() => create.mutate()}>{create.isPending ? "Saving…" : correcting ? "Record correction" : "Add improvement"}</Button>
+            {!(property as any).entityId && <p className="text-xs text-destructive">Assign this property to an entity before adding an improvement.</p>}
+          </div>
+          <div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">History</p><div className="flex flex-wrap gap-2">{Object.entries(totalsByCurrency).map(([currency, amount]) => <span key={currency} className="text-sm font-mono" data-private>{fmtMoney(amount, currency)}</span>)}</div></div>
+            {improvements.length ? <div className="max-h-80 divide-y overflow-y-auto rounded-lg border">{improvements.map(item => <div key={item.id} className={`px-3 py-2 ${item.effective === false ? "opacity-55" : ""}`}><div className="flex items-center justify-between gap-3"><p className="truncate text-xs font-medium">{item.description}</p><div className="flex items-center gap-1"><span className="shrink-0 text-xs font-mono" data-private>{fmtMoney(Number(item.amount), item.currency)}</span><Button size="icon" variant="ghost" className="size-6" disabled={item.effective === false || item.entryKind === "REVERSAL"} onClick={() => beginCorrection(item)} title="Record audited correction">✎</Button><Button size="icon" variant="ghost" className="size-6 text-destructive" disabled={item.effective === false || item.entryKind === "REVERSAL"} onClick={() => setReversing(item)} title="Record audited reversal">↶</Button></div></div><p className="mt-0.5 text-[10px] text-muted-foreground">{[formatAssetDate(item.improvementDate), item.currency, item.entryKind || item.status, item.effective === false ? "superseded" : null, item.notes].filter(Boolean).join(" · ")}</p></div>)}</div> : <div className="rounded-lg border border-dashed p-8 text-center text-xs text-muted-foreground">No capital improvements recorded.</div>}
+          </div>
+        </div>
+        <ConfirmDialog open={!!reversing} onOpenChange={open => { if (!open) setReversing(null); }} title="Reverse this improvement?" description="This appends a permanent reversal record and retains the original history." confirmLabel="Record reversal" onConfirm={() => reversing && reverse.mutate(reversing)} />
+      </DialogContent>
+    </Dialog>
   );
 }
 

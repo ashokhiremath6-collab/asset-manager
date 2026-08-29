@@ -217,7 +217,83 @@ test("identity traded after its statement date is unavailable at that boundary",
 
   const row = report.investments.find((r) => r.name === "Churner")!;
   assert.equal(row.status, "unavailable");
-  assert.ok(row.reasons.some((r) => r.includes("traded after")));
+  assert.ok(row.reasons.some((r) => r.includes("incomplete or inconsistent quantity evidence")));
+});
+
+test("older exact-identifier statements are repriced without a seven-day cutoff", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: "2025-10-31", createdAt: new Date("2025-11-01") },
+      { id: "s2", portfolioId: "p1", asOfDate: "2026-03-31", createdAt: new Date("2026-04-01") },
+    ],
+    getHoldings: async (id) => id === "s1"
+      ? [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 80000 })]
+      : [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 110000 })],
+    valueHolding: async (_portfolio, row, date) => ({
+      marketValue: row.quantity * (date === OPENING ? 1_000 : 1_200),
+      priceDate: date,
+      source: "historical_stock_close",
+    }),
+  }));
+
+  const row = report.investments.find((candidate) => candidate.name === "Acme Ltd")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 100_000);
+  assert.equal(row.endValue, 120_000);
+});
+
+test("carries an old statement quantity through fully evidenced exact trades", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: "2025-10-31", createdAt: new Date("2025-11-01") },
+    ],
+    getHoldings: async () =>
+      [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 80000 })],
+    tradeTransactions: [{
+      portfolioId: "p1", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", quantity: 20, amount: 20000, currency: "INR",
+      tradeDate: "2026-03-01", entityId: "e1",
+    }],
+    valueHolding: async (_portfolio, row, date) => ({
+      marketValue: row.quantity * (date === OPENING ? 1_000 : 1_100),
+      priceDate: date,
+      source: "historical_stock_close",
+    }),
+  }));
+
+  const row = report.investments.find((candidate) => candidate.name === "Acme Ltd")!;
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 100_000);
+  assert.equal(row.endValue, 132_000);
+  assert.equal(row.invested, 20_000);
+  assert.equal(row.gain, 12_000);
+});
+
+test("does not carry quantity through an exact trade with a currency mismatch", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    portfolios: [equityPortfolio],
+    snapshots: [
+      { id: "s1", portfolioId: "p1", asOfDate: "2025-10-31", createdAt: new Date("2025-11-01") },
+    ],
+    getHoldings: async () =>
+      [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 80000 })],
+    tradeTransactions: [{
+      portfolioId: "p1", action: "BUY", name: "Acme Ltd", isin: "INE000000001",
+      assetType: "equity", quantity: 20, amount: 20000, currency: "USD",
+      tradeDate: "2026-03-01", entityId: "e1",
+    }],
+    valueHolding: async (_portfolio, row, date) => ({
+      marketValue: row.quantity * 1_000,
+      priceDate: date,
+      source: "historical_stock_close",
+    }),
+  }));
+
+  const row = report.investments.find((candidate) => candidate.name === "Acme Ltd")!;
+  assert.equal(row.status, "unavailable");
+  assert.ok(row.reasons.some((reason) => reason.includes("incomplete or inconsistent quantity evidence")));
 });
 
 test("an undone trade cancels exactly: reversal rows negate the forward flow", async () => {

@@ -127,6 +127,62 @@ export type LinkSwitchTransactionsInput = {
   switchInTransactionId: string;
 };
 
+export type ExternalCashEventType = "FRESH_INFUSION" | "HOUSEHOLD_SPENDING" | "TAX";
+export type ExternalCashEvent = {
+  id: string;
+  entityId: string;
+  entityName?: string | null;
+  eventDate: string;
+  amount: number;
+  currency: string;
+  type: ExternalCashEventType;
+  month?: string | null;
+  taxYear?: string | null;
+  category?: string | null;
+  notes?: string | null;
+  evidenceReference?: string | null;
+  status?: "ACTIVE" | "CORRECTED" | "REVERSED" | string;
+  correctsEventId?: string | null;
+  reversalOfEventId?: string | null;
+  createdAt?: string;
+  effective?: boolean;
+  entryKind?: "ORIGINAL" | "CORRECTION" | "REVERSAL";
+};
+export type ExternalCashEventInput = {
+  entityId: string;
+  eventDate: string;
+  amount: number;
+  currency: string;
+  type: ExternalCashEventType;
+  month?: string | null;
+  taxYear?: string | null;
+  category?: string | null;
+  notes?: string | null;
+  evidenceReference?: string | null;
+};
+
+export type PropertyImprovement = {
+  id: string;
+  propertyId: string;
+  improvementDate: string;
+  amount: number;
+  currency: string;
+  description: string;
+  notes?: string | null;
+  status?: "ACTIVE" | "CORRECTED" | "REVERSED" | string;
+  createdAt?: string;
+  effective?: boolean;
+  entryKind?: "ORIGINAL" | "CORRECTION" | "REVERSAL";
+};
+export type PropertyImprovementInput = {
+  entityId: string;
+  improvementDate: string;
+  amount: number;
+  currency: string;
+  description: string;
+  notes?: string | null;
+};
+
 export const api = {
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
@@ -168,6 +224,55 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/activity?${query.toString()}`);
   },
+
+  // Permanent, auditable external-flow source records
+  getExternalCashEvents: (params?: { startDate?: string; endDate?: string; entityIds?: string[] | null }) => {
+    const query = new URLSearchParams();
+    if (params?.startDate) query.set("startDate", params.startDate);
+    if (params?.endDate) query.set("endDate", params.endDate);
+    if (params?.entityIds?.length) query.set("entityIds", params.entityIds.join(","));
+    const qs = query.toString();
+    return fetchAPI(`/external-cash-events${qs ? `?${qs}` : ""}`).then((rows: any[]) =>
+      rows
+        .filter(row => !params?.entityIds?.length || params.entityIds.includes(row.entityId))
+        .filter(row => !params?.startDate || row.eventDate >= params.startDate)
+        .filter(row => !params?.endDate || row.eventDate <= params.endDate)
+        .map(row => ({
+          ...row,
+          type: row.eventType,
+          month: row.periodMonth,
+          taxYear: row.taxYear ?? null,
+          evidenceReference: row.evidenceReference ?? row.evidenceMetadata?.reference ?? null,
+          status: row.effective ? "ACTIVE" : row.entryKind,
+        })),
+    ) as Promise<ExternalCashEvent[]>;
+  },
+  createExternalCashEvent: (data: ExternalCashEventInput) =>
+    fetchAPI("/external-cash-events", { method: "POST", body: JSON.stringify({
+      entityId: data.entityId, eventDate: data.eventDate, amount: data.amount, currency: data.currency,
+      eventType: data.type, periodMonth: data.month,
+      taxYear: data.taxYear, category: data.category, notes: data.notes,
+      evidenceMetadata: data.evidenceReference ? { reference: data.evidenceReference } : null,
+    }) }),
+  correctExternalCashEvent: (id: string, data: ExternalCashEventInput) =>
+    fetchAPI(`/external-cash-events/${encodeURIComponent(id)}/corrections`, { method: "POST", body: JSON.stringify({
+      entityId: data.entityId, eventDate: data.eventDate, amount: data.amount, currency: data.currency,
+      eventType: data.type, periodMonth: data.month,
+      taxYear: data.taxYear, category: data.category, notes: data.notes,
+      evidenceMetadata: data.evidenceReference ? { reference: data.evidenceReference } : null,
+    }) }),
+  reverseExternalCashEvent: (id: string, notes?: string) =>
+    fetchAPI(`/external-cash-events/${encodeURIComponent(id)}/reversals`, { method: "POST", body: JSON.stringify({ notes: notes || null }) }),
+
+  // Property-scoped capital improvements; market value is intentionally separate.
+  getPropertyImprovements: (propertyId: string) =>
+    fetchAPI("/property-capital-improvements").then((rows: PropertyImprovement[]) => rows.filter(row => row.propertyId === propertyId)) as Promise<PropertyImprovement[]>,
+  createPropertyImprovement: (propertyId: string, data: PropertyImprovementInput) =>
+    fetchAPI("/property-capital-improvements", { method: "POST", body: JSON.stringify({ ...data, propertyId }) }),
+  correctPropertyImprovement: (propertyId: string, id: string, data: PropertyImprovementInput) =>
+    fetchAPI(`/property-capital-improvements/${encodeURIComponent(id)}/corrections`, { method: "POST", body: JSON.stringify({ ...data, propertyId }) }),
+  reversePropertyImprovement: (propertyId: string, id: string, notes?: string) =>
+    fetchAPI(`/property-capital-improvements/${encodeURIComponent(id)}/reversals`, { method: "POST", body: JSON.stringify({ notes: notes || null }) }),
 
   // Portfolios
   getPortfolios: () => fetchAPI("/portfolios"),

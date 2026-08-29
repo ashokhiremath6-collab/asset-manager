@@ -6,6 +6,8 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
+  BANK_CASH: "Bank Cash",
+  REAL_ESTATE: "Real Estate",
 };
 
 export type DashboardBridgeInput = {
@@ -17,13 +19,112 @@ export type DashboardBridgeInput = {
   totals: PeriodAggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
+  externalCashEvents?: DashboardCashEvent[];
+  propertyImprovements?: DashboardPropertyImprovement[];
+  supplementalRows?: PeriodInvestmentRow[];
 };
 
+export type DashboardCashEvent = {
+  id: string;
+  entityId: string;
+  eventType: "FRESH_INFUSION" | "HOUSEHOLD_SPENDING" | "TAX" | "OTHER_INFLOW" | "OTHER_OUTFLOW";
+  eventDate: string;
+  amount: number;
+  currency: string;
+  notes?: string | null;
+};
+
+export type DashboardPropertyImprovement = {
+  id: string;
+  entityId: string;
+  propertyId: string;
+  improvementDate: string;
+  amount: number;
+  currency: string;
+  description: string;
+};
+
+/** Return only live leaves from an immutable correction/reversal chain. */
+export function effectiveAppendOnlyRows<T extends { id: string; supersedesId: string | null; entryKind: string }>(rows: T[]): T[] {
+  const superseded = new Set(rows.map((row) => row.supersedesId).filter((id): id is string => !!id));
+  return rows.filter((row) => !superseded.has(row.id) && row.entryKind !== "REVERSAL");
+}
+
 export function buildDashboardBridge(report: DashboardBridgeInput) {
-  const currencyTotals = report.totals.map((row) => ({
-    ...row,
-    totalDelta: row.endValue - row.startValue,
-  }));
+  const investments = [...report.investments, ...(report.supplementalRows || [])];
+  const supplemented = (report.supplementalRows || []).length > 0;
+  const aggregateBy = (rows: PeriodInvestmentRow[], assetClass: string, currency: string): PeriodAggregateRow => {
+    const ok = rows.filter((row) => row.status === "ok");
+    return {
+      assetClass, currency,
+      startValue: ok.reduce((sum, row) => sum + (row.startValue || 0), 0),
+      endValue: ok.reduce((sum, row) => sum + (row.endValue || 0), 0),
+      invested: ok.reduce((sum, row) => sum + row.invested, 0),
+      withdrawn: ok.reduce((sum, row) => sum + row.withdrawn, 0),
+      gain: ok.reduce((sum, row) => sum + (row.gain || 0), 0),
+      irrPct: null, investmentCount: ok.length,
+      excludedCount: rows.length - ok.length,
+      complete: rows.length > 0 && ok.length === rows.length,
+    };
+  };
+  const supplementedAssetClasses = supplemented
+    ? Array.from(new Set(investments.map((row) => `${row.assetClass}\u0000${row.currency}`)))
+      .map((key) => {
+        const [assetClass, currency] = key.split("\u0000");
+        return aggregateBy(investments.filter((row) => row.assetClass === assetClass && row.currency === currency), assetClass, currency);
+      })
+    : report.assetClasses;
+  const supplementedTotals = supplemented
+    ? Array.from(new Set(investments.map((row) => row.currency)))
+      .map((currency) => aggregateBy(investments.filter((row) => row.currency === currency), "ALL", currency))
+    : report.totals;
+  const currencies = new Set([
+    ...supplementedTotals.map((row) => row.currency),
+    ...(report.externalCashEvents || []).map((row) => row.currency),
+  ]);
+  const currencyTotals = Array.from(currencies).map((currency) => {
+    const row = supplementedTotals.find((total) => total.currency === currency);
+    const hasUnavailableRow = investments.some((investment) =>
+      investment.currency === currency && investment.status !== "ok");
+    // Excluded supported classes have no valuation rows, but are still a
+    // coverage failure. They are currently INR-denominated in the bridge.
+    const hasExcludedSupportedClass = currency === "INR" && report.excludedAssetClasses.length > 0;
+    const complete = !!row && row.complete && !hasUnavailableRow && !hasExcludedSupportedClass;
+    const cashEvents = (report.externalCashEvents || []).filter((event) => event.currency === currency);
+    const opening = complete ? row!.startValue : null;
+    const closing = complete ? row!.endValue : null;
+    const freshInfusions = sumEventType(cashEvents, "FRESH_INFUSION");
+    const householdSpending = sumEventType(cashEvents, "HOUSEHOLD_SPENDING");
+    const taxes = sumEventType(cashEvents, "TAX");
+    const otherInflows = sumEventType(cashEvents, "OTHER_INFLOW");
+    const otherOutflows = sumEventType(cashEvents, "OTHER_OUTFLOW");
+    return {
+      ...(row || {
+        assetClass: "ALL", currency, startValue: null, endValue: null,
+        invested: 0, withdrawn: 0, gain: null, irrPct: null,
+        investmentCount: 0, excludedCount: 0, complete: false,
+      }),
+      complete,
+      startValue: opening,
+      endValue: closing,
+      gain: complete ? row!.gain : null,
+      opening,
+      freshInfusions,
+      householdSpending,
+      taxes,
+      otherInflows,
+      otherOutflows,
+      // External ledgers, rather than security trades, define the aggregate
+      // bridge. This residual guarantees the disclosed accounting identity.
+      changeInValue: complete
+        ? closing! - opening! - freshInfusions - otherInflows + householdSpending + taxes + otherOutflows
+        : null,
+      closing,
+      totalDelta: complete ? closing! - opening! : null,
+      informationalPurchases: row?.invested ?? 0,
+      informationalSales: row?.withdrawn ?? 0,
+    };
+  });
   const primaryTotal = currencyTotals.find((row) => row.currency === "INR")
     ?? (currencyTotals.length === 1 ? currencyTotals[0] : null);
   const warnings = [...report.warnings];
@@ -31,15 +132,19 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     warnings.push("Currency groups are not added together. Each asset-class row remains in its native currency.");
   }
 
-  const assetClasses: Array<Record<string, any>> = report.assetClasses.map((aggregate) => ({
+  const assetClasses: Array<Record<string, any>> = supplementedAssetClasses.map((aggregate) => ({
     ...aggregate,
     assetClass: DASHBOARD_ASSET_CLASS_LABELS[aggregate.assetClass] || aggregate.assetClass,
+    opening: aggregate.startValue,
+    closing: aggregate.endValue,
     totalDelta: aggregate.endValue - aggregate.startValue,
-    details: report.investments
+    details: investments
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({
         ...row,
         assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.assetClass] || row.assetClass,
+        opening: row.startValue,
+        closing: row.endValue,
       })),
   }));
 
@@ -49,6 +154,8 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       currency: "INR",
       startValue: null,
       endValue: null,
+      opening: null,
+      closing: null,
       invested: null,
       withdrawn: null,
       gain: null,
@@ -88,8 +195,22 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     assetClasses,
     totals: primaryTotal,
     currencyTotals,
+    externalCashEvents: report.externalCashEvents || [],
+    propertyImprovements: report.propertyImprovements || [],
+    informationalActivity: {
+      purchases: currencyTotals.map((row) => ({ currency: row.currency, amount: row.informationalPurchases })),
+      salesAndRedemptions: currencyTotals.map((row) => ({ currency: row.currency, amount: row.informationalSales })),
+      propertyImprovements: report.propertyImprovements || [],
+    },
+    accountingEquation: "opening + freshInfusions + otherInflows - householdSpending - taxes - otherOutflows + changeInValue = closing" as const,
     warnings,
     excludedAssetClasses: report.excludedAssetClasses,
     storagePolicy: "computed-on-demand" as const,
   };
+}
+
+function sumEventType(events: DashboardCashEvent[], type: DashboardCashEvent["eventType"]): number {
+  return events
+    .filter((event) => event.eventType === type)
+    .reduce((sum, event) => sum + event.amount, 0);
 }

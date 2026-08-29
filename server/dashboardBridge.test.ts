@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardBridge } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, effectiveAppendOnlyRows } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 
 test("India business date does not depend on the runtime timezone", () => {
@@ -45,4 +45,103 @@ test("excluded historical classes remain visible and expandable", () => {
   assert.equal(report.assetClasses[0].complete, false);
   assert.equal(report.assetClasses[0].details[0].status, "unavailable");
   assert.equal(report.assetClasses[0].startValue, null);
+});
+
+test("external source events drive the aggregate identity while trades remain informational", () => {
+  const report = buildDashboardBridge({
+    startDate: "2026-04-01", endDate: "2026-04-30", openingDate: "2026-03-31",
+    investments: [],
+    assetClasses: [{
+      assetClass: "DIRECT_EQUITY", currency: "INR", startValue: 100, endValue: 145,
+      invested: 30, withdrawn: 5, gain: 20, irrPct: null, investmentCount: 1,
+      excludedCount: 0, complete: true,
+    }],
+    totals: [{
+      assetClass: "ALL", currency: "INR", startValue: 100, endValue: 145,
+      invested: 30, withdrawn: 5, gain: 20, irrPct: null, investmentCount: 1,
+      excludedCount: 0, complete: true,
+    }],
+    externalCashEvents: [
+      { id: "i", entityId: "e", eventType: "FRESH_INFUSION", eventDate: "2026-04-02", amount: 20, currency: "INR" },
+      { id: "s", entityId: "e", eventType: "HOUSEHOLD_SPENDING", eventDate: "2026-04-30", amount: 8, currency: "INR" },
+      { id: "t", entityId: "e", eventType: "TAX", eventDate: "2026-04-20", amount: 2, currency: "INR" },
+      { id: "oi", entityId: "e", eventType: "OTHER_INFLOW", eventDate: "2026-04-21", amount: 4, currency: "INR" },
+      { id: "oo", entityId: "e", eventType: "OTHER_OUTFLOW", eventDate: "2026-04-22", amount: 1, currency: "INR" },
+    ],
+    propertyImprovements: [{
+      id: "p", entityId: "e", propertyId: "home", improvementDate: "2026-04-10",
+      amount: 12, currency: "INR", description: "Renovation",
+    }],
+    excludedAssetClasses: [], warnings: [],
+  });
+  const total = report.currencyTotals[0];
+  assert.equal(total.freshInfusions, 20);
+  assert.equal(total.householdSpending, 8);
+  assert.equal(total.taxes, 2);
+  assert.equal(total.otherInflows, 4);
+  assert.equal(total.otherOutflows, 1);
+  assert.equal(total.changeInValue, 32);
+  assert.equal(total.opening + total.freshInfusions + total.otherInflows - total.householdSpending - total.taxes - total.otherOutflows + total.changeInValue, total.closing);
+  assert.equal(total.informationalPurchases, 30);
+  assert.equal(total.informationalSales, 5);
+  assert.equal(report.informationalActivity.propertyImprovements[0].amount, 12);
+  assert.equal(report.assetClasses[0].opening, 100);
+  assert.equal(report.assetClasses[0].gain, 20);
+  assert.equal(report.assetClasses[0].closing, 145);
+});
+
+test("append-only correction chains expose only a live non-reversal leaf", () => {
+  const original = { id: "original", supersedesId: null, entryKind: "ORIGINAL", amount: 10 };
+  const correction = { id: "correction", supersedesId: "original", entryKind: "CORRECTION", amount: 12 };
+  assert.deepEqual(effectiveAppendOnlyRows([original, correction]), [correction]);
+  const reversal = { id: "reversal", supersedesId: "correction", entryKind: "REVERSAL", amount: 12 };
+  assert.deepEqual(effectiveAppendOnlyRows([original, correction, reversal]), []);
+});
+
+test("supplemental Bank Cash and Art use dated boundaries while missing valuations stay unavailable", () => {
+  const row = (key: string, assetClass: string, status: "ok" | "unavailable", startValue: number | null, endValue: number | null) => ({
+    key, name: key, assetClass, currency: "INR", entityId: "entity", entityName: "Entity",
+    accountId: key, accountName: key, status, reasons: status === "ok" ? [] : ["Missing exact dated valuation evidence."],
+    startValue, endValue, startValuationDate: startValue == null ? null : "2026-03-31",
+    endValuationDate: endValue == null ? null : "2026-04-30",
+    invested: 0, withdrawn: 0, gain: status === "ok" ? endValue! - startValue! : null, irrPct: null, flows: [],
+  });
+  const report = buildDashboardBridge({
+    startDate: "2026-04-01", endDate: "2026-04-30", openingDate: "2026-03-31",
+    investments: [], assetClasses: [], totals: [], excludedAssetClasses: [], warnings: [],
+    supplementalRows: [
+      row("bank", "BANK_CASH", "ok", 100, 130),
+      row("art", "ALTERNATIVES::Art", "ok", 50, 70),
+      row("missing-alt", "ALTERNATIVES::Art", "unavailable", null, null),
+      row("property", "REAL_ESTATE", "unavailable", null, null),
+    ],
+  });
+  const bank = report.assetClasses.find((asset) => asset.assetClass === "Bank Cash")!;
+  const art = report.assetClasses.find((asset) => asset.assetClass === "ALTERNATIVES::Art")!;
+  const property = report.assetClasses.find((asset) => asset.assetClass === "Real Estate")!;
+  assert.equal(bank.opening, 100);
+  assert.equal(art.details[0].closing, 70);
+  assert.equal(art.complete, false);
+  assert.equal(property.details[0].status, "unavailable");
+  assert.match(property.details[0].reasons[0], /exact dated valuation evidence/);
+  const total = report.currencyTotals[0];
+  assert.equal(total.complete, false);
+  assert.equal(total.opening, null);
+  assert.equal(total.closing, null);
+  assert.equal(total.changeInValue, null);
+  assert.equal(total.informationalPurchases, 0);
+});
+
+test("an excluded supported class suppresses numeric INR aggregate values", () => {
+  const report = buildDashboardBridge({
+    startDate: "2026-04-01", endDate: "2026-04-30", openingDate: "2026-03-31",
+    investments: [], assetClasses: [], warnings: [],
+    totals: [{ assetClass: "ALL", currency: "INR", startValue: 100, endValue: 120, invested: 0, withdrawn: 0, gain: 20, irrPct: null, investmentCount: 1, excludedCount: 0, complete: true }],
+    excludedAssetClasses: [{ assetClass: "REAL_ESTATE", reason: "No exact dated valuation" }],
+  });
+  assert.equal(report.totals?.complete, false);
+  assert.equal(report.totals?.startValue, null);
+  assert.equal(report.totals?.endValue, null);
+  assert.equal(report.totals?.gain, null);
+  assert.equal(report.totals?.totalDelta, null);
 });

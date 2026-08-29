@@ -41,9 +41,20 @@ export interface GainsHolding {
 }
 
 export interface GainsPositionTransaction {
+  id?: string | null;
   portfolioId?: string | null;
   tradeDate: string;
   action?: string;
+  name?: string | null;
+  ticker?: string | null;
+  isin?: string | null;
+  quantity?: number | null;
+  amount?: number | null;
+  charges?: number | null;
+  currency?: string | null;
+  entityId?: string | null;
+  reversalOfTransactionId?: string | null;
+  needsReview?: boolean | null;
 }
 
 export interface HistoricalHoldingValue {
@@ -332,6 +343,25 @@ function rawIsin(holding: GainsHolding): string | null {
   return /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) ? isin : null;
 }
 
+function exactPositionIdentity(row: {
+  isin?: string | null;
+  ticker?: string | null;
+  schemeCode?: string | null;
+  rawRowJson?: unknown;
+}): string | null {
+  const raw = row.rawRowJson && typeof row.rawRowJson === "object"
+    ? row.rawRowJson as Record<string, unknown>
+    : null;
+  const rawIsin = row.isin ?? raw?.isin;
+  const isin = typeof rawIsin === "string" ? rawIsin.trim().toUpperCase() : "";
+  if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) return `isin:${isin}`;
+  const rawScheme = row.schemeCode ?? raw?.schemeCode ?? raw?.scheme_code;
+  const scheme = rawScheme == null ? "" : String(rawScheme).trim();
+  if (/^\d+$/.test(scheme)) return `scheme:${scheme}`;
+  const ticker = typeof row.ticker === "string" ? row.ticker.trim().toUpperCase() : "";
+  return ticker ? `ticker:${ticker}` : null;
+}
+
 async function resolveSchemeCode(holding: GainsHolding): Promise<string | null> {
   const storedCode = rawSchemeCode(holding);
   if (storedCode) return storedCode;
@@ -424,7 +454,7 @@ export async function buildBoundaryValuation(options: {
   scope: EntityScope;
   /** Scoped ledger rows used to reject snapshots with later position changes. */
   positionTransactions?: GainsPositionTransaction[];
-  /** Older statement positions are only usable for a short, trade-free gap. */
+  /** Name-only statement values are only usable for this freshness window. */
   maxSnapshotAgeDays?: number;
   valueHolding?: (
     portfolio: GainsPortfolio,
@@ -478,14 +508,106 @@ export async function buildBoundaryValuation(options: {
     }
 
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
-    const holdings = (await options.getHoldings(snapshot.id))
+    let holdings = (await options.getHoldings(snapshot.id))
       .filter((holding) => inEntityScope(portfolio, holding, scope));
     const tooOld = snapshotDate < addDaysIso(requestedDate, -maxSnapshotAgeDays);
-    const positionChanged = positionTransactions.some((transaction) =>
+    const intervening = positionTransactions.filter((transaction) =>
       transaction.portfolioId === portfolio.id &&
       transaction.tradeDate > snapshotDate &&
       transaction.tradeDate <= requestedDate);
-    if (tooOld || positionChanged) {
+    const hasOnlyExactlyIdentifiedHoldings = holdings.length > 0 && holdings.every((holding) =>
+      !!rawIsin(holding) || !!rawSchemeCode(holding) || !!(holding.ticker || "").trim());
+    let positionGap: string | null = null;
+    if (intervening.length > 0) {
+      const byIdentity = new Map<string, number[]>();
+      holdings.forEach((holding, index) => {
+        const identity = exactPositionIdentity(holding);
+        if (!identity) return;
+        if (!byIdentity.has(identity)) byIdentity.set(identity, []);
+        byIdentity.get(identity)!.push(index);
+      });
+      const adjusted = holdings.map((holding) => ({ ...holding }));
+      // Cost removed by a sale is retained only long enough to validate and
+      // reverse that exact appended ledger row. This lets a valid undo restore
+      // the original quantity/cost without mistaking sale proceeds for cost.
+      const reversedSaleCost = new Map<string, number>();
+      for (const transaction of intervening) {
+        const action = (transaction.action || "").toUpperCase();
+        if (action === "DIVIDEND") continue;
+        const identity = exactPositionIdentity(transaction);
+        const candidates = identity ? byIdentity.get(identity) || [] : [];
+        if (!identity || candidates.length !== 1) {
+          positionGap = `${portfolio.name}: intervening activity lacks a unique exact holding identifier.`;
+          break;
+        }
+        const index = candidates[0];
+        const target = adjusted[index];
+        const targetEntity = target.entityId || portfolio.entityId || null;
+        const transactionEntity = transaction.entityId || portfolio.entityId || null;
+        const transactionCurrency = (transaction.currency || portfolio.currency || "INR").toUpperCase();
+        if (
+          transaction.needsReview ||
+          transactionEntity !== targetEntity ||
+          transactionCurrency !== currencyOf(portfolio, target) ||
+          transaction.quantity == null ||
+          !Number.isFinite(transaction.quantity) ||
+          (!transaction.reversalOfTransactionId && transaction.quantity < 0)
+        ) {
+          positionGap = `${target.companyName}: intervening activity has incomplete entity, currency, or quantity evidence.`;
+          break;
+        }
+        const oldQuantity = target.quantity;
+        const oldCost = costOf(target);
+        if (oldCost == null) {
+          positionGap = `${target.companyName}: cost evidence is incomplete for quantity reconciliation.`;
+          break;
+        }
+        const quantity = transaction.reversalOfTransactionId
+          ? Math.abs(transaction.quantity)
+          : transaction.quantity;
+        if (action === "BUY" || action === "SWITCH_IN") {
+          if (transaction.amount == null || !Number.isFinite(transaction.amount) ||
+            (transaction.reversalOfTransactionId && transaction.amount >= 0)) {
+            positionGap = `${target.companyName}: intervening purchase cost evidence is incomplete.`;
+            break;
+          }
+          const restoredCost = transaction.reversalOfTransactionId
+            ? reversedSaleCost.get(transaction.reversalOfTransactionId)
+            : undefined;
+          if (transaction.reversalOfTransactionId && restoredCost == null) {
+            positionGap = `${target.companyName}: reversal cannot be matched to an intervening sale with cost evidence.`;
+            break;
+          }
+          target.quantity += quantity;
+          target.purchaseValue = oldCost + (restoredCost ?? (
+            Math.abs(transaction.amount) + (Number.isFinite(transaction.charges) ? transaction.charges! : 0)
+          ));
+        } else if (action === "SELL" || action === "SWITCH_OUT") {
+          if (transaction.reversalOfTransactionId && (transaction.amount == null ||
+            !Number.isFinite(transaction.amount) || transaction.amount >= 0)) {
+            positionGap = `${target.companyName}: reversal sale has invalid signed amount evidence.`;
+            break;
+          }
+          if (quantity > oldQuantity + 1e-9) {
+            positionGap = `${target.companyName}: intervening sale exceeds the statement quantity.`;
+            break;
+          }
+          target.quantity = oldQuantity - quantity;
+          target.purchaseValue = oldQuantity > 0 ? oldCost * (target.quantity / oldQuantity) : 0;
+          if (transaction.id) reversedSaleCost.set(
+            transaction.id,
+            oldCost - (target.purchaseValue || 0),
+          );
+        } else {
+          positionGap = `${target.companyName}: unsupported intervening action ${action || "(missing)"}.`;
+          break;
+        }
+      }
+      if (!positionGap) holdings = adjusted;
+    }
+    // Exact-identifier public holdings can be repriced from an old statement,
+    // including safely reconciled intervening ledger quantities.
+    if ((tooOld && !hasOnlyExactlyIdentifiedHoldings) || positionGap) {
       if (holdings.length > 0) {
         holdings.forEach((holding) => {
           const total = getTotal(currencyOf(portfolio, holding));
@@ -497,9 +619,9 @@ export async function buildBoundaryValuation(options: {
         total.forcedIncomplete = true;
         total.unpricedCount += 1;
       }
-      const reason = tooOld
+      const reason = tooOld && !hasOnlyExactlyIdentifiedHoldings
         ? `The latest snapshot for ${portfolio.name} is ${snapshotDate}, more than ${maxSnapshotAgeDays} days before ${requestedDate}.`
-        : `A scoped trade changed ${portfolio.name} after its ${snapshotDate} snapshot.`;
+        : positionGap!;
       warnings.add(reason);
       sources.push({
         portfolioId: portfolio.id,
@@ -511,7 +633,7 @@ export async function buildBoundaryValuation(options: {
         unpricedCount: holdings.length || 1,
         priceDateFrom: null,
         priceDateTo: null,
-        status: tooOld ? "stale_snapshot" : "position_changed",
+        status: tooOld && !hasOnlyExactlyIdentifiedHoldings ? "stale_snapshot" : "position_changed",
       });
       continue;
     }
@@ -553,7 +675,11 @@ export async function buildBoundaryValuation(options: {
       }
 
       let marketValue: number | null = null;
-      if (
+      if (holding.quantity === 0) {
+        marketValue = 0;
+        total.historicalPricedCount += 1;
+        priceDates.push(requestedDate);
+      } else if (
         snapshotDate === requestedDate &&
         holding.currentValue != null &&
         Number.isFinite(holding.currentValue)

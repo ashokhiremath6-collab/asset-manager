@@ -40,11 +40,14 @@ interface AltItem {
   asOfDate: string | null;
   irr: number | null;
   purchaseDate: string | null;
+  acquisitionCost?: number | null;
+  acquisitionDate?: string | null;
+  provenance?: string | null;
 }
 
 type SortKey = "name" | "entityName" | "category" | "manager" | "latestValue" | "irr" | "asOfDate";
 
-const ALT_CATEGORIES = ["Commodity", "Debentures", "Insurance/Pension", "Invits", "Jewellery", "Other"];
+const ALT_CATEGORIES = ["Art", "Commodity", "Debentures", "Insurance/Pension", "Invits", "Jewellery", "Other"];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function fmtValue(val: number, currency = "INR") {
@@ -86,6 +89,7 @@ export default function Alternatives() {
   const [showCreate, setShowCreate] = useState(false);
   const [newAlt, setNewAlt] = useState({
     name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "",
+    acquisitionCost: "", acquisitionDate: "", provenance: "",
   });
 
   // Import from Wealth Register — one ALTERNATIVES portfolio per line
@@ -208,12 +212,19 @@ export default function Alternatives() {
 
   // Mutations
   const createMutation = useMutation({
-    mutationFn: (data: any) => api.createPortfolio({ ...data, type: "ALTERNATIVES" }),
+    mutationFn: (data: any) => api.createPortfolio({
+      ...data,
+      acquisitionCost: data.acquisitionCost ? Number(data.acquisitionCost) : null,
+      acquisitionDate: assetDateToIso(data.acquisitionDate),
+      purchaseDate: assetDateToIso(data.acquisitionDate),
+      provenance: data.provenance || null,
+      type: "ALTERNATIVES",
+    }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["alternatives-list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       setShowCreate(false);
-      setNewAlt({ name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "" });
+      setNewAlt({ name: "", category: "", manager: "", description: "", market: "India", currency: "INR", entityId: "", acquisitionCost: "", acquisitionDate: "", provenance: "" });
       toast({ title: "Alternative investment created" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -345,6 +356,38 @@ export default function Alternatives() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
+                  <Label>Acquisition Cost</Label>
+                  <Input
+                    inputMode="decimal"
+                    value={newAlt.acquisitionCost}
+                    onChange={e => setNewAlt({ ...newAlt, acquisitionCost: e.target.value })}
+                    placeholder="0"
+                    data-testid="input-alternative-acquisition-cost"
+                  />
+                </div>
+                <div>
+                  <Label>Acquisition Date</Label>
+                  <Input
+                    value={assetDateInputValue(newAlt.acquisitionDate)}
+                    onChange={e => setNewAlt({ ...newAlt, acquisitionDate: e.target.value })}
+                    placeholder="DD-MM-YY"
+                    data-testid="input-alternative-acquisition-date"
+                  />
+                  {newAlt.acquisitionDate && !assetDateToIso(newAlt.acquisitionDate) && <p className="mt-1 text-xs text-destructive">Enter a valid date as DD-MM-YY.</p>}
+                </div>
+              </div>
+              <div>
+                <Label>Provenance / Acquisition Details</Label>
+                <Textarea
+                  value={newAlt.provenance}
+                  onChange={e => setNewAlt({ ...newAlt, provenance: e.target.value })}
+                  placeholder={newAlt.category === "Art" ? "Artist, title, medium, dimensions, seller, invoice or provenance" : "Seller, instrument or acquisition reference"}
+                  rows={2}
+                  data-testid="input-alternative-provenance"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
                   <Label>Market</Label>
                   <Select value={newAlt.market} onValueChange={v => setNewAlt({ ...newAlt, market: v })}>
                     <SelectTrigger data-testid="select-alternative-market"><SelectValue /></SelectTrigger>
@@ -371,7 +414,7 @@ export default function Alternatives() {
               <Button
                 data-testid="button-create-alternative"
                 className="w-full"
-                disabled={!newAlt.name.trim() || !newAlt.entityId || createMutation.isPending}
+                disabled={!newAlt.name.trim() || !newAlt.entityId || (!!newAlt.acquisitionDate && !assetDateToIso(newAlt.acquisitionDate)) || createMutation.isPending}
                 onClick={() => createMutation.mutate(newAlt)}
               >
                 {createMutation.isPending ? "Creating..." : "Create Alternative Investment"}
@@ -524,13 +567,13 @@ export default function Alternatives() {
                 subLabel: alt.entityName || null,
                 groupId: alt.category || "Other",
                 groupLabel: alt.category || "Other",
-                purchaseDate: alt.purchaseDate ?? null,
+                purchaseDate: alt.acquisitionDate ?? alt.purchaseDate ?? null,
                 irr: alt.irr ?? null,
                 quantity: null,
                 avgCost: null,
                 marketPrice: null,
                 priceDate: alt.asOfDate || null,
-                purchaseValue: null,
+                purchaseValue: alt.acquisitionCost ?? null,
                 currentValue: alt.latestValue ?? null,
                 gainValue: null,
                 gainPct: null,
@@ -573,8 +616,11 @@ export default function Alternatives() {
                           </div>
                           <div className="min-w-0">
                             <div className="font-semibold text-sm truncate max-w-[240px]">{alt.name}</div>
-                            {alt.description && (
-                              <div className="text-xs text-muted-foreground truncate max-w-[240px]">{alt.description}</div>
+                            {(alt.description || alt.provenance || alt.acquisitionCost != null) && (
+                              <div className="text-xs text-muted-foreground truncate max-w-[240px]">
+                                {alt.description || alt.provenance || "Acquisition recorded"}
+                                {alt.acquisitionCost != null ? ` · acquired ${fmtValue(alt.acquisitionCost, alt.currency)}` : ""}
+                              </div>
                             )}
                           </div>
                         </div>

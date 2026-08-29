@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
-import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
+import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withReconciliationLedgerTenantDbContext, withTenantDbContext } from "./tenantContext";
+import { normalizeTaxYearInput } from "@shared/reconciliation-ledger";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
 import {
   insertSifMasterSchema,
@@ -17,6 +18,9 @@ import {
   pmsCashFlows,
   snapshots,
   equityHoldings,
+  externalCashEvents,
+  propertyCapitalImprovements,
+  realEstateProperties,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -82,8 +86,9 @@ import {
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
-import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-performance";
-import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
+import { buildPeriodPerformanceReport, computePeriodCoverage, type PeriodTradeTxn } from "./period-performance";
+import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows } from "@shared/dashboard-bridge";
+import type { PeriodInvestmentRow } from "@shared/period-report";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
@@ -328,6 +333,62 @@ const realEstateDocumentMetadataSchema = sifZ.object({
   documentDate: sifZ.string().trim().max(40).nullish(),
   notes: sifZ.string().trim().max(2000).nullish(),
 });
+
+const isoDateField = sifZ.string().refine(isValidIso, "Must be a valid YYYY-MM-DD date");
+const currencyField = sifZ.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO code");
+const evidenceField = sifZ.record(sifZ.unknown()).nullish();
+const externalCashEventBodySchema = sifZ.object({
+  entityId: sifZ.string().uuid(),
+  eventType: sifZ.enum(["FRESH_INFUSION", "HOUSEHOLD_SPENDING", "TAX", "OTHER_INFLOW", "OTHER_OUTFLOW"]),
+  eventDate: isoDateField,
+  periodMonth: sifZ.string().regex(/^\d{4}-\d{2}$/).nullish(),
+  taxYear: sifZ.preprocess(
+    (value) => value == null || value === "" ? null : normalizeTaxYearInput(value),
+    sifZ.string().regex(/^\d{4}(-\d{2})?$/).nullish(),
+  ),
+  amount: sifZ.number().positive(),
+  currency: currencyField,
+  category: sifZ.string().trim().max(200).nullish(),
+  notes: sifZ.string().trim().max(4000).nullish(),
+  evidenceReference: sifZ.string().trim().max(2000).nullish(),
+  evidenceMetadata: evidenceField,
+}).superRefine((value, context) => {
+  if (value.eventType === "HOUSEHOLD_SPENDING" && value.periodMonth !== value.eventDate.slice(0, 7)) {
+    context.addIssue({
+      code: sifZ.ZodIssueCode.custom,
+      path: ["periodMonth"],
+      message: "Monthly spending periodMonth must match eventDate",
+    });
+  }
+  if (value.eventType === "TAX" && !value.taxYear) {
+    context.addIssue({ code: sifZ.ZodIssueCode.custom, path: ["taxYear"], message: "taxYear is required for tax payments" });
+  }
+});
+const propertyImprovementBodySchema = sifZ.object({
+  entityId: sifZ.string().uuid(),
+  propertyId: sifZ.string().uuid(),
+  improvementDate: isoDateField,
+  amount: sifZ.number().positive(),
+  currency: currencyField,
+  description: sifZ.string().trim().min(1).max(500),
+  notes: sifZ.string().trim().max(4000).nullish(),
+  evidenceMetadata: evidenceField,
+});
+
+function externalCashEventFingerprint(data: {
+  entityId: string; eventType: string; eventDate: string; periodMonth?: string | null;
+  taxYear?: string | null; amount: number; currency: string; category?: string | null;
+  notes?: string | null; evidenceReference?: string | null;
+}) {
+  // A stable source identity blocks accidental re-submission while allowing a
+  // corrected event to be a separate append-only row.
+  return crypto.createHash("sha256").update(JSON.stringify({
+    entityId: data.entityId, eventType: data.eventType, eventDate: data.eventDate,
+    periodMonth: data.periodMonth || null, taxYear: data.taxYear || null,
+    amount: data.amount, currency: data.currency, category: data.category || null,
+    notes: data.notes || null, evidenceReference: data.evidenceReference || null,
+  })).digest("hex");
+}
 
 // Validation schema for shared equity line-holding write payloads
 // (Promoter / IIFL / Short Term Funds).
@@ -2776,6 +2837,9 @@ export async function registerRoutes(
           id: alt.id,
           name: alt.name,
           purchaseDate: alt.purchaseDate || null,
+          acquisitionCost: alt.acquisitionCost ?? null,
+          acquisitionDate: alt.acquisitionDate || null,
+          provenance: alt.provenance || null,
           category: alt.category || null,
           manager: alt.manager || null,
           description: alt.description || null,
@@ -3004,6 +3068,14 @@ export async function registerRoutes(
     const { tenantId: _t, ...body } = req.body;
     const dateError = purchaseDateValidationError(body.purchaseDate);
     if (dateError) return res.status(400).json({ message: dateError });
+    if (String(body.type || "").toUpperCase() === "ALTERNATIVES" && String(body.category || "").trim().toUpperCase() === "ART") {
+      if (typeof body.acquisitionCost !== "number" || !Number.isFinite(body.acquisitionCost) || body.acquisitionCost < 0) {
+        return res.status(400).json({ message: "Art requires a non-negative acquisitionCost" });
+      }
+      if (!body.acquisitionDate || !isValidIso(body.acquisitionDate)) {
+        return res.status(400).json({ message: "Art requires a valid acquisitionDate (YYYY-MM-DD)" });
+      }
+    }
     const created = await storage.createPortfolio({ ...body, userId: getUserId(req), tenantId });
     res.json(created);
   });
@@ -3018,11 +3090,18 @@ export async function registerRoutes(
     // Allowlist: only benign descriptive fields may be edited here (never
     // ownership/relationship fields like userId, tenantId or id).
     const body: Record<string, any> = {};
-    for (const k of ["name", "description", "category", "currency", "market", "purchaseDate"]) {
+    for (const k of ["name", "description", "category", "currency", "market", "purchaseDate", "acquisitionCost", "acquisitionDate", "provenance"]) {
       if (k in req.body) body[k] = req.body[k];
     }
     const dateError = purchaseDateValidationError(body.purchaseDate);
     if (dateError) return res.status(400).json({ message: dateError });
+    if (portfolio.type === "ALTERNATIVES" && (body.category || portfolio.category || "").trim().toUpperCase() === "ART") {
+      const cost = body.acquisitionCost ?? portfolio.acquisitionCost;
+      const acquisitionDate = body.acquisitionDate ?? portfolio.acquisitionDate;
+      if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0 || !acquisitionDate || !isValidIso(acquisitionDate)) {
+        return res.status(400).json({ message: "Art requires a non-negative acquisitionCost and valid acquisitionDate (YYYY-MM-DD)" });
+      }
+    }
     if ("entityId" in req.body) {
       const entityId = req.body.entityId || null;
       if (entityId) {
@@ -6294,6 +6373,172 @@ export async function registerRoutes(
     });
   });
 
+  // ─── Reconciliation source ledgers ──────────────────────────────────────
+  // Source rows are immutable. "Edit" and "delete" operations are represented
+  // by correction and reversal appends so the complete evidence chain remains.
+  app.get("/api/external-cash-events", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select().from(externalCashEvents)
+        .where(eq(externalCashEvents.tenantId, tenantId))
+        .orderBy(desc(externalCashEvents.createdAt)));
+    const effectiveIds = new Set(effectiveAppendOnlyRows(rows).map((row) => row.id));
+    res.json(rows.map((row) => ({ ...row, effective: effectiveIds.has(row.id) })));
+  });
+
+  app.post("/api/external-cash-events", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = externalCashEventBodySchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: parsed.error.issues[0]?.message }); return; }
+    try {
+      const created = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [entity] = await tx.select({ id: entities.id }).from(entities)
+          .where(and(eq(entities.id, parsed.data.entityId), eq(entities.tenantId, tenantId))).limit(1);
+        if (!entity) throw new Error("ENTITY_NOT_IN_WORKSPACE");
+        const [row] = await tx.insert(externalCashEvents).values({
+          ...parsed.data, periodMonth: parsed.data.periodMonth ?? null,
+          tenantId, actorUserId: getUserId(req), entryKind: "ORIGINAL",
+          sourceFingerprint: externalCashEventFingerprint(parsed.data),
+        }).returning();
+        return row;
+      });
+      res.status(201).json(created);
+    } catch (err: any) {
+      if (err.message === "ENTITY_NOT_IN_WORKSPACE") { res.status(400).json({ message: "Entity is not in this workspace" }); return; }
+      if (err.code === "23505") {
+        const constraint = err.constraint || "";
+        res.status(409).json({ message: constraint.includes("monthly_spending")
+          ? "A household spending total already exists for this entity, currency, and month; append a correction instead"
+          : "This external cash event was already recorded; append a correction instead" });
+        return;
+      }
+      res.status(500).json({ message: err.message || "Failed to create external cash event" });
+    }
+  });
+
+  const appendExternalCashEvent = (entryKind: "CORRECTION" | "REVERSAL") =>
+    async (req: Request, res: Response) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = entryKind === "CORRECTION" ? externalCashEventBodySchema.safeParse(req.body) : null;
+      if (parsed && !parsed.success) { res.status(400).json({ message: parsed.error.issues[0]?.message }); return; }
+      try {
+        const created = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+          const [parent] = await tx.select().from(externalCashEvents)
+            .where(and(eq(externalCashEvents.id, param(req, "id")), eq(externalCashEvents.tenantId, tenantId))).limit(1);
+          if (!parent) throw new Error("NOT_FOUND");
+          const [existingChild] = await tx.select({ id: externalCashEvents.id }).from(externalCashEvents)
+            .where(eq(externalCashEvents.supersedesId, parent.id)).limit(1);
+          if (existingChild) throw new Error("ALREADY_SUPERSEDED");
+          const values = entryKind === "CORRECTION" ? parsed!.data : {
+            entityId: parent.entityId, eventType: parent.eventType as any, eventDate: parent.eventDate,
+            periodMonth: parent.periodMonth, taxYear: parent.taxYear, amount: parent.amount, currency: parent.currency,
+            category: parent.category, notes: req.body?.notes || parent.notes,
+            evidenceReference: parent.evidenceReference, evidenceMetadata: parent.evidenceMetadata,
+          };
+          if (values.entityId !== parent.entityId) throw new Error("ENTITY_NOT_IN_WORKSPACE");
+          const [entity] = await tx.select({ id: entities.id }).from(entities)
+            .where(and(eq(entities.id, values.entityId), eq(entities.tenantId, tenantId))).limit(1);
+          if (!entity) throw new Error("ENTITY_NOT_IN_WORKSPACE");
+          const [row] = await tx.insert(externalCashEvents).values({
+            ...values, periodMonth: values.periodMonth ?? null, tenantId,
+            actorUserId: getUserId(req), entryKind, supersedesId: parent.id, sourceFingerprint: null,
+          }).returning();
+          return row;
+        });
+        res.status(201).json(created);
+      } catch (err: any) {
+        if (err.message === "NOT_FOUND") { res.status(404).json({ message: "External cash event not found" }); return; }
+        if (err.message === "ALREADY_SUPERSEDED" || err.code === "23505") { res.status(409).json({ message: "This ledger row has already been superseded" }); return; }
+        if (err.message === "ENTITY_NOT_IN_WORKSPACE") { res.status(400).json({ message: "Entity is not in this workspace" }); return; }
+        res.status(500).json({ message: err.message || "Failed to append external cash event" });
+      }
+    };
+  app.post("/api/external-cash-events/:id/corrections", appendExternalCashEvent("CORRECTION"));
+  app.post("/api/external-cash-events/:id/reversals", appendExternalCashEvent("REVERSAL"));
+  app.put("/api/external-cash-events/:id", (_req, res) => res.status(405).json({ message: "Source events are immutable; append a correction" }));
+  app.delete("/api/external-cash-events/:id", (_req, res) => res.status(405).json({ message: "Source events are immutable; append a reversal" }));
+
+  app.get("/api/property-capital-improvements", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const rows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select().from(propertyCapitalImprovements)
+        .where(eq(propertyCapitalImprovements.tenantId, tenantId))
+        .orderBy(desc(propertyCapitalImprovements.createdAt)));
+    const effectiveIds = new Set(effectiveAppendOnlyRows(rows).map((row) => row.id));
+    res.json(rows.map((row) => ({ ...row, effective: effectiveIds.has(row.id) })));
+  });
+
+  const assertImprovementParents = async (tx: any, tenantId: string, entityId: string, propertyId: string) => {
+    const [property] = await tx.select({ id: realEstateProperties.id }).from(realEstateProperties)
+      .where(and(
+        eq(realEstateProperties.id, propertyId),
+        eq(realEstateProperties.tenantId, tenantId),
+        eq(realEstateProperties.entityId, entityId),
+      )).limit(1);
+    if (!property) throw new Error("PROPERTY_SCOPE_MISMATCH");
+  };
+  app.post("/api/property-capital-improvements", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const parsed = propertyImprovementBodySchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: parsed.error.issues[0]?.message }); return; }
+    try {
+      const created = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await assertImprovementParents(tx, tenantId, parsed.data.entityId, parsed.data.propertyId);
+        const [row] = await tx.insert(propertyCapitalImprovements).values({
+          ...parsed.data, tenantId, actorUserId: getUserId(req), entryKind: "ORIGINAL",
+        }).returning();
+        return row;
+      });
+      res.status(201).json(created);
+    } catch (err: any) {
+      if (err.message === "PROPERTY_SCOPE_MISMATCH") { res.status(400).json({ message: "Property, entity, and workspace do not match" }); return; }
+      res.status(500).json({ message: err.message || "Failed to create property improvement" });
+    }
+  });
+  const appendPropertyImprovement = (entryKind: "CORRECTION" | "REVERSAL") =>
+    async (req: Request, res: Response) => {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = entryKind === "CORRECTION" ? propertyImprovementBodySchema.safeParse(req.body) : null;
+      if (parsed && !parsed.success) { res.status(400).json({ message: parsed.error.issues[0]?.message }); return; }
+      try {
+        const created = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+          const [parent] = await tx.select().from(propertyCapitalImprovements)
+            .where(and(eq(propertyCapitalImprovements.id, param(req, "id")), eq(propertyCapitalImprovements.tenantId, tenantId))).limit(1);
+          if (!parent) throw new Error("NOT_FOUND");
+          const [child] = await tx.select({ id: propertyCapitalImprovements.id }).from(propertyCapitalImprovements)
+            .where(eq(propertyCapitalImprovements.supersedesId, parent.id)).limit(1);
+          if (child) throw new Error("ALREADY_SUPERSEDED");
+          const values = entryKind === "CORRECTION" ? parsed!.data : {
+            entityId: parent.entityId, propertyId: parent.propertyId, improvementDate: parent.improvementDate,
+            amount: parent.amount, currency: parent.currency, description: parent.description,
+            notes: req.body?.notes || parent.notes, evidenceMetadata: parent.evidenceMetadata,
+          };
+          if (values.entityId !== parent.entityId || values.propertyId !== parent.propertyId) {
+            throw new Error("PROPERTY_SCOPE_MISMATCH");
+          }
+          await assertImprovementParents(tx, tenantId, values.entityId, values.propertyId);
+          const [row] = await tx.insert(propertyCapitalImprovements).values({
+            ...values, tenantId, actorUserId: getUserId(req), entryKind, supersedesId: parent.id,
+          }).returning();
+          return row;
+        });
+        res.status(201).json(created);
+      } catch (err: any) {
+        if (err.message === "NOT_FOUND") { res.status(404).json({ message: "Property improvement not found" }); return; }
+        if (err.message === "ALREADY_SUPERSEDED" || err.code === "23505") { res.status(409).json({ message: "This ledger row has already been superseded" }); return; }
+        if (err.message === "PROPERTY_SCOPE_MISMATCH") { res.status(400).json({ message: "Property, entity, and workspace do not match" }); return; }
+        res.status(500).json({ message: err.message || "Failed to append property improvement" });
+      }
+    };
+  app.post("/api/property-capital-improvements/:id/corrections", appendPropertyImprovement("CORRECTION"));
+  app.post("/api/property-capital-improvements/:id/reversals", appendPropertyImprovement("REVERSAL"));
+  app.put("/api/property-capital-improvements/:id", (_req, res) => res.status(405).json({ message: "Source improvements are immutable; append a correction" }));
+  app.delete("/api/property-capital-improvements/:id", (_req, res) => res.status(405).json({ message: "Source improvements are immutable; append a reversal" }));
+
   // Period performance report: money-weighted IRR (XIRR) between two dates,
   // per investment, per asset class, and combined — with explicit
   // unavailability instead of guessed values.
@@ -6322,14 +6567,17 @@ export async function registerRoutes(
         : null;
       const includeUnassigned = req.query.includeUnassigned === "1";
 
-      const dbData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
-        const [txns, entities, ports, snaps, promoterRows, iiflRows] = await Promise.all([
+      const baseData = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [txns, entities, ports, snaps, promoterRows, iiflRows, bankAccounts, bankBalances, properties] = await Promise.all([
           storage.getTradeTransactions(tenantId, tx),
           storage.getEntities(undefined, tenantId, tx),
           storage.getPortfolios(undefined, tenantId, tx),
           storage.getSnapshotsByTenantId(tenantId, tx),
           storage.getEquityLineHoldings("PROMOTER", undefined, tenantId, tx),
           storage.getEquityLineHoldings("IIFL", undefined, tenantId, tx),
+          tx.select().from(bankCashAccounts).where(eq(bankCashAccounts.tenantId, tenantId)),
+          tx.select().from(bankCashBalances).where(eq(bankCashBalances.tenantId, tenantId)),
+          tx.select().from(realEstateProperties).where(eq(realEstateProperties.tenantId, tenantId)),
         ]);
         const eligible = ports.filter((p) =>
           ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
@@ -6345,8 +6593,16 @@ export async function registerRoutes(
         await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
           holdings.set(snapshotId, await storage.getHoldingsBySnapshot(snapshotId, tx));
         }));
-        return { txns, entities, ports, snaps, promoterRows, iiflRows, holdings };
+        return { txns, entities, ports, snaps, promoterRows, iiflRows, bankAccounts, bankBalances, properties, holdings };
       });
+      const ledgerData = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [cashEventRows, improvementRows] = await Promise.all([
+          tx.select().from(externalCashEvents).where(eq(externalCashEvents.tenantId, tenantId)),
+          tx.select().from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, tenantId)),
+        ]);
+        return { cashEventRows, improvementRows };
+      });
+      const dbData = { ...baseData, ...ledgerData };
 
       const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
       if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
@@ -6391,7 +6647,12 @@ export async function registerRoutes(
         portfolios: dbData.ports,
         snapshots: dbData.snaps,
         getHoldings: async (snapshotId) => dbData.holdings.get(snapshotId) || [],
-        tradeTransactions: dbData.txns,
+        tradeTransactions: dbData.txns.map((txn): PeriodTradeTxn => ({
+          ...txn,
+          switchLinkState: txn.switchLinkState === "LINKED" || txn.switchLinkState === "UNLINKED" || txn.switchLinkState === "NOT_APPLICABLE"
+            ? txn.switchLinkState
+            : null,
+        })),
         pmsCashFlows,
         matchesEntity,
         entities: dbData.entities.map((entity) => ({ id: entity.id, name: entity.name })),
@@ -6406,7 +6667,103 @@ export async function registerRoutes(
           reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
         });
       }
-      res.json(req.path.endsWith("/dashboard/bridge") ? buildDashboardBridge(report) : report);
+      if (req.path.endsWith("/dashboard/bridge")) {
+        const supplementalRows: PeriodInvestmentRow[] = [];
+        const boundaryBalance = (accountId: string, boundary: string) => dbData.bankBalances
+          .filter((balance) => balance.accountId === accountId && balance.balanceDate <= boundary)
+          .sort((a, b) => b.balanceDate.localeCompare(a.balanceDate) || b.createdAt.getTime() - a.createdAt.getTime())[0];
+        for (const account of dbData.bankAccounts.filter((account) => matchesEntity(account.entityId, null))) {
+          const opening = boundaryBalance(account.id, openingDate);
+          const closing = boundaryBalance(account.id, endDate);
+          const available = !!opening && !!closing;
+          supplementalRows.push({
+            key: `bank-cash:${account.id}`,
+            name: `${account.bankName} (${account.accountType})`,
+            assetClass: "BANK_CASH",
+            currency: account.currency,
+            entityId: account.entityId, entityName: dbData.entities.find((entity) => entity.id === account.entityId)?.name || null,
+            accountId: account.id, accountName: account.bankName,
+            status: available ? "ok" : "unavailable",
+            reasons: available ? [] : ["Bank Cash requires a dated balance on or before both opening and closing boundaries."],
+            startValue: opening ? Number(opening.latestBalance) : null,
+            endValue: closing ? Number(closing.latestBalance) : null,
+            startValuationDate: opening?.balanceDate || null,
+            endValuationDate: closing?.balanceDate || null,
+            invested: 0, withdrawn: 0,
+            gain: available ? Number(closing!.latestBalance) - Number(opening!.latestBalance) : null,
+            irrPct: null, flows: [],
+          });
+        }
+        for (const portfolio of dbData.ports.filter((portfolio) =>
+          portfolio.type === "ALTERNATIVES" && matchesEntity(portfolio.entityId, null))) {
+          const snapshots = dbData.snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id);
+          const opening = selectSnapshotOnOrBefore(snapshots, openingDate);
+          const closing = selectSnapshotOnOrBefore(snapshots, endDate);
+          const available = !!opening && !!closing && opening.totalValue != null && closing.totalValue != null;
+          const category = portfolio.category?.trim() || "Uncategorized";
+          supplementalRows.push({
+            key: `alternative:${portfolio.id}`,
+            name: portfolio.name,
+            assetClass: `ALTERNATIVES::${category}`,
+            currency: portfolio.currency || "INR",
+            entityId: portfolio.entityId, entityName: dbData.entities.find((entity) => entity.id === portfolio.entityId)?.name || null,
+            accountId: portfolio.id, accountName: portfolio.name,
+            status: available ? "ok" : "unavailable",
+            reasons: available ? [] : ["Alternatives require stored dated valuation snapshots on or before both opening and closing boundaries."],
+            startValue: opening?.totalValue ?? null,
+            endValue: closing?.totalValue ?? null,
+            startValuationDate: opening ? parseSnapshotAsOf(opening.asOfDate) : null,
+            endValuationDate: closing ? parseSnapshotAsOf(closing.asOfDate) : null,
+            invested: 0, withdrawn: 0,
+            gain: available ? closing!.totalValue! - opening!.totalValue! : null,
+            irrPct: null, flows: [],
+          });
+        }
+        // No dated real-estate valuation ledger exists yet. currentValue,
+        // purchaseDate, and updatedAt are intentionally not valuation evidence.
+        for (const property of dbData.properties.filter((property) => matchesEntity(property.entityId, null))) {
+          supplementalRows.push({
+            key: `real-estate:${property.id}`, name: property.propertyName,
+            assetClass: "REAL_ESTATE", currency: "INR",
+            entityId: property.entityId, entityName: dbData.entities.find((entity) => entity.id === property.entityId)?.name || null,
+            accountId: property.id, accountName: property.propertyName,
+            status: "unavailable",
+            reasons: ["Real estate has no exact dated valuation evidence for both bridge boundaries."],
+            startValue: null, endValue: null, startValuationDate: null, endValuationDate: null,
+            invested: 0, withdrawn: 0, gain: null, irrPct: null, flows: [],
+          });
+        }
+        const scopedCashEvents = effectiveAppendOnlyRows(dbData.cashEventRows)
+          .filter((row) => matchesEntity(row.entityId, null) && row.eventDate >= startDate && row.eventDate <= endDate)
+          .map((row) => ({
+            id: row.id,
+            entityId: row.entityId,
+            eventType: row.eventType as any,
+            eventDate: row.eventDate,
+            amount: row.amount,
+            currency: row.currency,
+            notes: row.notes,
+          }));
+        const scopedImprovements = effectiveAppendOnlyRows(dbData.improvementRows)
+          .filter((row) => matchesEntity(row.entityId, null) && row.improvementDate >= startDate && row.improvementDate <= endDate)
+          .map((row) => ({
+            id: row.id,
+            entityId: row.entityId,
+            propertyId: row.propertyId,
+            improvementDate: row.improvementDate,
+            amount: row.amount,
+            currency: row.currency,
+            description: row.description,
+          }));
+        res.json(buildDashboardBridge({
+          ...report,
+          supplementalRows,
+          externalCashEvents: scopedCashEvents,
+          propertyImprovements: scopedImprovements,
+        }));
+      } else {
+        res.json(report);
+      }
     } catch (err: any) {
       console.error("[period-performance] Error:", err);
       res.status(500).json({ message: err.message || "Failed to build period performance report" });
@@ -13462,6 +13819,26 @@ Respond with ONLY valid JSON:
     return ents.find((e) => e.name.trim().toLowerCase() === name)?.id ?? null;
   }
 
+  async function addCapitalImprovementCosts(req: Request, tenantId: string, properties: any[]) {
+    const rows = await withTenantDbContext(getUserId(req), tenantId, (tx) =>
+      tx.select().from(propertyCapitalImprovements)
+        .where(eq(propertyCapitalImprovements.tenantId, tenantId)));
+    const effective = effectiveAppendOnlyRows(rows);
+    return properties.map((property) => {
+      const improvements = effective.filter((row) => row.propertyId === property.id);
+      const improvementCostByCurrency = improvements.reduce<Record<string, number>>((totals, row) => {
+        totals[row.currency] = (totals[row.currency] || 0) + row.amount;
+        return totals;
+      }, {});
+      // Existing real-estate values are INR-denominated. Costs in another
+      // currency remain separately disclosed rather than silently converted.
+      const investedCost = property.purchasePrice == null
+        ? null
+        : property.purchasePrice + (improvementCostByCurrency.INR || 0);
+      return { ...property, investedCost, improvementCostByCurrency };
+    });
+  }
+
   app.get("/api/real-estate", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const properties = await storage.getRealEstateProperties(undefined, tenantId);
@@ -13477,7 +13854,8 @@ Respond with ONLY valid JSON:
         }
       }
     }
-    res.json(await overlayHoldingRead(req, tenantId, "real_estate", properties));
+    const overlaid = await overlayHoldingRead(req, tenantId, "real_estate", properties);
+    res.json(await addCapitalImprovementCosts(req, tenantId, overlaid));
   });
 
   app.get("/api/real-estate/:id", async (req: Request, res: Response) => {
@@ -13485,7 +13863,8 @@ Respond with ONLY valid JSON:
     const property = await storage.getRealEstateProperty(param(req, "id"));
     if (!property) return res.status(404).json({ message: "Not found" });
     if (!assertRecordBelongsToTenant(property, tenantId, res)) return;
-    res.json((await overlayHoldingRead(req, tenantId, "real_estate", [property]))[0]);
+    const overlaid = await overlayHoldingRead(req, tenantId, "real_estate", [property]);
+    res.json((await addCapitalImprovementCosts(req, tenantId, overlaid))[0]);
   });
 
   app.post("/api/real-estate", async (req: Request, res: Response) => {

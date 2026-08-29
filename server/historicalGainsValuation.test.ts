@@ -84,7 +84,7 @@ test("revalues an older position snapshot at the requested boundary", async () =
   assert.equal(result.sources[0].priceDateFrom, "2026-03-30");
 });
 
-test("a position snapshot older than seven days is unavailable, not repriced as complete", async () => {
+test("an exact-identifier position older than seven days is repriced at the boundary", async () => {
   const result = await buildBoundaryValuation({
     requestedDate: "2026-03-31",
     portfolios: [portfolio],
@@ -98,10 +98,9 @@ test("a position snapshot older than seven days is unavailable, not repriced as 
     }),
   });
 
-  assert.equal(result.complete, false);
-  assert.equal(result.totals.INR.gain, null);
-  assert.equal(result.sources[0].status, "stale_snapshot");
-  assert.match(result.warnings[0], /more than 7 days/);
+  assert.equal(result.complete, true);
+  assert.equal(result.totals.INR.gain, 450);
+  assert.equal(result.sources[0].status, "complete");
 });
 
 test("a scoped trade after a snapshot makes that boundary unavailable", async () => {
@@ -133,7 +132,123 @@ test("a scoped trade after a snapshot makes that boundary unavailable", async ()
   assert.equal(result.complete, false);
   assert.equal(result.totals.INR.gain, null);
   assert.equal(result.sources[0].status, "position_changed");
-  assert.match(result.warnings[0], /scoped trade changed/);
+  assert.match(result.warnings[0], /lacks a unique exact holding identifier/);
+});
+
+test("safely reconciles an exact holding's intervening trade quantity", async () => {
+  const result = await buildBoundaryValuation({
+    requestedDate: "2026-03-31",
+    portfolios: [portfolio],
+    snapshots: [snapshot("2026-01-31")],
+    getHoldings: async () => [holding({ quantity: 10, purchaseValue: 800 })],
+    scope: allEntities,
+    positionTransactions: [{
+      portfolioId: portfolio.id,
+      tradeDate: "2026-03-01",
+      action: "BUY",
+      ticker: "EXAMPLE",
+      name: "Example Ltd",
+      quantity: 5,
+      amount: 500,
+      currency: "INR",
+      entityId: "entity-1",
+    }],
+    valueHolding: async (_portfolio, row) => ({
+      marketValue: row.quantity * 120,
+      priceDate: "2026-03-31",
+      source: "historical_stock_close",
+    }),
+  });
+
+  assert.equal(result.complete, true);
+  assert.equal(result.totals.INR.value, 1_800);
+  assert.equal(result.totals.INR.cost, 1_300);
+});
+
+test("an appended inverse BUY reversal restores a safely reconciled sale", async () => {
+  const result = await buildBoundaryValuation({
+    requestedDate: "2026-03-31",
+    portfolios: [portfolio],
+    snapshots: [snapshot("2026-01-31")],
+    getHoldings: async () => [holding({ quantity: 10, purchaseValue: 800 })],
+    scope: allEntities,
+    positionTransactions: [
+      {
+        id: "sale-1", portfolioId: portfolio.id, tradeDate: "2026-03-01",
+        action: "SELL", ticker: "EXAMPLE", name: "Example Ltd", quantity: 10,
+        amount: 1_200, currency: "INR", entityId: "entity-1",
+      },
+      {
+        id: "undo-sale-1", portfolioId: portfolio.id, tradeDate: "2026-03-02",
+        action: "BUY", ticker: "EXAMPLE", name: "Example Ltd", quantity: 10,
+        amount: -1_200, currency: "INR", entityId: "entity-1",
+        reversalOfTransactionId: "sale-1",
+      },
+    ],
+    valueHolding: async (_portfolio, row) => ({
+      marketValue: row.quantity * 100,
+      priceDate: "2026-03-31",
+      source: "historical_stock_close",
+    }),
+  });
+
+  assert.equal(result.complete, true);
+  assert.equal(result.totals.INR.value, 1_000);
+  assert.equal(result.totals.INR.cost, 800);
+});
+
+test("a malformed appended reversal remains unavailable", async () => {
+  const result = await buildBoundaryValuation({
+    requestedDate: "2026-03-31",
+    portfolios: [portfolio],
+    snapshots: [snapshot("2026-01-31")],
+    getHoldings: async () => [holding()],
+    scope: allEntities,
+    positionTransactions: [
+      {
+        id: "sale-1", portfolioId: portfolio.id, tradeDate: "2026-03-01",
+        action: "SELL", ticker: "EXAMPLE", name: "Example Ltd", quantity: 5,
+        amount: 600, currency: "INR", entityId: "entity-1",
+      },
+      {
+        portfolioId: portfolio.id, tradeDate: "2026-03-02",
+        action: "BUY", ticker: "EXAMPLE", name: "Example Ltd", quantity: 5,
+        // Reversal amounts are appended with the opposite (negative) sign.
+        amount: 600, currency: "INR", entityId: "entity-1",
+        reversalOfTransactionId: "sale-1",
+      },
+    ],
+  });
+
+  assert.equal(result.complete, false);
+  assert.equal(result.sources[0].status, "position_changed");
+  assert.match(result.warnings[0], /purchase cost evidence is incomplete/);
+});
+
+test("keeps an old position unavailable when intervening quantity evidence is incomplete", async () => {
+  const result = await buildBoundaryValuation({
+    requestedDate: "2026-03-31",
+    portfolios: [portfolio],
+    snapshots: [snapshot("2026-01-31")],
+    getHoldings: async () => [holding()],
+    scope: allEntities,
+    positionTransactions: [{
+      portfolioId: portfolio.id,
+      tradeDate: "2026-03-01",
+      action: "BUY",
+      ticker: "EXAMPLE",
+      name: "Example Ltd",
+      quantity: null,
+      amount: 500,
+      currency: "INR",
+      entityId: "entity-1",
+    }],
+  });
+
+  assert.equal(result.complete, false);
+  assert.equal(result.totals.INR.value, null);
+  assert.equal(result.sources[0].status, "position_changed");
+  assert.match(result.warnings[0], /incomplete entity, currency, or quantity evidence/);
 });
 
 test("partial pricing remains explicitly unavailable while exposing partial evidence", async () => {

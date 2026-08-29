@@ -6,6 +6,7 @@ import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
+import { ExternalCashEvents } from "@/components/ExternalCashEvents";
 import { PriceFreshnessNotice, ValuationSourceLabel } from "@/components/PriceFreshness";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -285,7 +286,7 @@ export default function Dashboard() {
                <h3 className="text-base font-semibold tracking-tight">Net-worth reconciliation</h3>
                <Badge variant="outline" className="border-primary/20 bg-background/60 text-[10px] font-semibold uppercase tracking-[0.12em]">Movement ledger</Badge>
              </div>
-             <p className="text-xs text-muted-foreground">Opening value, external capital, and market movement — reconciled across every asset class.</p>
+              <p className="text-xs text-muted-foreground">Opening plus actual external flows and value change — reconciled across every asset class.</p>
            </div>
            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
@@ -313,46 +314,83 @@ export default function Dashboard() {
            </div>
          ) : bridgeQuery.data ? (
            <>
-              {(bridgeQuery.data.currencyTotals || []).length > 0 ? (bridgeQuery.data.currencyTotals || []).map((total: any) => (
-                <div key={total.currency} className="grid gap-px border-y border-border bg-border md:grid-cols-4">
-                  {[
-                    ["Opening", total.startValue, bridgeQuery.data.openingDate],
-                    ["Capital added", total.invested, "Investments"],
-                    ["Capital withdrawn", -total.withdrawn, "Withdrawals"],
-                    ["Closing", total.endValue, bridgeQuery.data.endDate],
-                  ].map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-5 py-4 ${index === 3 ? "md:bg-primary/[0.055]" : ""}`}>
+               {(bridgeQuery.data.currencyTotals || []).length > 0 ? (bridgeQuery.data.currencyTotals || []).map((total: any) => {
+                 const reportedOpening = total.opening ?? total.openingValue ?? total.startValue ?? null;
+                 const reportedFreshInfusions = total.freshInfusions ?? total.freshInfusion ?? null;
+                 const reportedSpending = total.householdSpending ?? total.spending ?? null;
+                 const reportedTaxes = total.taxes ?? total.taxPaid ?? null;
+                 const reportedOtherInflows = total.otherInflows ?? null;
+                 const reportedOtherOutflows = total.otherOutflows ?? null;
+                 const reportedChange = total.changeInValue ?? null;
+                 const reportedClosing = total.closing ?? total.closingValue ?? total.endValue ?? null;
+                 // A partial boundary valuation is not an accounting total. Never
+                 // substitute zeroes or manufacture a residual to make it balance.
+                 const complete = total.complete !== false
+                   && reportedOpening != null
+                   && reportedClosing != null
+                   && reportedChange != null;
+                 const opening = complete ? reportedOpening : null;
+                 const freshInfusions = complete ? reportedFreshInfusions : null;
+                 const spending = complete ? reportedSpending : null;
+                 const taxes = complete ? reportedTaxes : null;
+                 const otherInflows = complete ? reportedOtherInflows : null;
+                 const otherOutflows = complete ? reportedOtherOutflows : null;
+                 const changeInValue = complete ? reportedChange : null;
+                 const closing = complete ? reportedClosing : null;
+                 const purchases = complete ? (total.informationalPurchases ?? total.purchases ?? total.invested ?? null) : null;
+                 const sales = complete ? (total.informationalSales ?? total.salesRedemptions ?? total.sales ?? total.withdrawn ?? null) : null;
+                 const cards: Array<[string, number | null, string]> = [
+                   ["Opening", opening, bridgeQuery.data.openingDate],
+                   ["Fresh infusions", freshInfusions, "External capital"],
+                 ];
+                 if (otherInflows != null && Number(otherInflows) !== 0) cards.push(["Other inflows", otherInflows, "External flow"]);
+                 cards.push(
+                   ["Household spending", spending == null ? null : -Number(spending), "Actual spending"],
+                   ["Taxes", taxes == null ? null : -Number(taxes), "Actual tax paid"],
+                 );
+                 if (otherOutflows != null && Number(otherOutflows) !== 0) cards.push(["Other outflows", -Number(otherOutflows), "External flow"]);
+                 cards.push(["Change in value", changeInValue, "Valuation movement"], ["Closing", closing, bridgeQuery.data.endDate]);
+                 return <div key={total.currency}>
+                 {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</span></div>}
+                 <div className={`grid gap-px border-y border-border bg-border sm:grid-cols-2 ${cards.length > 6 ? "xl:grid-cols-8" : "xl:grid-cols-6"}`}>
+                   {cards.map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-4 py-4 ${label === "Closing" ? "xl:bg-primary/[0.055]" : ""}`}>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
-                    <div className="mt-1 text-lg font-semibold tracking-tight"><AmountWithTooltip value={Number(value)} currency={total.currency} className="font-mono tabular-nums" /></div>
+                     <div className="mt-1 text-lg font-semibold tracking-tight">{value == null ? <span className="text-sm font-medium text-muted-foreground">Unavailable</span> : <AmountWithTooltip value={Number(value)} currency={total.currency} className="font-mono tabular-nums" />}</div>
                     <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
                   </div>)}
                 </div>
-              )) : <div className="border-y border-border p-5 text-sm text-muted-foreground">No complete currency total is available for this period. Review the coverage notes below.</div>}
+                 <p className="px-5 py-2 text-[10px] text-muted-foreground">Opening + Fresh infusions{otherInflows != null && Number(otherInflows) !== 0 ? " + Other inflows" : ""} − Household spending − Taxes{otherOutflows != null && Number(otherOutflows) !== 0 ? " − Other outflows" : ""} + Change in value = Closing</p>
+                 <div className="flex flex-wrap gap-x-8 gap-y-2 border-b bg-muted/20 px-5 py-2.5 text-xs">
+                   <span className="font-medium text-muted-foreground">Internal activity (informational only)</span>
+                   <span>Purchases: {purchases == null ? "Unavailable" : <AmountWithTooltip value={Number(purchases)} currency={total.currency} className="font-mono" />}</span>
+                   <span>Sales / redemptions: {sales == null ? "Unavailable" : <AmountWithTooltip value={Number(sales)} currency={total.currency} className="font-mono" />}</span>
+                 </div>
+                 </div>;
+               }) : <div className="border-y border-border p-5 text-sm text-muted-foreground">No complete currency total is available for this period. Review the coverage notes below.</div>}
              <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px]">
                <div className="p-3">
-                 <div className="mb-2 grid grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                   <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Capital</span><span className="text-right">Gain</span><span className="text-right">Closing</span><span className="text-right">Net move</span><span />
+                  <div className="mb-2 grid grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                    <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Gain / loss</span><span className="text-right">Closing</span><span />
                  </div>
                  <div className="space-y-1">
                     {bridgeAssetClasses.map((asset: BridgeClass) => {
                       const rowKey = `${asset.assetClass}-${asset.currency}`;
                       const open = !!expandedClasses[rowKey];
-                      const netCapital = asset.invested == null || asset.withdrawn == null ? null : asset.invested - asset.withdrawn;
                      return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
-                        <button type="button" className="grid w-full grid-cols-[minmax(130px,1.35fr)_minmax(76px,.8fr)_minmax(76px,.8fr)_minmax(72px,.72fr)_minmax(72px,.72fr)_minmax(82px,.85fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
+                         <button type="button" className="grid w-full grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {asset.investmentCount} records{asset.complete ? "" : " · needs review"}</span></span>
                           <span className="text-right text-xs font-mono">{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs">{netCapital == null ? "—" : <SignedAmount value={netCapital} currency={asset.currency} />}</span>
                           <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
                           <span className="text-right text-xs font-mono font-semibold">{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs">{asset.totalDelta == null ? "—" : <SignedAmount value={asset.totalDelta} currency={asset.currency} />}</span>
                          {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                        </button>
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
-                         {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
+                          <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Gain / loss</span><span className="text-right">Closing</span></div>
+                          {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
-                            <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
                             <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
+                             <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
                          </div>) : <p className="py-2 text-xs text-muted-foreground">No underlying records were returned for this asset class.</p>}
                        </div>}
                      </div>;
@@ -373,9 +411,16 @@ export default function Dashboard() {
          ) : null}
        </section>
 
+        <ExternalCashEvents
+          startDate={range.startDate}
+          endDate={range.endDate}
+          entityIds={entityIds}
+          entities={entities}
+        />
+
        <section className="rounded-xl border bg-card shadow-sm" data-testid="section-action-feed">
          <div className="flex items-center justify-between border-b px-5 py-3">
-           <div><h3 className="text-sm font-semibold">Rolling action feed</h3><p className="text-[11px] text-muted-foreground">{formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)} · corrections and reversals remain visible</p></div>
+            <div><h3 className="text-sm font-semibold">Purchases and sales / redemptions</h3><p className="text-[11px] text-muted-foreground">{formatAssetDate(range.startDate)} — {formatAssetDate(range.endDate)} · informational internal activity, not external capital</p></div>
            {activityQuery.isFetching && <RefreshCw className="size-3.5 animate-spin text-muted-foreground" />}
          </div>
          {activityQuery.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map(item => <Skeleton key={item} className="h-10 w-full" />)}</div> :
