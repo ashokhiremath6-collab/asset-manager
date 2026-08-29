@@ -9,6 +9,7 @@ import {
   equityLineHoldings,
   propertyCapitalImprovements,
   assetValuationObservations,
+  instrumentIdentityResolutions,
   realEstateProperties,
   tenantMembers,
   tenants,
@@ -19,6 +20,7 @@ const tag = `reconciliation-ledgers-${Date.now()}`;
 let userId = "", tenantId = "", entityId = "", secondEntityId = "", propertyId = "";
 let otherUserId = "", otherTenantId = "", otherEntityId = "", otherPropertyId = "";
 let eventId = "", improvementId = "", valuationId = "";
+let identityResolutionId = "";
 const equityLineIds: Record<string, string> = {};
 
 const fingerprint = (suffix: string) => `${tag}-${suffix}`;
@@ -66,6 +68,19 @@ before(async () => {
       currency: "INR", sourceType: "MANUAL", entryKind: "ORIGINAL", actorUserId: userId,
     }).returning();
     valuationId = valuation.id;
+    const [identity] = await tx.insert(instrumentIdentityResolutions).values({
+      tenantId,
+      assetClass: "DIRECT_EQUITY",
+      sourceScope: "test-account",
+      aliasKey: `${tag}-SECURITY`,
+      displayName: `${tag}-security`,
+      currency: "INR",
+      isin: "INE000000001",
+      status: "CONFIRMED",
+      resolutionSource: "AUTO_EXACT",
+      actorUserId: userId,
+    }).returning();
+    identityResolutionId = identity.id;
   });
 
   const [otherUser] = await db.insert(users).values({ username: `${tag}-other-user`, password: "x" }).returning();
@@ -93,6 +108,7 @@ after(async () => {
       await tx.delete(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, cleanupTenant));
       await tx.delete(externalCashEvents).where(eq(externalCashEvents.tenantId, cleanupTenant));
       await tx.delete(assetValuationObservations).where(eq(assetValuationObservations.tenantId, cleanupTenant));
+      await tx.delete(instrumentIdentityResolutions).where(eq(instrumentIdentityResolutions.tenantId, cleanupTenant));
       await tx.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, cleanupTenant));
       await tx.delete(realEstateProperties).where(eq(realEstateProperties.tenantId, cleanupTenant));
       await tx.delete(entities).where(eq(entities.tenantId, cleanupTenant));
@@ -103,15 +119,17 @@ after(async () => {
   }
 });
 
-test("RLS hides reconciliation ledgers from another tenant", async () => {
-  const [events, improvements, valuations] = await withReconciliationLedgerTenantDbContext(otherUserId, otherTenantId, async (tx) => Promise.all([
+test("RLS hides reconciliation ledgers and identity mappings from another tenant", async () => {
+  const [events, improvements, valuations, identities] = await withReconciliationLedgerTenantDbContext(otherUserId, otherTenantId, async (tx) => Promise.all([
     tx.select({ id: externalCashEvents.id }).from(externalCashEvents).where(eq(externalCashEvents.id, eventId)),
     tx.select({ id: propertyCapitalImprovements.id }).from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.id, improvementId)),
     tx.select({ id: assetValuationObservations.id }).from(assetValuationObservations).where(eq(assetValuationObservations.id, valuationId)),
+    tx.select({ id: instrumentIdentityResolutions.id }).from(instrumentIdentityResolutions).where(eq(instrumentIdentityResolutions.id, identityResolutionId)),
   ]));
   assert.equal(events.length, 0);
   assert.equal(improvements.length, 0);
   assert.equal(valuations.length, 0);
+  assert.equal(identities.length, 0);
 });
 
 test("database rejects cross-entity and cross-tenant improvement parents", async () => {

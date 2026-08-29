@@ -1216,6 +1216,80 @@ export type AssetValuationObservation = typeof assetValuationObservations.$infer
 export type InsertAssetValuationObservation = z.infer<typeof insertAssetValuationObservationSchema>;
 export type InsertPropertyCapitalImprovement = z.infer<typeof insertPropertyCapitalImprovementSchema>;
 
+// Tenant-owned exact alias resolutions used to recover stable instrument
+// identity across statement vintages without rewriting imported source rows.
+// An account-scoped exact source name may resolve only to an identifier that
+// was explicitly present in another trusted row or confirmed by a user.
+export const instrumentIdentityResolutions = pgTable("instrument_identity_resolutions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  assetClass: text("asset_class").notNull(),
+  sourceScope: text("source_scope").notNull(),
+  aliasKey: text("alias_key").notNull(),
+  displayName: text("display_name").notNull(),
+  currency: text("currency").notNull(),
+  isin: text("isin"),
+  ticker: text("ticker"),
+  schemeCode: text("scheme_code"),
+  exchange: text("exchange"),
+  status: text("status").notNull().default("CONFIRMED"),
+  resolutionSource: text("resolution_source").notNull().default("AUTO_EXACT"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_instrument_identity_alias").on(t.tenantId, t.assetClass, t.sourceScope, t.aliasKey, t.currency),
+  index("idx_instrument_identity_scope").on(t.tenantId, t.assetClass, t.sourceScope),
+  index("idx_instrument_identity_isin").on(t.tenantId, t.isin),
+  check("instrument_identity_class_check", sql`${t.assetClass} IN ('DIRECT_EQUITY','MUTUAL_FUND','FOREIGN_STOCKS')`),
+  check("instrument_identity_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("instrument_identity_status_check", sql`${t.status} IN ('CONFIRMED','AMBIGUOUS')`),
+  check("instrument_identity_source_check", sql`${t.resolutionSource} IN ('AUTO_EXACT','USER_CONFIRMED')`),
+  check("instrument_identity_exact_check", sql`${t.status} <> 'CONFIRMED' OR ${t.isin} IS NOT NULL OR ${t.ticker} IS NOT NULL OR ${t.schemeCode} IS NOT NULL`),
+]);
+export const insertInstrumentIdentityResolutionSchema = createInsertSchema(instrumentIdentityResolutions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type InstrumentIdentityResolution = typeof instrumentIdentityResolutions.$inferSelect;
+export type InsertInstrumentIdentityResolution = z.infer<typeof insertInstrumentIdentityResolutionSchema>;
+
+// Public provider observations are shared reference data rather than tenant
+// portfolio data. Identity mappings remain tenant-owned above; these rows only
+// retain an explicit provider key, actual market date, native currency, and
+// unit price so later boundary reports need not depend on a live provider call.
+export const instrumentPriceObservations = pgTable("instrument_price_observations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  provider: text("provider").notNull(),
+  providerInstrumentKey: text("provider_instrument_key").notNull(),
+  observationDate: text("observation_date").notNull(),
+  unitPrice: numeric("unit_price", { precision: 18, scale: 6 }).notNull(),
+  currency: text("currency").notNull(),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_instrument_price_observation").on(
+    t.provider,
+    t.providerInstrumentKey,
+    t.observationDate,
+    t.currency,
+  ),
+  index("idx_instrument_price_boundary").on(
+    t.provider,
+    t.providerInstrumentKey,
+    t.currency,
+    t.observationDate,
+  ),
+  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI')`),
+  check("instrument_price_date_check", sql`${t.observationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("instrument_price_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("instrument_price_positive_check", sql`${t.unitPrice} > 0`),
+]);
+export type InstrumentPriceObservation = typeof instrumentPriceObservations.$inferSelect;
+
 export const realEstateSellers = pgTable("real_estate_sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   propertyId: varchar("property_id").notNull().references(() => realEstateProperties.id, { onDelete: "cascade" }),

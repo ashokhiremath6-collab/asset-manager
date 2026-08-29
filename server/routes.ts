@@ -26,7 +26,10 @@ import {
   externalCashEvents,
   propertyCapitalImprovements,
   assetValuationObservations,
+  instrumentIdentityResolutions,
+  instrumentPriceObservations,
   equityLineHoldings,
+  portfolios,
   realEstateProperties,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
@@ -98,6 +101,13 @@ import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLA
 import { buildDashboardTally, dashboardTypeLabel, projectDashboardPortfolioBreakdown, type DashboardValuationContribution } from "@shared/dashboard-tally";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { datedValuationRow, effectiveValuationObservations, type ValuationAsset } from "./asset-valuation-observations";
+import {
+  collectIdentityCandidates,
+  enrichHoldingIdentity,
+  identityResolutionMap,
+  normalizedInstrumentAlias,
+  persistExactIdentityCandidates,
+} from "./instrument-identity";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { hasFixedMoneyScale } from "@shared/fixed-money";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
@@ -514,7 +524,7 @@ async function parseEquityBucketFile(
   })).filter((r) => r.name);
 }
 
-type DailyQuote = { price: number; currency: string | null };
+type DailyQuote = { price: number; currency: string | null; marketDate?: string | null };
 type PersistedDailyQuotes = {
   marketDate?: string | null;
   attemptedMarketDate?: string | null;
@@ -607,8 +617,13 @@ async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, Dai
       for (const q of list) {
         const price = q?.regularMarketPrice;
         if (q?.symbol && price && price > 0) {
-          const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
-          prices[q.symbol] = { price, currency };
+          // Preserve Yahoo's exact native unit. Mixed-case values such as GBp
+          // are minor units and must never be normalized to GBP.
+          const currency = typeof q.currency === "string" ? q.currency : null;
+          const marketDate = q.regularMarketTime
+            ? new Date(q.regularMarketTime).toISOString().slice(0, 10)
+            : null;
+          prices[q.symbol] = { price, currency, marketDate };
         }
       }
     } catch (err: any) {
@@ -623,6 +638,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   fetched: number;
   expected: number;
   equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
+  quotes: Record<string, DailyQuote>;
 }> {
   await loadPersistedLiveQuotes();
   const [portfolios, companies, promoterRows, iiflRows] = await Promise.all([
@@ -691,6 +707,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     fetched: Object.keys(fetched).length,
     expected: symbolSet.size,
     equityUpdates,
+    quotes: fetched,
   };
 }
 
@@ -714,6 +731,50 @@ async function saveClosingQuoteSnapshot(
   lastMarketRefreshDate = marketDate;
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
   if (navCompleted) lastCompletedNavDate = marketDate;
+}
+
+async function persistDailyInstrumentPrices(
+  quotes: Record<string, DailyQuote>,
+  navs: Map<string, { nav: number; date: string }>,
+  relevantSchemeCodes: Set<string>,
+): Promise<void> {
+  const amfiDateIso = (raw: string) => {
+    const millis = parseAmfiDate(raw);
+    return millis ? new Date(millis).toISOString().slice(0, 10) : null;
+  };
+  const rows = [
+    ...Object.entries(quotes)
+      .filter(([, quote]) =>
+        !!quote.marketDate
+        && !!quote.currency
+        && quote.currency === quote.currency.toUpperCase()
+        && /^[A-Z]{3}$/.test(quote.currency)
+        && quote.price > 0)
+      .map(([symbol, quote]) => ({
+        provider: "YAHOO",
+        providerInstrumentKey: symbol,
+        observationDate: quote.marketDate!,
+        unitPrice: quote.price.toFixed(6),
+        currency: quote.currency!,
+        evidenceMetadata: { source: "scheduled_closing_quote", providerSymbol: symbol },
+      })),
+    ...Array.from(relevantSchemeCodes)
+      .map((code) => ({ code, nav: navs.get(code) }))
+      .filter((row): row is { code: string; nav: { nav: number; date: string } } =>
+        !!row.nav && row.nav.nav > 0 && !!amfiDateIso(row.nav.date))
+      .map(({ code, nav }) => ({
+        provider: "AMFI",
+        providerInstrumentKey: code,
+        observationDate: amfiDateIso(nav.date)!,
+        unitPrice: nav.nav.toFixed(6),
+        currency: "INR",
+        evidenceMetadata: { source: "scheduled_nav_all", schemeCode: code },
+      })),
+  ];
+  for (let index = 0; index < rows.length; index += 500) {
+    await db.insert(instrumentPriceObservations).values(rows.slice(index, index + 500))
+      .onConflictDoNothing();
+  }
 }
 // Most register-imported equity holdings carry no ticker; the companies
 // reference table (filled by the classification pipeline) usually has one.
@@ -6226,6 +6287,10 @@ export async function registerRoutes(
           const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
           if (snapshot) selectedSnapshotIds.add(snapshot.id);
         }
+        const latest = portfolioSnapshots
+          .slice()
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+        if (latest) selectedSnapshotIds.add(latest.id);
       }
       const holdings = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
       await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
@@ -6233,6 +6298,18 @@ export async function registerRoutes(
       }));
       return { txns, entities, ports, snaps, promoterRows, iiflRows, holdings };
     });
+    const identityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, (tx) =>
+      persistExactIdentityCandidates(
+        tx,
+        tenantId,
+        getUserId(req),
+        collectIdentityCandidates({
+          portfolios: dbData.ports,
+          snapshots: dbData.snaps,
+          holdings: dbData.holdings,
+          trades: dbData.txns,
+        }),
+      ));
 
     const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
     if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
@@ -6307,7 +6384,17 @@ export async function registerRoutes(
         (byFinancialYear[fy][currency] || 0) + (txn.realizedGain || 0);
     }
 
-    const getHoldings = async (snapshotId: string) => dbData.holdings.get(snapshotId) || [];
+    const gainsIdentityMap = identityResolutionMap(identityRows);
+    const getHoldings = async (snapshotId: string) => {
+      const snapshot = dbData.snaps.find((row) => row.id === snapshotId);
+      const portfolio = snapshot?.portfolioId
+        ? dbData.ports.find((row) => row.id === snapshot.portfolioId)
+        : null;
+      const holdings = dbData.holdings.get(snapshotId) || [];
+      return portfolio
+        ? holdings.map((holding) => enrichHoldingIdentity(portfolio, holding, gainsIdentityMap))
+        : holdings;
+    };
     const [openingValuation, closingValuation] = await Promise.all([
       buildBoundaryValuation({
         requestedDate: openingDate,
@@ -6737,6 +6824,12 @@ export async function registerRoutes(
             const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
             if (snapshot) selectedSnapshotIds.add(snapshot.id);
           }
+          // A newer exact-identifier statement can safely resolve the exact
+          // same account-scoped source alias in an older boundary statement.
+          const latest = portfolioSnapshots
+            .slice()
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+          if (latest) selectedSnapshotIds.add(latest.id);
         }
         const holdings = new Map<string, Awaited<ReturnType<typeof storage.getHoldingsBySnapshot>>>();
         await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
@@ -6753,12 +6846,23 @@ export async function registerRoutes(
         };
       });
       const ledgerData = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const identityRows = await persistExactIdentityCandidates(
+          tx,
+          tenantId,
+          getUserId(req),
+          collectIdentityCandidates({
+            portfolios: baseData.ports,
+            snapshots: baseData.snaps,
+            holdings: baseData.holdings,
+            trades: baseData.txns,
+          }),
+        );
         const [cashEventRows, improvementRows, valuationRows] = await Promise.all([
           tx.select().from(externalCashEvents).where(eq(externalCashEvents.tenantId, tenantId)),
           tx.select().from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, tenantId)),
           tx.select().from(assetValuationObservations).where(eq(assetValuationObservations.tenantId, tenantId)),
         ]);
-        return { cashEventRows, improvementRows, valuationRows };
+        return { cashEventRows, improvementRows, valuationRows, identityRows };
       });
       const dbData = { ...baseData, ...ledgerData };
 
@@ -6801,7 +6905,16 @@ export async function registerRoutes(
         endDate,
         portfolios: dbData.ports,
         snapshots: dbData.snaps,
-        getHoldings: async (snapshotId) => dbData.holdings.get(snapshotId) || [],
+        getHoldings: async (snapshotId) => {
+          const snapshot = dbData.snaps.find((row) => row.id === snapshotId);
+          const portfolio = snapshot?.portfolioId
+            ? dbData.ports.find((row) => row.id === snapshot.portfolioId)
+            : null;
+          const holdings = dbData.holdings.get(snapshotId) || [];
+          if (!portfolio) return holdings;
+          const resolutions = identityResolutionMap(dbData.identityRows);
+          return holdings.map((holding) => enrichHoldingIdentity(portfolio, holding, resolutions));
+        },
         tradeTransactions: dbData.txns.map((txn): PeriodTradeTxn => ({
           ...txn,
           switchLinkState: txn.switchLinkState === "LINKED" || txn.switchLinkState === "UNLINKED" || txn.switchLinkState === "NOT_APPLICABLE"
@@ -7017,6 +7130,91 @@ export async function registerRoutes(
   };
   app.get("/api/period-performance", periodPerformanceHandler);
   app.get("/api/dashboard/bridge", periodPerformanceHandler);
+
+  app.get("/api/reconciliation/instrument-identities", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      const rows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, (tx) =>
+        tx.select().from(instrumentIdentityResolutions)
+          .where(eq(instrumentIdentityResolutions.tenantId, tenantId)));
+      res.json({ items: rows });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to load instrument identities" });
+    }
+  });
+
+  app.post("/api/reconciliation/instrument-identities/confirm", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = sifZ.object({
+        assetClass: sifZ.enum(["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"]),
+        sourceScope: sifZ.string().min(1),
+        displayName: sifZ.string().min(1),
+        currency: sifZ.string().regex(/^[A-Za-z]{3}$/),
+        isin: sifZ.string().regex(/^[A-Za-z]{2}[A-Za-z0-9]{10}$/).nullish(),
+        ticker: sifZ.string().min(1).nullish(),
+        schemeCode: sifZ.string().regex(/^\d+$/).nullish(),
+        exchange: sifZ.string().min(1).nullish(),
+      }).refine((value) => !!(value.isin || value.ticker || value.schemeCode), {
+        message: "An exact ISIN, ticker, or scheme code is required",
+      }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid identity resolution" });
+        return;
+      }
+      const input = parsed.data;
+      const sourceExists = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [row] = await tx.select({ id: portfolios.id }).from(portfolios)
+          .where(and(eq(portfolios.id, input.sourceScope), eq(portfolios.tenantId, tenantId)))
+          .limit(1);
+        return !!row;
+      });
+      if (!sourceExists) {
+        res.status(404).json({ message: "Account not found in this workspace" });
+        return;
+      }
+      const item = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const aliasKey = normalizedInstrumentAlias(input.displayName);
+        const currency = input.currency.toUpperCase();
+        const [existing] = await tx.select().from(instrumentIdentityResolutions).where(and(
+          eq(instrumentIdentityResolutions.tenantId, tenantId),
+          eq(instrumentIdentityResolutions.assetClass, input.assetClass),
+          eq(instrumentIdentityResolutions.sourceScope, input.sourceScope),
+          eq(instrumentIdentityResolutions.aliasKey, aliasKey),
+          eq(instrumentIdentityResolutions.currency, currency),
+        )).limit(1);
+        const values = {
+          tenantId,
+          assetClass: input.assetClass,
+          sourceScope: input.sourceScope,
+          aliasKey,
+          displayName: input.displayName.trim(),
+          currency,
+          isin: input.isin?.toUpperCase() || null,
+          ticker: input.ticker?.toUpperCase() || null,
+          schemeCode: input.schemeCode || null,
+          exchange: input.exchange?.toUpperCase() || null,
+          status: "CONFIRMED",
+          resolutionSource: "USER_CONFIRMED",
+          evidenceMetadata: { confirmedFrom: "RECONCILIATION_REVIEW" },
+          actorUserId: getUserId(req),
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        } as const;
+        if (existing) {
+          const [updated] = await tx.update(instrumentIdentityResolutions).set(values)
+            .where(eq(instrumentIdentityResolutions.id, existing.id)).returning();
+          return updated;
+        }
+        const [created] = await tx.insert(instrumentIdentityResolutions).values(values).returning();
+        return created;
+      });
+      res.json({ item });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to confirm instrument identity" });
+    }
+  });
 
   // Statement-date coverage per asset class — no holdings loads, no price
   // lookups, so this is safe to serve on page load.
@@ -19093,7 +19291,7 @@ Respond with ONLY valid JSON:
 
         const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
-          return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
+          return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [], quotes: {} };
         });
         const quotesComplete = quoteResult.ok && (
           quoteResult.expected === 0 || quoteResult.fetched === quoteResult.expected
@@ -19112,15 +19310,43 @@ Respond with ONLY valid JSON:
         }));
 
         let navCompleted = false;
-        const navCount = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((navs) => {
-          navCompleted = navs.size > 0;
-          return navs.size;
+        const navs = await fetchAmfiCurrentNavs({ forceRefresh: true }).then((rows) => {
+          navCompleted = rows.size > 0;
+          return rows;
         }).catch((err: any) => {
             console.error("[eod-market-data] AMFI refresh failed:", err?.message || err);
-            return 0;
+            return new Map();
           });
+        const navCount = navs.size;
 
         const allPortfolios = await storage.getPortfolios();
+        const relevantSchemeCodes = new Set<string>();
+        const schemeByIsin = new Map<string, string>();
+        for (const [code, nav] of Array.from(navs.entries())) {
+          if (nav.isinGrowth) schemeByIsin.set(nav.isinGrowth.toUpperCase(), code);
+          if (nav.isinDiv) schemeByIsin.set(nav.isinDiv.toUpperCase(), code);
+        }
+        for (const portfolio of allPortfolios.filter((row: any) => row.type === "MUTUAL_FUND")) {
+          const latest = (await storage.getSnapshotsByPortfolio(portfolio.id))[0];
+          if (!latest) continue;
+          const holdings = await storage.getHoldingsBySnapshot(latest.id);
+          for (const holding of holdings) {
+            const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+              ? holding.rawRowJson as Record<string, unknown>
+              : {};
+            const rawCode = raw.schemeCode ?? raw.scheme_code;
+            const code = rawCode == null ? "" : String(rawCode).trim();
+            if (/^\d+$/.test(code) && navs.has(code)) {
+              relevantSchemeCodes.add(code);
+              continue;
+            }
+            const isin = (holding.isin || (typeof raw.isin === "string" ? raw.isin : "")).trim().toUpperCase();
+            const resolved = schemeByIsin.get(isin);
+            if (resolved) relevantSchemeCodes.add(resolved);
+          }
+        }
+        await persistDailyInstrumentPrices(quoteResult.quotes, navs, relevantSchemeCodes)
+          .catch((err: any) => console.error("[eod-market-data] Price observation persistence failed:", err?.message || err));
         const tenantIds = Array.from(new Set(
           allPortfolios.map((portfolio: any) => portfolio.tenantId).filter(Boolean),
         )) as string[];

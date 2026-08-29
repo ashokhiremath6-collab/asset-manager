@@ -4,6 +4,7 @@
  * totals recompute from exactly the visible rows with identical math.
  */
 import { calculateXIRR } from "./xirr";
+import type { CoverageIssue } from "./coverage-issues";
 
 export interface PeriodCashFlow { date: string; amount: number }
 
@@ -20,6 +21,8 @@ export interface PeriodInvestmentRow {
   accountName: string | null;
   status: "ok" | "unavailable";
   reasons: string[];
+  /** Machine-readable coverage failures. Detailed prose remains for audit drill-down. */
+  issues?: CoverageIssue[];
   startValue: number | null;
   endValue: number | null;
   /** Latest stored value when its valuation date is unknown; never a period boundary. */

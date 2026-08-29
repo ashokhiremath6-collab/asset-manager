@@ -1,5 +1,6 @@
 import type { PeriodAggregateRow, PeriodInvestmentRow } from "./period-report";
 import { sumMoney } from "./fixed-money";
+import { buildCoverageIssues, type CoverageIssue } from "./coverage-issues";
 
 export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
@@ -82,6 +83,7 @@ export type DashboardBridgeInput = {
   totals: PeriodAggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
+  issues?: CoverageIssue[];
   externalCashEvents?: DashboardCashEvent[];
   propertyImprovements?: DashboardPropertyImprovement[];
   supplementalRows?: PeriodInvestmentRow[];
@@ -300,6 +302,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     },
     accountingEquation: "opening + freshInfusions + otherInflows - householdSpending - taxes - otherOutflows + changeInValue = closing" as const,
     warnings,
+    issues: buildCoverageIssues(investments, report.excludedAssetClasses),
     excludedAssetClasses: report.excludedAssetClasses,
     storagePolicy: "computed-on-demand" as const,
   };

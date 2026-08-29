@@ -29,6 +29,7 @@ import {
   type PeriodCashFlow,
   type PeriodInvestmentRow,
 } from "@shared/period-report";
+import { buildCoverageIssues, type CoverageIssue } from "@shared/coverage-issues";
 
 export type { PeriodAggregateRow, PeriodCashFlow, PeriodInvestmentRow };
 
@@ -107,6 +108,7 @@ export interface PeriodPerformanceReport {
   totals: PeriodAggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
+  issues: CoverageIssue[];
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -1017,5 +1019,6 @@ export async function buildPeriodPerformanceReport(
     totals,
     excludedAssetClasses,
     warnings: Array.from(warnings),
+    issues: buildCoverageIssues(investments, excludedAssetClasses),
   };
 }

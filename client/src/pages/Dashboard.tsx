@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { useToast } from "@/hooks/use-toast";
+import type { CoverageIssue } from "../../../shared/coverage-issues";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -439,7 +440,7 @@ export default function Dashboard() {
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
                            <div className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span className="text-right">Current value</span></div>
                             {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b border-border/60 py-2 last:border-0">
-                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}
+                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <details className="mt-0.5 text-[10px] text-amber-700"><summary className="cursor-pointer">Why unavailable</summary><p className="mt-1">{detail.reasons.join(" · ")}</p></details> : null}
                               {detail.accountId && ["REAL_ESTATE", "PRIVATE_INVESTMENT", "PRIVATE_EQUITY", "INSURANCE_INVESTMENT", "DEBT_FUND", "FIXED_INCOME", "PROMOTER", "IIFL", "LEGACY_BANK_CASH", "SHORT_TERM_FUNDS"].includes(detail.assetClassKey || asset.assetClassKey || "")
                                 ? <Button type="button" variant="link" size="sm" className="mt-1 h-auto p-0 text-[10px]" onClick={() => {
                                     setValuationTarget({ assetClass: detail.assetClassKey || asset.assetClassKey!, assetId: detail.accountId!, name: detail.name, currency: asset.currency });
@@ -462,9 +463,10 @@ export default function Dashboard() {
                <aside className="border-t border-border bg-muted/20 p-4 xl:border-l xl:border-t-0">
                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Reconciliation notes</p>
                  <div className="mt-3 space-y-2">
-                   {(bridgeQuery.data.warnings || []).map((warning: string, index: number) => <div key={`${warning}-${index}`} className="flex gap-2 text-xs leading-relaxed text-muted-foreground"><AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-700" />{warning}</div>)}
-                   {(bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) => <div key={excluded.assetClass} className="rounded-md border border-amber-700/20 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-800">Excluded: {excluded.assetClass} — {excluded.reason}</div>)}
-                   {!(bridgeQuery.data.warnings || []).length && !(bridgeQuery.data.excludedAssetClasses || []).length && <p className="text-xs leading-relaxed text-muted-foreground">All returned asset classes are represented. Open a row to audit the records behind its movement.</p>}
+                    {(bridgeQuery.data.issues || []).map((issue: CoverageIssue) => <div key={`${issue.code}-${issue.assetClass}-${issue.boundary}`} className="rounded-md border border-amber-700/20 bg-amber-500/5 px-2.5 py-2 text-xs text-amber-900"><div className="flex items-start gap-2"><AlertCircle className="mt-0.5 size-3.5 shrink-0" /><div><p className="font-semibold">{issue.summary}</p><p className="mt-0.5 text-[10px] text-amber-800/80">{issue.assetClass ? `${issue.assetClass} · ` : ""}Open the matching asset row for details.</p></div></div></div>)}
+                    {!(bridgeQuery.data.issues || []).length && (bridgeQuery.data.warnings || []).map((warning: string, index: number) => <div key={`${warning}-${index}`} className="flex gap-2 text-xs leading-relaxed text-muted-foreground"><AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-700" />{warning}</div>)}
+                    {!(bridgeQuery.data.issues || []).length && (bridgeQuery.data.excludedAssetClasses || []).map((excluded: { assetClass: string; reason: string }) => <div key={excluded.assetClass} className="rounded-md border border-amber-700/20 bg-amber-500/5 px-2 py-1.5 text-xs text-amber-800">Excluded: {excluded.assetClass} — {excluded.reason}</div>)}
+                    {!(bridgeQuery.data.issues || []).length && !(bridgeQuery.data.warnings || []).length && !(bridgeQuery.data.excludedAssetClasses || []).length && <p className="text-xs leading-relaxed text-muted-foreground">All returned asset classes are represented. Open a row to audit the records behind its movement.</p>}
                  </div>
                </aside>
              </div>

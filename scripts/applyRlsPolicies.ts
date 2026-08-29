@@ -568,6 +568,14 @@ async function apply() {
       await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
       await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
     }
+    for (const operation of ["select", "insert", "update", "delete"]) {
+      await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_${operation}_policy ON instrument_identity_resolutions`);
+    }
+    await client.query(`CREATE POLICY instrument_identity_resolutions_select_policy ON instrument_identity_resolutions FOR SELECT USING (tenant_id = current_app_tenant_id())`);
+    await client.query(`CREATE POLICY instrument_identity_resolutions_insert_policy ON instrument_identity_resolutions FOR INSERT WITH CHECK (tenant_id = current_app_tenant_id() AND actor_user_id = current_app_user_id())`);
+    await client.query(`CREATE POLICY instrument_identity_resolutions_update_policy ON instrument_identity_resolutions FOR UPDATE USING (tenant_id = current_app_tenant_id()) WITH CHECK (tenant_id = current_app_tenant_id() AND actor_user_id = current_app_user_id())`);
+    await client.query(`ALTER TABLE instrument_identity_resolutions ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE instrument_identity_resolutions FORCE ROW LEVEL SECURITY`);
     await client.query(`
       DO $$
       BEGIN
@@ -578,8 +586,9 @@ async function apply() {
     `);
     await client.query(`GRANT reconciliation_ledger_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO reconciliation_ledger_runtime`);
-    await client.query(`GRANT SELECT ON entities, real_estate_properties, private_investments, private_equity_funds, insurance_policies, debt_funds, fixed_income_holdings, equity_line_holdings TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT ON entities, portfolios, real_estate_properties, private_investments, private_equity_funds, insurance_policies, debt_funds, fixed_income_holdings, equity_line_holdings TO reconciliation_ledger_runtime`);
     await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE ON instrument_identity_resolutions TO reconciliation_ledger_runtime`);
     await client.query(`
       CREATE OR REPLACE FUNCTION enforce_reconciliation_ledger_consistency()
       RETURNS trigger

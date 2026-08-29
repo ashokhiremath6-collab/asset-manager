@@ -1,6 +1,9 @@
 import YahooFinanceDefault from "yahoo-finance2";
 import { fetchNavHistory, getAmfiNavByIsin } from "./mf-data";
 import { toYahooTicker } from "./financial-data";
+import { db } from "./db";
+import { instrumentPriceObservations } from "@shared/schema";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import {
   addDaysIso,
   parseSnapshotAsOf,
@@ -120,6 +123,42 @@ type MutableCurrencyTotal = Omit<BoundaryCurrencyTotal, "gain" | "cost" | "value
 
 const priceCache = new Map<string, HistoricalHoldingValue | null>();
 const schemeCodeCache = new Map<string, string | null>();
+
+async function storedUnitPrice(
+  provider: "YAHOO" | "AMFI",
+  providerInstrumentKey: string,
+  expectedCurrency: string,
+  boundaryDate: string,
+): Promise<HistoricalHoldingValue | null> {
+  const [row] = await db.select().from(instrumentPriceObservations).where(and(
+    eq(instrumentPriceObservations.provider, provider),
+    eq(instrumentPriceObservations.providerInstrumentKey, providerInstrumentKey),
+    eq(instrumentPriceObservations.currency, expectedCurrency),
+    lte(instrumentPriceObservations.observationDate, boundaryDate),
+    gte(instrumentPriceObservations.observationDate, addDaysIso(boundaryDate, -7)),
+  )).orderBy(desc(instrumentPriceObservations.observationDate)).limit(1);
+  if (!row) return null;
+  return {
+    marketValue: Number(row.unitPrice),
+    priceDate: row.observationDate,
+    source: provider === "AMFI" ? "historical_mf_nav" : "historical_stock_close",
+  };
+}
+
+async function persistAcceptedUnitPrice(input: {
+  provider: "YAHOO" | "AMFI";
+  providerInstrumentKey: string;
+  observationDate: string;
+  unitPrice: number;
+  currency: string;
+  evidenceMetadata: Record<string, unknown>;
+}): Promise<void> {
+  if (!(input.unitPrice > 0) || !/^[A-Z]{3}$/.test(input.currency)) return;
+  await db.insert(instrumentPriceObservations).values({
+    ...input,
+    unitPrice: input.unitPrice.toFixed(6),
+  }).onConflictDoNothing();
+}
 
 function inEntityScope(
   portfolio: GainsPortfolio,
@@ -269,6 +308,11 @@ async function stockValueOnDate(
       if (cached) return { ...cached, marketValue: cached.marketValue * holding.quantity };
       continue;
     }
+    const stored = await storedUnitPrice("YAHOO", symbol, expectedCurrency, boundaryDate).catch(() => null);
+    if (stored) {
+      priceCache.set(key, stored);
+      return { ...stored, marketValue: stored.marketValue * holding.quantity };
+    }
     try {
       const result: any = await Promise.race([
         yahooFinance.chart(symbol, {
@@ -303,6 +347,18 @@ async function stockValueOnDate(
         priceDate: quote.date,
         source: "historical_stock_close",
       };
+      await persistAcceptedUnitPrice({
+        provider: "YAHOO",
+        providerInstrumentKey: symbol,
+        observationDate: quote.date,
+        unitPrice: quote.price,
+        currency: expectedCurrency,
+        evidenceMetadata: {
+          source: "historical_chart",
+          providerSymbol: symbol,
+          reportedCurrency: result?.meta?.currency ?? null,
+        },
+      }).catch(() => {});
       priceCache.set(key, unitValue);
       return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
     } catch {
@@ -387,6 +443,11 @@ async function mutualFundValueOnDate(
     const cached = priceCache.get(key)!;
     return cached ? { ...cached, marketValue: cached.marketValue * holding.quantity } : null;
   }
+  const stored = await storedUnitPrice("AMFI", schemeCode, "INR", boundaryDate).catch(() => null);
+  if (stored) {
+    priceCache.set(key, stored);
+    return { ...stored, marketValue: stored.marketValue * holding.quantity };
+  }
 
   const history = await fetchNavHistory(schemeCode).catch(() => null);
   const match = (history?.data || [])
@@ -411,6 +472,14 @@ async function mutualFundValueOnDate(
     priceDate: match.date,
     source: "historical_mf_nav",
   };
+  await persistAcceptedUnitPrice({
+    provider: "AMFI",
+    providerInstrumentKey: schemeCode,
+    observationDate: match.date,
+    unitPrice: match.nav,
+    currency: "INR",
+    evidenceMetadata: { source: "historical_nav", schemeCode },
+  }).catch(() => {});
   priceCache.set(key, unitValue);
   return { ...unitValue, marketValue: unitValue.marketValue * holding.quantity };
 }
