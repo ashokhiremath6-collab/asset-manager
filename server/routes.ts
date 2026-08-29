@@ -92,7 +92,7 @@ import {
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
 import { buildPeriodPerformanceReport, computePeriodCoverage, type PeriodTradeTxn } from "./period-performance";
-import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
@@ -6693,51 +6693,35 @@ export async function registerRoutes(
         requireExactPmsBoundaries: false,
       });
 
-      const unsupportedRows = [...dbData.promoterRows, ...dbData.iiflRows]
-        .filter((row) => matchesEntity(null, row.entityName));
-      if (unsupportedRows.length > 0) {
-        report.excludedAssetClasses.push({
-          assetClass: "PROMOTER_IIFL_EQUITY_LINES",
-          reason: `${unsupportedRows.length} Promoter/IIFL holding${unsupportedRows.length === 1 ? "" : "s"} lack dated position history and are excluded.`,
-        });
-      }
-      const currentOnlyCoverage = unsupportedCurrentAssetClasses([
-        {
-          assetClass: "PRIVATE_INVESTMENT",
-          count: dbData.privateInvestmentRows.filter((row) =>
-            row.status === "Active" && matchesEntity(row.entityId, null)).length,
-        },
-        {
-          assetClass: "PRIVATE_EQUITY",
-          count: dbData.privateEquityRows.filter((row) =>
-            (row.status === "Active" || row.status === "Partially Realized") && matchesEntity(row.entityId, null)).length,
-        },
-        {
-          assetClass: "INSURANCE_INVESTMENT",
-          count: dbData.insuranceRows.filter((row) =>
-            !row.archivedAt && insuranceInvestmentValue(row) > 0 && matchesEntity(row.entityId, null)).length,
-        },
-        {
-          assetClass: "DEBT_FUND",
-          count: dbData.debtFundRows.filter((row) => matchesEntity(row.entityId, null)).length,
-        },
-        {
-          assetClass: "FIXED_INCOME",
-          count: dbData.fixedIncomeRows.filter((row) => matchesEntity(row.entityId, null)).length,
-        },
-        {
-          assetClass: "LEGACY_BANK_CASH",
-          count: dbData.legacyCashRows.filter((row) => matchesEntity(null, row.entityName)).length,
-        },
-        {
-          assetClass: "SHORT_TERM_FUNDS",
-          count: dbData.shortTermFundRows.filter((row) => matchesEntity(null, row.entityName)).length,
-        },
-      ]);
-      const alreadyExcluded = new Set(report.excludedAssetClasses.map((row) => row.assetClass));
-      report.excludedAssetClasses.push(...currentOnlyCoverage.filter((row) => !alreadyExcluded.has(row.assetClass)));
       if (req.path.endsWith("/dashboard/bridge")) {
         const supplementalRows: PeriodInvestmentRow[] = [];
+        const entityName = (entityId: string | null | undefined) =>
+          dbData.entities.find((entity) => entity.id === entityId)?.name || null;
+        const addCurrentOnlyRow = (input: {
+          key: string; name: string; assetClass: string; currency?: string | null;
+          entityId?: string | null; entityName?: string | null; currentValue?: number | null;
+        }) => supplementalRows.push({
+          key: input.key,
+          name: input.name,
+          assetClass: input.assetClass,
+          currency: input.currency || "INR",
+          entityId: input.entityId || null,
+          entityName: input.entityName || entityName(input.entityId),
+          accountId: input.key,
+          accountName: input.name,
+          status: "unavailable",
+          reasons: ["Current value is stored, but an exact dated opening valuation is not available for this range."],
+          startValue: null,
+          endValue: null,
+          knownCurrentValue: input.currentValue ?? null,
+          startValuationDate: null,
+          endValuationDate: null,
+          invested: 0,
+          withdrawn: 0,
+          gain: null,
+          irrPct: null,
+          flows: [],
+        });
         const boundaryBalance = (accountId: string, boundary: string) => dbData.bankBalances
           .filter((balance) => balance.accountId === accountId && balance.balanceDate <= boundary)
           .sort((a, b) => b.balanceDate.localeCompare(a.balanceDate) || b.createdAt.getTime() - a.createdAt.getTime())[0];
@@ -6802,6 +6786,99 @@ export async function registerRoutes(
             invested: 0, withdrawn: 0, gain: null, irrPct: null, flows: [],
           });
         }
+        for (const row of dbData.privateInvestmentRows.filter((row) =>
+          row.status === "Active" && matchesEntity(row.entityId, null))) {
+          addCurrentOnlyRow({
+            key: `private-investment:${row.id}`, name: row.companyName, assetClass: "PRIVATE_INVESTMENT",
+            currency: row.currency, entityId: row.entityId, currentValue: row.currentValuation,
+          });
+        }
+        for (const row of dbData.privateEquityRows.filter((row) =>
+          (row.status === "Active" || row.status === "Partially Realized") && matchesEntity(row.entityId, null))) {
+          addCurrentOnlyRow({
+            key: `private-equity:${row.id}`, name: row.fundName, assetClass: "PRIVATE_EQUITY",
+            currency: row.currency, entityId: row.entityId, currentValue: row.nav,
+          });
+        }
+        for (const row of dbData.insuranceRows.filter((row) =>
+          !row.archivedAt && insuranceInvestmentValue(row) > 0 && matchesEntity(row.entityId, null))) {
+          addCurrentOnlyRow({
+            key: `insurance-investment:${row.id}`, name: row.policyName, assetClass: "INSURANCE_INVESTMENT",
+            entityId: row.entityId, currentValue: insuranceInvestmentValue(row),
+          });
+        }
+        for (const row of dbData.debtFundRows.filter((row) => matchesEntity(row.entityId, null))) {
+          addCurrentOnlyRow({
+            key: `debt-fund:${row.id}`, name: row.fundName, assetClass: "DEBT_FUND",
+            entityId: row.entityId, currentValue: row.currentValue,
+          });
+        }
+        for (const row of dbData.fixedIncomeRows.filter((row) => matchesEntity(row.entityId, null))) {
+          addCurrentOnlyRow({
+            key: `fixed-income:${row.id}`, name: row.instrumentName, assetClass: "FIXED_INCOME",
+            entityId: row.entityId, currentValue: row.currentValue,
+          });
+        }
+        for (const row of dbData.promoterRows.filter((row) => matchesEntity(null, row.entityName))) {
+          addCurrentOnlyRow({
+            key: `promoter:${row.id}`, name: row.name, assetClass: "PROMOTER",
+            entityName: row.entityName, currentValue: row.currentValue,
+          });
+        }
+        for (const row of dbData.iiflRows.filter((row) => matchesEntity(null, row.entityName))) {
+          addCurrentOnlyRow({
+            key: `iifl:${row.id}`, name: row.name, assetClass: "IIFL",
+            entityName: row.entityName, currentValue: row.currentValue,
+          });
+        }
+        for (const row of dbData.legacyCashRows.filter((row) => matchesEntity(null, row.entityName))) {
+          addCurrentOnlyRow({
+            key: `legacy-bank-cash:${row.id}`, name: row.name, assetClass: "LEGACY_BANK_CASH",
+            entityName: row.entityName, currentValue: row.currentValue,
+          });
+        }
+        for (const row of dbData.shortTermFundRows.filter((row) => matchesEntity(null, row.entityName))) {
+          addCurrentOnlyRow({
+            key: `short-term-fund:${row.id}`, name: row.name, assetClass: "SHORT_TERM_FUNDS",
+            entityName: row.entityName, currentValue: row.currentValue,
+          });
+        }
+        // Unsupported portfolio types still carry real account/snapshot
+        // evidence. Return those accounts instead of a synthetic "0 records"
+        // exclusion, unless a more authoritative source above already
+        // represents the same class.
+        const representedClasses = new Set(supplementalRows.map((row) => canonicalDashboardAssetClass(row.assetClass)));
+        const hasAlternativeEvidence = supplementalRows.some((row) => row.assetClass.startsWith("ALTERNATIVES::"));
+        for (const portfolio of dbData.ports.filter((portfolio) =>
+          report.excludedAssetClasses.some((excluded) => excluded.assetClass === portfolio.type)
+          && matchesEntity(portfolio.entityId, null)
+          && !(portfolio.type === "ALTERNATIVES" && hasAlternativeEvidence)
+          && !representedClasses.has(canonicalDashboardAssetClass(portfolio.type)))) {
+          const closing = selectSnapshotOnOrBefore(
+            dbData.snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id),
+            endDate,
+          );
+          const closingEvidence = unsupportedPortfolioClosingEvidence(closing ? {
+            totalValue: closing.totalValue,
+            valuationDate: parseSnapshotAsOf(closing.asOfDate),
+          } : null);
+          supplementalRows.push({
+            key: `current-portfolio:${portfolio.id}`, name: portfolio.name, assetClass: portfolio.type,
+            currency: portfolio.currency || "INR",
+            entityId: portfolio.entityId, entityName: entityName(portfolio.entityId),
+            accountId: portfolio.id, accountName: portfolio.name,
+            status: "unavailable",
+            reasons: [closingEvidence.reason],
+            startValue: null, endValue: closingEvidence.endValue,
+            startValuationDate: null, endValuationDate: closingEvidence.endValuationDate,
+            invested: 0, withdrawn: 0, gain: null, irrPct: null, flows: [],
+          });
+        }
+        const coveredExclusions = new Set(supplementalRows.map((row) => canonicalDashboardAssetClass(row.assetClass)));
+        if (supplementalRows.some((row) => row.assetClass.startsWith("ALTERNATIVES::"))) coveredExclusions.add("ALTERNATIVES");
+        report.excludedAssetClasses = report.excludedAssetClasses.filter(
+          (excluded) => !coveredExclusions.has(canonicalDashboardAssetClass(excluded.assetClass)),
+        );
         const scopedCashEvents = effectiveAppendOnlyRows(dbData.cashEventRows)
           .filter((row) => matchesEntity(row.entityId, null) && row.eventDate >= startDate && row.eventDate <= endDate)
           .map((row) => ({

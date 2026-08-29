@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardBridge, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 
 test("India business date does not depend on the runtime timezone", () => {
@@ -174,6 +174,44 @@ test("current-only holdings become authoritative unavailable coverage rows", () 
   );
   assert.ok(report.assetClasses.every((row) => row.complete === false && row.totalDelta === null));
   assert.equal(report.currencyTotals[0].complete, false);
+});
+
+test("current-only record evidence retains names, counts, and known closing values", () => {
+  const report = buildDashboardBridge({
+    startDate: "2026-08-23", endDate: "2026-08-29", openingDate: "2026-08-22",
+    investments: [], assetClasses: [], totals: [], warnings: [], excludedAssetClasses: [],
+    supplementalRows: [{
+      key: "debt-fund:1", name: "Liquid Fund", assetClass: "DEBT_FUND", currency: "INR",
+      entityId: null, entityName: null, accountId: "debt-fund:1", accountName: "Liquid Fund",
+      status: "unavailable", reasons: ["Opening valuation unavailable"],
+      startValue: null, endValue: null, knownCurrentValue: 1_500_000, startValuationDate: null, endValuationDate: null,
+      invested: 0, withdrawn: 0, gain: null, irrPct: null, flows: [],
+    }],
+  });
+  const debt = report.assetClasses[0] as any;
+  assert.equal(debt.recordCount, 1);
+  assert.equal(debt.knownOpening, null);
+  assert.equal(debt.knownClosing, null);
+  assert.equal(debt.knownCurrentValue, 1_500_000);
+  assert.equal(debt.details[0].endValue, null);
+  assert.equal(debt.details[0].knownCurrentValue, 1_500_000);
+  assert.equal(debt.details[0].name, "Liquid Fund");
+  assert.equal(debt.complete, false);
+  assert.equal(report.currencyTotals[0].complete, false);
+});
+
+test("unsupported portfolio never claims a dated closing without eligible evidence", () => {
+  const missing = unsupportedPortfolioClosingEvidence(null);
+  assert.equal(missing.endValue, null);
+  assert.equal(missing.endValuationDate, null);
+  assert.match(missing.reason, /No exact dated opening or closing/);
+
+  const valueless = unsupportedPortfolioClosingEvidence({
+    totalValue: null,
+    valuationDate: "2026-08-29",
+  });
+  assert.equal(valueless.endValue, null);
+  assert.match(valueless.reason, /No exact dated opening or closing/);
 });
 
 test("an excluded supported class suppresses numeric INR aggregate values", () => {

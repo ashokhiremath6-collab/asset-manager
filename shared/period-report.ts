@@ -22,6 +22,8 @@ export interface PeriodInvestmentRow {
   reasons: string[];
   startValue: number | null;
   endValue: number | null;
+  /** Latest stored value when its valuation date is unknown; never a period boundary. */
+  knownCurrentValue?: number | null;
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
@@ -44,6 +46,12 @@ export interface PeriodAggregateRow {
   investmentCount: number;
   excludedCount: number;
   complete: boolean;
+  /** All returned source records, including rows with incomplete boundaries. */
+  recordCount?: number;
+  /** Auditable boundary subtotals even when the class is incomplete. */
+  knownOpening?: number | null;
+  knownClosing?: number | null;
+  knownCurrentValue?: number | null;
 }
 
 /**

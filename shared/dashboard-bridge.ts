@@ -5,6 +5,8 @@ export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   MUTUAL_FUND: "Mutual Funds",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
+  PROMOTER: "Promoter Investments",
+  IIFL: "IIFL",
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
   BANK_CASH: "Bank Cash",
   REAL_ESTATE: "Real Estate",
@@ -55,6 +57,21 @@ export function unsupportedCurrentAssetClasses(
     }));
 }
 
+export function unsupportedPortfolioClosingEvidence(
+  closing: { totalValue: number | null; valuationDate: string | null } | null,
+) {
+  const hasDatedClosing = !!closing?.valuationDate
+    && closing.totalValue != null
+    && Number.isFinite(closing.totalValue);
+  return {
+    endValue: hasDatedClosing ? closing!.totalValue : null,
+    endValuationDate: hasDatedClosing ? closing!.valuationDate : null,
+    reason: hasDatedClosing
+      ? "A dated closing value is available, but an exact dated opening valuation is not available for this range."
+      : "No exact dated opening or closing valuation is available for this range.",
+  };
+}
+
 export type DashboardBridgeInput = {
   startDate: string;
   endDate: string;
@@ -101,6 +118,9 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
   const supplemented = (report.supplementalRows || []).length > 0;
   const aggregateBy = (rows: PeriodInvestmentRow[], assetClass: string, currency: string): PeriodAggregateRow => {
     const ok = rows.filter((row) => row.status === "ok");
+    const knownOpeningRows = rows.filter((row) => row.startValue != null);
+    const knownClosingRows = rows.filter((row) => row.endValue != null);
+    const knownCurrentRows = rows.filter((row) => row.knownCurrentValue != null);
     return {
       assetClass, currency,
       startValue: ok.reduce((sum, row) => sum + (row.startValue || 0), 0),
@@ -111,6 +131,16 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       irrPct: null, investmentCount: ok.length,
       excludedCount: rows.length - ok.length,
       complete: rows.length > 0 && ok.length === rows.length,
+      recordCount: rows.length,
+      knownOpening: knownOpeningRows.length
+        ? knownOpeningRows.reduce((sum, row) => sum + Number(row.startValue), 0)
+        : null,
+      knownClosing: knownClosingRows.length
+        ? knownClosingRows.reduce((sum, row) => sum + Number(row.endValue), 0)
+        : null,
+      knownCurrentValue: knownCurrentRows.length
+        ? knownCurrentRows.reduce((sum, row) => sum + Number(row.knownCurrentValue), 0)
+        : null,
     };
   };
   const supplementedAssetClasses = supplemented
@@ -197,6 +227,10 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     opening: aggregate.startValue,
     closing: aggregate.endValue,
     totalDelta: aggregate.complete ? aggregate.endValue - aggregate.startValue : null,
+      recordCount: aggregate.recordCount ?? aggregate.investmentCount + aggregate.excludedCount,
+      knownOpening: aggregate.knownOpening !== undefined ? aggregate.knownOpening : aggregate.startValue,
+      knownClosing: aggregate.knownClosing !== undefined ? aggregate.knownClosing : aggregate.endValue,
+      knownCurrentValue: aggregate.knownCurrentValue ?? null,
     details: investments
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({

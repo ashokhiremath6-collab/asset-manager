@@ -54,10 +54,13 @@ type BridgeDetail = {
   key: string; name: string; entityName?: string | null; accountName?: string | null; status?: string | null;
   reasons?: string[]; startValue: number | null; endValue: number | null; invested: number; withdrawn: number; gain: number | null;
   startValuationDate?: string | null; endValuationDate?: string | null;
+  knownCurrentValue?: number | null;
 };
 type BridgeClass = {
   assetClass: string; currency: string; startValue: number | null; endValue: number | null; invested: number | null; withdrawn: number | null;
   gain: number | null; totalDelta: number | null; investmentCount: number; excludedCount: number; complete: boolean; details: BridgeDetail[];
+  recordCount?: number; knownOpening?: number | null; knownClosing?: number | null;
+  knownCurrentValue?: number | null;
 };
 
 function isoToday(offsetDays = 0) {
@@ -351,28 +354,33 @@ export default function Dashboard() {
                }) : <div className="border-y border-border p-5 text-sm text-muted-foreground">No complete currency total is available for this period. Review the coverage notes below.</div>}
              <div className="grid gap-0 xl:grid-cols-[minmax(0,1fr)_340px]">
                <div className="p-3">
-                  <div className="mb-2 grid grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                     <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span />
+                   <div className="mb-2 grid grid-cols-[minmax(150px,1.5fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(92px,.8fr)_20px] gap-2 px-2 text-[9px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                     <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span className="text-right">Current value</span><span />
                  </div>
                  <div className="space-y-1">
                     {bridgeAssetClasses.map((asset: BridgeClass) => {
                       const rowKey = `${asset.assetClass}-${asset.currency}`;
                       const open = !!expandedClasses[rowKey];
-                     return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
-                         <button type="button" className="grid w-full grid-cols-[minmax(150px,1.5fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_minmax(90px,.8fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
-                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {asset.investmentCount} records{asset.complete ? "" : " · needs review"}</span>{asset.startValue != null && asset.endValue != null && asset.startValue !== asset.endValue ? <span className="block text-[10px] text-muted-foreground">Net change <SignedAmount value={asset.endValue - asset.startValue} currency={asset.currency} />{asset.invested ? <> · added <AmountWithTooltip value={asset.invested} currency={asset.currency} /></> : null}{asset.withdrawn ? <> · withdrawn <AmountWithTooltip value={asset.withdrawn} currency={asset.currency} /></> : null}</span> : null}</span>
-                          <span className="text-right text-xs font-mono">{asset.startValue == null ? "—" : <AmountWithTooltip value={asset.startValue} currency={asset.currency} />}</span>
+                       const displayedOpening = asset.knownOpening !== undefined ? asset.knownOpening : asset.startValue;
+                       const displayedClosing = asset.knownClosing !== undefined ? asset.knownClosing : asset.endValue;
+                       const displayedRecordCount = asset.recordCount ?? (asset.investmentCount + asset.excludedCount);
+                       return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
+                          <button type="button" className="grid w-full grid-cols-[minmax(150px,1.5fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(92px,.8fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
+                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {displayedRecordCount} records{asset.complete ? "" : " · needs review"}</span>{asset.startValue != null && asset.endValue != null && asset.startValue !== asset.endValue ? <span className="block text-[10px] text-muted-foreground">Net change <SignedAmount value={asset.endValue - asset.startValue} currency={asset.currency} />{asset.invested ? <> · added <AmountWithTooltip value={asset.invested} currency={asset.currency} /></> : null}{asset.withdrawn ? <> · withdrawn <AmountWithTooltip value={asset.withdrawn} currency={asset.currency} /></> : null}</span> : null}</span>
+                           <span className="text-right text-xs font-mono">{displayedOpening == null ? "—" : <AmountWithTooltip value={displayedOpening} currency={asset.currency} />}</span>
                           <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
-                          <span className="text-right text-xs font-mono font-semibold">{asset.endValue == null ? "—" : <AmountWithTooltip value={asset.endValue} currency={asset.currency} />}</span>
+                           <span className="text-right text-xs font-mono font-semibold">{displayedClosing == null ? "—" : <AmountWithTooltip value={displayedClosing} currency={asset.currency} />}</span>
+                           <span className="text-right text-xs font-mono font-semibold">{asset.knownCurrentValue == null ? "—" : <><AmountWithTooltip value={asset.knownCurrentValue} currency={asset.currency} /><span className="block text-[8px] font-sans font-normal text-muted-foreground">undated</span></>}</span>
                          {open ? <ChevronDown className="size-4 text-muted-foreground" /> : <ChevronRight className="size-4 text-muted-foreground" />}
                        </button>
                        {open && <div className="border-t border-border bg-muted/25 px-3 py-2">
-                           <div className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span></div>
-                          {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_96px_88px_88px] gap-2 border-b border-border/60 py-2 last:border-0">
+                           <div className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b pb-1 text-[9px] font-semibold uppercase text-muted-foreground"><span>Holding</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span className="text-right">Current value</span></div>
+                           {asset.details?.length ? asset.details.map(detail => <div key={detail.key} className="grid grid-cols-[minmax(0,1fr)_82px_82px_82px_92px] gap-2 border-b border-border/60 py-2 last:border-0">
                            <div className="min-w-0"><p className="truncate text-xs font-medium">{detail.name}</p><p className="truncate text-[10px] text-muted-foreground">{[detail.entityName, detail.accountName, detail.status].filter(Boolean).join(" · ")}</p>{detail.reasons?.length ? <p className="mt-0.5 text-[10px] text-amber-700">{detail.reasons.join(" · ")}</p> : null}</div>
                             <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <AmountWithTooltip value={detail.startValue} currency={asset.currency} />}</span>
                             <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
                              <span className="self-center text-right text-[11px] font-mono">{detail.endValue == null ? "—" : <AmountWithTooltip value={detail.endValue} currency={asset.currency} />}</span>
+                              <span className="self-center text-right text-[11px] font-mono">{detail.knownCurrentValue == null ? "—" : <><AmountWithTooltip value={detail.knownCurrentValue} currency={asset.currency} /><span className="block text-[8px] font-sans text-muted-foreground">undated</span></>}</span>
                          </div>) : <p className="py-2 text-xs text-muted-foreground">No underlying records were returned for this asset class.</p>}
                        </div>}
                      </div>;
