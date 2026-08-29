@@ -19,7 +19,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { assetDateInputValue, assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
+import { assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
+import { AssetDateInput } from "@/components/AssetDateInput";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { useToast } from "@/hooks/use-toast";
 import type { CoverageIssue } from "../../../shared/coverage-issues";
@@ -331,11 +332,21 @@ export default function Dashboard() {
            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                From
-                <Input aria-label="Bridge start date" type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draftRange.startDate)} onChange={(event) => setDraftRange(current => ({ ...current, startDate: event.target.value }))} className="h-8 w-full bg-background text-xs sm:w-[142px]" />
+                 <AssetDateInput
+                   aria-label="Bridge start date"
+                   value={draftRange.startDate}
+                   onValueChange={(value) => setDraftRange(current => ({ ...current, startDate: value }))}
+                   className="h-8 w-full bg-background text-xs sm:w-[142px]"
+                 />
              </label>
              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
                To
-                <Input aria-label="Bridge end date" type="text" placeholder="DD-MM-YY" value={assetDateInputValue(draftRange.endDate)} onChange={(event) => setDraftRange(current => ({ ...current, endDate: event.target.value }))} className="h-8 w-full bg-background text-xs sm:w-[142px]" />
+                 <AssetDateInput
+                   aria-label="Bridge end date"
+                   value={draftRange.endDate}
+                   onValueChange={(value) => setDraftRange(current => ({ ...current, endDate: value }))}
+                   className="h-8 w-full bg-background text-xs sm:w-[142px]"
+                 />
              </label>
               <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
                 if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
