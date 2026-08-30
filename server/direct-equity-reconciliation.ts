@@ -97,7 +97,25 @@ export function compareDirectEquityCheckpoint(input: {
     name: string; quantity: number;
   }>();
   const unresolvedEvidence: Array<{ id: string; name: string; kind: "HOLDING" | "TRADE" }> = [];
+  const unresolvedOwnership: Array<{ id: string; name: string; kind: "HOLDING" | "TRADE" }> = [];
+  const unresolvedOwnershipKeys = new Set<string>();
+  const collectUnresolvedOwnership = (
+    row: ReconciliationHolding | ReconciliationTrade,
+    kind: "HOLDING" | "TRADE",
+  ) => {
+    if (row.entityId) return;
+    const id = row.id || "unknown";
+    const key = `${kind}:${id}`;
+    if (unresolvedOwnershipKeys.has(key)) return;
+    unresolvedOwnershipKeys.add(key);
+    unresolvedOwnership.push({
+      id,
+      name: "companyName" in row ? row.companyName : row.name,
+      kind,
+    });
+  };
   const add = (row: ReconciliationHolding | ReconciliationTrade, delta: number, kind: "HOLDING" | "TRADE") => {
+    collectUnresolvedOwnership(row, kind);
     const key = resolvedRowKey(row);
     if (!key) {
       unresolvedEvidence.push({
@@ -140,6 +158,7 @@ export function compareDirectEquityCheckpoint(input: {
 
   const actual = new Map<string, ReconciliationHolding & { quantity: number }>();
   for (const holding of input.checkpointHoldings) {
+    collectUnresolvedOwnership(holding, "HOLDING");
     const key = resolvedRowKey(holding);
     if (!key) {
       unresolvedEvidence.push({ id: holding.id || "unknown", name: holding.companyName, kind: "HOLDING" });
@@ -189,18 +208,6 @@ export function compareDirectEquityCheckpoint(input: {
       valueDifference: Number(row.currentValue) - expectedValueAtCheckpointPrice,
     }];
   }).filter((row) => Math.abs(row.valueDifference) > 0.01);
-  // Keep ownership diagnostics distinct from evidence identity diagnostics:
-  // an entityId is the authoritative ownership reference, while ISIN/ticker
-  // establish a security identity.
-  const unresolvedOwnership = [
-    ...input.baselineHoldings,
-    ...input.checkpointHoldings,
-    ...input.trades,
-  ].flatMap((row) => row.entityId ? [] : [{
-    id: row.id || "unknown",
-    name: "companyName" in row ? row.companyName : row.name,
-    kind: "companyName" in row ? "HOLDING" as const : "TRADE" as const,
-  }]);
 
   return {
     status: invalidTradeIds.length || unresolvedEvidence.length

@@ -86,12 +86,50 @@ test("retains hydrated owner names and reports missing ownership separately from
     baselineSnapshotId: "base",
     baselineDate: "2024-03-31",
     checkpointDate: "2024-04-30",
-    baselineHoldings: [{ companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
-    checkpointHoldings: [{ companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
+    baselineHoldings: [{ id: "baseline-holding", companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
+    checkpointHoldings: [{ id: "checkpoint-holding", companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
     trades: [],
   });
   assert.equal(missingOwner.unresolvedEvidence.length, 0);
   assert.equal(missingOwner.unresolvedOwnership.length, 2);
+});
+
+test("ownership warnings include only trades consumed by the comparison", () => {
+  const baselineHoldings = [holding(11, { id: "baseline-holding" })];
+  const checkpointHoldings = [holding(11, { id: "checkpoint-holding" })];
+  const trades = [
+    {
+      id: "historical-trade", action: "BUY", name: "Alpha", isin: "INE000A01001",
+      entityId: null, quantity: 5, tradeDate: "2024-03-01",
+    },
+    {
+      id: "historical-trade", action: "BUY", name: "Alpha duplicate", isin: "INE000A01001",
+      entityId: null, quantity: 5, tradeDate: "2024-03-01",
+    },
+    {
+      id: "accepted-trade", action: "BUY", name: "Alpha", isin: "INE000A01001",
+      entityId: null, quantity: 1, tradeDate: "2024-04-10", appliedSnapshotId: "base",
+    },
+  ];
+  const sourceRowsBefore = structuredClone({ baselineHoldings, checkpointHoldings, trades });
+
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings,
+    checkpointHoldings,
+    trades,
+    fallbackEntityId: "owner-1",
+  });
+
+  assert.equal(result.status, "RECONCILED");
+  assert.deepEqual(result.unresolvedOwnership, [{
+    id: "accepted-trade",
+    name: "Alpha",
+    kind: "TRADE",
+  }]);
+  assert.deepEqual({ baselineHoldings, checkpointHoldings, trades }, sourceRowsBefore);
 });
 
 test("a valuation difference is a discrepancy even when quantities reconcile", () => {
