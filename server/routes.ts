@@ -54,6 +54,7 @@ import { parseScreenshot, parseMultipleScreenshots } from "./screenshot-parser";
 import { parseBankStatement, type BankStatementExtracted } from "./bank-statement-parser";
 import {
   bankBalancesOnOrBefore,
+  bankBoundaryEvidence,
   bankParseSessionBelongsTo,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
@@ -103,13 +104,13 @@ import { buildDashboardTally, dashboardTypeLabel, projectDashboardPortfolioBreak
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { datedValuationRow, effectiveValuationObservations, type ValuationAsset } from "./asset-valuation-observations";
 import {
-  collectIdentityCandidates,
   enrichHoldingIdentity,
   identityResolutionMap,
   normalizedInstrumentAlias,
-  persistExactIdentityCandidates,
 } from "./instrument-identity";
 import { currentIstIsoDate } from "@shared/ist-date";
+import { snapshotDateToIso } from "@shared/snapshot-date";
+import { compareDirectEquityCheckpoint } from "./direct-equity-reconciliation";
 import { hasFixedMoneyScale } from "@shared/fixed-money";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
@@ -126,6 +127,7 @@ import {
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
+import { assessPmsEvidence } from "./pms-evidence-status";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
@@ -1560,7 +1562,8 @@ function registerBankCashRoutes(app: Express) {
             latestBalance: balance.latestBalance,
             source: balance.source,
           } : null,
-          openingCovered: openingDate <= todayIst && balance?.balanceDate === openingDate,
+          openingCovered: openingDate <= todayIst
+            && bankBoundaryEvidence(balances, account.id, openingDate).status === "fresh",
         };
       });
     });
@@ -1700,9 +1703,26 @@ function registerBankCashRoutes(app: Express) {
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
     const id = param(req, "id"); if (id.startsWith("legacy:")) return res.status(400).json({ message: "Legacy cash holdings cannot be deleted here" });
     const userId = (req.user as any).id;
-    const deleted = await withBankCashTenantDbContext(userId, tenantId, (tx) => tx.delete(bankCashAccounts)
-      .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
-      .returning({ id: bankCashAccounts.id }));
+    const deleted = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
+      const [balanceEvidence, statementEvidence] = await Promise.all([
+        tx.select({ id: bankCashBalances.id }).from(bankCashBalances).where(and(
+          eq(bankCashBalances.accountId, id), eq(bankCashBalances.tenantId, tenantId),
+        )).limit(1),
+        tx.select({ id: bankCashStatementImports.id }).from(bankCashStatementImports).where(and(
+          eq(bankCashStatementImports.accountId, id), eq(bankCashStatementImports.tenantId, tenantId),
+        )).limit(1),
+      ]);
+      if (balanceEvidence || statementEvidence) {
+        throw new Error("This account has balance or statement evidence and cannot be deleted. Append a dated correction instead.");
+      }
+      return tx.delete(bankCashAccounts)
+        .where(and(eq(bankCashAccounts.id, id), eq(bankCashAccounts.tenantId, tenantId)))
+        .returning({ id: bankCashAccounts.id });
+    }).catch((err: Error) => {
+      if (/has balance or statement evidence/.test(err.message)) return null;
+      throw err;
+    });
+    if (deleted === null) return res.status(409).json({ message: "This account has balance or statement evidence and cannot be deleted. Append a dated correction instead." });
     if (!deleted.length) return res.status(404).json({ message: "Not found" });
     res.json({ success: true });
   });
@@ -2935,12 +2955,15 @@ export async function registerRoutes(
           }
         }
         const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-        const statementDates = (await Promise.all(sortedSnaps.map(async (snapshot: any) => {
+        const explicitStatements = (await Promise.all(sortedSnaps.map(async (snapshot: any) => {
           if (snapshot.sourceName !== "PMS Statement") return null;
           const hasAttachment = await storage.hasStatementAttachment(snapshot.id);
           const statementDate = hasAttachment ? parseSnapshotAsOf(snapshot.asOfDate) : null;
-          return statementDate && statementDate <= todayIst ? statementDate : null;
-        }))).filter((date): date is string => !!date);
+          return statementDate && statementDate <= todayIst
+            ? { asOfDate: statementDate, totalValue: snapshot.totalValue }
+            : null;
+        }))).filter((statement): statement is { asOfDate: string; totalValue: number | null } => !!statement);
+        const evidenceStatus = assessPmsEvidence(explicitStatements, todayIst);
         return {
           id: pms.id,
           name: pms.name,
@@ -2958,7 +2981,8 @@ export async function registerRoutes(
           gainValue: investedValue != null ? latestValue - investedValue : null,
           gainPct: investedValue ? ((latestValue - investedValue) / investedValue) * 100 : null,
           purchaseDate: pms.purchaseDate || null,
-          statementDates: Array.from(new Set(statementDates)),
+          statementDates: Array.from(new Set(explicitStatements.map((statement) => statement.asOfDate))),
+          evidenceStatus,
         };
       }));
       res.json(results);
@@ -3320,6 +3344,115 @@ export async function registerRoutes(
       return { ...snapshot, entityNames };
     }));
     res.json(scopedData);
+  });
+
+  app.get("/api/portfolios/:id/direct-equity-reconciliation", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const portfolio = await storage.getPortfolio(param(req, "id"));
+    if (!portfolio || portfolio.type !== "DIRECT_EQUITY") {
+      res.status(404).json({ message: "Direct Equity portfolio not found" }); return;
+    }
+    if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+
+    const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+    const requestedId = typeof req.query.checkpointSnapshotId === "string"
+      ? req.query.checkpointSnapshotId : null;
+    const checkpoint = requestedId
+      ? portfolioSnapshots.find((row) => row.id === requestedId)
+      : sortSnapshotsByStatementDate(portfolioSnapshots)
+          .find((row) => !/^manual entry$/i.test(row.sourceName || ""));
+    const checkpointDate = snapshotDateToIso(checkpoint?.asOfDate);
+    if (!checkpoint || !checkpointDate || /^manual entry$/i.test(checkpoint.sourceName || "")) {
+      res.json({
+        status: "UNAVAILABLE",
+        reason: "Upload a holdings statement with an explicit as-of date to create a checkpoint.",
+      });
+      return;
+    }
+
+    const datedPrior = portfolioSnapshots
+      .map((row) => ({ row, date: snapshotDateToIso(row.asOfDate) }))
+      .filter(({ row, date }) => !!date && date! < checkpointDate && !/^manual entry$/i.test(row.sourceName || ""));
+    const priorDate = datedPrior.reduce((latest, item) =>
+      !latest || item.date! > latest ? item.date! : latest, null as string | null);
+    const priorCandidates = datedPrior.filter((item) => item.date === priorDate);
+    if (!priorDate || priorCandidates.length !== 1) {
+      res.json({
+        status: "UNAVAILABLE",
+        checkpoint: { id: checkpoint.id, asOfDate: checkpointDate, sourceName: checkpoint.sourceName },
+        reason: priorCandidates.length > 1
+          ? `More than one possible baseline exists on ${priorDate}; baseline evidence must be unambiguous.`
+          : "No supportable prior dated holdings baseline exists. Upload earlier statement evidence; trades will not be invented.",
+      });
+      return;
+    }
+
+    const baseline = priorCandidates[0].row;
+    const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+      const [baselineSourceHoldings, checkpointSourceHoldings, allTrades, identityRows] = await Promise.all([
+        storage.getHoldingsBySnapshot(baseline.id, tx),
+        storage.getHoldingsBySnapshot(checkpoint.id, tx),
+        storage.getTradeTransactions(tenantId, tx),
+        tx.select().from(instrumentIdentityResolutions).where(and(
+          eq(instrumentIdentityResolutions.tenantId, tenantId),
+          eq(instrumentIdentityResolutions.assetClass, "DIRECT_EQUITY"),
+          eq(instrumentIdentityResolutions.sourceScope, portfolio.id),
+          eq(instrumentIdentityResolutions.status, "CONFIRMED"),
+          eq(instrumentIdentityResolutions.resolutionSource, "USER_CONFIRMED"),
+        )),
+      ]);
+      const [baselineHoldings, checkpointHoldings] = await Promise.all([
+        overlayHoldingRows(tx, tenantId, "equity_holding", baselineSourceHoldings),
+        overlayHoldingRows(tx, tenantId, "equity_holding", checkpointSourceHoldings),
+      ]);
+      return {
+        baselineHoldings,
+        checkpointHoldings,
+        trades: allTrades.filter((trade) => trade.portfolioId === portfolio.id),
+        identityRows,
+      };
+    });
+    // An identity missing from an evidence row is usable only after the user
+    // has explicitly confirmed the account-scoped mapping. Never infer it
+    // merely from a normalized company name.
+    const explicitIdentityByAlias = new Map(data.identityRows.map((row) => [[
+      row.aliasKey,
+      row.currency,
+    ].join("\u0000"), row]));
+    const withExplicitIdentity = (row: any, name: string) => {
+      if (row.isin || row.ticker) return row;
+      const currency = (row.currency || portfolio.currency || "INR").toUpperCase();
+      const resolution = explicitIdentityByAlias.get([
+        normalizedInstrumentAlias(name),
+        currency,
+      ].join("\u0000"));
+      return resolution ? {
+        ...row,
+        isin: resolution.isin || row.isin,
+        ticker: resolution.ticker || row.ticker,
+        exchange: resolution.exchange || row.exchange,
+      } : row;
+    };
+    const comparison = compareDirectEquityCheckpoint({
+      baselineSnapshotId: baseline.id,
+      baselineDate: priorDate,
+      checkpointDate,
+      baselineHoldings: data.baselineHoldings.map((row) => withExplicitIdentity(row, row.companyName)),
+      checkpointHoldings: data.checkpointHoldings.map((row) => withExplicitIdentity(row, row.companyName)),
+      trades: data.trades.map((row) => withExplicitIdentity(row, row.name)),
+      fallbackEntityId: portfolio.entityId,
+    });
+    res.json({
+      ...comparison,
+      checkpoint: { id: checkpoint.id, asOfDate: checkpointDate, sourceName: checkpoint.sourceName },
+      baseline: { id: baseline.id, asOfDate: priorDate, sourceName: baseline.sourceName },
+      evidence: {
+        baselineHoldingCount: data.baselineHoldings.length,
+        checkpointHoldingCount: data.checkpointHoldings.length,
+        acceptedTradeCount: comparison.acceptedTradeCount,
+      },
+      method: "Prior dated statement baseline plus accepted ledger trades after the baseline through the checkpoint date.",
+    });
   });
 
   app.get("/api/portfolios/:id/summary", async (req: Request, res: Response) => {
@@ -5138,6 +5271,10 @@ export async function registerRoutes(
     const portfolio = await storage.getPortfolio(snap.portfolioId);
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
+    if (portfolio.type === "DIRECT_EQUITY" || portfolio.type === "PMS") {
+      res.status(409).json({ message: "Direct Equity and PMS snapshot evidence is append-only and cannot be deleted. Add a dated correction instead." });
+      return;
+    }
     await storage.deleteSnapshot(id);
     res.json({ ok: true });
   });
@@ -6371,17 +6508,8 @@ export async function registerRoutes(
       return { txns, entities, ports, snaps, promoterRows, iiflRows, holdings };
     });
     const identityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, (tx) =>
-      persistExactIdentityCandidates(
-        tx,
-        tenantId,
-        getUserId(req),
-        collectIdentityCandidates({
-          portfolios: dbData.ports,
-          snapshots: dbData.snaps,
-          holdings: dbData.holdings,
-          trades: dbData.txns,
-        }),
-      ));
+      tx.select().from(instrumentIdentityResolutions)
+        .where(eq(instrumentIdentityResolutions.tenantId, tenantId)));
 
     const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
     if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
@@ -6918,17 +7046,8 @@ export async function registerRoutes(
         };
       });
       const ledgerData = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
-        const identityRows = await persistExactIdentityCandidates(
-          tx,
-          tenantId,
-          getUserId(req),
-          collectIdentityCandidates({
-            portfolios: baseData.ports,
-            snapshots: baseData.snaps,
-            holdings: baseData.holdings,
-            trades: baseData.txns,
-          }),
-        );
+        const identityRows = await tx.select().from(instrumentIdentityResolutions)
+          .where(eq(instrumentIdentityResolutions.tenantId, tenantId));
         const [cashEventRows, improvementRows, valuationRows] = await Promise.all([
           tx.select().from(externalCashEvents).where(eq(externalCashEvents.tenantId, tenantId)),
           tx.select().from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, tenantId)),
@@ -7015,13 +7134,25 @@ export async function registerRoutes(
           entityName: input.entityName || entityName(input.entityId),
           currentValue: input.currentValue ?? null,
         }, dbData.valuationRows, openingDate, endDate));
-        const boundaryBalance = (accountId: string, boundary: string) => dbData.bankBalances
-          .filter((balance) => balance.accountId === accountId && balance.balanceDate <= boundary)
-          .sort((a, b) => b.balanceDate.localeCompare(a.balanceDate) || b.createdAt.getTime() - a.createdAt.getTime())[0];
         for (const account of dbData.bankAccounts.filter((account) => matchesEntity(account.entityId, null))) {
-          const opening = boundaryBalance(account.id, openingDate);
-          const closing = boundaryBalance(account.id, endDate);
-          const available = !!opening && !!closing;
+          const openingEvidence = bankBoundaryEvidence(dbData.bankBalances, account.id, openingDate);
+          const closingEvidence = bankBoundaryEvidence(dbData.bankBalances, account.id, endDate);
+          const opening = openingEvidence.balance;
+          const closing = closingEvidence.balance;
+          const available = openingEvidence.status === "fresh" && closingEvidence.status === "fresh";
+          const evidenceReason = (label: string, boundary: string, evidence: typeof openingEvidence) => {
+            if (evidence.status === "missing") {
+              return `${label} evidence is missing: no explicit balance exists on or before ${boundary}.`;
+            }
+            if (evidence.status === "stale") {
+              return `${label} evidence is stale: the latest eligible balance is ${evidence.ageDays} days before ${boundary}; weekly evidence must be no more than 7 days old.`;
+            }
+            return null;
+          };
+          const reasons = [
+            evidenceReason("Opening", openingDate, openingEvidence),
+            evidenceReason("Closing", endDate, closingEvidence),
+          ].filter((reason): reason is string => !!reason);
           supplementalRows.push({
             key: `bank-cash:${account.id}`,
             name: `${account.bankName} (${account.accountType})`,
@@ -7030,7 +7161,10 @@ export async function registerRoutes(
             entityId: account.entityId, entityName: dbData.entities.find((entity) => entity.id === account.entityId)?.name || null,
             accountId: account.id, accountName: account.bankName,
             status: available ? "ok" : "unavailable",
-            reasons: available ? [] : ["Bank Cash requires a dated balance on or before both opening and closing boundaries."],
+            reasons,
+            openingEvidenceStatus: openingEvidence.status,
+            closingEvidenceStatus: closingEvidence.status,
+            evidenceFreshnessDays: 7,
             startValue: opening ? Number(opening.latestBalance) : null,
             endValue: closing ? Number(closing.latestBalance) : null,
             startValuationDate: opening?.balanceDate || null,

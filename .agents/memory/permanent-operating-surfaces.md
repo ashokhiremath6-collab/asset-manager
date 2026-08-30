@@ -3,8 +3,10 @@ name: Permanent operating surfaces
 description: Product rule for recurring evidence entry versus reconciliation.
 ---
 
-Recurring operational inputs must live on their permanent asset-class pages. Bank balances and statement reviews belong on Bank & Cash; monthly PMS statement uploads belong directly on the PMS portfolios page.
+Recurring operational inputs must live on their permanent asset-class pages. Bank balances and statement reviews belong on Bank & Cash; monthly PMS statement uploads belong directly on the PMS portfolios page; Direct Stocks contract notes and holding checkpoints belong on Direct Stocks.
 
-**Why:** The user rejected duplicate bridge-only forms and routes. Weekly bank updates and monthly PMS uploads are ongoing operations, not one-time reconciliation setup.
+Protected baseline evidence is immutable. Direct Equity and PMS snapshots used as evidence cannot be destructively deleted, and a bank account with balance or statement evidence cannot be removed.
 
-**How to apply:** Reconciliation should read dated evidence, explain missing or stale coverage, and link to the relevant permanent page. Do not create parallel entry dialogs inside Reconciliation when the asset page already owns the workflow.
+**Why:** The user rejected duplicate bridge-only forms and routes. Weekly bank updates, monthly PMS uploads, and prospective Direct Stocks evidence are ongoing operations, not one-time reconciliation setup. Deleting their opening evidence would invalidate already-reconciled results.
+
+**How to apply:** Reconciliation should be read-only, read dated evidence, explain missing, stale, or discrepant coverage, and link to the relevant permanent page. Do not create parallel entry dialogs inside Reconciliation when the asset page already owns the workflow. Corrections must supersede or reverse evidence without deleting the original.

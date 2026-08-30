@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
-  FileSpreadsheet, Loader2, Upload, List, LayoutGrid,
+  FileSpreadsheet, Loader2, Upload, List, LayoutGrid, CheckCircle2, AlertTriangle,
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -43,6 +43,13 @@ interface PmsItem {
   gainValue: number | null;
   gainPct: number | null;
   purchaseDate: string | null;
+  evidenceStatus: {
+    status: "RECONCILED" | "DISCREPANCIES" | "EVIDENCE_NEEDED";
+    boundaryDate: string;
+    evidenceDate: string | null;
+    ageDays: number | null;
+    reason: string;
+  };
 }
 
 type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "irr" | "asOfDate";
@@ -54,6 +61,34 @@ function fmtValue(val: number, currency = "INR") {
   if (val >= 1e7) return `${sym}${(val / 1e7).toFixed(2)} Cr`;
   if (val >= 1e5) return `${sym}${(val / 1e5).toFixed(2)} L`;
   return `${sym}${val.toLocaleString("en-IN")}`;
+}
+
+function evidenceLabel(pms: PmsItem) {
+  if (pms.evidenceStatus.status === "RECONCILED") {
+    return `Reconciled · statement ${formatAssetDate(pms.evidenceStatus.evidenceDate)}`;
+  }
+  return pms.evidenceStatus.status === "DISCREPANCIES" ? "Discrepancy" : "Evidence needed";
+}
+
+function EvidenceBadge({ pms }: { pms: PmsItem }) {
+  const status = pms.evidenceStatus;
+  return (
+    <Badge
+      variant={status.status === "DISCREPANCIES" ? "destructive" : "outline"}
+      className={cn(
+        "whitespace-nowrap text-[10px] font-medium",
+        status.status === "RECONCILED" && "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+        status.status === "EVIDENCE_NEEDED" && "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+      )}
+      title={status.reason}
+      data-testid={`status-pms-evidence-${pms.id}`}
+    >
+      {status.status === "RECONCILED"
+        ? <CheckCircle2 className="mr-1 size-3" />
+        : <AlertTriangle className="mr-1 size-3" />}
+      {evidenceLabel(pms)}
+    </Badge>
+  );
 }
 
 // ─── Main page ────────────────────────────────────────────────────────────────
@@ -399,6 +434,20 @@ export default function PMS() {
         </div>
       </div>
 
+      <Card className="border-primary/20 bg-primary/[0.035]" data-testid="section-pms-monthly-evidence">
+        <CardContent className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold">Monthly statement evidence</p>
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
+              Upload each mandate's monthly statement from its row. Reconciliation is read-only and uses the latest explicit
+              statement on or before the boundary, allowing the existing 60-day reporting lag. Earlier reconciled statements
+              remain the protected baseline; missing or conflicting evidence is reported rather than estimated.
+            </p>
+          </div>
+          <Badge variant="outline" className="w-fit shrink-0">Upload from mandate row</Badge>
+        </CardContent>
+      </Card>
+
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (
         <div className="grid grid-cols-3 gap-4" data-testid="pms-summary-banner">
@@ -543,7 +592,7 @@ export default function PMS() {
               rows={filtered.map((pms): ChevronRow => ({
                 id: pms.id,
                 name: pms.name,
-                subLabel: pms.entityName || null,
+                subLabel: `${pms.entityName || "Unassigned"} · ${evidenceLabel(pms)}`,
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
                 irr: pms.irr ?? null,
@@ -558,6 +607,11 @@ export default function PMS() {
                 gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
                 entityName: pms.entityName || null,
+                extraFields: {
+                  "Evidence status": evidenceLabel(pms),
+                  "Evidence boundary": formatAssetDate(pms.evidenceStatus.boundaryDate),
+                  "Evidence note": pms.evidenceStatus.reason,
+                },
                 rowActions: [{ label: "Upload statement", onClick: () => setStatementPms(pms) }],
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
@@ -581,6 +635,7 @@ export default function PMS() {
                     <SortTh label="Holdings" k="holdingsCount" right />
                     <SortTh label="XIRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
+                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">Evidence</th>
                     <th className="w-10" />
                   </tr>
                 </thead>
@@ -650,6 +705,10 @@ export default function PMS() {
                       {/* As of date */}
                       <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
                         {formatAssetDate(pms.asOfDate)}
+                      </td>
+
+                      <td className="px-4 py-3">
+                        <EvidenceBadge pms={pms} />
                       </td>
 
                       {/* Actions */}

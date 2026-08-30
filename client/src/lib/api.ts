@@ -203,6 +203,8 @@ export type AssetValuationInput = {
 };
 
 export const api = {
+  getDirectEquityReconciliation: (portfolioId: string, checkpointSnapshotId?: string | null) =>
+    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/direct-equity-reconciliation${checkpointSnapshotId ? `?checkpointSnapshotId=${encodeURIComponent(checkpointSnapshotId)}` : ""}`),
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
   getBankBridgeSetup: (openingDate: string) =>

@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { compareDirectEquityCheckpoint } from "./direct-equity-reconciliation";
+
+const holding = (quantity: number, extras: Record<string, unknown> = {}) => ({
+  companyName: "Alpha Ltd", isin: "INE000A01001", entityId: "owner-1", quantity, ...extras,
+});
+
+test("compares a checkpoint to baseline plus only dated accepted trades", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-06-30",
+    baselineHoldings: [holding(10)],
+    checkpointHoldings: [holding(13, { marketPrice: 100, currentValue: 1300 })],
+    trades: [
+      { action: "BUY", name: "Alpha", isin: "INE000A01001", entityId: "owner-1", quantity: 3, tradeDate: "2024-04-10" },
+      { action: "BUY", name: "Alpha", isin: "INE000A01001", entityId: "owner-1", quantity: 8, tradeDate: "2024-07-01" },
+      { action: "SELL", name: "Alpha", isin: "INE000A01001", entityId: "owner-1", quantity: 2, tradeDate: "2024-05-01", needsReview: true },
+    ],
+  });
+  assert.equal(result.status, "RECONCILED");
+  assert.equal(result.acceptedTradeCount, 1);
+  assert.deepEqual(result.discrepancies, []);
+});
+
+test("recovers a protected baseline when legacy trades mutated its holdings", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [holding(12)],
+    checkpointHoldings: [holding(12)],
+    trades: [{
+      id: "trade-1", action: "BUY", name: "Alpha", isin: "INE000A01001",
+      entityId: "owner-1", quantity: 2, tradeDate: "2024-04-10", appliedSnapshotId: "base",
+    }],
+  });
+  assert.equal(result.status, "RECONCILED");
+  assert.deepEqual(result.discrepancies, []);
+});
+
+test("uses a uniquely evidenced ticker-to-ISIN bridge without name guessing", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [holding(10, { ticker: "ALPHA" })],
+    checkpointHoldings: [holding(11, { ticker: "ALPHA" })],
+    trades: [{
+      action: "BUY", name: "Different broker spelling", ticker: "ALPHA",
+      entityId: "owner-1", quantity: 1, tradeDate: "2024-04-10",
+    }],
+  });
+  assert.equal(result.status, "RECONCILED");
+});
+
+test("reports quantity and safely priced valuation differences separately", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "31-Mar-2024",
+    checkpointDate: "30-Apr-2024",
+    baselineHoldings: [holding(10)],
+    checkpointHoldings: [holding(9, { marketPrice: 50, currentValue: 450 })],
+    trades: [],
+  });
+  assert.equal(result.status, "DISCREPANCIES");
+  assert.equal(result.discrepancies[0].quantityDifference, -1);
+  assert.equal(result.valuationDifferences[0].valueDifference, -50);
+});
+
+test("a valuation difference is a discrepancy even when quantities reconcile", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [holding(10)],
+    checkpointHoldings: [holding(10, { marketPrice: 50, currentValue: 450 })],
+    trades: [],
+  });
+  assert.equal(result.status, "DISCREPANCIES");
+  assert.deepEqual(result.discrepancies, []);
+  assert.equal(result.valuationDifferences[0].valueDifference, -50);
+});
+
+test("does not reconcile Direct Equity rows by normalized company name", () => {
+  const result = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [{ companyName: "Alpha Limited", entityId: "owner-1", quantity: 10 }],
+    checkpointHoldings: [{ companyName: "ALPHA LTD", entityId: "owner-1", quantity: 10 }],
+    trades: [],
+  });
+  assert.equal(result.status, "EVIDENCE_NEEDED");
+  assert.equal(result.unresolvedEvidence.length, 2);
+});
+
+test("rejects comparisons without an explicit earlier baseline date", () => {
+  assert.throws(() => compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "not-a-date",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [],
+    checkpointHoldings: [],
+    trades: [],
+  }), /explicit checkpoint/);
+});

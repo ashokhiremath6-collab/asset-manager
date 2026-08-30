@@ -63,14 +63,20 @@ export default function BankCash() {
   const [detail, setDetail] = useState<BankCashAccount | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [statementAccount, setStatementAccount] = useState<BankCashAccount | null>(null);
+  const [balanceAccount, setBalanceAccount] = useState<BankCashAccount | null>(null);
   const { data, isLoading, isError, error, refetch } = useQuery<BankCashAccount[]>({ queryKey: ["/api/bank-cash"], queryFn: api.getBankCash });
   useEffect(() => {
     if (!data) return;
-    const requested = new URLSearchParams(window.location.search).get("upload");
-    if (!requested) return;
-    setStatementAccount(data.find(account => account.id === requested) || null);
-    setImportOpen(true);
-    window.history.replaceState({}, "", window.location.pathname);
+    const params = new URLSearchParams(window.location.search);
+    const upload = params.get("upload");
+    const balance = params.get("balance");
+    if (upload) {
+      setStatementAccount(data.find(account => account.id === upload) || null);
+      setImportOpen(true);
+    } else if (balance) {
+      setBalanceAccount(data.find(account => account.id === balance && !account.legacy) || null);
+    }
+    if (upload || balance) window.history.replaceState({}, "", window.location.pathname);
   }, [data]);
   const accounts = useMemo(() => (data || []).filter(a => filter.matchesId(a.entityId) && filter.matchesName(a.entityName)), [data, filter]);
   const totals = useMemo(() => {
@@ -110,16 +116,27 @@ export default function BankCash() {
         <Metric label="Register coverage" value={data?.length ? `${Math.round((dedicated / data.length) * 100)}%` : "—"} note={data?.some(a => a.legacy) ? "Legacy rows need review" : "No legacy rows"} />
       </section>
 
+      <Card className="border-primary/20 bg-primary/[0.035]">
+        <CardContent className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-semibold">Weekly balance evidence</h2>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">Record one explicitly dated balance per account each week, or upload that account's statement. Reconciliation uses the latest balance on or before each boundary and marks evidence older than 7 days as stale.</p>
+          </div>
+          <Button variant="outline" onClick={() => { setStatementAccount(null); setImportOpen(true); }}><FileUp className="mr-2 size-4" />Upload statement</Button>
+        </CardContent>
+      </Card>
+
       {isLoading && <div className="grid gap-3"><Skeleton /><Skeleton /><Skeleton /></div>}
       {isError && <Card className="border-destructive/30 bg-destructive/5"><CardContent className="flex items-center justify-between gap-4 py-7"><div><p className="font-medium">The cash register could not be loaded.</p><p className="mt-1 text-sm text-muted-foreground">{errText(error)}</p></div><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 size-4" />Retry</Button></CardContent></Card>}
       {!isLoading && !isError && accounts.length === 0 && <Card className="border-dashed"><CardContent className="flex flex-col items-center py-16 text-center"><Landmark className="mb-4 size-10 text-primary/50" /><h2 className="font-semibold">No cash accounts in this view</h2><p className="mt-2 max-w-sm text-sm text-muted-foreground">Add an account or review a bank statement. Entity assignment is always explicit.</p><Button className="mt-5" onClick={() => setEditor("new")}><Plus className="mr-2 size-4" />Add first account</Button></CardContent></Card>}
       <div className="grid gap-3">
-        {accounts.map(account => <AccountRow key={account.id} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
+        {accounts.map(account => <AccountRow key={account.id} account={account} privacyMode={privacyMode} onDetail={() => setDetail(account)} onEdit={() => setEditor(account)} onBalance={() => setBalanceAccount(account)} onImport={() => { setStatementAccount(account); setImportOpen(true); }} onDelete={() => { if (!account.legacy && window.confirm(`Remove ${account.bankName}?`)) remove.mutate(account.id); }} />)}
       </div>
       <p className="flex items-center gap-2 text-xs text-muted-foreground"><ShieldCheck className="size-3.5 text-primary" /> Only reviewed statements update balances. Uploaded files are not retained.</p>
       <Dialog open={!!editor} onOpenChange={open => !open && setEditor(null)}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{editor === "new" ? "Add bank account" : "Edit bank account"}</DialogTitle><DialogDescription>{editor === "new" ? "Enter verified identity fields and, if available, an opening balance." : "Update verified identity fields or append a dated manual balance correction."}</DialogDescription></DialogHeader>{editor && <AccountForm account={editor === "new" ? undefined : editor} onSaved={onSaved} />}</DialogContent></Dialog>
       <Dialog open={!!detail} onOpenChange={open => !open && setDetail(null)}><DialogContent className="sm:max-w-lg">{detail && <AccountDetail account={detail} privacyMode={privacyMode} onEdit={() => { setDetail(null); setEditor(detail); }} onImport={() => { setStatementAccount(detail); setDetail(null); setImportOpen(true); }} />}</DialogContent></Dialog>
       <StatementDialog open={importOpen} account={statementAccount} accounts={data || []} onClose={() => { setImportOpen(false); setStatementAccount(null); }} onDone={() => { setImportOpen(false); setStatementAccount(null); qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }); }} />
+      <WeeklyBalanceDialog account={balanceAccount} onClose={() => setBalanceAccount(null)} onDone={() => { setBalanceAccount(null); qc.invalidateQueries({ queryKey: ["/api/bank-cash"] }); }} />
     </div>
   );
 }
@@ -128,11 +145,12 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
   return <Card className="bg-card/70"><CardContent className="py-5"><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">{label}</p><p className="mt-2 font-mono text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 text-xs text-muted-foreground">{note}</p></CardContent></Card>;
 }
 function Skeleton() { return <div className="h-28 animate-pulse rounded-xl border border-border/50 bg-muted/40" />; }
-function AccountRow({ account, privacyMode, onDetail, onEdit, onImport, onDelete }: { account: BankCashAccount; privacyMode: boolean; onDetail: () => void; onEdit: () => void; onImport: () => void; onDelete: () => void }) {
+function AccountRow({ account, privacyMode, onDetail, onEdit, onBalance, onImport, onDelete }: { account: BankCashAccount; privacyMode: boolean; onDetail: () => void; onEdit: () => void; onBalance: () => void; onImport: () => void; onDelete: () => void }) {
+  const hasEvidence = Boolean(account.balanceHistory?.length || account.latestBalance != null);
   return <Card className={account.legacy ? "border-amber-300/60 bg-amber-50/30 dark:bg-amber-950/10" : "transition-shadow hover:shadow-sm"} data-testid={`bank-account-${account.id}`}>
     <CardContent className="flex flex-col gap-5 py-5 md:flex-row md:items-center">
       <div className="flex min-w-0 flex-1 items-start gap-4"><div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Landmark className="size-5" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate font-semibold">{account.bankName}</h2>{account.legacy ? <Badge variant="outline" className="border-amber-400/70 text-amber-700">Legacy row</Badge> : <Badge variant="secondary">Reviewed</Badge>}</div><p className="mt-1 text-sm text-muted-foreground">{account.entityName || "Unassigned"} <span className="px-1 text-border">·</span> {account.accountType || "Account type not set"}</p><p className="mt-2 font-mono text-xs text-muted-foreground">{account.legacy ? "Needs account identity review" : (account.accountNumberMasked || mask(account.accountNumber, "Account number not recorded"))}{account.crnMasked && <span className="ml-3">CRN {account.crnMasked}</span>}</p></div></div>
-      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Review latest statement" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && <Button variant="ghost" size="icon" title="Remove account" onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
+      <div className="flex items-center justify-between gap-5 md:justify-end"><div className="text-left md:text-right"><p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground">Latest balance</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums">{privacyMode ? "••••••" : money(account.latestBalance, account.currency)}</p><p className="text-xs text-muted-foreground">{date(account.balanceDate)}</p></div><div className="flex flex-wrap items-center justify-end gap-1">{!account.legacy && <Button variant="outline" size="sm" title="Enter this week's dated balance" onClick={onBalance}><Plus className="mr-1.5 size-3.5" />Weekly balance</Button>}<Button variant="ghost" size="icon" title="View details" onClick={onDetail}><ChevronRight className="size-4" /></Button><Button variant="ghost" size="icon" title={account.legacy ? "Review and convert" : "Edit account"} onClick={onEdit}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" title="Upload statement for this account" onClick={onImport}><FileUp className="size-4" /></Button>{!account.legacy && <Button variant="ghost" size="icon" disabled={hasEvidence} title={hasEvidence ? "Balance or statement evidence is append-only; add a dated correction instead." : "Remove empty erroneous account"} onClick={onDelete}><Trash2 className="size-4 text-destructive" /></Button>}</div></div>
     </CardContent>
   </Card>;
 }
@@ -167,8 +185,8 @@ function AccountForm({ account, onSaved }: { account?: BankCashAccount; onSaved:
     accountNumber: account?.accountNumber || "",
     crn: account?.crn || "",
     currency: account?.currency || "INR",
-    openingBalance: account?.latestBalance?.toString() || "",
-    balanceDate: account?.balanceDate || "",
+    openingBalance: "",
+    balanceDate: "",
   });
   const [saving, setSaving] = useState(false);
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
@@ -193,10 +211,6 @@ function AccountForm({ account, onSaved }: { account?: BankCashAccount; onSaved:
         crn: form.crn || null,
         currency: form.currency || "INR",
       };
-      const balanceChanged = hasBalance && (
-        form.openingBalance !== account?.latestBalance
-        || form.balanceDate !== account?.balanceDate
-      );
       if (!account || account.legacy) {
         if (hasBalance) {
           body.openingBalance = form.openingBalance;
@@ -205,10 +219,6 @@ function AccountForm({ account, onSaved }: { account?: BankCashAccount; onSaved:
         if (account?.legacy) body.legacyHoldingId = account.id.replace("legacy:", "");
         await api.createBankCash(body);
       } else {
-        if (balanceChanged) {
-          body.latestBalance = form.openingBalance;
-          body.balanceDate = form.balanceDate;
-        }
         await api.updateBankCash(account.id, body);
       }
       toast({ title: account?.legacy ? "Legacy row converted" : account ? "Account updated" : "Account added" });
@@ -219,9 +229,35 @@ function AccountForm({ account, onSaved }: { account?: BankCashAccount; onSaved:
       setSaving(false);
     }
   };
-  return <form onSubmit={submit} className="space-y-4"><div><Label>Entity *</Label><select required value={form.entityId} onChange={set("entityId")} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Select verified entity</option>{entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select><p className="mt-1 text-xs text-muted-foreground">Names from a statement never assign ownership automatically.</p></div><div className="grid gap-4 sm:grid-cols-2"><Field label="Bank name *" value={form.bankName} onChange={set("bankName")} required /><Field label="Account type" value={form.accountType} onChange={set("accountType")} placeholder="Savings, current" /><Field label="Account number" value={form.accountNumber} onChange={set("accountNumber")} /><Field label="CRN" value={form.crn} onChange={set("crn")} /><Field label="Currency *" value={form.currency} onChange={set("currency")} required /><Field label={account ? "Latest balance" : "Opening balance"} value={form.openingBalance} onChange={set("openingBalance")} type="number" step="0.01" /><Field label="Balance date" value={form.balanceDate} onChange={set("balanceDate")} type="date" /></div><Button className="w-full" disabled={saving || !form.entityId}>{saving && <Loader2 className="mr-2 size-4 animate-spin" />}{account?.legacy ? "Convert legacy row" : account ? "Save changes" : "Add account"}</Button></form>;
+  return <form onSubmit={submit} className="space-y-4"><div><Label>Entity *</Label><select required value={form.entityId} onChange={set("entityId")} className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="">Select verified entity</option>{entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select><p className="mt-1 text-xs text-muted-foreground">Names from a statement never assign ownership automatically.</p></div><div className="grid gap-4 sm:grid-cols-2"><Field label="Bank name *" value={form.bankName} onChange={set("bankName")} required /><Field label="Account type" value={form.accountType} onChange={set("accountType")} placeholder="Savings, current" /><Field label="Account number" value={form.accountNumber} onChange={set("accountNumber")} /><Field label="CRN" value={form.crn} onChange={set("crn")} /><Field label="Currency *" value={form.currency} onChange={set("currency")} required />{(!account || account.legacy) && <><Field label="Opening balance" value={form.openingBalance} onChange={set("openingBalance")} type="number" step="0.01" /><Field label="Balance date" value={form.balanceDate} onChange={set("balanceDate")} type="date" /></>}</div>{account && !account.legacy && <p className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">Account identity changes do not alter balance history. Use <strong>Weekly balance</strong> on the account row for a new dated observation.</p>}<Button className="w-full" disabled={saving || !form.entityId}>{saving && <Loader2 className="mr-2 size-4 animate-spin" />}{account?.legacy ? "Convert legacy row" : account ? "Save changes" : "Add account"}</Button></form>;
 }
 function Field({ label, value, onChange, type = "text", placeholder, required, step }: { label: string; value: string; onChange: (e: React.ChangeEvent<HTMLInputElement>) => void; type?: string; placeholder?: string; required?: boolean; step?: string }) { return <div><Label>{label}</Label><Input className="mt-1" value={value} onChange={onChange} type={type} step={step ?? (type === "number" ? "any" : undefined)} placeholder={placeholder} required={required} /></div>; }
+
+function WeeklyBalanceDialog({ account, onClose, onDone }: { account: BankCashAccount | null; onClose: () => void; onDone: () => void }) {
+  const { toast } = useToast();
+  const [balanceDate, setBalanceDate] = useState("");
+  const [latestBalance, setLatestBalance] = useState("");
+  const mutation = useMutation({
+    mutationFn: () => api.updateBankCash(account!.id, {
+      entityId: account!.entityId!,
+      bankName: account!.bankName,
+      currency: account!.currency,
+      latestBalance,
+      balanceDate,
+    }),
+    onSuccess: () => {
+      toast({ title: "Weekly balance recorded", description: "The existing balance history remains unchanged." });
+      onDone();
+    },
+    onError: (error) => toast({ title: "Could not record balance", description: errText(error), variant: "destructive" }),
+  });
+  useEffect(() => {
+    if (!account) return;
+    setBalanceDate(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+    setLatestBalance("");
+  }, [account?.id]);
+  return <Dialog open={!!account} onOpenChange={open => !open && onClose()}><DialogContent className="sm:max-w-md"><DialogHeader><DialogTitle>Enter weekly balance</DialogTitle><DialogDescription>Add an explicit dated observation for this account. Earlier reconciled balances are never overwritten.</DialogDescription></DialogHeader>{account && <form className="space-y-4" onSubmit={event => { event.preventDefault(); mutation.mutate(); }}><div className="rounded-lg bg-muted/40 p-3"><p className="text-sm font-semibold">{account.bankName}</p><p className="text-xs text-muted-foreground">{account.entityName || "Unassigned"} · {account.accountNumberMasked || account.crnMasked || "Saved account"} · {account.currency}</p></div><Field label="Balance date *" value={balanceDate} onChange={event => setBalanceDate(event.target.value)} type="date" required /><Field label={`Balance (${account.currency}) *`} value={latestBalance} onChange={event => setLatestBalance(event.target.value)} type="number" step="0.01" required /><p className="text-xs text-muted-foreground">For dependable weekly reconciliation, enter a balance no more than 7 days apart.</p><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={mutation.isPending || !balanceDate || latestBalance === ""}>{mutation.isPending && <Loader2 className="mr-2 size-4 animate-spin" />}Record dated balance</Button></div></form>}</DialogContent></Dialog>;
+}
 
 function StatementDialog({
   open,
@@ -388,6 +424,7 @@ function StatementDialog({
 
         {!sessionId ? (
           <div className="space-y-5 py-2">
+            {account && !account.legacy && <div className="rounded-lg border bg-muted/40 p-3"><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Statement destination</p><p className="mt-1 text-sm font-semibold">{account.bankName}</p><p className="text-xs text-muted-foreground">{account.entityName || "Unassigned"} · {account.accountNumberMasked || account.crnMasked || "Saved account"}</p></div>}
             <div className="rounded-xl border border-dashed border-primary/40 bg-primary/5 p-7 text-center">
               <input
                 ref={fileRef}
