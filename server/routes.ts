@@ -110,7 +110,12 @@ import {
 } from "./instrument-identity";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { snapshotDateToIso } from "@shared/snapshot-date";
-import { compareDirectEquityCheckpoint } from "./direct-equity-reconciliation";
+import {
+  compareDirectEquityCheckpoint,
+  DIRECT_EQUITY_BASELINE,
+  DIRECT_EQUITY_CHECKPOINT,
+  selectProspectiveDirectEquityEvidence,
+} from "./direct-equity-reconciliation";
 import { hasFixedMoneyScale } from "@shared/fixed-money";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import {
@@ -3357,37 +3362,17 @@ export async function registerRoutes(
     const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
     const requestedId = typeof req.query.checkpointSnapshotId === "string"
       ? req.query.checkpointSnapshotId : null;
-    const checkpoint = requestedId
-      ? portfolioSnapshots.find((row) => row.id === requestedId)
-      : sortSnapshotsByStatementDate(portfolioSnapshots)
-          .find((row) => !/^manual entry$/i.test(row.sourceName || ""));
-    const checkpointDate = snapshotDateToIso(checkpoint?.asOfDate);
-    if (!checkpoint || !checkpointDate || /^manual entry$/i.test(checkpoint.sourceName || "")) {
+    const selectedEvidence = selectProspectiveDirectEquityEvidence(portfolioSnapshots, requestedId);
+    if (!selectedEvidence) {
       res.json({
         status: "UNAVAILABLE",
-        reason: "Upload a holdings statement with an explicit as-of date to create a checkpoint.",
+        reason: requestedId
+          ? "That snapshot is not a checkpoint uploaded through the prospective Direct Stocks workflow."
+          : "Upload a dated holdings statement through Occasional checkpoint to begin prospective reconciliation.",
       });
       return;
     }
-
-    const datedPrior = portfolioSnapshots
-      .map((row) => ({ row, date: snapshotDateToIso(row.asOfDate) }))
-      .filter(({ row, date }) => !!date && date! < checkpointDate && !/^manual entry$/i.test(row.sourceName || ""));
-    const priorDate = datedPrior.reduce((latest, item) =>
-      !latest || item.date! > latest ? item.date! : latest, null as string | null);
-    const priorCandidates = datedPrior.filter((item) => item.date === priorDate);
-    if (!priorDate || priorCandidates.length !== 1) {
-      res.json({
-        status: "UNAVAILABLE",
-        checkpoint: { id: checkpoint.id, asOfDate: checkpointDate, sourceName: checkpoint.sourceName },
-        reason: priorCandidates.length > 1
-          ? `More than one possible baseline exists on ${priorDate}; baseline evidence must be unambiguous.`
-          : "No supportable prior dated holdings baseline exists. Upload earlier statement evidence; trades will not be invented.",
-      });
-      return;
-    }
-
-    const baseline = priorCandidates[0].row;
+    const { baseline, baselineDate: priorDate, checkpoint, checkpointDate } = selectedEvidence;
     const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
       const [baselineSourceHoldings, checkpointSourceHoldings, allTrades, tenantEntities, identityRows] = await Promise.all([
         storage.getHoldingsBySnapshot(baseline.id, tx),
@@ -3814,6 +3799,7 @@ export async function registerRoutes(
         sourceName,
         portfolioId,
         historical,
+        evidenceKind,
         tenantId: _bodyTenantId,
       } = req.body;
       const isHistorical = historical === true;
@@ -3858,12 +3844,14 @@ export async function registerRoutes(
       }
 
       let resolvedPortfolioId = portfolioId || null;
+      let resolvedPortfolio: any = null;
       if (resolvedPortfolioId) {
         const existingPortfolio = await storage.getPortfolioForTenant(resolvedPortfolioId, tenantId);
         if (!existingPortfolio) {
           res.status(404).json({ message: "Portfolio not found" });
           return;
         }
+        resolvedPortfolio = existingPortfolio;
         if (isHistorical && existingPortfolio.type !== "DIRECT_EQUITY") {
           res.status(400).json({
             message: "Historical holdings upload is currently available only for Direct Equity portfolios.",
@@ -3875,6 +3863,7 @@ export async function registerRoutes(
         const directEquity = tenantPortfolios.find((p: any) => p.type === "DIRECT_EQUITY");
         if (directEquity) {
           resolvedPortfolioId = directEquity.id;
+          resolvedPortfolio = directEquity;
         } else {
           const newPortfolio = await storage.createPortfolio({
             name: "Direct Equity",
@@ -3883,7 +3872,25 @@ export async function registerRoutes(
             tenantId,
           });
           resolvedPortfolioId = newPortfolio.id;
+          resolvedPortfolio = newPortfolio;
         }
+      }
+      if (evidenceKind != null && (
+        evidenceKind !== DIRECT_EQUITY_CHECKPOINT ||
+        !isHistorical ||
+        resolvedPortfolio?.type !== "DIRECT_EQUITY"
+      )) {
+        res.status(400).json({
+          message: "Prospective checkpoint evidence must be a dated Direct Equity holdings statement.",
+        });
+        return;
+      }
+      if (isHistorical && resolvedPortfolio?.type === "DIRECT_EQUITY" &&
+        evidenceKind !== DIRECT_EQUITY_CHECKPOINT) {
+        res.status(400).json({
+          message: "Dated Direct Equity statements must be uploaded through the Occasional checkpoint workflow.",
+        });
+        return;
       }
 
       const resolvedRows: Array<{ h: any; entityId: string | null; needsReview: boolean }> = [];
@@ -3903,10 +3910,51 @@ export async function registerRoutes(
               "SNAPSHOT_DATE_EXISTS",
             );
           }
+          if (evidenceKind === DIRECT_EQUITY_CHECKPOINT) {
+            const datedSnapshots = existingSnapshots
+              .map((row) => ({ row, date: snapshotDateToIso(row.asOfDate) }))
+              .filter((item): item is { row: typeof existingSnapshots[number]; date: string } =>
+                !!item.date && !/^manual entry$/i.test(item.row.sourceName || ""));
+            const markedBaselines = datedSnapshots.filter(({ row }) =>
+              row.evidenceKind === DIRECT_EQUITY_BASELINE);
+            if (markedBaselines.length > 1) {
+              throw new SnapshotImportPolicyError(
+                "More than one protected Direct Stocks opening baseline exists; checkpoint import is blocked until the evidence is repaired.",
+                409,
+                "AMBIGUOUS_OPENING_BASELINE",
+              );
+            }
+            let baseline = markedBaselines[0];
+            if (!baseline) {
+              const candidates = datedSnapshots
+                .filter(({ row, date }) =>
+                  row.evidenceKind !== DIRECT_EQUITY_CHECKPOINT && date < canonicalAsOfDate)
+                .sort((a, b) => b.date.localeCompare(a.date));
+              baseline = candidates[0];
+              if (!baseline || candidates.filter((item) => item.date === baseline!.date).length !== 1) {
+                throw new SnapshotImportPolicyError(
+                  "A single earlier reconciled holdings statement is required before the first prospective checkpoint.",
+                  422,
+                  "OPENING_BASELINE_REQUIRED",
+                );
+              }
+              await tx.update(snapshots)
+                .set({ evidenceKind: DIRECT_EQUITY_BASELINE })
+                .where(eq(snapshots.id, baseline.row.id));
+            }
+            if (canonicalAsOfDate <= baseline.date) {
+              throw new SnapshotImportPolicyError(
+                `Checkpoint date must be after the protected opening baseline of ${baseline.date}.`,
+                422,
+                "CHECKPOINT_BEFORE_BASELINE",
+              );
+            }
+          }
         }
         const snapshot = await storage.createSnapshot({
           asOfDate: canonicalAsOfDate,
           sourceName: sourceName || "Excel Upload",
+          evidenceKind: evidenceKind || null,
           totalValue: totalValue || null,
           portfolioId: resolvedPortfolioId,
         }, tx);

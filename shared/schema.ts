@@ -146,6 +146,10 @@ export const snapshots = pgTable("snapshots", {
   portfolioId: varchar("portfolio_id"),
   asOfDate: text("as_of_date").notNull(),
   sourceName: text("source_name"),
+  // Null for legacy/general snapshots. Prospective Direct Stocks checkpoints
+  // are explicitly tagged so old portfolio history is never reinterpreted as
+  // evidence uploaded through the new reconciliation workflow.
+  evidenceKind: text("evidence_kind"),
   totalValue: real("total_value"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Stated period returns (%) from the PMS statement — if present, used in the

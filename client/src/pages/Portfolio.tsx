@@ -375,6 +375,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         holdings: preview.preview,
         asOfDate: canonicalDate,
         historical: uploadMode === "historical",
+        evidenceKind: isDirectEquity && uploadMode === "historical"
+          ? "DIRECT_EQUITY_CHECKPOINT"
+          : null,
         sourceName: uploadMode === "historical"
           ? `${portfolioName || "Direct Equity"} - Historical ${uploadedFileType} Snapshot`
           : portfolioName

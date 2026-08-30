@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareDirectEquityCheckpoint } from "./direct-equity-reconciliation";
+import {
+  compareDirectEquityCheckpoint,
+  DIRECT_EQUITY_BASELINE,
+  DIRECT_EQUITY_CHECKPOINT,
+  selectProspectiveDirectEquityEvidence,
+} from "./direct-equity-reconciliation";
 
 const holding = (quantity: number, extras: Record<string, unknown> = {}) => ({
   companyName: "Alpha Ltd", isin: "INE000A01001", entityId: "owner-1", quantity, ...extras,
@@ -168,4 +173,40 @@ test("rejects comparisons without an explicit earlier baseline date", () => {
     checkpointHoldings: [],
     trades: [],
   }), /explicit checkpoint/);
+});
+
+test("legacy snapshots never become prospective checkpoints", () => {
+  const legacy = [
+    { id: "old", asOfDate: "2024-03-31", sourceName: "Legacy statement", evidenceKind: null },
+    { id: "new", asOfDate: "2024-04-30", sourceName: "Legacy statement", evidenceKind: null },
+  ];
+  assert.equal(selectProspectiveDirectEquityEvidence(legacy), null);
+});
+
+test("keeps the pre-cutover statement as baseline across explicit checkpoints", () => {
+  const snapshots = [
+    { id: "baseline", asOfDate: "2024-03-31", sourceName: "Legacy statement", evidenceKind: DIRECT_EQUITY_BASELINE },
+    { id: "checkpoint-1", asOfDate: "2024-04-30", sourceName: "Checkpoint", evidenceKind: DIRECT_EQUITY_CHECKPOINT },
+    { id: "checkpoint-2", asOfDate: "2024-05-31", sourceName: "Checkpoint", evidenceKind: DIRECT_EQUITY_CHECKPOINT },
+  ];
+  const selected = selectProspectiveDirectEquityEvidence(snapshots);
+  assert.equal(selected?.baseline.id, "baseline");
+  assert.equal(selected?.checkpoint.id, "checkpoint-2");
+  assert.equal(
+    selectProspectiveDirectEquityEvidence(snapshots, "baseline"),
+    null,
+  );
+});
+
+test("later untagged and backdated checkpoint snapshots cannot move the marked baseline", () => {
+  const snapshots = [
+    { id: "baseline", asOfDate: "2024-03-31", evidenceKind: DIRECT_EQUITY_BASELINE },
+    { id: "untagged", asOfDate: "2024-04-15", evidenceKind: null },
+    { id: "backdated-checkpoint", asOfDate: "2024-04-01", evidenceKind: DIRECT_EQUITY_CHECKPOINT },
+    { id: "latest-checkpoint", asOfDate: "2024-05-31", evidenceKind: DIRECT_EQUITY_CHECKPOINT },
+  ];
+  const selected = selectProspectiveDirectEquityEvidence(snapshots);
+  assert.equal(selected?.baseline.id, "baseline");
+  assert.equal(selected?.baselineDate, "2024-03-31");
+  assert.equal(selected?.checkpoint.id, "latest-checkpoint");
 });

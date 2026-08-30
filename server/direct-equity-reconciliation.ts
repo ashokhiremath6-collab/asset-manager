@@ -30,6 +30,45 @@ export type ReconciliationTrade = {
   needsReview?: boolean;
 };
 
+export type ProspectiveSnapshot = {
+  id: string;
+  asOfDate: string;
+  sourceName?: string | null;
+  evidenceKind?: string | null;
+};
+
+export const DIRECT_EQUITY_CHECKPOINT = "DIRECT_EQUITY_CHECKPOINT";
+export const DIRECT_EQUITY_BASELINE = "DIRECT_EQUITY_BASELINE";
+
+export function selectProspectiveDirectEquityEvidence<T extends ProspectiveSnapshot>(
+  snapshots: T[],
+  requestedCheckpointId?: string | null,
+): { baseline: T; baselineDate: string; checkpoint: T; checkpointDate: string } | null {
+  const dated = snapshots
+    .map((row) => ({ row, date: snapshotDateToIso(row.asOfDate) }))
+    .filter((item): item is { row: T; date: string } =>
+      !!item.date && !/^manual entry$/i.test(item.row.sourceName || ""));
+  const checkpoints = dated
+    .filter(({ row }) => row.evidenceKind === DIRECT_EQUITY_CHECKPOINT)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const checkpoint = requestedCheckpointId
+    ? checkpoints.find(({ row }) => row.id === requestedCheckpointId)
+    : checkpoints[0];
+  if (!checkpoint) return null;
+
+  const baselineCandidates = dated
+    .filter(({ row }) => row.evidenceKind === DIRECT_EQUITY_BASELINE)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const baseline = baselineCandidates[0];
+  if (!baseline || baselineCandidates.length !== 1 || baseline.date >= checkpoint.date) return null;
+  return {
+    baseline: baseline.row,
+    baselineDate: baseline.date,
+    checkpoint: checkpoint.row,
+    checkpointDate: checkpoint.date,
+  };
+}
+
 const clean = (value: string | null | undefined) =>
   (value || "").trim().toUpperCase().replace(/\s+/g, " ");
 
