@@ -616,7 +616,7 @@ test("computePeriodCoverage marks a class with an undated account as never fully
   assert.equal(equity.fullFrom, null);
 });
 
-test("name-only holding falls back to its in-window statement value, but never a stale one", async () => {
+test("unchanged Direct Equity carries its last explicit statement value without periodic filing", async () => {
   // A statement 3 days before the boundary is as fresh as a price 3 days
   // before the boundary — a name-only row (no ISIN, no ticker) must not be
   // reported unavailable when its own statement carries the value.
@@ -637,8 +637,8 @@ test("name-only holding falls back to its in-window statement value, but never a
   assert.equal(row.startValue, 80000);
   assert.equal(row.endValue, 80000);
 
-  // The same holding with only a statement OUTSIDE the window stays failed at
-  // the portfolio level — the fallback never widens the staleness rules.
+  // Direct Stocks remains supported from its explicit baseline even when no
+  // fresh checkpoint was filed, provided no contract note changed the row.
   const stale = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],
     snapshots: [
@@ -651,7 +651,10 @@ test("name-only holding falls back to its in-window statement value, but never a
     valueHolding: async () => null,
   }));
   const staleRow = stale.investments.find((r) => r.name === "Astec Crop Care")!;
-  assert.equal(staleRow.status, "unavailable");
+  assert.equal(staleRow.status, "ok");
+  assert.equal(staleRow.startValue, 80000);
+  assert.equal(staleRow.endValue, 80000);
+  assert.equal(staleRow.gain, 0);
 });
 
 test("PMS fund split across re-import rows is one investment with unioned statements and flows", async () => {

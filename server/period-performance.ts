@@ -382,7 +382,7 @@ export async function buildPeriodPerformanceReport(
         failed.set(bkey, `${holding.companyName}: activity after the ${snapshotDate} statement lacks an exact identifier; quantity at ${boundary} cannot be reconciled`);
         continue;
       }
-      if (!exactIdentity && !snapshotIsRecent) {
+      if (portfolio.type !== "DIRECT_EQUITY" && !exactIdentity && !snapshotIsRecent) {
         failed.set(bkey, `${holding.companyName}: the ${snapshotDate} statement is older than ${maxSnapshotAgeDays} days and has no exact identifier for repricing`);
         continue;
       }
@@ -446,13 +446,13 @@ export async function buildPeriodPerformanceReport(
         if (historical) {
           value = historical.marketValue;
           valuationDate = historical.priceDate;
-        } else if (snapshotIsRecent && boundaryQuantity === holding.quantity &&
+        } else if ((snapshotIsRecent || portfolio.type === "DIRECT_EQUITY") &&
+          boundaryQuantity === holding.quantity &&
           holding.currentValue != null && Number.isFinite(holding.currentValue)) {
-          // No market price resolved (for example a name-only statement row),
-          // but the statement itself is inside the staleness window — its
-          // stated value is exactly as fresh as a price on the same date.
-          // (The snapshot-age check above guarantees the window; identities
-          // traded after the statement were already excluded.)
+          // Direct Stocks is prospective: an unchanged position carries its
+          // last explicit statement value until a contract note changes it or
+          // an occasional checkpoint supplies a new value. Repeated statement
+          // filing is not required merely because time passed.
           value = holding.currentValue;
           valuationDate = snapshotDate;
         }
