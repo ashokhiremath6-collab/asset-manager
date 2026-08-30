@@ -96,11 +96,6 @@ function previousIsoDate(date: string) {
   return value.toISOString().slice(0, 10);
 }
 
-type PmsSetupItem = {
-  id: string; name: string; manager?: string | null; entityId?: string | null;
-  entityName?: string | null; currency: string; asOfDate?: string | null; statementDates?: string[];
-};
-
 function SignedAmount({ value, currency = "INR" }: { value: number; currency?: string }) {
   const positive = value >= 0;
   return <span className={`font-mono tabular-nums ${positive ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-private>{positive ? "+" : ""}{formatCurrency(value, currency)}</span>;
@@ -122,7 +117,6 @@ export default function Dashboard() {
   const [valuationCorrectionId, setValuationCorrectionId] = useState<string | null>(null);
   const [bridgeSetupOpen, setBridgeSetupOpen] = useState(false);
   const setupStartDate = "2026-09-01";
-  const pmsEvidenceDate = "2026-07-31";
   const [bankBalanceTarget, setBankBalanceTarget] = useState<BankBridgeSetupAccount | null>(null);
   const [bankBalanceForm, setBankBalanceForm] = useState({ amount: "", balanceDate: "" });
   const { toast } = useToast();
@@ -166,11 +160,6 @@ export default function Dashboard() {
     queryFn: () => api.getBankBridgeSetup(setupOpeningDate),
     enabled: bridgeSetupOpen && !!setupOpeningDate,
   });
-  const pmsSetupQuery = useQuery<PmsSetupItem[]>({
-    queryKey: ["pms-list"],
-    queryFn: api.getPmsList,
-    enabled: bridgeSetupOpen,
-  });
   const visibleBankAccounts = useMemo(
     () => (bankSetupQuery.data || []).filter(account =>
       (!entityIds || entityIds.includes(account.entityId || ""))
@@ -179,11 +168,6 @@ export default function Dashboard() {
   );
   const missingBankAccounts = visibleBankAccounts.filter(account => !account.openingCovered);
   const coveredBankAccounts = visibleBankAccounts.filter(account => account.openingCovered);
-  const visiblePms = (pmsSetupQuery.data || []).filter(item =>
-    (!entityIds || entityIds.includes(item.entityId || ""))
-    && (item.entityId != null || includeUnassigned));
-  const coveredPms = visiblePms.filter(item => (item.statementDates || []).includes(pmsEvidenceDate));
-  const missingPms = visiblePms.filter(item => !(item.statementDates || []).includes(pmsEvidenceDate));
   const bankOpeningMutation = useMutation({
     mutationFn: () => api.createBankOpeningBalance(bankBalanceTarget!.id, {
       openingDate: setupOpeningDate,
@@ -271,7 +255,7 @@ export default function Dashboard() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Complete bridge setup</h3><p className="text-xs text-muted-foreground">Bridge starts {formatAssetDate(setupStartDate)}. Opening evidence must be dated {formatAssetDate(setupOpeningDate)}.</p></div><Badge variant="secondary">Fixed opening boundary</Badge></div>
       <div className="space-y-4">
         <div><p className="text-sm font-semibold">1. Bank balances</p>{!bankInputsAvailable && <p className="mt-1 text-[10px] text-muted-foreground">31 August balances can be entered from 31 August onward.</p>}<div className="mt-2 space-y-2">{bankSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingBankAccounts.length ? missingBankAccounts.map(account => <div key={account.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{account.boundaryBalance ? `Latest: ${formatAssetDate(account.boundaryBalance.balanceDate)}` : "No eligible balance"} · needs {formatAssetDate(setupOpeningDate)}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={!bankInputsAvailable} onClick={() => { setBankBalanceTarget(account); setBankBalanceForm({ amount: "", balanceDate: setupOpeningDate }); }}>Enter balance</Button><Link href={bankInputsAvailable ? `/bank-cash?upload=${encodeURIComponent(account.id)}` : "#"}><Button size="sm" disabled={!bankInputsAvailable}>Upload</Button></Link></div></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visibleBankAccounts.length ? "All bank accounts are covered." : "No bank accounts yet."}</p>}</div></div>
-        <div><p className="text-sm font-semibold">2. Monthly PMS statements</p><p className="mt-1 text-[10px] text-muted-foreground">Amber means the 31 July statement is still needed.</p><div className="mt-2 space-y-2">{pmsSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingPms.length ? missingPms.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{item.asOfDate ? `Latest: ${formatAssetDate(item.asOfDate)}` : "No statement"} · needs {formatAssetDate(pmsEvidenceDate)}</p></div><Link href={`/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(pmsEvidenceDate)}`}><Button size="sm">Upload statement</Button></Link></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visiblePms.length ? "All PMS mandates are covered." : "No PMS mandates are available yet."}</p>}</div></div>
+        <div className="rounded-lg border p-3"><p className="text-sm font-semibold">2. Monthly PMS statements</p><p className="mt-1 text-xs text-muted-foreground">Upload statements permanently from each mandate on the PMS page. Reconciliation automatically uses the latest monthly statement available on or before its boundary.</p><Link href="/pms"><Button className="mt-3" size="sm" variant="outline"><FileUp className="mr-1.5 size-3.5" />Manage PMS statements</Button></Link></div>
       </div>
     </section>
   ) : null;
@@ -486,12 +470,8 @@ export default function Dashboard() {
                   )}
                 </div>
                 <div className="rounded-lg border p-3" data-testid="section-pms-setup">
-                  <div className="flex items-center gap-2"><span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">2</span><div className="flex-1"><p className="text-sm font-semibold">Monthly PMS statements</p><p className="text-[11px] text-muted-foreground">Upload each mandate’s 31 July statement—the latest monthly evidence available for the 1 September bridge start.</p></div><Badge variant={missingPms.length ? "outline" : "secondary"}>{coveredPms.length}/{visiblePms.length} ready</Badge></div>
-                  {pmsSetupQuery.isLoading ? <Skeleton className="mt-3 h-16 w-full" /> : visiblePms.length === 0 ? <p className="mt-3 text-xs text-muted-foreground">No PMS mandates are available in this entity view.</p> : <div className="mt-3 space-y-2">
-                    <p className="text-[10px] text-muted-foreground">Amber rows still need their 31 July statement.</p>
-                    {missingPms.map(item => <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-semibold">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-amber-800">{item.asOfDate ? `Latest statement: ${formatAssetDate(item.asOfDate)}` : "No statement recorded"} · Needed: {formatAssetDate(pmsEvidenceDate)}</p></div><Link href={`/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(pmsEvidenceDate)}`}><Button size="sm"><FileUp className="mr-1.5 size-3.5" />Upload statement</Button></Link></div>)}
-                    {coveredPms.length > 0 && <details className="rounded-lg border bg-muted/20 px-3 py-2"><summary className="cursor-pointer text-xs font-medium text-emerald-700"><Check className="mr-1.5 inline size-3.5" />Already covered ({coveredPms.length})</summary><div className="mt-2 space-y-1">{coveredPms.map(item => <div key={item.id} className="flex justify-between text-[11px]"><span>{item.name}</span><span className="text-muted-foreground">{formatAssetDate(item.asOfDate!)}</span></div>)}</div></details>}
-                  </div>}
+                  <div className="flex items-center gap-2"><span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">2</span><div className="flex-1"><p className="text-sm font-semibold">Monthly PMS statements</p><p className="text-[11px] text-muted-foreground">Statements are maintained monthly on the PMS page. Reconciliation automatically uses the latest available statement on or before each boundary.</p></div></div>
+                  <Link href="/pms"><Button className="mt-3" size="sm" variant="outline"><FileUp className="mr-1.5 size-3.5" />Manage monthly statements</Button></Link>
                 </div>
                 <aside className="flex flex-wrap gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"><span className="font-semibold">Later:</span><span>Equity identity exceptions</span><span>·</span><span>LRS identifiers & currencies</span><span>·</span><span>Non-market valuations</span></aside>
               </div>

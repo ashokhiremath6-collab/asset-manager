@@ -558,6 +558,7 @@ export default function PMS() {
                 gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
                 entityName: pms.entityName || null,
+                rowActions: [{ label: "Upload statement", onClick: () => setStatementPms(pms) }],
                 detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."
@@ -658,7 +659,7 @@ export default function PMS() {
                             onClick={e => { e.stopPropagation(); setStatementPms(pms); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
                             data-testid={`button-import-statement-pms-${pms.id}`}
-                            title="Import statement"
+                            title="Upload monthly statement"
                           >
                             <Upload className="size-3.5" />
                           </button>
