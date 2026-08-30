@@ -34,7 +34,7 @@ before(async () => {
   }).returning();
   entityId = entity.id;
   const [p] = await db.insert(portfolios).values({
-    name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR", userId, tenantId,
+    name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR", userId, tenantId, entityId,
   }).returning();
   portfolioId = p.id;
   const [s] = await db.insert(snapshots).values({
@@ -60,7 +60,7 @@ after(async () => {
 /** Insert a holding into the seed (baseline) snapshot. */
 const seedHolding = () =>
   db.insert(equityHoldings).values({
-    snapshotId, companyName: `${TAG} Alpha Ltd`, ticker: "ALPHA",
+    snapshotId, entityId, companyName: `${TAG} Alpha Ltd`, ticker: "ALPHA",
     isin: "INE001A01036", exchange: "NSE", series: "EQ",
     quantity: 100, avgCost: 50, purchaseValue: 5000,
     marketPrice: 60, currentValue: 6000, purchaseDate: "2024-03-15", irr: 12.5,
@@ -72,7 +72,7 @@ const runImport = (trades: any[]) =>
       tenantId, userId, broker: "TestBroker", noteNumber: nextNote(),
       tradeDate: "2026-08-10",
       portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
-      entityName: null, trades,
+      entityId, entityName: null, trades,
     }));
 
 /**
@@ -146,6 +146,34 @@ test("BUY clones snapshot and updates cloned holding with weighted-avg cost; see
   const ledger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].portfolioId, portfolioId);
+});
+
+test("rejects an unowned Direct Equity import before it can apply holdings", async () => {
+  await wipe();
+  await seedHolding();
+  await assert.rejects(
+    withTenantDbContext(userId, tenantId, (tx) =>
+      applyContractNoteImportToPortfolio(tx as any, {
+        tenantId, userId, broker: "TestBroker", noteNumber: nextNote(), tradeDate: "2026-08-10",
+        portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
+        entityName: null,
+        trades: [{
+          name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036",
+          exchange: "NSE", series: "EQ", action: "BUY", quantity: 1, price: 60, netAmount: 60,
+        }],
+      })),
+    (error: any) => {
+      assert.equal(error.statusCode, 422);
+      assert.equal(error.code, "OWNER_REQUIRED");
+      assert.match(error.message, /requires an owner/i);
+      return true;
+    },
+  );
+  assert.equal((await holdings())[0].quantity, 100, "owner rejection leaves holdings untouched");
+  assert.equal(
+    (await db.select().from(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId))).length,
+    0,
+  );
 });
 
 test("BUY of a new stock creates a holding; SELL full-exit removes it; undo restores (append-only)", async () => {
@@ -496,14 +524,14 @@ test("reversal preserves the import snapshot and adds an empty reversal snapshot
   await wipe();
   // Fresh portfolio with NO snapshot at all.
   const [p2] = await db.insert(portfolios).values({
-    name: `${TAG} Fresh DE`, type: "DIRECT_EQUITY", currency: "INR", userId, tenantId,
+    name: `${TAG} Fresh DE`, type: "DIRECT_EQUITY", currency: "INR", userId, tenantId, entityId,
   }).returning();
   try {
     const { noteImportId } = await withTenantDbContext(userId, tenantId, (tx) =>
       applyContractNoteImportToPortfolio(tx as any, {
         tenantId, userId, broker: "TestBroker", noteNumber: nextNote(), tradeDate: "2026-08-10",
         portfolio: { id: p2.id, name: p2.name, type: "DIRECT_EQUITY", currency: "INR" },
-        entityName: null,
+        entityId, entityName: null,
         trades: [{ name: `${TAG} Gamma Ltd`, symbol: "GAMMA", action: "BUY", quantity: 10, price: 100, netAmount: 1002 }],
       }));
     assert.equal((await db.select().from(snapshots).where(eq(snapshots.portfolioId, p2.id))).length, 1);
@@ -538,7 +566,7 @@ test("duplicate note content is rejected (409) for portfolio imports", async () 
     applyContractNoteImportToPortfolio(tx as any, {
       tenantId, userId, broker: "TestBroker", noteNumber: note, tradeDate: "2026-08-10",
       portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
-      entityName: null,
+      entityId, entityName: null,
       trades: [{ name: `${TAG} Alpha Ltd`, symbol: "ALPHA", isin: "INE001A01036", exchange: "NSE", series: "EQ", action: "BUY", quantity: 1, price: 60, netAmount: 60 }],
     }));
   await run();
@@ -554,7 +582,7 @@ test("re-importing the same note after undo is allowed (reversal present but ori
     applyContractNoteImportToPortfolio(tx as any, {
       tenantId, userId, broker: "TestBroker", noteNumber, tradeDate: "2026-08-10",
       portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
-      entityName: null, trades,
+      entityId, entityName: null, trades,
     }));
   const first = await run();
   await withTenantDbContext(userId, tenantId, (tx) =>

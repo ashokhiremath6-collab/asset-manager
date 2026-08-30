@@ -3389,10 +3389,11 @@ export async function registerRoutes(
 
     const baseline = priorCandidates[0].row;
     const data = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
-      const [baselineSourceHoldings, checkpointSourceHoldings, allTrades, identityRows] = await Promise.all([
+      const [baselineSourceHoldings, checkpointSourceHoldings, allTrades, tenantEntities, identityRows] = await Promise.all([
         storage.getHoldingsBySnapshot(baseline.id, tx),
         storage.getHoldingsBySnapshot(checkpoint.id, tx),
         storage.getTradeTransactions(tenantId, tx),
+        storage.getEntities(undefined, tenantId, tx),
         tx.select().from(instrumentIdentityResolutions).where(and(
           eq(instrumentIdentityResolutions.tenantId, tenantId),
           eq(instrumentIdentityResolutions.assetClass, "DIRECT_EQUITY"),
@@ -3410,8 +3411,15 @@ export async function registerRoutes(
         checkpointHoldings,
         trades: allTrades.filter((trade) => trade.portfolioId === portfolio.id),
         identityRows,
+        tenantEntities,
       };
     });
+    // Ownership is authoritative by entityId.  Statement and ledger rows do
+    // not store a denormalized owner name, so hydrate it for presentation only.
+    const entityNameById = new Map(data.tenantEntities.map((entity: any) => [entity.id, entity.name]));
+    const withOwnerName = (row: any) => row.entityId
+      ? { ...row, entityName: entityNameById.get(row.entityId) || row.entityName || null }
+      : row;
     // An identity missing from an evidence row is usable only after the user
     // has explicitly confirmed the account-scoped mapping. Never infer it
     // merely from a normalized company name.
@@ -3437,9 +3445,9 @@ export async function registerRoutes(
       baselineSnapshotId: baseline.id,
       baselineDate: priorDate,
       checkpointDate,
-      baselineHoldings: data.baselineHoldings.map((row) => withExplicitIdentity(row, row.companyName)),
-      checkpointHoldings: data.checkpointHoldings.map((row) => withExplicitIdentity(row, row.companyName)),
-      trades: data.trades.map((row) => withExplicitIdentity(row, row.name)),
+      baselineHoldings: data.baselineHoldings.map((row) => withExplicitIdentity(withOwnerName(row), row.companyName)),
+      checkpointHoldings: data.checkpointHoldings.map((row) => withExplicitIdentity(withOwnerName(row), row.companyName)),
+      trades: data.trades.map((row) => withExplicitIdentity(withOwnerName(row), row.name)),
       fallbackEntityId: portfolio.entityId,
     });
     res.json({
@@ -7565,6 +7573,7 @@ export async function registerRoutes(
         tradeDate: sifZ.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         bucket: sifZ.enum(["PROMOTER", "IIFL"]).optional(),
         portfolioId: sifZ.string().trim().min(1).max(100).optional(),
+        entityId: sifZ.string().uuid().nullish(),
         entityName: sifZ.string().trim().max(200).nullish(),
         selectedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).min(1).max(1000),
         reviewedRowIds: sifZ.array(sifZ.string().regex(/^[a-f0-9]{64}$/i)).max(1000).default([]),
@@ -7578,7 +7587,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Invalid import payload", errors: parsed.error.flatten() });
       }
       const {
-        parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityName,
+        parseSessionId, noteNumber, tradeDate, bucket, portfolioId, entityId, entityName,
         selectedRowIds, reviewedRowIds, holdingLinks,
       } = parsed.data;
       console.info(
@@ -7671,17 +7680,33 @@ export async function registerRoutes(
       const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
       if (effectiveTradeDate > todayIsoIst) return res.status(400).json({ message: "Trade date cannot be in the future" });
 
+      const tenantEntities = await storage.getEntities(undefined, tenantId);
       let authoritativeEntityName: string | null = null;
-      if (entityName) {
-        const tenantEntities = await storage.getEntities(undefined, tenantId);
+      let authoritativeEntityId: string | null = null;
+      if (entityId) {
+        const selectedEntity = tenantEntities.find((entity) => entity.id === entityId);
+        if (!selectedEntity) {
+          return res.status(portfolioId ? 422 : 400).json({
+            message: portfolioId
+              ? "The Direct Equity import owner does not resolve to an entity in this workspace."
+              : "The selected owner is not an entity in this workspace.",
+            code: portfolioId ? "OWNER_REQUIRED" : "ENTITY_REVIEW_REQUIRED",
+          });
+        }
+        authoritativeEntityId = selectedEntity.id;
+        authoritativeEntityName = selectedEntity.name;
+      } else if (entityName) {
         const uniqueEntityName = findUniqueContractNoteEntityName(entityName, tenantEntities);
         if (!uniqueEntityName || uniqueEntityName !== entityName) {
-          return res.status(400).json({
-            message: "The selected family member is not one unique exact entity in this workspace.",
-            code: "ENTITY_REVIEW_REQUIRED",
+          return res.status(portfolioId ? 422 : 400).json({
+            message: portfolioId
+              ? "The Direct Equity import owner does not resolve uniquely to an entity in this workspace."
+              : "The selected family member is not one unique exact entity in this workspace.",
+            code: portfolioId ? "OWNER_REQUIRED" : "ENTITY_REVIEW_REQUIRED",
           });
         }
         authoritativeEntityName = uniqueEntityName;
+        authoritativeEntityId = tenantEntities.find((entity) => entity.name === uniqueEntityName)?.id || null;
       }
       const { applyContractNoteImport, applyContractNoteImportToPortfolio } = await import("./contractNotes");
       const sourceMeta = {
@@ -7707,10 +7732,31 @@ export async function registerRoutes(
         const portfolio = await storage.getPortfolio(portfolioId);
         if (!portfolio || portfolio.tenantId !== tenantId) return res.status(404).json({ message: "Portfolio not found" });
         if (portfolio.type !== "DIRECT_EQUITY") return res.status(400).json({ message: "Contract notes can only be applied to direct equity portfolios" });
+        // A source client name is never an owner by itself. It is considered
+        // only through the conservative one-to-one resolver.
+        if (!authoritativeEntityId && session.result.clientName) {
+          const resolvedName = findUniqueContractNoteEntityName(session.result.clientName, tenantEntities);
+          const resolvedEntity = resolvedName
+            ? tenantEntities.find((entity) => entity.name === resolvedName)
+            : undefined;
+          authoritativeEntityId = resolvedEntity?.id || null;
+          authoritativeEntityName = resolvedEntity?.name || null;
+        }
+        if (!authoritativeEntityId && portfolio.entityId) {
+          const portfolioOwner = tenantEntities.find((entity) => entity.id === portfolio.entityId);
+          authoritativeEntityId = portfolioOwner?.id || null;
+          authoritativeEntityName = portfolioOwner?.name || null;
+        }
+        if (!authoritativeEntityId) {
+          return res.status(422).json({
+            message: "A Direct Equity contract-note import requires an owner that resolves uniquely to a tenant entity. Select an owner before importing.",
+            code: "OWNER_REQUIRED",
+          });
+        }
         outcome = await withTenantDbContext(userId, tenantId, (tx) =>
           applyContractNoteImportToPortfolio(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
-            portfolio, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
+            portfolio, entityId: authoritativeEntityId, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
             legacyHoldingLinks: Object.fromEntries(
               holdingLinks.map((link) => [link.rowId, link.holdingId]),
             ),

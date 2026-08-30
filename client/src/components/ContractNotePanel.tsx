@@ -209,7 +209,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const [selected, setSelected] = useState<boolean[]>([]);
   const [noteNumber, setNoteNumber] = useState("");
   const [tradeDate, setTradeDate] = useState("");
-  const [entityName, setEntityName] = useState("");
+  const [entityId, setEntityId] = useState("");
   const [holdingLinkRequest, setHoldingLinkRequest] = useState<HoldingLinkRequest | null>(null);
   const [holdingLinks, setHoldingLinks] = useState<Record<string, string>>({});
   const entitySelectionTouched = useRef(false);
@@ -223,7 +223,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
     setFileName(file.name);
     setParsing(true);
     setParsed(null);
-    setEntityName("");
+    setEntityId("");
     setHoldingLinkRequest(null);
     setHoldingLinks({});
     entitySelectionTouched.current = false;
@@ -273,10 +273,13 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   }, [initialFile]);
 
   useEffect(() => {
-    if (!parsed?.clientName || entityName || entitySelectionTouched.current) return;
+    if (!parsed?.clientName || entityId || entitySelectionTouched.current) return;
     const matchedEntityName = findUniqueContractNoteEntityName(parsed.clientName, entities);
-    if (matchedEntityName) setEntityName(matchedEntityName);
-  }, [entities, entityName, parsed?.clientName]);
+    const matchedEntity = matchedEntityName
+      ? entities.find((entity) => entity.name === matchedEntityName)
+      : undefined;
+    if (matchedEntity) setEntityId(matchedEntity.id);
+  }, [entities, entityId, parsed?.clientName]);
 
   const chosen = parsed ? parsed.trades.filter((_, i) => selected[i]) : [];
   const chosenRowIds = new Set(chosen.map((trade) => trade.rowId));
@@ -294,6 +297,10 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       toast({ title: "Missing details", description: "Please fill the note number and trade date (DD-MM-YY).", variant: "destructive" });
       return;
     }
+    if ("portfolioId" in target && !entityId) {
+      toast({ title: "Owner required", description: "Select the owner for this Direct Equity import.", variant: "destructive" });
+      return;
+    }
     setImporting(true);
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
@@ -307,7 +314,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           noteNumber: noteNumber.trim(),
           tradeDate: canonicalTradeDate,
           ...("bucket" in target ? { bucket: target.bucket } : { portfolioId: target.portfolioId }),
-          entityName: entityName || null,
+          entityId: entityId || null,
           selectedRowIds: chosen.map((trade) => trade.rowId),
           reviewedRowIds: chosen
             .filter((trade) =>
@@ -420,20 +427,20 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Family member (optional)</Label>
+              <Label>{"portfolioId" in target ? "Owner" : "Family member (optional)"}</Label>
               <Select
-                value={entityName || "__none__"}
+                value={entityId || "__none__"}
                 onValueChange={(v) => {
                   entitySelectionTouched.current = true;
-                  setEntityName(v === "__none__" ? "" : v);
+                  setEntityId(v === "__none__" ? "" : v);
                   setHoldingLinkRequest(null);
                   setHoldingLinks({});
                 }}
               >
                 <SelectTrigger data-testid="select-entity"><SelectValue placeholder="Select" /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">Not specified</SelectItem>
-                  {entities.map((e) => <SelectItem key={e.id} value={e.name}>{e.name}</SelectItem>)}
+                  {"bucket" in target && <SelectItem value="__none__">Not specified</SelectItem>}
+                  {entities.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -575,7 +582,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           </div>
           <Button
             onClick={handleImport}
-            disabled={importing || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0}
+            disabled={importing || chosen.length === 0 || unresolvedHoldingLinkRows.length > 0 || ("portfolioId" in target && !entityId)}
             className="w-full"
             data-testid="button-confirm-contract-note"
           >

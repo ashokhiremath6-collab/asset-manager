@@ -69,6 +69,31 @@ test("reports quantity and safely priced valuation differences separately", () =
   assert.equal(result.valuationDifferences[0].valueDifference, -50);
 });
 
+test("retains hydrated owner names and reports missing ownership separately from security identity", () => {
+  const hydrated = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [holding(10, { entityName: "Ashok Hiremath" })],
+    checkpointHoldings: [holding(9, { entityName: "Ashok Hiremath" })],
+    trades: [],
+  });
+  assert.equal(hydrated.discrepancies[0].entityId, "owner-1");
+  assert.equal(hydrated.discrepancies[0].entityName, "Ashok Hiremath");
+  assert.deepEqual(hydrated.unresolvedOwnership, []);
+
+  const missingOwner = compareDirectEquityCheckpoint({
+    baselineSnapshotId: "base",
+    baselineDate: "2024-03-31",
+    checkpointDate: "2024-04-30",
+    baselineHoldings: [{ companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
+    checkpointHoldings: [{ companyName: "Alpha", isin: "INE000A01001", quantity: 10 }],
+    trades: [],
+  });
+  assert.equal(missingOwner.unresolvedEvidence.length, 0);
+  assert.equal(missingOwner.unresolvedOwnership.length, 2);
+});
+
 test("a valuation difference is a discrepancy even when quantities reconcile", () => {
   const result = compareDirectEquityCheckpoint({
     baselineSnapshotId: "base",

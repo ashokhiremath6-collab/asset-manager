@@ -433,7 +433,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     : filteredHoldings;
   const directPortfolioCards = Array.from(
     (consolidatedHoldings || []).reduce((groups: Map<string, any>, holding: any) => {
-      const label = holding.scopeLabel || holding.entityName || "Unassigned";
+      const label = holding.scopeLabel || holding.entityName || (holding.entityId ? "Owner unavailable" : "Owner unassigned");
       const current = groups.get(label) || {
         label,
         holdings: 0,
@@ -594,11 +594,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 : "Checking dated statement and ledger evidence.")}
             </CardDescription>
           </CardHeader>
-          {!!(reconciliation?.discrepancies?.length || reconciliation?.valuationDifferences?.length || reconciliation?.unresolvedEvidence?.length) && (
+          {!!(reconciliation?.discrepancies?.length || reconciliation?.valuationDifferences?.length || reconciliation?.unresolvedEvidence?.length || reconciliation?.unresolvedOwnership?.length) && (
             <CardContent className="space-y-2">
               {reconciliation.discrepancies.slice(0, 8).map((row: any) => (
                 <div key={row.key} className="flex flex-wrap justify-between gap-2 rounded-md border p-2 text-sm">
-                  <span>{row.name} <span className="text-muted-foreground">· {row.entityName || "Unassigned"} · {row.identifier}</span></span>
+                  <span>{row.name} <span className="text-muted-foreground">· {row.entityId ? row.entityName || "Owner unavailable" : "Owner unassigned"} · {row.identifier}</span></span>
                   <span className="font-mono">expected {formatNumberOnly(row.expectedQuantity)} · statement {formatNumberOnly(row.actualQuantity)} · Δ {formatNumberOnly(row.quantityDifference)}</span>
                 </div>
               ))}
@@ -609,7 +609,10 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 </div>
               ))}
               {!!reconciliation?.unresolvedEvidence?.length && (
-                <p className="text-xs text-muted-foreground">Evidence needed: {reconciliation.unresolvedEvidence.length} row{reconciliation.unresolvedEvidence.length === 1 ? "" : "s"} lack an ISIN, ticker, or confirmed explicit mapping.</p>
+                <p className="text-xs text-muted-foreground">Evidence needed: {reconciliation.unresolvedEvidence.length} row{reconciliation.unresolvedEvidence.length === 1 ? "" : "s"} lack authoritative security identity (an ISIN, ticker, or confirmed explicit mapping).</p>
+              )}
+              {!!reconciliation?.unresolvedOwnership?.length && (
+                <p className="text-xs text-muted-foreground">Ownership warning: {reconciliation.unresolvedOwnership.length} row{reconciliation.unresolvedOwnership.length === 1 ? "" : "s"} have no owner entity ID.</p>
               )}
             </CardContent>
           )}

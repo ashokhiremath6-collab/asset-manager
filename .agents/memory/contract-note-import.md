@@ -57,11 +57,11 @@ A mirrored BUY/SELL summary total may be corrected to a one-sided note only when
 
 **How to apply:** Source-bind every trade ID with identifier boundaries (including validated collapsed time+ID PDF tokens), preserve original summary values and proof metadata, and reject duplicate rows or any unproven/contradictory evidence.
 
-Parsed client names may preselect ownership only through one unique case/whitespace-normalized exact entity match.
+Parsed client names may preselect ownership only through one unique case/whitespace-normalized exact entity match. Direct Equity imports must have a canonical tenant entity before application.
 
-**Why:** Broker casing should not leave a known owner blank, but fuzzy or ambiguous owner matching can mutate the wrong family member's holdings.
+**Why:** Broker casing should not leave a known owner blank, but fuzzy or ambiguous owner matching can mutate the wrong family member's holdings. Allowing an unowned import creates mixed-owner duplicate ledgers when the same note is later re-imported with an owner.
 
-**How to apply:** Use the workspace entity's canonical name, revalidate it server-side, and leave unmatched or ambiguous names unassigned for explicit selection.
+**How to apply:** Use the workspace entity's canonical ID and name, revalidate both server-side, and require explicit selection when a Direct Equity client name is unmatched or ambiguous. Never apply that import with a null owner.
 
 Large imports must batch independent database writes and bound advisory-lock waits.
 

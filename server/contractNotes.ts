@@ -682,12 +682,13 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   noteNumber: string;
   tradeDate: string;
   portfolio: { id: string; name: string; type: string; entityId?: string | null; currency?: string | null };
+  entityId?: string | null;
   entityName?: string | null;
   trades: ContractNoteTrade[];
   sourceMeta?: ImportSourceMeta;
   legacyHoldingLinks?: Record<string, string>;
 }): Promise<{ noteImportId: string; results: any[]; duplicatesSkipped: number }> {
-  const { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityName, trades } = args;
+  const { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityId, entityName, trades } = args;
   const sourceMeta = args.sourceMeta ?? {};
   const fingerprintDate = sourceMeta.identityDate || tradeDate;
 
@@ -779,13 +780,19 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   // Resolve entity.
   const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
   const entityById = new Map(tenantEntities.map((e: any) => [e.id, e.name]));
-  const selectedEntity = entityName
+  const selectedEntity = entityId
+    ? tenantEntities.find((e: any) => e.id === entityId)
+    : entityName
     ? tenantEntities.find((e: any) => e.name === entityName)
     : portfolio.entityId
       ? tenantEntities.find((e: any) => e.id === portfolio.entityId)
       : undefined;
-  if (entityName && !selectedEntity) {
-    throw httpError(`Unknown family member "${entityName}".`, 400);
+  if (!selectedEntity) {
+    throw httpError(
+      "A Direct Equity contract-note import requires an owner that resolves uniquely to a tenant entity.",
+      422,
+      { code: "OWNER_REQUIRED" },
+    );
   }
 
   const findHolding = makePortfolioHoldingFinder(held, selectedEntity, entityById);

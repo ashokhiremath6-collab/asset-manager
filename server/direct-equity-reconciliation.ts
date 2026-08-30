@@ -189,6 +189,18 @@ export function compareDirectEquityCheckpoint(input: {
       valueDifference: Number(row.currentValue) - expectedValueAtCheckpointPrice,
     }];
   }).filter((row) => Math.abs(row.valueDifference) > 0.01);
+  // Keep ownership diagnostics distinct from evidence identity diagnostics:
+  // an entityId is the authoritative ownership reference, while ISIN/ticker
+  // establish a security identity.
+  const unresolvedOwnership = [
+    ...input.baselineHoldings,
+    ...input.checkpointHoldings,
+    ...input.trades,
+  ].flatMap((row) => row.entityId ? [] : [{
+    id: row.id || "unknown",
+    name: "companyName" in row ? row.companyName : row.name,
+    kind: "companyName" in row ? "HOLDING" as const : "TRADE" as const,
+  }]);
 
   return {
     status: invalidTradeIds.length || unresolvedEvidence.length
@@ -201,5 +213,6 @@ export function compareDirectEquityCheckpoint(input: {
     discrepancies,
     valuationDifferences,
     unresolvedEvidence,
+    unresolvedOwnership,
   } as const;
 }
