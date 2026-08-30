@@ -53,4 +53,4 @@
 - [Destructive action menus](destructive-action-menus.md) — hide row-level delete actions inside a consistent three-dot menu; never show standalone trash buttons.
 - [Dated valuation evidence](dated-valuation-evidence.md) — historical boundaries are append-only observations; never prefill from current value; attach segment flows and use fixed-point math.
 - [Reconciliation identity evidence](reconciliation-identity-evidence.md) — exact aliases are account-scoped and conflict-preserving; accepted market prices retain provider date, key, and native currency.
-- [Prospective bridge cutover](prospective-bridge-cutover.md) — bridge starts 1 Sep 2026; opening evidence is dated 31 Aug, with exact attached monthly PMS statements.
+- [Prospective bridge cutover](prospective-bridge-cutover.md) — bridge starts 1 Sep 2026; banks use 31 Aug, while lagged PMS setup uses attached 31 Jul statements.

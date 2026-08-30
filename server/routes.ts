@@ -1535,7 +1535,6 @@ function registerBankCashRoutes(app: Express) {
   app.get("/api/bank-cash", async (req, res) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     const userId = (req.user as any).id;
-    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     res.json(await withBankCashTenantDbContext(userId, tenantId, (tx) => bankAccountSummaries(tenantId, true, tx)));
   });
   app.get("/api/bank-cash/bridge-setup", async (req, res) => {
@@ -1545,6 +1544,7 @@ function registerBankCashRoutes(app: Express) {
       return res.status(400).json({ message: "openingDate must be a valid date" });
     }
     const userId = (req.user as any).id;
+    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const result = await withBankCashTenantDbContext(userId, tenantId, async (tx) => {
       const accounts = await bankAccountSummaries(tenantId, false, tx);
       const balances = await tx.select().from(bankCashBalances)
