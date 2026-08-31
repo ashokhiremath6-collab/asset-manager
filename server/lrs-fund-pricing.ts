@@ -2,7 +2,14 @@ import type { InstrumentIdentityResolution } from "@shared/schema";
 import { normalizedInstrumentAlias } from "./instrument-identity";
 
 type PortfolioLike = { id: string; name?: string | null; currency?: string | null };
-type HoldingLike = { companyName?: string | null; currency?: string | null };
+type HoldingLike = {
+  id?: string | null;
+  companyName?: string | null;
+  currency?: string | null;
+  isin?: string | null;
+  accountId?: string | null;
+  rawRowJson?: unknown;
+};
 type QuoteLike = { price: number; currency: string | null; marketDate?: string | null };
 
 export function isInternationalFundPortfolioName(name: string | null | undefined): boolean {
@@ -20,31 +27,85 @@ export function requiredInternationalFundFxSymbols(
     .map((currency) => `${currency}INR=X`)));
 }
 
+function exactHoldingIsin(holding: HoldingLike): string | null {
+  const raw = holding.rawRowJson && typeof holding.rawRowJson === "object"
+    ? holding.rawRowJson as Record<string, unknown>
+    : {};
+  const value = holding.isin ?? raw.isin ?? raw.ISIN;
+  const isin = typeof value === "string" ? value.trim().toUpperCase() : "";
+  return /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) ? isin : null;
+}
+
+export function internationalFundMappingScope(
+  portfolio: PortfolioLike,
+  holding: HoldingLike,
+): string {
+  const isin = exactHoldingIsin(holding);
+  if (isin) return `${portfolio.id}:isin:${isin}`;
+  const alias = normalizedInstrumentAlias(holding.companyName || "");
+  const account = normalizedInstrumentAlias(holding.accountId || "");
+  const currency = (holding.currency || portfolio.currency || "INR").toUpperCase();
+  return account
+    ? `${portfolio.id}:account:${account}:alias:${alias}:${currency}`
+    : `${portfolio.id}:alias:${alias}:${currency}`;
+}
+
 export function findInternationalFundMapping(
   portfolio: PortfolioLike,
   holding: HoldingLike,
   mappings: Map<string, InstrumentIdentityResolution>,
+  siblingHoldings: HoldingLike[] = [holding],
 ): InstrumentIdentityResolution | null {
   const sourceCurrency = (holding.currency || portfolio.currency || "INR").toUpperCase();
   if (!isInternationalFundPortfolioName(portfolio.name)) return null;
-  const key = [
+  const hasExactIdentity = !!exactHoldingIsin(holding) || !!normalizedInstrumentAlias(holding.accountId || "");
+  if (!hasExactIdentity) {
+    const scope = internationalFundMappingScope(portfolio, holding);
+    const matchingIdentifierlessRows = siblingHoldings.filter((candidate) =>
+      !exactHoldingIsin(candidate)
+      && !normalizedInstrumentAlias(candidate.accountId || "")
+      && internationalFundMappingScope(portfolio, candidate) === scope
+    );
+    if (matchingIdentifierlessRows.length !== 1) return null;
+  }
+  const stableKey = [
     "FOREIGN_STOCKS",
-    portfolio.id,
+    internationalFundMappingScope(portfolio, holding),
     normalizedInstrumentAlias(holding.companyName || ""),
     sourceCurrency,
   ].join("\u0000");
-  const mapping = mappings.get(key);
+  const mapping = mappings.get(stableKey)
+    || (exactHoldingIsin(holding)
+      ? Array.from(mappings.values()).find((candidate) =>
+          candidate.assetClass === "FOREIGN_STOCKS"
+          && candidate.sourceScope === internationalFundMappingScope(portfolio, holding)
+          && candidate.currency === sourceCurrency)
+      : null);
   const metadata = mapping?.evidenceMetadata as Record<string, unknown> | null;
   if (
     !mapping
     || mapping.status !== "CONFIRMED"
     || mapping.resolutionSource !== "USER_CONFIRMED"
     || metadata?.instrumentKind !== "INTERNATIONAL_FUND"
-    || metadata?.provider !== "YAHOO"
+    || !["YAHOO", "FT_FUNDS"].includes(String(metadata?.provider || ""))
     || !mapping.ticker
     || !/^[A-Z]{3}$/.test(String(metadata.nativeCurrency || ""))
   ) return null;
   return mapping;
+}
+
+export function isInternationalFundPriceDateFresh(
+  marketDate: string | null | undefined,
+  options: { now?: number; maxAgeMs?: number; maxFutureMs?: number } = {},
+): boolean {
+  if (!marketDate) return false;
+  const dateMs = Date.parse(marketDate);
+  const now = options.now ?? Date.now();
+  const maxAgeMs = options.maxAgeMs ?? 4 * 24 * 60 * 60 * 1000;
+  const maxFutureMs = options.maxFutureMs ?? 36 * 60 * 60 * 1000;
+  return Number.isFinite(dateMs)
+    && now - dateMs <= maxAgeMs
+    && dateMs - now <= maxFutureMs;
 }
 
 export function computeInternationalFundLivePrice(
@@ -55,16 +116,12 @@ export function computeInternationalFundLivePrice(
 ): { nativePrice: number; convertedPrice: number; nativeCurrency: string; priceDate: string | null } | null {
   const metadata = mapping.evidenceMetadata as Record<string, unknown>;
   const nativeCurrency = String(metadata.nativeCurrency || "").toUpperCase();
-  const priceDateMs = quote?.marketDate ? Date.parse(quote.marketDate) : Number.NaN;
-  const now = options.now ?? Date.now();
-  const maxAgeMs = options.maxAgeMs ?? 4 * 24 * 60 * 60 * 1000;
   if (
     !quote
     || !Number.isFinite(quote.price)
     || quote.price <= 0
     || quote.currency !== nativeCurrency
-    || !Number.isFinite(priceDateMs)
-    || now - priceDateMs > maxAgeMs
+    || !isInternationalFundPriceDateFresh(quote.marketDate, options)
     || !Number.isFinite(conversionRate)
     || conversionRate <= 0
   ) return null;

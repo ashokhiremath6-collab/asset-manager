@@ -118,7 +118,10 @@ export default function ForeignStocks() {
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
-      priceDate: h.priceDate ?? h.asOfDate ?? null,
+      priceDate: h.livePriced ? (h.priceDate ?? null) : null,
+      priceEvidenceLabel: h.livePriced
+        ? `${h.priceSource || "Daily price"}${h.priceDate ? ` · ${formatAssetDate(h.priceDate)}` : ""}`
+        : `Statement price · ${formatAssetDate(h.asOfDate)}`,
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
@@ -194,13 +197,15 @@ export default function ForeignStocks() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           portfolioId: holding.portfolioId,
+          holdingId: holding.id,
           holdingName: holding.name,
           sourceCurrency: holding.currency,
           providerSymbol: result.symbol,
+          provider: result.provider || "YAHOO",
           nativeCurrency: result.currency,
           providerDisplayName: result.name,
           exchange: result.exchange || null,
-          isin: holding.rawRowJson?.ISIN || null,
+          isin: result.isin || null,
         }),
       });
       const body = await res.json();
@@ -560,11 +565,12 @@ export default function ForeignStocks() {
             {fundSearchResults.length > 0 ? (
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1" data-testid="list-lrs-fund-results">
                 {fundSearchResults.map((result: any) => {
-                  const selected = selectedFundResult?.symbol === result.symbol;
+                  const selected = selectedFundResult?.symbol === result.symbol
+                    && selectedFundResult?.provider === result.provider;
                   return (
                     <button
                       type="button"
-                      key={result.symbol}
+                      key={`${result.provider || "YAHOO"}:${result.symbol}`}
                       onClick={() => setSelectedFundResult(result)}
                       className={`w-full rounded-md border p-3 text-left transition-colors ${
                         selected ? "border-primary bg-primary/5" : "hover:bg-muted/40"
@@ -573,7 +579,9 @@ export default function ForeignStocks() {
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="text-sm font-medium">{result.name}</p>
-                          <p className="mt-1 text-xs text-muted-foreground">{result.symbol} · {result.exchange || "Yahoo"}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {result.symbol} · {result.exchange || (result.provider === "FT_FUNDS" ? "FT Funds" : "Yahoo")}
+                          </p>
                         </div>
                         <Badge variant={selected ? "default" : "outline"}>{result.currency}</Badge>
                       </div>
@@ -583,7 +591,7 @@ export default function ForeignStocks() {
               </div>
             ) : (
               <p className="py-5 text-center text-sm text-muted-foreground">
-                Search Yahoo for the exact mutual-fund share class or ETF.
+                Search by the exact fund and share-class name. Results include the ISIN and native currency where available.
               </p>
             )}
           </div>

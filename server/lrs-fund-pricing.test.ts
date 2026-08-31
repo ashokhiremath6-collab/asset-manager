@@ -4,6 +4,8 @@ import type { InstrumentIdentityResolution } from "@shared/schema";
 import {
   computeInternationalFundLivePrice,
   findInternationalFundMapping,
+  internationalFundMappingScope,
+  isInternationalFundPriceDateFresh,
   isInternationalFundPortfolioName,
   requiredInternationalFundFxSymbols,
 } from "./lrs-fund-pricing";
@@ -52,20 +54,75 @@ test("every native, statement, and portfolio FX leg is registered once", () => {
   );
 });
 
-test("international fund mapping requires the exact account, alias, and statement currency", () => {
+test("legacy name-scoped mappings cannot price international funds", () => {
   const map = new Map([[
     ["FOREIGN_STOCKS", "portfolio-1", "EXACT FUND A USD ACC", "INR"].join("\u0000"),
     mapping,
   ]]);
   assert.equal(findInternationalFundMapping(
     { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
-    { companyName: " Exact  Fund A USD Acc ", currency: "INR" },
+    { id: "holding-1", companyName: " Exact  Fund A USD Acc ", currency: "INR" },
     map,
-  )?.ticker, "EXACT.L");
+  ), null);
+});
+
+test("a mapping survives a new snapshot row when its exact ISIN is unchanged", () => {
+  const stableScope = "portfolio-1:isin:LU0123456789";
+  const stableMapping = { ...mapping, sourceScope: stableScope, ticker: "EXACT-STABLE.L" } as InstrumentIdentityResolution;
+  const map = new Map([
+    [["FOREIGN_STOCKS", "portfolio-1", "EXACT FUND A USD ACC", "INR"].join("\u0000"), mapping],
+    [["FOREIGN_STOCKS", stableScope, "EXACT FUND A USD ACC", "INR"].join("\u0000"), stableMapping],
+  ]);
   assert.equal(findInternationalFundMapping(
-    { id: "another-portfolio", name: "LRS – Mutual Funds", currency: "INR" },
-    { companyName: "Exact Fund A USD Acc", currency: "INR" },
+    { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
+    { id: "new-snapshot-holding", companyName: "Exact Fund A USD Acc", currency: "INR", isin: "LU0123456789" },
     map,
+  )?.ticker, "EXACT-STABLE.L");
+  assert.equal(findInternationalFundMapping(
+    { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
+    { id: "renamed-row", companyName: "Fund A renamed by distributor", currency: "INR", isin: "LU0123456789" },
+    map,
+  )?.ticker, "EXACT-STABLE.L");
+  assert.equal(findInternationalFundMapping(
+    { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
+    { id: "changed-share-class", companyName: "Exact Fund A USD Acc", currency: "INR", isin: "LU9999999999" },
+    map,
+  ), null);
+});
+
+test("fund mapping scope uses durable exact identifiers before a confirmed alias", () => {
+  assert.equal(internationalFundMappingScope(
+    { id: "p1", currency: "INR" },
+    { companyName: "Fund A", currency: "INR", rawRowJson: { ISIN: "lu0123456789" } },
+  ), "p1:isin:LU0123456789");
+  assert.equal(internationalFundMappingScope(
+    { id: "p1", currency: "INR" },
+    { companyName: "Fund A", currency: "INR", accountId: " DBS 123 " },
+  ), "p1:account:DBS 123:alias:FUND A:INR");
+});
+
+test("a later duplicate identifier-less row disables an alias-only mapping for both rows", () => {
+  const aliasScope = "portfolio-1:alias:EXACT FUND A USD ACC:INR";
+  const aliasMapping = { ...mapping, sourceScope: aliasScope } as InstrumentIdentityResolution;
+  const map = new Map([[
+    ["FOREIGN_STOCKS", aliasScope, "EXACT FUND A USD ACC", "INR"].join("\u0000"),
+    aliasMapping,
+  ]]);
+  const duplicates = [
+    { id: "new-1", companyName: "Exact Fund A USD Acc", currency: "INR" },
+    { id: "new-2", companyName: "Exact Fund A USD Acc", currency: "INR" },
+  ];
+  assert.equal(findInternationalFundMapping(
+    { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
+    duplicates[0],
+    map,
+    duplicates,
+  ), null);
+  assert.equal(findInternationalFundMapping(
+    { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" },
+    duplicates[1],
+    map,
+    duplicates,
   ), null);
 });
 
@@ -110,4 +167,12 @@ test("missing, stale-provider fallback inputs, and wrong currencies do not produ
   assert.equal(computeInternationalFundLivePrice(mapping, { price: 12.5, currency: "USD", marketDate: "2026-08-31" }, 0, options), null);
   assert.equal(computeInternationalFundLivePrice(mapping, { price: 12.5, currency: "USD" }, 83.25, options), null);
   assert.equal(computeInternationalFundLivePrice(mapping, { price: 12.5, currency: "USD", marketDate: "2026-08-20" }, 83.25, options), null);
+});
+
+test("fund price dates reject impossible, stale, and materially future observations", () => {
+  const now = Date.parse("2026-08-31T12:00:00Z");
+  assert.equal(isInternationalFundPriceDateFresh("2026-08-28", { now }), true);
+  assert.equal(isInternationalFundPriceDateFresh("2026-08-20", { now }), false);
+  assert.equal(isInternationalFundPriceDateFresh("2026-09-03", { now }), false);
+  assert.equal(isInternationalFundPriceDateFresh("not-a-date", { now }), false);
 });

@@ -14,4 +14,8 @@ description: Rules for daily persisted market-data refreshes and statement-value
 
 **Rule:** International mutual funds in LRS require a user-confirmed exact share-class mapping. Their native-currency price and every FX conversion leg must each have fresh dated provider evidence; otherwise preserve the statement value. Never route listed foreign stocks or ETFs through this fund mapping path.
 **Why:** Name guessing can select the wrong share class, while missing or stale FX can make a correct native NAV materially wrong after conversion. Listed securities already have a separate working Yahoo close-price path.
-**How to apply:** Fund search may contact the provider only during the explicit mapping action. Routine views read persisted fund and FX observations, apply snapshot-residual deltas consistently, and expose mapping/source/date/fallback state.
+**How to apply:** Fund search may contact the provider only during the explicit mapping action. Use ISIN+native currency from the broader FT/Morningstar catalog where Yahoo lacks offshore funds. If a statement supplies an ISIN, never treat the client echo or a same-currency Yahoo result as provider verification.
+
+**Rule:** Fund mappings must survive statement replacement without crossing share classes: scope by statement ISIN first, otherwise account+confirmed alias, otherwise a uniquely resolvable confirmed alias. Re-check alias uniqueness on every latest-snapshot read.
+**Why:** Snapshot holding IDs are ephemeral, while portfolio-wide name keys can apply one NAV to a second same-named share class introduced later.
+**How to apply:** A changed ISIN never inherits a mapping. Identifier-less duplicate aliases disable live pricing for every ambiguous row and visibly preserve statement values. Routine views read persisted fund and FX observations, apply snapshot-residual deltas consistently, and expose mapping/source/date/fallback state.

@@ -1287,7 +1287,7 @@ export const instrumentPriceObservations = pgTable("instrument_price_observation
     t.currency,
     t.observationDate,
   ),
-  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI')`),
+  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI','FT_FUNDS')`),
   check("instrument_price_date_check", sql`${t.observationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
   check("instrument_price_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
   check("instrument_price_positive_check", sql`${t.unitPrice} > 0`),
