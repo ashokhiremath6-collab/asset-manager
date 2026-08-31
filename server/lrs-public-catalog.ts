@@ -17,7 +17,7 @@ export type LrsFundResearch = {
   suggestedQuery?: string;
   evidenceDetails?: string;
   exact?: {
-    provider: "YAHOO";
+    provider: "YAHOO" | "FT_FUNDS";
     symbol: string;
     nativeCurrency: string;
     isin: string;
@@ -81,7 +81,17 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["NINETY ONE GSF GLOBAL GOLD FUND"],
-    message: "The public fund has multiple currency and accumulation/distribution classes; the statement omits the exact class.",
+    message: "DBS evidence identifies the USD Accumulating A share class (ISIN LU0345780281).",
+    suggestedQuery: "LU0345780281",
+    evidenceDetails: "ISIN LU0345780281 · USD · Accumulating (A)",
+    exact: {
+      provider: "FT_FUNDS",
+      symbol: "LU0345780281:USD",
+      nativeCurrency: "USD",
+      isin: "LU0345780281",
+      name: "Ninety One Global Strategy Fund - Global Gold Fund A Acc USD",
+      evidenceUrl: "https://ninetyone.com/en/international/funds-strategies/funds/global-gold-a-acc-usd-lu0345780281",
+    },
   },
   {
     aliases: ["PICTET CH PRECIOUS METALS FUND – PHYSICAL GOLD", "PICTET CH PRECIOUS METALS FUND - PHYSICAL GOLD"],
@@ -89,7 +99,17 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["POLAR CAPITAL ARTIFICIAL INTELLIGENCE FUND"],
-    message: "Public sources show several USD/EUR/GBP I, R and S classes; the statement omits the exact class.",
+    message: "DBS evidence identifies the USD Accumulating RX share class (ISIN IE0003BWGFN3).",
+    suggestedQuery: "IE0003BWGFN3",
+    evidenceDetails: "ISIN IE0003BWGFN3 · USD · Accumulating (RX)",
+    exact: {
+      provider: "YAHOO",
+      symbol: "0P0001UCFV",
+      nativeCurrency: "USD",
+      isin: "IE0003BWGFN3",
+      name: "Polar Capital Funds PLC - Artificial Intelligence Fund RX Acc",
+      evidenceUrl: "https://www.polarcapital.co.uk/uk/professional/Funds/Artificial-Intelligence-Fund/",
+    },
   },
 ];
 

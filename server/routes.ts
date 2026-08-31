@@ -3732,7 +3732,8 @@ export async function registerRoutes(
         });
 
         const listedSymbols = new Set<string>();
-        const fundSymbols = new Set<string>();
+        const fundYahooSymbols = new Set<string>();
+        const fundFtSymbols = new Set<string>();
         for (const { p, h, security } of autoMatches.values()) {
           if (!security) continue;
           listedSymbols.add(security.symbol);
@@ -3744,16 +3745,28 @@ export async function registerRoutes(
         }
         for (const { p, h, research } of autoFundMatches.values()) {
           if (!research.exact) continue;
-          fundSymbols.add(research.exact.symbol);
+          if (research.exact.provider === "FT_FUNDS") fundFtSymbols.add(research.exact.symbol);
+          else fundYahooSymbols.add(research.exact.symbol);
           for (const fxSymbol of requiredInternationalFundFxSymbols(
             research.exact.nativeCurrency,
             (h.currency || p.currency || "INR").toUpperCase(),
             (p.currency || "INR").toUpperCase(),
-          )) fundSymbols.add(fxSymbol);
+          )) fundYahooSymbols.add(fxSymbol);
         }
         for (const symbol of listedSymbols) await registerLrsListedSymbol(symbol);
-        for (const symbol of fundSymbols) await registerLrsFundSymbol(symbol);
-        const fetched = await fetchClosingQuotes(Array.from(new Set([...listedSymbols, ...fundSymbols])));
+        for (const symbol of fundYahooSymbols) await registerLrsFundSymbol(symbol);
+        for (const symbol of fundFtSymbols) await registerFtFundKey(symbol);
+        const fetched = await fetchClosingQuotes(Array.from(new Set([...listedSymbols, ...fundYahooSymbols])));
+        for (const symbol of fundFtSymbols) {
+          const quote = await fetchFtFundQuote(symbol);
+          if (quote) {
+            fetched[symbol] = {
+              price: quote.price,
+              currency: quote.currency,
+              marketDate: quote.marketDate,
+            };
+          }
+        }
         const fetchedEntries = Object.entries(fetched);
         if (fetchedEntries.length > 0) {
           for (const [symbol, quote] of fetchedEntries) liveQuoteCache.set(symbol, { ...quote, ts: Date.now() });

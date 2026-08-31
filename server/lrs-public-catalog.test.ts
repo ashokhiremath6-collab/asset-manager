@@ -37,5 +37,9 @@ test("fund research distinguishes one exact public class from genuine ambiguity"
   assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.exact?.isin, "SG9999003826");
   assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.exact?.symbol, "0P00006O9U.SI");
   assert.match(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.evidenceDetails || "", /Monthly cash payout/);
+  assert.equal(findLrsFundResearch("Polar Capital Artificial Intelligence Fund")?.exact?.symbol, "0P0001UCFV");
+  assert.equal(findLrsFundResearch("Polar Capital Artificial Intelligence Fund")?.exact?.isin, "IE0003BWGFN3");
+  assert.equal(findLrsFundResearch("Ninety One GSF Global Gold Fund")?.exact?.symbol, "LU0345780281:USD");
+  assert.equal(findLrsFundResearch("Ninety One GSF Global Gold Fund")?.exact?.provider, "FT_FUNDS");
   assert.match(findLrsFundResearch("BGF World Technology Fund- A2")?.message || "", /LU0171310443/);
 });
