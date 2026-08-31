@@ -56,3 +56,4 @@
 - [Reconciliation identity evidence](reconciliation-identity-evidence.md) — exact aliases are account-scoped and conflict-preserving; accepted market prices retain provider date, key, and native currency.
 - [Prospective bridge cutover](prospective-bridge-cutover.md) — bridge starts 1 Sep 2026; banks use 31 Aug, while lagged PMS setup uses attached 31 Jul statements.
 - [Permanent operating surfaces](permanent-operating-surfaces.md) — recurring bank/PMS inputs belong on their asset pages; reconciliation consumes evidence and links back without duplicating forms.
+- [Fund NAV date freshness](fund-nav-date-freshness.md) — date-only NAV observations age from the end of their market day so weekends do not cause false statement fallbacks.

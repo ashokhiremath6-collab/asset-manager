@@ -108,7 +108,9 @@ export function isInternationalFundPriceDateFresh(
   options: { now?: number; maxAgeMs?: number; maxFutureMs?: number } = {},
 ): boolean {
   if (!marketDate) return false;
-  const dateMs = Date.parse(marketDate);
+  const dateMs = /^\d{4}-\d{2}-\d{2}$/.test(marketDate)
+    ? Date.parse(`${marketDate}T23:59:59.999Z`)
+    : Date.parse(marketDate);
   const now = options.now ?? Date.now();
   const maxAgeMs = options.maxAgeMs ?? 4 * 24 * 60 * 60 * 1000;
   const maxFutureMs = options.maxFutureMs ?? 36 * 60 * 60 * 1000;

@@ -199,6 +199,7 @@ test("missing, stale-provider fallback inputs, and wrong currencies do not produ
 test("fund price dates reject impossible, stale, and materially future observations", () => {
   const now = Date.parse("2026-08-31T12:00:00Z");
   assert.equal(isInternationalFundPriceDateFresh("2026-08-28", { now }), true);
+  assert.equal(isInternationalFundPriceDateFresh("2026-08-27", { now }), true);
   assert.equal(isInternationalFundPriceDateFresh("2026-08-20", { now }), false);
   assert.equal(isInternationalFundPriceDateFresh("2026-09-03", { now }), false);
   assert.equal(isInternationalFundPriceDateFresh("not-a-date", { now }), false);
