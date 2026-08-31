@@ -74,6 +74,31 @@ test("account fallback remains paired with the confirmed alias so one account ca
   }, map), null);
 });
 
+test("account-scoped QQQ and VWRA resolutions stay exact to their source accounts", () => {
+  const portfolio = { id: "p1", name: "LRS – Stocks", currency: "INR" };
+  const resolved = (name: string, account: string, ticker: string, exchange: string) => ({
+    ...mapping,
+    sourceScope: `p1:listed:account:${account}:alias:${name}:INR`,
+    aliasKey: name,
+    ticker,
+    exchange,
+  }) as InstrumentIdentityResolution;
+  const qqq = resolved("QQQ", "DBS", "QQQ", "NASDAQ");
+  const vwra = resolved("VWRA", "HSBC", "VWRA.L", "LSE");
+  const map = new Map([qqq, vwra].map((row) => [[
+    "FOREIGN_STOCKS", row.sourceScope, row.aliasKey, "INR",
+  ].join("\u0000"), row]));
+  assert.equal(findListedSecurityMapping(portfolio, {
+    companyName: "QQQ", accountId: "DBS", currency: "INR",
+  }, map)?.ticker, "QQQ");
+  assert.equal(findListedSecurityMapping(portfolio, {
+    companyName: "VWRA", accountId: "HSBC", currency: "INR",
+  }, map)?.ticker, "VWRA.L");
+  assert.equal(findListedSecurityMapping(portfolio, {
+    companyName: "QQQ", accountId: "HSBC", currency: "INR",
+  }, map), null);
+});
+
 test("mutual-fund portfolios and ambiguous alias-only rows cannot use stock mappings", () => {
   const aliasMapping = {
     ...mapping, sourceScope: "p1:listed:alias:ACME:INR", aliasKey: "ACME",

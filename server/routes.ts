@@ -94,6 +94,8 @@ import {
 } from "./gains-statement";
 import {
   buildBoundaryValuation,
+  historicalHoldingValue,
+  historicalResolvedLrsHoldingValue,
   type BoundaryValuation,
   type EntityScope,
 } from "./historical-gains-valuation";
@@ -128,6 +130,7 @@ import {
   type ListedSecurityType,
 } from "./lrs-listed-pricing";
 import { enrichLrsHoldingIdentity } from "./lrs-performance-identity";
+import { periodLrsMapping, resolveLrsHoldingForPeriod } from "./lrs-period-valuation";
 import { classifyLrsRow, lrsReviewCandidateKey } from "./lrs-row-classifier";
 import { findExactLrsPublicSecurity, findLrsFundResearch } from "./lrs-public-catalog";
 import {
@@ -8146,6 +8149,7 @@ export async function registerRoutes(
         return { cashEventRows, improvementRows, valuationRows, identityRows };
       });
       const dbData = { ...baseData, ...ledgerData };
+      const periodIdentityMap = identityResolutionMap(dbData.identityRows);
 
       const validEntityIds = new Set(dbData.entities.map((entity) => entity.id));
       if (rawEntityIds?.some((id) => !validEntityIds.has(id))) {
@@ -8194,15 +8198,33 @@ export async function registerRoutes(
             : null;
           const holdings = dbData.holdings.get(snapshotId) || [];
           if (!portfolio) return holdings;
-          return holdings.map((holding) => portfolio.type === "FOREIGN_STOCKS"
-            ? enrichLrsHoldingIdentity(
+          if (portfolio.type === "FOREIGN_STOCKS") {
+            return holdings.map((holding) => {
+              const enriched = enrichLrsHoldingIdentity(
                 tenantId,
                 portfolio,
                 holding,
                 periodIdentityMap,
                 holdings,
-              )
-            : enrichHoldingIdentity(portfolio, holding, periodIdentityMap));
+              );
+              return resolveLrsHoldingForPeriod(
+                portfolio,
+                enriched,
+                periodIdentityMap,
+                holdings,
+              );
+            });
+          }
+          return holdings.map((holding) => enrichHoldingIdentity(portfolio, holding, periodIdentityMap));
+        },
+        valueHolding: async (portfolio, holding, requestedDate) => {
+          if (portfolio.type === "FOREIGN_STOCKS") {
+            const mapping = periodLrsMapping(holding);
+            if (mapping) {
+              return historicalResolvedLrsHoldingValue(portfolio, holding, mapping, requestedDate);
+            }
+          }
+          return historicalHoldingValue(portfolio, holding, requestedDate);
         },
         tradeTransactions: dbData.txns.map((txn): PeriodTradeTxn => ({
           ...txn,

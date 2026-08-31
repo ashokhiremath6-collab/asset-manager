@@ -3,6 +3,7 @@ import { fetchNavHistory, getAmfiNavByIsin } from "./mf-data";
 import { toYahooTicker } from "./financial-data";
 import { db } from "./db";
 import { instrumentPriceObservations } from "@shared/schema";
+import type { InstrumentIdentityResolution } from "@shared/schema";
 import { and, desc, eq, gte, lte } from "drizzle-orm";
 import {
   addDaysIso,
@@ -126,7 +127,7 @@ const priceCache = new Map<string, HistoricalHoldingValue | null>();
 const schemeCodeCache = new Map<string, string | null>();
 
 async function storedUnitPrice(
-  provider: "YAHOO" | "AMFI",
+  provider: "YAHOO" | "AMFI" | "FT_FUNDS",
   providerInstrumentKey: string,
   expectedCurrency: string,
   boundaryDate: string,
@@ -146,6 +147,27 @@ async function storedUnitPrice(
   };
 }
 
+async function storedFxRate(
+  fromCurrency: string,
+  toCurrency: string,
+  boundaryDate: string,
+): Promise<number | null> {
+  const from = fromCurrency.toUpperCase();
+  const to = toCurrency.toUpperCase();
+  if (from === to) return 1;
+  const direct = await storedUnitPrice("YAHOO", `${from}${to}=X`, to, boundaryDate).catch(() => null);
+  if (direct?.marketValue && direct.marketValue > 0) return direct.marketValue;
+  const inverse = await storedUnitPrice("YAHOO", `${to}${from}=X`, from, boundaryDate).catch(() => null);
+  if (inverse?.marketValue && inverse.marketValue > 0) return 1 / inverse.marketValue;
+  if (from !== "INR" && to !== "INR") {
+    const [fromInr, toInr] = await Promise.all([
+      storedFxRate(from, "INR", boundaryDate),
+      storedFxRate(to, "INR", boundaryDate),
+    ]);
+    if (fromInr && toInr) return fromInr / toInr;
+  }
+  return null;
+}
 async function persistAcceptedUnitPrice(input: {
   provider: "YAHOO" | "AMFI";
   providerInstrumentKey: string;
@@ -825,5 +847,41 @@ export async function buildBoundaryValuation(options: {
     warnings: Array.from(warnings),
     complete: Object.values(totals).length > 0 &&
       Object.values(totals).every((total) => total.complete),
+  };
+}
+
+/**
+ * Values a safely resolved LRS holding using only persisted dated observations.
+ * The mapping resolver is intentionally kept outside this function so account
+ * scope, classifier eligibility, and exact-public provenance remain centralized
+ * in the live LRS pricing resolvers.
+ */
+export async function historicalResolvedLrsHoldingValue(
+  portfolio: GainsPortfolio,
+  holding: GainsHolding,
+  mapping: InstrumentIdentityResolution,
+  boundaryDate: string,
+): Promise<HistoricalHoldingValue | null> {
+  if (!(holding.quantity > 0)) return null;
+  const metadata = mapping.evidenceMetadata as Record<string, unknown> | null;
+  const provider = String(metadata?.provider || "");
+  const providerInstrumentKey = String(metadata?.providerInstrumentKey || mapping.ticker || "").trim();
+  const nativeCurrency = String(metadata?.nativeCurrency || "").toUpperCase();
+  const targetCurrency = currencyOf(portfolio, holding);
+  if (
+    !["YAHOO", "FT_FUNDS"].includes(provider)
+    || !providerInstrumentKey
+    || !/^[A-Z]{3}$/.test(nativeCurrency)
+  ) return null;
+  const [unitPrice, fxRate] = await Promise.all([
+    storedUnitPrice(provider as "YAHOO" | "FT_FUNDS", providerInstrumentKey, nativeCurrency, boundaryDate)
+      .catch(() => null),
+    storedFxRate(nativeCurrency, targetCurrency, boundaryDate),
+  ]);
+  if (!unitPrice || fxRate == null || !(fxRate > 0)) return null;
+  return {
+    marketValue: unitPrice.marketValue * holding.quantity * fxRate,
+    priceDate: unitPrice.priceDate,
+    source: unitPrice.source,
   };
 }

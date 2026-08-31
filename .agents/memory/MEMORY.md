@@ -43,6 +43,7 @@
 - [Dev auth session cookie](dev-auth-session-cookie.md) — session cookie is secure-only; browser/curl auth checks must use the https dev domain, http://127.0.0.1 silently drops the session.
 - [Published database roles](published-database-roles.md) — custom PostgreSQL roles may not exist after publish; RLS helpers must safely support the non-bypass production role.
 - [RLS after schema sync](rls-after-schema-sync.md) — db:push can remove table policies; always run db:rls afterward and do not schema-push again before tenant tests.
+- [Named check constraint drift](named-check-constraint-drift.md) — db:push may leave an existing named CHECK unchanged even when its Drizzle definition changes; verify the live constraint.
 - [Production Google account links](production-google-account-links.md) — Google login depends on email values in production users; development email links are not copied by publishing.
 - [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.
 - [Real estate legal vault](real-estate-legal-vault.md) — seller-linked legal files require direct tenant IDs, forced RLS, and database-enforced parent/seller consistency.

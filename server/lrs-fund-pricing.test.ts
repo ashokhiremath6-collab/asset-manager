@@ -172,6 +172,35 @@ test("only curated exact public fund evidence may use an automatic resolution", 
   )?.ticker, "0P00017J97");
 });
 
+test("account-scoped Amova mapping cannot be reused by another account", () => {
+  const sourceScope = "portfolio-1:account:DBS:alias:AMOVA GLOBAL MULTI ASSET FUND:INR";
+  const amova = {
+    ...mapping,
+    sourceScope,
+    aliasKey: "AMOVA GLOBAL MULTI ASSET FUND",
+    ticker: "LU0000000001:USD",
+    resolutionSource: "AUTO_EXACT",
+    evidenceMetadata: {
+      instrumentKind: "INTERNATIONAL_FUND",
+      provider: "FT_FUNDS",
+      providerInstrumentKey: "LU0000000001:USD",
+      nativeCurrency: "USD",
+      exactPublicEvidence: true,
+    },
+  } as InstrumentIdentityResolution;
+  const map = new Map([[
+    ["FOREIGN_STOCKS", sourceScope, amova.aliasKey, "INR"].join("\u0000"),
+    amova,
+  ]]);
+  const portfolio = { id: "portfolio-1", name: "LRS – Mutual Funds", currency: "INR" };
+  assert.equal(findInternationalFundMapping(portfolio, {
+    companyName: "Amova Global Multi Asset Fund", accountId: "DBS", currency: "INR",
+  }, map)?.ticker, "LU0000000001:USD");
+  assert.equal(findInternationalFundMapping(portfolio, {
+    companyName: "Amova Global Multi Asset Fund", accountId: "HSBC", currency: "INR",
+  }, map), null);
+});
+
 test("native price conversion is explicit and keeps provider date", () => {
   assert.deepEqual(computeInternationalFundLivePrice(
     mapping,
