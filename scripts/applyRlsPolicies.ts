@@ -41,10 +41,12 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
-    // Safely upgrade the legacy portfolio-child PMS flow table before RLS is
-    // enabled. No rows are deleted or merged: identical tranches remain
-    // distinct, while every old row receives direct tenant/fund ownership.
-    await client.query(`
+    // Backfill newly added nullable ownership columns before RLS is enabled.
+    // Keep the physical columns nullable: Replit Publish adds columns before
+    // this backfill runs, so making them NOT NULL in the development database
+    // would generate a destructive production migration for a populated table.
+    // Consistency triggers below reject null ownership on every new row.
+    const pmsBackfill = await client.query(`
       UPDATE pms_cash_flows flow
       SET tenant_id = portfolio.tenant_id,
           entity_id = portfolio.entity_id,
@@ -62,13 +64,17 @@ async function apply() {
         AND (flow.tenant_id IS NULL OR flow.fund_group_key IS NULL
           OR flow.type IN ('INVESTMENT', 'DISTRIBUTION'))
     `);
-    await client.query(`ALTER TABLE pms_cash_flows ALTER COLUMN tenant_id SET NOT NULL`);
-    await client.query(`ALTER TABLE pms_cash_flows ALTER COLUMN fund_group_key SET NOT NULL`);
-    await client.query(`ALTER TABLE pms_cash_flows DROP CONSTRAINT IF EXISTS pms_flows_type_check`);
-    await client.query(`
-      ALTER TABLE pms_cash_flows ADD CONSTRAINT pms_flows_type_check
-      CHECK (type IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT'))
+    const unmappedPmsFlows = await client.query(`
+      SELECT count(*)::integer AS count
+      FROM pms_cash_flows
+      WHERE tenant_id IS NULL OR fund_group_key IS NULL
     `);
+    if (Number(unmappedPmsFlows.rows[0]?.count ?? 0) > 0) {
+      throw new Error(
+        `PMS ledger ownership backfill left ${unmappedPmsFlows.rows[0].count} unmapped row(s); refusing to enable tenant RLS`,
+      );
+    }
+    console.log(`[rls] PMS ledger ownership backfilled: ${pmsBackfill.rowCount ?? 0} row(s)`);
 
     // Every MF snapshot writer participates in one tenant-scoped transaction
     // lock, including older code paths that do not explicitly call a lock
@@ -725,6 +731,12 @@ async function apply() {
         END IF;
 
         IF TG_TABLE_NAME = 'pms_cash_flows' THEN
+          IF NEW.tenant_id IS NULL OR NEW.portfolio_id IS NULL OR NEW.fund_group_key IS NULL THEN
+            RAISE EXCEPTION 'PMS flow tenant, portfolio, and fund group are required' USING ERRCODE = '23502';
+          END IF;
+          IF NEW.type NOT IN ('CONTRIBUTION', 'WITHDRAWAL', 'CAPITAL_DISTRIBUTION', 'TAX_PAYMENT') THEN
+            RAISE EXCEPTION 'PMS flow type must use a normalized ledger event type' USING ERRCODE = '23514';
+          END IF;
           IF NOT EXISTS (
             SELECT 1 FROM portfolios
             WHERE id = NEW.portfolio_id

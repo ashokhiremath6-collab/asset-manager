@@ -705,11 +705,13 @@ export type InsertMfPerformanceCheckpoint = z.infer<typeof insertMfPerformanceCh
 // retained as the source account while fund grouping is name+entity based.
 export const pmsCashFlows = pgTable("pms_cash_flows", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  // Nullable in the declarative model so drizzle-kit can add the column to a
-  // populated legacy table; applyRlsPolicies backfills then enforces NOT NULL.
+  // Nullable in the declarative model so Publish can add the column to a
+  // populated legacy table; the backfill plus insert trigger enforce ownership.
   tenantId: varchar("tenant_id").references(() => tenants.id, { onDelete: "cascade" }),
   entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
-  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "restrict" }),
+  // Preserve the legacy FK action so publish can evolve this populated table
+  // in place. Runtime portfolio deletion remains guarded by ledger immutability.
+  portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
   fundGroupKey: text("fund_group_key"),
   date: text("date").notNull(),
   amount: real("amount").notNull(),
@@ -733,8 +735,8 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   uniqueIndex("uq_pms_flows_evidence")
     .on(t.tenantId, sql`coalesce(${t.entityId}, '')`, t.fundGroupKey, t.evidenceIdentity)
     .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.evidenceIdentity} IS NOT NULL`),
-  // Legacy spellings are accepted only during deployment backfill; the RLS
-  // installer replaces this with the strict normalized constraint.
+  // Legacy spellings are accepted only so deployment can backfill old rows;
+  // the insert trigger rejects them for all new ledger events.
   check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION')`),
   check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
   check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),

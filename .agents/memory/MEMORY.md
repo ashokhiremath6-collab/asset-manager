@@ -58,3 +58,4 @@
 - [Prospective bridge cutover](prospective-bridge-cutover.md) — 25 Aug 2026 is the authorized displayed-value baseline; purchase history stays intact and future activity is prospective.
 - [Permanent operating surfaces](permanent-operating-surfaces.md) — recurring bank/PMS inputs belong on their asset pages; reconciliation consumes evidence and links back without duplicating forms.
 - [Fund NAV date freshness](fund-nav-date-freshness.md) — date-only NAV observations age from the end of their market day so weekends do not cause false statement fallbacks.
+- [Publish backfill ordering](publish-backfill-order.md) — physical dev nullability drives Publish SQL; populated-table ownership columns must stay nullable until production backfill.
