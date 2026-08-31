@@ -11,3 +11,7 @@ description: Rules for daily persisted market-data refreshes and statement-value
 **Rule:** apply a quote only when its `currency` matches the portfolio's display currency (missing quote currency defaults to INR — NSE/BSE quotes omit-safe). See `usableQuotePrice` in server/routes.ts.
 **Why:** Yahoo returns native exchange currency; a USD quote applied to an INR-configured portfolio misvalues the holding and the dashboard's FX conversion compounds it.
 **How to apply:** New portfolio views must read persisted data only, preserve the currency guard, keep stored statement values as fallback, label cached/mixed/statement valuation sources, and never add module-load or request-time provider warmups.
+
+**Rule:** International mutual funds in LRS require a user-confirmed exact share-class mapping. Their native-currency price and every FX conversion leg must each have fresh dated provider evidence; otherwise preserve the statement value. Never route listed foreign stocks or ETFs through this fund mapping path.
+**Why:** Name guessing can select the wrong share class, while missing or stale FX can make a correct native NAV materially wrong after conversion. Listed securities already have a separate working Yahoo close-price path.
+**How to apply:** Fund search may contact the provider only during the explicit mapping action. Routine views read persisted fund and FX observations, apply snapshot-residual deltas consistently, and expose mapping/source/date/fallback state.

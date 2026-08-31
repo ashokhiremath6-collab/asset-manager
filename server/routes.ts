@@ -108,6 +108,12 @@ import {
   identityResolutionMap,
   normalizedInstrumentAlias,
 } from "./instrument-identity";
+import {
+  computeInternationalFundLivePrice,
+  findInternationalFundMapping,
+  isInternationalFundPortfolioName,
+  requiredInternationalFundFxSymbols,
+} from "./lrs-fund-pricing";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { snapshotDateToIso } from "@shared/snapshot-date";
 import {
@@ -543,7 +549,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
+const liveQuoteCache = new Map<string, { price: number; currency: string | null; marketDate?: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
 let lastMarketRefreshDate: string | null = null;
@@ -567,6 +573,7 @@ async function loadPersistedLiveQuotes(): Promise<void> {
           liveQuoteCache.set(symbol, {
             price: quote.price,
             currency: quote.currency || null,
+            marketDate: quote.marketDate || null,
             ts: Number.isFinite(ts) ? ts : row.updatedAt.getTime(),
           });
         }
@@ -589,7 +596,7 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuo
   const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
-    if (cached) prices[s] = { price: cached.price, currency: cached.currency };
+    if (cached) prices[s] = { price: cached.price, currency: cached.currency, marketDate: cached.marketDate || null };
   }
   return prices;
 }
@@ -608,6 +615,64 @@ async function getClosingExchangeRate(from: string, to: string): Promise<number>
     GBPINR: 106,
   };
   return fallback[`${source}${target}`] || 1;
+}
+
+async function getFreshClosingCrossRate(from: string, to: string): Promise<number | null> {
+  const source = from.toUpperCase();
+  const target = to.toUpperCase();
+  if (source === target) return 1;
+  const requiredSymbols = new Set<string>();
+  if (source !== "INR") requiredSymbols.add(`${source}INR=X`);
+  if (target !== "INR") requiredSymbols.add(`${target}INR=X`);
+  const quotes = await getLiveQuotes(Array.from(requiredSymbols));
+  const freshInrRate = (currency: string): number | null => {
+    if (currency === "INR") return 1;
+    const quote = quotes[`${currency}INR=X`];
+    return quote
+      && quote.price > 0
+      && quote.currency === "INR"
+      && !isValuationDateStale(quote.marketDate)
+      ? quote.price
+      : null;
+  };
+  const sourceToInr = freshInrRate(source);
+  const targetToInr = freshInrRate(target);
+  if (sourceToInr == null || targetToInr == null || targetToInr <= 0) return null;
+  return sourceToInr / targetToInr;
+}
+
+const LRS_FUND_SYMBOLS_CACHE_KEY = "lrs_international_fund_symbols";
+
+async function getRegisteredLrsFundSymbols(): Promise<string[]> {
+  const row = await storage.getSystemCache(LRS_FUND_SYMBOLS_CACHE_KEY);
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string" && !!value.trim())
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+async function registerLrsFundSymbol(symbol: string): Promise<void> {
+  const symbols = new Set(await getRegisteredLrsFundSymbols());
+  symbols.add(symbol.trim().toUpperCase());
+  await storage.setSystemCache(LRS_FUND_SYMBOLS_CACHE_KEY, JSON.stringify(Array.from(symbols).sort()));
+}
+
+async function lrsFundLivePrice(
+  mapping: any,
+  quote: DailyQuote | undefined,
+  targetCurrency: string,
+): Promise<{ nativePrice: number; convertedPrice: number; nativeCurrency: string; priceDate: string | null } | null> {
+  const metadata = mapping.evidenceMetadata as Record<string, any>;
+  const nativeCurrency = String(metadata.nativeCurrency).toUpperCase();
+  if (!quote || quote.price <= 0 || quote.currency !== nativeCurrency) return null;
+  const rate = await getFreshClosingCrossRate(nativeCurrency, targetCurrency);
+  if (rate == null) return null;
+  return computeInternationalFundLivePrice(mapping, quote, rate);
 }
 
 async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
@@ -657,6 +722,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   ]);
   const companyTickers = buildCompanyTickerMap(companies);
   const symbolSet = new Set<string>();
+  for (const symbol of await getRegisteredLrsFundSymbols()) symbolSet.add(symbol);
   for (const portfolio of portfolios) {
     const currency = (portfolio.currency || "INR").toUpperCase();
     if (currency !== "INR") symbolSet.add(`${currency}INR=X`);
@@ -726,7 +792,7 @@ async function saveClosingQuoteSnapshot(
 ): Promise<void> {
   const quotes: Record<string, DailyQuote> = {};
   liveQuoteCache.forEach((quote, symbol) => {
-    quotes[symbol] = { price: quote.price, currency: quote.currency };
+    quotes[symbol] = { price: quote.price, currency: quote.currency, marketDate: quote.marketDate || null };
   });
   const payload: PersistedDailyQuotes = {
     attemptedMarketDate: marketDate,
@@ -2750,6 +2816,12 @@ export async function registerRoutes(
       const foreignPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
       const fsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+      const fsIdentityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.select().from(instrumentIdentityResolutions).where(and(
+          eq(instrumentIdentityResolutions.tenantId, tenantId),
+          eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+        )));
+      const fsIdentityMap = identityResolutionMap(fsIdentityRows);
       // Gather every portfolio's latest holdings first, then fetch ALL live
       // quotes in one batch — no per-portfolio Yahoo calls.
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
@@ -2766,7 +2838,8 @@ export async function registerRoutes(
           // may contribute a live delta. Others keep stored values.
           const hCur = (h.currency || fp.currency || "INR").toUpperCase();
           if (hCur !== (fp.currency || "INR").toUpperCase()) continue;
-          const sym = resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
+          const fundMapping = findInternationalFundMapping(fp, h, fsIdentityMap);
+          const sym = fundMapping?.ticker || resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         fsData.push({ fp, total: latest.totalValue || 0, holdings, symByHolding });
@@ -2782,7 +2855,12 @@ export async function registerRoutes(
         let val = total;
         for (const h of holdings as any[]) {
           const sym = symByHolding.get(h.id);
-          const livePrice = sym ? usableQuotePrice(fsQuotes[sym], fp.currency) : undefined;
+          const fundMapping = findInternationalFundMapping(fp, h, fsIdentityMap);
+          const fundPrice = fundMapping && sym
+            ? await lrsFundLivePrice(fundMapping, fsQuotes[sym], fp.currency || "INR")
+            : null;
+          const livePrice = fundPrice?.convertedPrice
+            ?? (sym && !fundMapping ? usableQuotePrice(fsQuotes[sym], fp.currency) : undefined);
           if (livePrice && (h.quantity || 0) > 0 && h.currentValue != null) {
             val += livePrice * h.quantity - h.currentValue;
           }
@@ -2798,6 +2876,196 @@ export async function registerRoutes(
       res.json({ totalValue, totalValueInr, totalStocks, portfolioCount, currencies: Array.from(currencies) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Search Yahoo's fund/ETF catalog for an explicit, user-reviewed LRS mapping.
+  // This endpoint never saves a name match by itself.
+  app.get("/api/portfolios/lrs-fund-price-search", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) return res.json([]);
+    try {
+      const result: any = await yahooFinanceRoutes.search(
+        q,
+        { newsCount: 0, quotesCount: 20 },
+        { validateResult: false },
+      );
+      const candidates = (result?.quotes || [])
+        .filter((row: any) =>
+          row?.symbol
+          && String(row.quoteType || "").toUpperCase() === "MUTUALFUND")
+        .map((row: any) => ({
+          name: row.longname || row.shortname || row.symbol,
+          symbol: String(row.symbol).toUpperCase(),
+          exchange: row.exchange || row.fullExchangeName || "",
+          currency: typeof row.currency === "string" ? row.currency.toUpperCase() : "",
+          instrumentKind: String(row.quoteType || "").toUpperCase(),
+        }))
+        .filter((row: any) => /^[A-Z]{3}$/.test(row.currency));
+      res.json(candidates);
+    } catch (err: any) {
+      console.warn("[lrs-fund-prices] Search failed:", err?.message || err);
+      res.json([]);
+    }
+  });
+
+  app.post("/api/portfolios/lrs-fund-price-mappings", async (req: Request, res: Response) => {
+    try {
+      const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+      if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+      const parsed = sifZ.object({
+        portfolioId: sifZ.string().uuid(),
+        holdingName: sifZ.string().trim().min(1).max(500),
+        sourceCurrency: currencyField,
+        providerSymbol: sifZ.string().trim().min(1).max(80),
+        nativeCurrency: currencyField,
+        providerDisplayName: sifZ.string().trim().min(1).max(500),
+        exchange: sifZ.string().trim().max(120).nullish(),
+        isin: sifZ.string().trim().regex(/^[A-Za-z]{2}[A-Za-z0-9]{10}$/).nullish(),
+      }).safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid fund mapping" });
+      }
+      const input = parsed.data;
+      const source = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const [portfolio] = await tx.select().from(portfolios).where(and(
+          eq(portfolios.id, input.portfolioId),
+          eq(portfolios.tenantId, tenantId),
+          eq(portfolios.type, "FOREIGN_STOCKS"),
+        )).limit(1);
+        if (!portfolio || !isInternationalFundPortfolioName(portfolio.name)) return null;
+        const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id, tx);
+        const latest = portfolioSnapshots.slice().sort((a: any, b: any) =>
+          parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate)
+          || new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0];
+        if (!latest) return null;
+        const holdingRows = await storage.getHoldingsBySnapshot(latest.id, tx);
+        const holding = holdingRows.find((row: any) =>
+          normalizedInstrumentAlias(row.companyName) === normalizedInstrumentAlias(input.holdingName)
+          && (row.currency || portfolio.currency || "INR").toUpperCase() === input.sourceCurrency);
+        return holding ? { portfolio, holding } : null;
+      });
+      if (!source) return res.status(404).json({ message: "LRS fund holding not found in the latest statement" });
+
+      const symbol = input.providerSymbol.toUpperCase();
+      const providerSearch: any = await yahooFinanceRoutes.search(
+        symbol,
+        { newsCount: 0, quotesCount: 10 },
+        { validateResult: false },
+      );
+      const providerInstrument = (providerSearch?.quotes || []).find((row: any) =>
+        String(row.symbol || "").toUpperCase() === symbol
+        && String(row.quoteType || "").toUpperCase() === "MUTUALFUND");
+      if (!providerInstrument) {
+        return res.status(422).json({ message: "The selected symbol is not a Yahoo mutual-fund share class." });
+      }
+      const fxSymbols = requiredInternationalFundFxSymbols(
+        input.nativeCurrency,
+        input.sourceCurrency,
+        source.portfolio.currency || "INR",
+      );
+      const confirmationQuotes = await fetchClosingQuotes([symbol, ...fxSymbols]);
+      const quote = confirmationQuotes[symbol];
+      if (
+        !quote?.price
+        || quote.currency !== input.nativeCurrency
+        || !quote.marketDate
+        || isValuationDateStale(quote.marketDate)
+      ) {
+        return res.status(422).json({
+          message: `The selected instrument did not return a fresh, dated ${input.nativeCurrency} price. Choose the exact share class and currency.`,
+        });
+      }
+
+      const item = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const aliasKey = normalizedInstrumentAlias(input.holdingName);
+        const [existing] = await tx.select().from(instrumentIdentityResolutions).where(and(
+          eq(instrumentIdentityResolutions.tenantId, tenantId),
+          eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+          eq(instrumentIdentityResolutions.sourceScope, input.portfolioId),
+          eq(instrumentIdentityResolutions.aliasKey, aliasKey),
+          eq(instrumentIdentityResolutions.currency, input.sourceCurrency),
+        )).limit(1);
+        const values = {
+          tenantId,
+          assetClass: "FOREIGN_STOCKS",
+          sourceScope: input.portfolioId,
+          aliasKey,
+          displayName: input.holdingName,
+          currency: input.sourceCurrency,
+          isin: input.isin?.toUpperCase() || null,
+          ticker: symbol,
+          schemeCode: null,
+          exchange: input.exchange?.toUpperCase() || null,
+          status: "CONFIRMED",
+          resolutionSource: "USER_CONFIRMED",
+          evidenceMetadata: {
+            instrumentKind: "INTERNATIONAL_FUND",
+            provider: "YAHOO",
+            providerInstrumentKey: symbol,
+            providerDisplayName: input.providerDisplayName,
+            nativeCurrency: input.nativeCurrency,
+            confirmedFrom: "LRS_FUND_PRICE_REVIEW",
+          },
+          actorUserId: getUserId(req),
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        } as const;
+        if (existing) {
+          const [updated] = await tx.update(instrumentIdentityResolutions).set(values)
+            .where(eq(instrumentIdentityResolutions.id, existing.id)).returning();
+          return updated;
+        }
+        const [created] = await tx.insert(instrumentIdentityResolutions).values(values).returning();
+        return created;
+      });
+
+      const observations: Array<typeof instrumentPriceObservations.$inferInsert> = [{
+        provider: "YAHOO",
+        providerInstrumentKey: symbol,
+        observationDate: quote.marketDate,
+        unitPrice: quote.price.toFixed(6),
+        currency: input.nativeCurrency,
+        evidenceMetadata: { source: "user_confirmed_lrs_fund", providerSymbol: symbol },
+      }];
+      for (const fxSymbol of fxSymbols) {
+        const fxQuote = confirmationQuotes[fxSymbol];
+        if (
+          fxQuote?.price
+          && fxQuote.currency === "INR"
+          && fxQuote.marketDate
+          && !isValuationDateStale(fxQuote.marketDate)
+        ) {
+          observations.push({
+            provider: "YAHOO",
+            providerInstrumentKey: fxSymbol,
+            observationDate: fxQuote.marketDate,
+            unitPrice: fxQuote.price.toFixed(6),
+            currency: "INR",
+            evidenceMetadata: { source: "lrs_fund_fx", providerSymbol: fxSymbol },
+          });
+          liveQuoteCache.set(fxSymbol, {
+            price: fxQuote.price,
+            currency: fxQuote.currency,
+            marketDate: fxQuote.marketDate,
+            ts: Date.now(),
+          });
+        }
+      }
+      await db.insert(instrumentPriceObservations).values(observations).onConflictDoNothing();
+      liveQuoteCache.set(symbol, {
+        price: quote.price,
+        currency: quote.currency,
+        marketDate: quote.marketDate || null,
+        ts: Date.now(),
+      });
+      await registerLrsFundSymbol(symbol);
+      for (const fxSymbol of fxSymbols) await registerLrsFundSymbol(fxSymbol);
+      dashboardResponseCache.invalidateTenant(tenantId);
+      res.json({ item });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message || "Failed to save LRS fund mapping" });
     }
   });
 
@@ -2819,6 +3087,12 @@ export async function registerRoutes(
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
       const lrsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+      const lrsIdentityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, tx =>
+        tx.select().from(instrumentIdentityResolutions).where(and(
+          eq(instrumentIdentityResolutions.tenantId, tenantId),
+          eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+        )));
+      const lrsIdentityMap = identityResolutionMap(lrsIdentityRows);
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
       const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
@@ -2836,7 +3110,8 @@ export async function registerRoutes(
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if ((h.quantity || 0) <= 0) continue;
-          const sym = resolveQuoteSymbol(h, lrsCompanyTickers, p.market);
+          const fundMapping = findInternationalFundMapping(p, h, lrsIdentityMap);
+          const sym = fundMapping?.ticker || resolveQuoteSymbol(h, lrsCompanyTickers, p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         return { p, latest, holdings, symByHolding };
@@ -2849,7 +3124,14 @@ export async function registerRoutes(
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
           const sym = symByHolding.get(h.id);
-          const livePrice = sym ? usableQuotePrice(quotes[sym], h.currency || p.currency) : undefined;
+          const fundMapping = findInternationalFundMapping(p, h, lrsIdentityMap);
+          const targetCurrency = (h.currency || p.currency || "INR").toUpperCase();
+          const fundPrice = fundMapping && sym
+            ? await lrsFundLivePrice(fundMapping, quotes[sym], targetCurrency)
+            : null;
+          const providerPriceDate = fundMapping && sym ? quotes[sym]?.marketDate || null : null;
+          const livePrice = fundPrice?.convertedPrice
+            ?? (sym && !fundMapping ? usableQuotePrice(quotes[sym], targetCurrency) : undefined);
           const liveValue = livePrice && (h.quantity || 0) > 0
             ? Math.round(livePrice * h.quantity * 100) / 100
             : null;
@@ -2869,6 +3151,17 @@ export async function registerRoutes(
             purchaseValue: h.purchaseValue ?? null,
             currentValue,
             livePriced: !!livePrice,
+            priceSource: fundPrice ? "Yahoo fund NAV/close" : (livePrice ? "Yahoo market close" : "Statement"),
+            priceDate: fundPrice?.priceDate || providerPriceDate || (sym ? quotes[sym]?.marketDate || null : null),
+            priceStale: !!fundMapping && isValuationDateStale(providerPriceDate),
+            nativePrice: fundPrice?.nativePrice ?? null,
+            nativeCurrency: fundPrice?.nativeCurrency ?? null,
+            internationalFundCandidate: isInternationalFundPortfolioName(p.name),
+            fundPriceMapping: fundMapping ? {
+              symbol: fundMapping.ticker,
+              nativeCurrency: (fundMapping.evidenceMetadata as any)?.nativeCurrency || null,
+              providerDisplayName: (fundMapping.evidenceMetadata as any)?.providerDisplayName || null,
+            } : null,
             gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
             gainPct: (livePrice && currentValue != null && h.purchaseValue)
               ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
@@ -9482,11 +9775,20 @@ export async function registerRoutes(
         })
         .filter((e): e is NonNullable<typeof e> => e !== null);
     }
+    const dashboardLrsIdentityRows = portfolioEntries.some(entry => entry.portfolio.type === "FOREIGN_STOCKS")
+      ? await withReconciliationLedgerTenantDbContext((req.user as any).id, tenantId, tx =>
+          tx.select().from(instrumentIdentityResolutions).where(and(
+            eq(instrumentIdentityResolutions.tenantId, tenantId),
+            eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+          )))
+      : [];
+    const dashboardLrsIdentityMap = identityResolutionMap(dashboardLrsIdentityRows);
     const liveSymbols: string[] = [];
     for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
         for (const h of holdings) {
-          const sym = holdingQuoteSymbol(h, portfolio);
+          const fundMapping = findInternationalFundMapping(portfolio, h, dashboardLrsIdentityMap);
+          const sym = fundMapping?.ticker || holdingQuoteSymbol(h, portfolio);
           if (sym) liveSymbols.push(sym);
         }
       }
@@ -9529,14 +9831,20 @@ export async function registerRoutes(
         for (const h of holdings) {
           const storedValue = h.currentValue || 0;
           if ((h.quantity || 0) > 0) eligibleHoldings++;
-          const sym = holdingQuoteSymbol(h, portfolio);
-          const livePrice = sym ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined;
+          const fundMapping = findInternationalFundMapping(portfolio, h, dashboardLrsIdentityMap);
+          const sym = fundMapping?.ticker || holdingQuoteSymbol(h, portfolio);
+          const fundPrice = fundMapping && sym
+            ? await lrsFundLivePrice(fundMapping, liveQuoteMap[sym], portfolio.currency || "INR")
+            : null;
+          const livePrice = fundPrice?.convertedPrice
+            ?? (sym && !fundMapping ? usableQuotePrice(liveQuoteMap[sym], portfolio.currency) : undefined);
           const liveValue = livePrice ? livePrice * h.quantity : null;
           if (liveValue != null && Number.isFinite(liveValue)) {
             h.currentValue = Math.round(liveValue * 100) / 100;
             pricedHoldings++;
             const cached = sym ? liveQuoteCache.get(sym) : undefined;
-            if (cached) cachedDates.push(new Date(cached.ts).toISOString());
+            if (fundPrice?.priceDate) cachedDates.push(fundPrice.priceDate);
+            else if (cached) cachedDates.push(new Date(cached.ts).toISOString());
           }
           marketAdjustment += (h.currentValue || 0) - storedValue;
         }
@@ -18946,6 +19254,14 @@ Respond with ONLY valid JSON:
       const mfOverlay = allPortfolios.some((p) => p.type === "MUTUAL_FUND")
         ? await buildMfLiveNavOverlay()
         : null;
+      const familyLrsIdentityRows = allPortfolios.some((p) => p.type === "FOREIGN_STOCKS")
+        ? await withReconciliationLedgerTenantDbContext((req.user as any).id, tenantId, tx =>
+            tx.select().from(instrumentIdentityResolutions).where(and(
+              eq(instrumentIdentityResolutions.tenantId, tenantId),
+              eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+            )))
+        : [];
+      const familyLrsIdentityMap = identityResolutionMap(familyLrsIdentityRows);
 
       // ── Persisted quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
       // Read every symbol from the end-of-day cache in one batch. This never
@@ -18995,7 +19311,8 @@ Respond with ONLY valid JSON:
         const hlds = selected.holdings;
         for (const h of hlds) {
           if ((h.quantity || 0) <= 0) continue;
-          const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+          const fundMapping = findInternationalFundMapping(p, h, familyLrsIdentityMap);
+          const sym = fundMapping?.ticker || resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
           if (sym) familyLiveSymbolSet.add(sym);
         }
       }
@@ -19064,13 +19381,19 @@ Respond with ONLY valid JSON:
             for (const h of hlds) {
               if ((h.quantity || 0) <= 0) continue;
               eligibleHoldings++;
-              const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
-              const livePrice = sym ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined;
+              const fundMapping = findInternationalFundMapping(p, h, familyLrsIdentityMap);
+              const sym = fundMapping?.ticker || resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+              const fundPrice = fundMapping && sym
+                ? await lrsFundLivePrice(fundMapping, familyQuoteMap[sym], p.currency || "INR")
+                : null;
+              const livePrice = fundPrice?.convertedPrice
+                ?? (sym && !fundMapping ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined);
               if (livePrice && livePrice > 0) {
                 h.currentValue = Math.round(livePrice * h.quantity * 100) / 100;
                 pricedHoldings++;
                 const cached = sym ? liveQuoteCache.get(sym) : undefined;
-                if (cached) cachedDates.push(new Date(cached.ts).toISOString());
+                if (fundPrice?.priceDate) cachedDates.push(fundPrice.priceDate);
+                else if (cached) cachedDates.push(new Date(cached.ts).toISOString());
               }
             }
             valuationSource = classifyValuationSource(pricedHoldings, eligibleHoldings);

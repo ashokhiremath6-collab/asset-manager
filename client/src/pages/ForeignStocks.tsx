@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Globe, ArrowRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List } from "lucide-react";
+import { Plus, Globe, ArrowRight, TrendingUp, Upload, FileSpreadsheet, CheckCircle, Users, LayoutGrid, List, Search, RefreshCw } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ManualTradeDialog } from "@/components/ManualTradeDialog";
@@ -34,6 +34,10 @@ export default function ForeignStocks() {
   const [wealthUploading, setWealthUploading] = useState(false);
   const [wealthConfirming, setWealthConfirming] = useState(false);
   const [wealthResult, setWealthResult] = useState<any[]>([]);
+  const [fundToMap, setFundToMap] = useState<any | null>(null);
+  const [fundSearch, setFundSearch] = useState("");
+  const [fundSearchResults, setFundSearchResults] = useState<any[]>([]);
+  const [selectedFundResult, setSelectedFundResult] = useState<any | null>(null);
   const wealthFileRef = useRef<HTMLInputElement>(null);
 
   const [newPortfolio, setNewPortfolio] = useState({
@@ -97,6 +101,10 @@ export default function ForeignStocks() {
       (globalEntityFilter.matchesId(h.entityId) || globalEntityFilter.matchesName(h.entityName)) &&
       (localFilter.matchesId(h.entityId) || localFilter.matchesName(h.entityName)));
   }, [lrsHoldings, globalEntityFilter, localFilter]);
+  const lrsFundCandidates = useMemo(
+    () => filteredHoldings.filter((holding: any) => holding.internationalFundCandidate),
+    [filteredHoldings],
+  );
 
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
@@ -110,7 +118,7 @@ export default function ForeignStocks() {
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
-      priceDate: h.asOfDate ?? null,
+      priceDate: h.priceDate ?? h.asOfDate ?? null,
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,
@@ -162,6 +170,61 @@ export default function ForeignStocks() {
       toast({ title: "LRS portfolio deleted" });
     },
   });
+
+  const fundSearchMutation = useMutation({
+    mutationFn: async (query: string) => {
+      const res = await fetch(`/api/portfolios/lrs-fund-price-search?q=${encodeURIComponent(query)}`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Could not search the price provider");
+      return res.json();
+    },
+    onSuccess: (items: any[]) => {
+      setFundSearchResults(items);
+      setSelectedFundResult(null);
+    },
+    onError: (err: any) => toast({ title: "Search failed", description: err.message, variant: "destructive" }),
+  });
+
+  const saveFundMappingMutation = useMutation({
+    mutationFn: async ({ holding, result }: { holding: any; result: any }) => {
+      const res = await fetch("/api/portfolios/lrs-fund-price-mappings", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          portfolioId: holding.portfolioId,
+          holdingName: holding.name,
+          sourceCurrency: holding.currency,
+          providerSymbol: result.symbol,
+          nativeCurrency: result.currency,
+          providerDisplayName: result.name,
+          exchange: result.exchange || null,
+          isin: holding.rawRowJson?.ISIN || null,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || "Could not save the mapping");
+      return body;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] });
+      queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: "Daily fund pricing enabled", description: "The exact share class and native currency were confirmed." });
+      setFundToMap(null);
+      setFundSearchResults([]);
+      setSelectedFundResult(null);
+    },
+    onError: (err: any) => toast({ title: "Mapping not saved", description: err.message, variant: "destructive" }),
+  });
+
+  function openFundMapping(holding: any) {
+    setFundToMap(holding);
+    setFundSearch(holding.name);
+    setFundSearchResults([]);
+    setSelectedFundResult(null);
+  }
 
   async function handleWealthUpload(file: File) {
     setWealthUploading(true);
@@ -453,6 +516,90 @@ export default function ForeignStocks() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!fundToMap} onOpenChange={(open) => {
+        if (!open) {
+          setFundToMap(null);
+          setFundSearchResults([]);
+          setSelectedFundResult(null);
+        }
+      }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Confirm daily price source</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="rounded-md border bg-muted/30 p-3">
+              <p className="text-xs text-muted-foreground">Statement holding</p>
+              <p className="font-medium">{fundToMap?.name}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Select only the exact share class. The app will verify its native currency before saving.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={fundSearch}
+                onChange={(event) => setFundSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && fundSearch.trim().length >= 2) {
+                    fundSearchMutation.mutate(fundSearch.trim());
+                  }
+                }}
+                placeholder="Search by exact fund name or provider symbol"
+                data-testid="input-lrs-fund-search"
+              />
+              <Button
+                variant="outline"
+                disabled={fundSearch.trim().length < 2 || fundSearchMutation.isPending}
+                onClick={() => fundSearchMutation.mutate(fundSearch.trim())}
+                data-testid="button-lrs-fund-search"
+              >
+                {fundSearchMutation.isPending ? <RefreshCw className="size-4 animate-spin" /> : <Search className="size-4" />}
+                <span className="ml-2">Search</span>
+              </Button>
+            </div>
+            {fundSearchResults.length > 0 ? (
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1" data-testid="list-lrs-fund-results">
+                {fundSearchResults.map((result: any) => {
+                  const selected = selectedFundResult?.symbol === result.symbol;
+                  return (
+                    <button
+                      type="button"
+                      key={result.symbol}
+                      onClick={() => setSelectedFundResult(result)}
+                      className={`w-full rounded-md border p-3 text-left transition-colors ${
+                        selected ? "border-primary bg-primary/5" : "hover:bg-muted/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">{result.name}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{result.symbol} · {result.exchange || "Yahoo"}</p>
+                        </div>
+                        <Badge variant={selected ? "default" : "outline"}>{result.currency}</Badge>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-5 text-center text-sm text-muted-foreground">
+                Search Yahoo for the exact mutual-fund share class or ETF.
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setFundToMap(null)}>Cancel</Button>
+            <Button
+              disabled={!fundToMap || !selectedFundResult || saveFundMappingMutation.isPending}
+              onClick={() => saveFundMappingMutation.mutate({ holding: fundToMap, result: selectedFundResult })}
+              data-testid="button-confirm-lrs-fund-mapping"
+            >
+              {saveFundMappingMutation.isPending ? "Verifying…" : "Verify and enable"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {foreignSummary && foreignSummary.totalValueInr > 0 && (
         <div className="grid grid-cols-3 gap-4" data-testid="foreign-summary-banner">
           <Card>
@@ -477,6 +624,52 @@ export default function ForeignStocks() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {lrsFundCandidates.length > 0 && (
+        <Card data-testid="card-lrs-fund-pricing">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">International fund daily prices</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Each fund needs a one-time exact share-class confirmation. Unmapped or unavailable prices keep the statement value.
+                </p>
+              </div>
+              <Badge variant="outline">
+                {lrsFundCandidates.filter((holding: any) => holding.fundPriceMapping).length}/{lrsFundCandidates.length} mapped
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {lrsFundCandidates.map((holding: any) => (
+              <div key={holding.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{holding.name}</p>
+                  {holding.fundPriceMapping ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {holding.fundPriceMapping.symbol} · {holding.fundPriceMapping.nativeCurrency}
+                      {holding.priceDate ? ` · price ${formatAssetDate(holding.priceDate)}` : ""}
+                      {!holding.livePriced ? holding.priceStale ? " · stale price, statement fallback" : " · statement fallback" : ""}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      Not mapped — statement value is preserved
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={holding.livePriced ? "secondary" : "outline"}>
+                    {holding.livePriced ? "Daily price active" : holding.fundPriceMapping ? "Price unavailable" : "Needs mapping"}
+                  </Badge>
+                  <Button size="sm" variant="outline" onClick={() => openFundMapping(holding)}>
+                    {holding.fundPriceMapping ? "Review mapping" : "Map fund"}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       )}
 
       {/* Scope filter + view toggle */}
