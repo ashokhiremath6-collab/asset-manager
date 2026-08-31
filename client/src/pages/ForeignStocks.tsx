@@ -262,11 +262,12 @@ export default function ForeignStocks() {
   });
 
   function openFundMapping(holding: any) {
+    const suggestedQuery = holding.fundResearch?.suggestedQuery || holding.name;
     setFundToMap(holding);
-    setFundSearch(holding.name);
+    setFundSearch(suggestedQuery);
     setFundSearchResults([]);
     setSelectedFundResult(null);
-    fundSearchMutation.mutate(holding.name);
+    fundSearchMutation.mutate(suggestedQuery);
   }
 
   const listedSearchMutation = useMutation({
@@ -818,6 +819,11 @@ export default function ForeignStocks() {
                   Why this is unresolved: {fundToMap.fundResearch.message}
                 </p>
               )}
+              {fundToMap?.fundResearch?.evidenceDetails && (
+                <p className="mt-1 text-xs font-medium text-foreground">
+                  Evidence supplied: {fundToMap.fundResearch.evidenceDetails}
+                </p>
+              )}
             </div>
             <div className="flex gap-2">
               <Input
@@ -860,6 +866,7 @@ export default function ForeignStocks() {
                           <p className="text-sm font-medium">{result.name}</p>
                           <p className="mt-1 text-xs text-muted-foreground">
                             {result.symbol} · {result.exchange || (result.provider === "FT_FUNDS" ? "FT Funds" : "Yahoo")}
+                            {result.isin ? ` · ISIN ${result.isin}` : ""}
                           </p>
                         </div>
                         <Badge variant={selected ? "default" : "outline"}>{result.currency}</Badge>

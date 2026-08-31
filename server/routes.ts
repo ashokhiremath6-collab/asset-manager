@@ -3851,6 +3851,8 @@ export async function registerRoutes(
               message: fundResearch.message,
               exact: !!fundResearch.exact,
               isin: fundResearch.exact?.isin || null,
+              suggestedQuery: fundResearch.suggestedQuery || null,
+              evidenceDetails: fundResearch.evidenceDetails || null,
             } : null,
             internationalFundCandidate: classification.kind === "INTERNATIONAL_FUND"
               && !fundMapping

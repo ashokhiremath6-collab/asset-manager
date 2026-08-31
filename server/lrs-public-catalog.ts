@@ -14,6 +14,8 @@ export type LrsPublicSecurity = {
 export type LrsFundResearch = {
   aliases: string[];
   message: string;
+  suggestedQuery?: string;
+  evidenceDetails?: string;
   exact?: {
     provider: "YAHOO";
     symbol: string;
@@ -65,7 +67,9 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["AMOVA SINGAPORE DIVIDEND EQUITY FUND"],
-    message: "Public sources show SGD, USD, SGD Acc and USD Acc classes; the statement name does not identify one uniquely.",
+    message: "DBS evidence identifies the SGD monthly cash-payout class.",
+    suggestedQuery: "SG9999003826",
+    evidenceDetails: "ISIN SG9999003826 · SGD · Monthly cash payout",
   },
   {
     aliases: ["NINETY ONE GSF GLOBAL GOLD FUND"],
