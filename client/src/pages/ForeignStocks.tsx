@@ -38,6 +38,13 @@ export default function ForeignStocks() {
   const [fundSearch, setFundSearch] = useState("");
   const [fundSearchResults, setFundSearchResults] = useState<any[]>([]);
   const [selectedFundResult, setSelectedFundResult] = useState<any | null>(null);
+  const [listedToMap, setListedToMap] = useState<any | null>(null);
+  const [listedSearch, setListedSearch] = useState("");
+  const [listedSearchResults, setListedSearchResults] = useState<any[]>([]);
+  const [selectedListedResult, setSelectedListedResult] = useState<any | null>(null);
+  const [listedForm, setListedForm] = useState({
+    symbol: "", exchange: "", nativeCurrency: "", isin: "", securityType: "ORDINARY_SHARE",
+  });
   const wealthFileRef = useRef<HTMLInputElement>(null);
 
   const [newPortfolio, setNewPortfolio] = useState({
@@ -103,6 +110,10 @@ export default function ForeignStocks() {
   }, [lrsHoldings, globalEntityFilter, localFilter]);
   const lrsFundCandidates = useMemo(
     () => filteredHoldings.filter((holding: any) => holding.internationalFundCandidate),
+    [filteredHoldings],
+  );
+  const lrsListedCandidates = useMemo(
+    () => filteredHoldings.filter((holding: any) => holding.listedSecurityCandidate),
     [filteredHoldings],
   );
 
@@ -229,6 +240,89 @@ export default function ForeignStocks() {
     setFundSearch(holding.name);
     setFundSearchResults([]);
     setSelectedFundResult(null);
+  }
+
+  const listedSearchMutation = useMutation({
+    mutationFn: async (query: string) => {
+      const res = await fetch(`/api/portfolios/lrs-listed-price-search?q=${encodeURIComponent(query)}`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Could not search listed securities");
+      return res.json();
+    },
+    onSuccess: (items: any[]) => {
+      setListedSearchResults(items);
+      setSelectedListedResult(null);
+    },
+    onError: (err: any) => toast({ title: "Search failed", description: err.message, variant: "destructive" }),
+  });
+
+  const saveListedMappingMutation = useMutation({
+    mutationFn: async ({ holding, form, result }: { holding: any; form: any; result: any }) => {
+      const res = await fetch("/api/portfolios/lrs-listed-price-mappings", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          portfolioId: holding.portfolioId,
+          holdingId: holding.id,
+          holdingName: holding.name,
+          sourceCurrency: holding.currency,
+          providerSymbol: form.symbol,
+          providerDisplayName: result.name,
+          exchange: form.exchange,
+          nativeCurrency: form.nativeCurrency,
+          isin: form.isin.trim() || null,
+          securityType: form.securityType,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || "Could not save the listed-security mapping");
+      return body;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["lrs-holdings"] });
+      queryClient.invalidateQueries({ queryKey: ["foreign-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast({ title: "Daily stock pricing enabled", description: "The exact listed security, native price, and FX evidence were verified." });
+      setListedToMap(null);
+      setListedSearchResults([]);
+      setSelectedListedResult(null);
+    },
+    onError: (err: any) => toast({ title: "Mapping not saved", description: err.message, variant: "destructive" }),
+  });
+
+  function selectListedResult(result: any) {
+    setSelectedListedResult(result);
+    setListedForm((current) => ({
+      ...current,
+      symbol: result.symbol || "",
+      exchange: result.exchange || "",
+      nativeCurrency: result.currency || "",
+      securityType: result.securityType || "ORDINARY_SHARE",
+    }));
+  }
+
+  function openListedMapping(holding: any) {
+    const mapping = holding.listedPriceMapping;
+    const statementIsin = holding.rawRowJson?.ISIN || holding.rawRowJson?.isin || "";
+    setListedToMap(holding);
+    setListedSearch(mapping?.symbol || holding.ticker || holding.name);
+    setListedSearchResults([]);
+    setSelectedListedResult(mapping ? {
+      name: mapping.providerDisplayName || holding.name,
+      symbol: mapping.symbol,
+      exchange: mapping.exchange,
+      currency: mapping.nativeCurrency,
+      securityType: mapping.securityType,
+    } : null);
+    setListedForm({
+      symbol: mapping?.symbol || holding.ticker || "",
+      exchange: mapping?.exchange || "",
+      nativeCurrency: mapping?.nativeCurrency || "",
+      isin: mapping?.isin || statementIsin,
+      securityType: mapping?.securityType || "ORDINARY_SHARE",
+    });
   }
 
   async function handleWealthUpload(file: File) {
@@ -521,6 +615,157 @@ export default function ForeignStocks() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!listedToMap} onOpenChange={(open) => {
+        if (!open) {
+          setListedToMap(null);
+          setListedSearchResults([]);
+          setSelectedListedResult(null);
+        }
+      }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Confirm listed security</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="rounded-md border bg-muted/30 p-3">
+              <p className="text-xs text-muted-foreground">Statement holding</p>
+              <p className="font-medium">{listedToMap?.name}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Search by company, ticker, or ISIN. Select the exact exchange listing; similar names are never accepted automatically.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={listedSearch}
+                onChange={(event) => setListedSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && listedSearch.trim()) {
+                    listedSearchMutation.mutate(listedSearch.trim());
+                  }
+                }}
+                placeholder="e.g. MSFT, Microsoft, D05.SI, or an ISIN"
+                data-testid="input-lrs-listed-search"
+              />
+              <Button
+                variant="outline"
+                disabled={!listedSearch.trim() || listedSearchMutation.isPending}
+                onClick={() => listedSearchMutation.mutate(listedSearch.trim())}
+                data-testid="button-lrs-listed-search"
+              >
+                {listedSearchMutation.isPending ? <RefreshCw className="size-4 animate-spin" /> : <Search className="size-4" />}
+                <span className="ml-2">Search</span>
+              </Button>
+            </div>
+            {listedSearchResults.length > 0 ? (
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1" data-testid="list-lrs-listed-results">
+                {listedSearchResults.map((result: any) => {
+                  const selected = selectedListedResult?.symbol === result.symbol;
+                  return (
+                    <button
+                      type="button"
+                      key={`${result.exchange}:${result.symbol}`}
+                      onClick={() => selectListedResult(result)}
+                      className={`w-full rounded-md border p-3 text-left transition-colors ${
+                        selected ? "border-primary bg-primary/5" : "hover:bg-muted/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">{result.name}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {result.symbol} · {result.exchange || "Exchange not supplied"} · {result.securityType === "ETF" ? "ETF" : "Listed share"}
+                          </p>
+                        </div>
+                        <Badge variant={selected ? "default" : "outline"}>{result.currency || "Currency?"}</Badge>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-3 text-center text-sm text-muted-foreground">
+                Ninad should search and select the exact Nasdaq, NYSE, or SGX listing before enabling prices.
+              </p>
+            )}
+            {selectedListedResult && (
+              <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
+                <div>
+                  <Label>Exact ticker</Label>
+                  <Input
+                    value={listedForm.symbol}
+                    onChange={(event) => setListedForm({ ...listedForm, symbol: event.target.value.toUpperCase() })}
+                    placeholder="MSFT or D05.SI"
+                    data-testid="input-lrs-listed-symbol"
+                  />
+                </div>
+                <div>
+                  <Label>Exchange</Label>
+                  <Input
+                    value={listedForm.exchange}
+                    onChange={(event) => setListedForm({ ...listedForm, exchange: event.target.value.toUpperCase() })}
+                    placeholder="NASDAQ, NYSE, or SGX"
+                    data-testid="input-lrs-listed-exchange"
+                  />
+                </div>
+                <div>
+                  <Label>Native trading currency</Label>
+                  <Select value={listedForm.nativeCurrency} onValueChange={(value) => setListedForm({ ...listedForm, nativeCurrency: value })}>
+                    <SelectTrigger data-testid="select-lrs-listed-currency"><SelectValue placeholder="Select currency" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="USD">USD</SelectItem>
+                      <SelectItem value="SGD">SGD</SelectItem>
+                      <SelectItem value="EUR">EUR</SelectItem>
+                      <SelectItem value="GBP">GBP</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Security type</Label>
+                  <Select value={listedForm.securityType} onValueChange={(value) => setListedForm({ ...listedForm, securityType: value })}>
+                    <SelectTrigger data-testid="select-lrs-listed-type"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ORDINARY_SHARE">Ordinary share</SelectItem>
+                      <SelectItem value="ADR">ADR</SelectItem>
+                      <SelectItem value="ETF">ETF</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="sm:col-span-2">
+                  <Label>ISIN <span className="font-normal text-muted-foreground">(preferred, if available)</span></Label>
+                  <Input
+                    value={listedForm.isin}
+                    onChange={(event) => setListedForm({ ...listedForm, isin: event.target.value.toUpperCase().replace(/\s/g, "") })}
+                    placeholder="12-character ISIN"
+                    maxLength={12}
+                    data-testid="input-lrs-listed-isin"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setListedToMap(null)}>Cancel</Button>
+            <Button
+              disabled={
+                !listedToMap
+                || !selectedListedResult
+                || !listedForm.symbol.trim()
+                || !listedForm.exchange.trim()
+                || !listedForm.nativeCurrency
+                || (!!listedForm.isin && !/^[A-Z]{2}[A-Z0-9]{10}$/.test(listedForm.isin))
+                || saveListedMappingMutation.isPending
+              }
+              onClick={() => saveListedMappingMutation.mutate({
+                holding: listedToMap, form: listedForm, result: selectedListedResult,
+              })}
+              data-testid="button-confirm-lrs-listed-mapping"
+            >
+              {saveListedMappingMutation.isPending ? "Verifying…" : "Verify and enable"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!fundToMap} onOpenChange={(open) => {
         if (!open) {
           setFundToMap(null);
@@ -632,6 +877,52 @@ export default function ForeignStocks() {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {lrsListedCandidates.length > 0 && (
+        <Card data-testid="card-lrs-listed-pricing">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Listed security daily prices</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Ninad can confirm the exact Nasdaq, NYSE, or SGX listing once. Daily native closing prices are converted using dated FX evidence.
+                </p>
+              </div>
+              <Badge variant="outline">
+                {lrsListedCandidates.filter((holding: any) => holding.listedPriceMapping).length}/{lrsListedCandidates.length} mapped
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {lrsListedCandidates.map((holding: any) => (
+              <div key={holding.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{holding.name}</p>
+                  {holding.listedPriceMapping ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {holding.listedPriceMapping.symbol} · {holding.listedPriceMapping.exchange} · {holding.listedPriceMapping.nativeCurrency}
+                      {holding.priceDate ? ` · close ${formatAssetDate(holding.priceDate)}` : ""}
+                      {!holding.livePriced ? holding.priceStale ? " · stale evidence, statement fallback" : " · FX/price unavailable, statement fallback" : ""}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      Needs ticker, exchange, currency, type, and preferably ISIN
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={holding.livePriced ? "secondary" : "outline"}>
+                    {holding.livePriced ? "Daily price active" : holding.listedPriceMapping ? "Price unavailable" : "Needs information"}
+                  </Badge>
+                  <Button size="sm" variant="outline" onClick={() => openListedMapping(holding)}>
+                    {holding.listedPriceMapping ? "Review mapping" : "Enter details"}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       )}
 
       {lrsFundCandidates.length > 0 && (

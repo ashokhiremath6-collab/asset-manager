@@ -28,6 +28,7 @@
 - [Snapshot dates & stated IRR](snapshot-dates-and-irr.md) — as_of_date is free-text ("04-Aug-2026"); never sort lexically; IRR = value-weighted holdings irr → rSI fallback; parse "260.10 *" leniently.
 - [Shared chevron table](chevron-table.md) — all section pages use ChevronHoldingsTable; per-currency totals; fixed-income purchasePrice total-vs-unit heuristic.
 - [Live quote overlay](live-quote-overlay.md) — live prices require exact durable identity, matching native units and fresh FX; ambiguous rows retain statement values.
+- [Listed LRS pricing](lrs-listed-pricing.md) — confirm NASDAQ/NYSE/SGX identity and fresh close+FX; interactive cache writes merge narrowly by newest date.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
 - [PMS capital-flow extraction](pms-capital-flow-extraction.md) — statement-extracted pms_cash_flows must dedupe by date+type+amount across the fund's name+entityId group; per-row statement evidence in description.
