@@ -8185,7 +8185,6 @@ export async function registerRoutes(
         type: flow.type,
       }));
 
-      const periodIdentityMap = identityResolutionMap(dbData.identityRows);
       const report = await buildPeriodPerformanceReport({
         startDate,
         endDate,
