@@ -18,3 +18,7 @@ description: Safety rules for confirmed foreign stock and ETF mappings, FX evide
 **Rule:** In this portfolio, the statement alias “Invesco NASDAQ 100 ETF” is user-confirmed as Invesco QQQ Trust Series 1 (QQQ), not QQQM.
 **Why:** The statement alias alone was initially ambiguous; the user supplied matching DBS QQQ evidence and explicitly confirmed the identity.
 **How to apply:** Keep this alias in the curated exact QQQ identity and do not return it to manual review unless contradictory statement evidence appears.
+
+**Rule:** The supported listed channel includes the exact LSE USD accumulating Vanguard FTSE All-World class VWRA (ISIN IE00BK5BQT80); do not generalize it to VWRL or VWCE.
+**Why:** DBS evidence and Yahoo agreed on VWRA.L at USD 195.52, while similar Vanguard listings use different currencies and distribution policies.
+**How to apply:** Admit LSE symbols only with exact identity and native-currency evidence; preserve the existing fresh close and dated FX requirements.

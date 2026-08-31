@@ -3402,7 +3402,7 @@ export async function registerRoutes(
       );
       const selectedExchange = canonicalListedExchange(input.exchange, symbol);
       if (!isAllowedListedExchange(providerExchange)) {
-        return res.status(422).json({ message: "Only Nasdaq, NYSE, and SGX listings can be enabled in this channel." });
+        return res.status(422).json({ message: "Only Nasdaq, NYSE, SGX, and LSE listings can be enabled in this channel." });
       }
       if (selectedExchange !== providerExchange) {
         return res.status(422).json({

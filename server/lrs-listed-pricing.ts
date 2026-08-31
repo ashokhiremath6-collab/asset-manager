@@ -56,12 +56,16 @@ export function normalizeListedYahooSymbol(symbol: string, exchange: string): st
   if (["SGX", "SES", "SINGAPORE"].includes(normalizedExchange) && !normalized.endsWith(".SI")) {
     return `${normalized}.SI`;
   }
+  if (["LSE", "LONDON", "LONDONSTOCKEXCHANGE"].includes(normalizedExchange) && !normalized.endsWith(".L")) {
+    return `${normalized}.L`;
+  }
   return normalized;
 }
 
 export function canonicalListedExchange(exchange: string, symbol: string): string {
   const value = exchange.trim().toUpperCase();
   if (symbol.toUpperCase().endsWith(".SI") || ["SGX", "SES", "SINGAPORE"].includes(value)) return "SGX";
+  if (symbol.toUpperCase().endsWith(".L") || ["LSE", "LONDON", "LONDON STOCK EXCHANGE"].includes(value)) return "LSE";
   if (["NMS", "NGM", "NCM", "NASDAQ", "NASDAQGS", "NASDAQGM", "NASDAQCM"].includes(value) || value.includes("NASDAQ")) {
     return "NASDAQ";
   }
@@ -70,7 +74,7 @@ export function canonicalListedExchange(exchange: string, symbol: string): strin
 }
 
 export function isAllowedListedExchange(exchange: string): boolean {
-  return ["NASDAQ", "NYSE", "SGX"].includes(exchange);
+  return ["NASDAQ", "NYSE", "SGX", "LSE"].includes(exchange);
 }
 
 export function findListedSecurityMapping(

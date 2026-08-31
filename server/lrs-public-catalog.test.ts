@@ -18,6 +18,7 @@ test("current obvious public holdings resolve to exact supported identities", ()
     "Meta Platforms Inc": "META",
     "NVIDIA Corporation": "NVDA",
     "Taiwan Semiconductor Manufacturing Company Ltd.": "TSM",
+    "Vanguard FTSE All-World UCITS ETF": "VWRA.L",
   };
   for (const [name, ticker] of Object.entries(expected)) {
     assert.equal(findExactLrsPublicSecurity(name)?.symbol, ticker, name);
@@ -26,7 +27,6 @@ test("current obvious public holdings resolve to exact supported identities", ()
 
 test("ambiguous or unsupported lookalikes are never exact catalogue matches", () => {
   for (const name of [
-    "Vanguard FTSE All-World UCITS ETF",
     "Azure Power Global Limited",
     "Selan Exploration Technology Ltd.",
   ]) assert.equal(findExactLrsPublicSecurity(name), null, name);

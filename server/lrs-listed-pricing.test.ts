@@ -28,12 +28,14 @@ test("SGX symbols receive Yahoo's .SI suffix while Nasdaq symbols stay bare", ()
   assert.equal(normalizeListedYahooSymbol("D05", "SGX"), "D05.SI");
   assert.equal(normalizeListedYahooSymbol("d05.si", "Singapore"), "D05.SI");
   assert.equal(normalizeListedYahooSymbol("msft", "NASDAQ"), "MSFT");
+  assert.equal(normalizeListedYahooSymbol("vwra", "LSE"), "VWRA.L");
 });
 
-test("only supported exchange labels canonicalize to Nasdaq, NYSE, or SGX", () => {
+test("only supported exchange labels canonicalize to Nasdaq, NYSE, SGX, or LSE", () => {
   assert.equal(canonicalListedExchange("NMS", "MSFT"), "NASDAQ");
   assert.equal(canonicalListedExchange("New York Stock Exchange", "IBM"), "NYSE");
   assert.equal(canonicalListedExchange("SES", "D05.SI"), "SGX");
+  assert.equal(canonicalListedExchange("London Stock Exchange", "VWRA.L"), "LSE");
   assert.equal(isAllowedListedExchange(canonicalListedExchange("Toronto", "SHOP.TO")), false);
 });
 

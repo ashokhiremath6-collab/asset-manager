@@ -4,7 +4,7 @@ export type LrsPublicSecurity = {
   aliases: string[];
   name: string;
   symbol: string;
-  exchange: "NASDAQ" | "NYSE" | "SGX";
+  exchange: "NASDAQ" | "NYSE" | "SGX" | "LSE";
   nativeCurrency: "USD" | "SGD";
   securityType: "ORDINARY_SHARE" | "ADR" | "ETF";
   isin: string;
@@ -38,6 +38,7 @@ const SECURITIES: LrsPublicSecurity[] = [
   { aliases: ["CROWDSTRIKE HOLDINGS INC-ORDINARY SHARES-CLASS A", "CROWDSTRIKE HOLDINGS INC CLASS A", "CROWDSTRIKE HOLDINGS INC."], name: "CrowdStrike Holdings, Inc. Class A", symbol: "CRWD", exchange: "NASDAQ", nativeCurrency: "USD", securityType: "ORDINARY_SHARE", isin: "US22788C1053", evidenceUrl: "https://ir.crowdstrike.com/" },
   { aliases: ["IFAST CORP LTD", "IFAST CORPORATION LTD", "IFAST CORPORATION LIMITED"], name: "iFAST Corporation Ltd", symbol: "AIY.SI", exchange: "SGX", nativeCurrency: "SGD", securityType: "ORDINARY_SHARE", isin: "SG1AF0000003", evidenceUrl: "https://www.ifastcorp.com/ifastcorp/investor-relations/index.tpl" },
   { aliases: ["INVESCO QQQ TRUST SERIES 1 ETF", "INVESCO QQQ TRUST SERIES 1", "INVESCO QQQ TRUST", "INVESCO NASDAQ 100 ETF"], name: "Invesco QQQ Trust, Series 1", symbol: "QQQ", exchange: "NASDAQ", nativeCurrency: "USD", securityType: "ETF", isin: "US46090E1038", evidenceUrl: "https://www.invesco.com/qqq-etf/en/about.html" },
+  { aliases: ["VANGUARD FTSE ALL-WORLD UCITS ETF", "VANG FTSE ALL WORLD UCITS ETF", "VWRA"], name: "Vanguard FTSE All-World UCITS ETF USD Accumulation", symbol: "VWRA.L", exchange: "LSE", nativeCurrency: "USD", securityType: "ETF", isin: "IE00BK5BQT80", evidenceUrl: "https://www.ie.vanguard/products/etf/equity/9679/ftse-all-world-ucits-etf-usd-accumulating" },
   { aliases: ["META PLATFORMS INC", "META PLATFORMS INC.", "META PLATFORMS INC CLASS A"], name: "Meta Platforms, Inc. Class A", symbol: "META", exchange: "NASDAQ", nativeCurrency: "USD", securityType: "ORDINARY_SHARE", isin: "US30303M1027", evidenceUrl: "https://investor.atmeta.com/" },
   { aliases: ["NVIDIA CORPORATION", "NVIDIA CORP", "NVIDIA CORP."], name: "NVIDIA Corporation", symbol: "NVDA", exchange: "NASDAQ", nativeCurrency: "USD", securityType: "ORDINARY_SHARE", isin: "US67066G1040", evidenceUrl: "https://investor.nvidia.com/" },
   { aliases: ["TAIWAN SEMICONDUCTOR MANUFACTURING COMPANY LTD", "TAIWAN SEMICONDUCTOR MANUFACTURING COMPANY LTD.", "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD"], name: "Taiwan Semiconductor Manufacturing Co. ADR", symbol: "TSM", exchange: "NYSE", nativeCurrency: "USD", securityType: "ADR", isin: "US8740391003", evidenceUrl: "https://investor.tsmc.com/english/shareholder-services/adr-information" },
