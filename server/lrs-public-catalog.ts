@@ -63,7 +63,17 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["BGF WORLD TECHNOLOGY FUND- A2", "BGF WORLD TECHNOLOGY FUND A2"],
-    message: "A2 USD share class researched as ISIN LU0171310443; a supported daily provider quote is not currently available.",
+    message: "DBS evidence identifies the USD Accumulating A2 share class (ISIN LU0056508442).",
+    suggestedQuery: "LU0056508442",
+    evidenceDetails: "ISIN LU0056508442 · USD · Accumulating (A2)",
+    exact: {
+      provider: "FT_FUNDS",
+      symbol: "LU0056508442:USD",
+      nativeCurrency: "USD",
+      isin: "LU0056508442",
+      name: "BlackRock Global Funds - World Technology Fund A2",
+      evidenceUrl: "https://www.blackrock.com/sg/en/products/228082/blackrock-world-technology-a2-usd-fund",
+    },
   },
   {
     aliases: ["AMOVA SINGAPORE DIVIDEND EQUITY FUND"],
