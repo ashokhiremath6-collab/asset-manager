@@ -28,6 +28,7 @@ export interface EntityFilterValue {
   label: string;
   entities: Entity[];
   groups: FamilyGroup[];
+  members: FamilyGroupMember[];
 }
 
 const EntityFilterContext = createContext<EntityFilterValue | null>(null);
@@ -134,7 +135,7 @@ export function EntityFilterProvider({ children }: { children: ReactNode }) {
   const value = useMemo<EntityFilterValue>(() => {
     const resolved = resolveEntitySelection(selection, entities, groups, members);
     return {
-      selection, setSelection, entities, groups, ...resolved,
+      selection, setSelection, entities, groups, members, ...resolved,
       isActive: resolved.entityIds !== null,
     };
   }, [selection, entities, groups, members]);
@@ -149,7 +150,7 @@ export function useEntityFilter(): EntityFilterValue {
     return {
       selection: "all", setSelection: () => {}, entityIds: null, entityNames: null,
       includeUnassigned: false, matchesId: () => true, matchesName: () => true,
-      isActive: false, label: "All entities", entities: [], groups: [],
+      isActive: false, label: "All entities", entities: [], groups: [], members: [],
     };
   }
   return ctx;

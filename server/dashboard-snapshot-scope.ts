@@ -74,6 +74,10 @@ export function selectDashboardSnapshotForScope<
     return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
   }
 
+  const mergedHoldings: THolding[] = [];
+  const seenOwners = new Set<string>();
+  let newestContributingSnapshot: TSnapshot | null = null;
+  let contributingSnapshots = 0;
   for (const snapshot of orderedSnapshots) {
     const entry = entriesBySnapshotId.get(snapshot.id);
     if (!entry) continue;
@@ -96,13 +100,36 @@ export function selectDashboardSnapshotForScope<
 
     const holdings = entry.holdings.filter((holding) => {
       const rowEntityId = holding.entityId || portfolio.entityId || "";
-      return rowEntityId ? entityIds.has(rowEntityId) : includeUnassigned;
+      if (rowEntityId) return entityIds.has(rowEntityId);
+      // Do not let an unassigned row in another branch's mixed statement
+      // claim the primary family's unassigned bucket.
+      return includeUnassigned && !hasExplicitEntity;
     });
     if (holdings.length === 0) continue;
-    return holdings.length === entry.holdings.length
-      ? entry
-      : { ...entry, holdings, partial: true };
+    const byOwner = new Map<string, THolding[]>();
+    for (const holding of holdings) {
+      const owner = holding.entityId || portfolio.entityId || "__unassigned__";
+      if (!byOwner.has(owner)) byOwner.set(owner, []);
+      byOwner.get(owner)!.push(holding);
+    }
+    let contributed = false;
+    for (const [owner, ownerHoldings] of byOwner) {
+      if (seenOwners.has(owner)) continue;
+      seenOwners.add(owner);
+      mergedHoldings.push(...ownerHoldings);
+      contributed = true;
+    }
+    if (contributed) {
+      newestContributingSnapshot ??= snapshot;
+      contributingSnapshots++;
+    }
   }
 
-  return null;
+  if (!newestContributingSnapshot || mergedHoldings.length === 0) return null;
+  return {
+    latest: newestContributingSnapshot,
+    holdings: mergedHoldings,
+    partial: contributingSnapshots > 1
+      || mergedHoldings.length !== (entriesBySnapshotId.get(newestContributingSnapshot.id)?.holdings.length || 0),
+  };
 }

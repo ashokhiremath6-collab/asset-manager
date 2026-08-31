@@ -329,6 +329,15 @@ export async function buildPeriodPerformanceReport(
   const entityDisplayName = (entityId: string | null | undefined, fallback?: string | null): string | null =>
     (entityId ? entityNameById.get(entityId) ?? null : null) ?? (fallback || null);
   const portfolioNameById = new Map(options.portfolios.map((p) => [p.id, p.name]));
+  const holdingsLoads = new Map<string, Promise<GainsHolding[]>>();
+  const loadHoldings = (snapshotId: string) => {
+    let pending = holdingsLoads.get(snapshotId);
+    if (!pending) {
+      pending = getHoldings(snapshotId);
+      holdingsLoads.set(snapshotId, pending);
+    }
+    return pending;
+  };
 
   const scopedTxns = tradeTransactions.filter((txn) => matchesEntity(txn.entityId, txn.entityName));
 
@@ -351,12 +360,54 @@ export async function buildPeriodPerformanceReport(
     const snapshotBoundary = withinAuthorizedBaselineWindow
       ? authorizedOpeningBaseline!.snapshotThroughDate
       : boundary;
-    const snapshot = selectSnapshotOnOrBefore(portfolioSnaps, snapshotBoundary);
+    let snapshot = selectSnapshotOnOrBefore(portfolioSnaps, snapshotBoundary);
     if (!snapshot) {
       return {
         status: "failed",
         reason: `${portfolio.name}: no holdings statement on or before ${boundary}`,
       };
+    }
+    let holdings: GainsHolding[];
+    if (withinAuthorizedBaselineWindow) {
+      // Shared registers are often uploaded in parts. Compose the displayed
+      // baseline from each owner's newest eligible statement so a newer upload
+      // for one owner cannot hide another owner's still-current evidence.
+      const eligible = portfolioSnaps
+        .filter((candidate) => {
+          const date = parseSnapshotAsOf(candidate.asOfDate);
+          return !!date && date <= snapshotBoundary;
+        })
+        .sort((a, b) => {
+          const dateOrder = parseSnapshotAsOf(b.asOfDate)!.localeCompare(parseSnapshotAsOf(a.asOfDate)!);
+          if (dateOrder !== 0) return dateOrder;
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        });
+      const seenOwners = new Set<string>();
+      const merged: GainsHolding[] = [];
+      let newestContributing: PeriodSnapshot | null = null;
+      for (const candidate of eligible) {
+        const candidateHoldings = (await loadHoldings(candidate.id)).filter((holding) =>
+          matchesEntity(holding.entityId ?? portfolio.entityId, null) && holding.quantity > 0);
+        const byOwner = new Map<string, GainsHolding[]>();
+        for (const holding of candidateHoldings) {
+          const owner = holding.entityId ?? portfolio.entityId ?? "__unassigned__";
+          if (!byOwner.has(owner)) byOwner.set(owner, []);
+          byOwner.get(owner)!.push(holding);
+        }
+        let contributed = false;
+        for (const [owner, ownerHoldings] of Array.from(byOwner.entries())) {
+          if (seenOwners.has(owner)) continue;
+          seenOwners.add(owner);
+          merged.push(...ownerHoldings);
+          contributed = true;
+        }
+        if (contributed) newestContributing ??= candidate;
+      }
+      if (newestContributing) snapshot = newestContributing;
+      holdings = merged;
+    } else {
+      holdings = (await loadHoldings(snapshot.id)).filter((holding) =>
+        matchesEntity(holding.entityId ?? portfolio.entityId, null) && holding.quantity > 0);
     }
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
     // The one-time prospective bridge declares the displayed positions to be
@@ -367,8 +418,6 @@ export async function buildPeriodPerformanceReport(
       ? authorizedOpeningBaseline!.date
       : snapshotDate;
     const snapshotIsRecent = snapshotDate >= addDaysIso(boundary, -maxSnapshotAgeDays);
-    const holdings = (await getHoldings(snapshot.id)).filter((h) =>
-      matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
     // Older statement quantities remain useful when exact identifiers let us
     // apply every intervening ledger quantity deterministically. Name-only,
     // review-required, wrong-currency, or quantity-less activity is not enough
@@ -491,7 +540,9 @@ export async function buildPeriodPerformanceReport(
           // an occasional checkpoint supplies a new value. Repeated statement
           // filing is not required merely because time passed.
           value = holding.currentValue;
-          valuationDate = snapshotDate;
+          valuationDate = withinAuthorizedBaselineWindow
+            ? authorizedOpeningBaseline!.date
+            : snapshotDate;
         }
       }
       if (value == null || valuationDate == null) {

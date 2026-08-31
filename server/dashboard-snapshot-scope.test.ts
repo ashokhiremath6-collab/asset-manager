@@ -25,6 +25,29 @@ test("dashboard selects the newest snapshot containing the active family scope",
   assert.deepEqual(selected?.holdings.map((holding) => holding.entityId), ["ashok", "chitra"]);
 });
 
+test("filtered family scope composes each selected owner's newest snapshot", () => {
+  const selected = selectDashboardSnapshotForScope(
+    portfolio,
+    [
+      {
+        latest: { id: "ashok-new", asOfDate: "2026-08-25" },
+        holdings: [{ entityId: "ashok", value: 30 }],
+      },
+      {
+        latest: { id: "family-old", asOfDate: "2026-08-20" },
+        holdings: [{ entityId: "ashok", value: 20 }, { entityId: "chitra", value: 9 }],
+      },
+    ],
+    new Set(["ashok", "chitra"]),
+    true,
+  );
+  assert.deepEqual(
+    selected?.holdings.map((holding) => [holding.entityId, holding.value]),
+    [["ashok", 30], ["chitra", 9]],
+  );
+  assert.equal(selected?.partial, true);
+});
+
 test("one unassigned row cannot make another branch's mixed snapshot override the family register", () => {
   const selected = selectDashboardSnapshotForScope(
     portfolio,

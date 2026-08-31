@@ -8072,10 +8072,14 @@ export async function registerRoutes(
       }
       const authorizedOpeningBaseline = isDashboardBridge
         && startDate === "2026-08-26"
-        && endDate <= "2026-08-31"
+        && endDate === "2026-08-31"
         ? {
             date: "2026-08-25",
-            snapshotThroughDate: endDate,
+              // Use only evidence that existed at the opening cutoff when
+              // measuring post-cutover movement. The live dashboard supplies
+              // the closing authority; later statements must not cause their
+              // already-reflected trades to be replayed a second time.
+              snapshotThroughDate: "2026-08-25",
             carryUnchangedThroughDate: "2026-08-31",
           }
         : undefined;
@@ -8113,9 +8117,22 @@ export async function registerRoutes(
         const selectedSnapshotIds = new Set<string>();
         for (const portfolio of eligible) {
           const portfolioSnapshots = snaps.filter((snapshot) => snapshot.portfolioId === portfolio.id);
-          for (const boundary of [openingDate, endDate]) {
-            const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
-            if (snapshot) selectedSnapshotIds.add(snapshot.id);
+          if (authorizedOpeningBaseline) {
+            // The fixed displayed-value baseline composes each owner's newest
+            // eligible snapshot, so the engine needs every candidate statement
+            // through the authorized cutoff rather than only one portfolio-wide
+            // snapshot.
+            for (const snapshot of portfolioSnapshots) {
+              const statementDate = parseSnapshotAsOf(snapshot.asOfDate);
+              if (statementDate && statementDate <= authorizedOpeningBaseline.snapshotThroughDate) {
+                selectedSnapshotIds.add(snapshot.id);
+              }
+            }
+          } else {
+            for (const boundary of [openingDate, endDate]) {
+              const snapshot = selectSnapshotOnOrBefore(portfolioSnapshots, boundary);
+              if (snapshot) selectedSnapshotIds.add(snapshot.id);
+            }
           }
           // A newer exact-identifier statement can safely resolve the exact
           // same account-scoped source alias in an older boundary statement.

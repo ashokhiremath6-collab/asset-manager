@@ -136,6 +136,39 @@ test("authorized opening baseline does not replay pre-cutover name-only activity
   assert.equal(report.assetClasses[0].endValue, 60_000);
 });
 
+test("authorized opening baseline composes each owner's newest eligible shared snapshot", async () => {
+  const sharedPortfolio: GainsPortfolio = {
+    id: "shared-equity", name: "Direct Equity", type: "DIRECT_EQUITY", currency: "INR", entityId: null,
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-08-26",
+    endDate: "2026-08-31",
+    portfolios: [sharedPortfolio],
+    snapshots: [
+      { id: "new-owner-upload", portfolioId: "shared-equity", asOfDate: "2026-08-25", createdAt: new Date("2026-08-26") },
+      { id: "older-shared-upload", portfolioId: "shared-equity", asOfDate: "2026-08-20", createdAt: new Date("2026-08-21") },
+    ],
+    getHoldings: async (snapshotId) => snapshotId === "new-owner-upload"
+      ? [holding({ companyName: "New B", entityId: "e2", isin: "INE000000002", quantity: 2, currentValue: 20_000 })]
+      : [
+          holding({ companyName: "Current A", entityId: "e1", isin: "INE000000001", quantity: 1, currentValue: 15_000 }),
+          holding({ companyName: "Stale B", entityId: "e2", isin: "INE000000002", quantity: 1, currentValue: 8_000 }),
+        ],
+    authorizedOpeningBaseline: {
+      date: "2026-08-25",
+      snapshotThroughDate: "2026-08-31",
+      carryUnchangedThroughDate: "2026-08-31",
+    },
+  }));
+
+  assert.deepEqual(
+    report.investments.map((row) => [row.entityId, row.name, row.startValue]).sort(),
+    [["e1", "Current A", 15_000], ["e2", "New B", 20_000]],
+  );
+  assert.equal(report.assetClasses[0].startValue, 35_000);
+  assert.equal(report.assetClasses[0].endValue, 35_000);
+});
+
 test("authorized opening baseline treats displayed PMS value as unchanged opening position", async () => {
   const pms: GainsPortfolio = {
     id: "pms-1", name: "Mandate", type: "PMS", currency: "INR", entityId: "e1",
