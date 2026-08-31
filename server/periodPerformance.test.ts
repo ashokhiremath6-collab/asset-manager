@@ -94,6 +94,48 @@ test("authorized opening baseline deems latest imported positions present withou
   assert.equal(report.investments[0].gain, 0);
 });
 
+test("authorized opening baseline does not replay pre-cutover name-only activity across owners", async () => {
+  const sharedPortfolio: GainsPortfolio = {
+    id: "shared-equity", name: "Direct Equity", type: "DIRECT_EQUITY", currency: "INR", entityId: null,
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-08-26",
+    endDate: "2026-08-31",
+    portfolios: [sharedPortfolio],
+    snapshots: [{
+      id: "old-shown", portfolioId: "shared-equity", asOfDate: "2026-03-08",
+      createdAt: new Date("2026-08-25"),
+    }],
+    getHoldings: async () => [
+      holding({ companyName: "Shared Company Ltd.", entityId: "e1", quantity: 100, currentValue: 10_000 }),
+      holding({ companyName: "Shared Company Ltd.", entityId: "e2", quantity: 200, currentValue: 20_000 }),
+      holding({ companyName: "Shared Company Ltd.", entityId: "e3", quantity: 300, currentValue: 30_000 }),
+    ],
+    tradeTransactions: [{
+      portfolioId: "shared-equity",
+      entityId: "e1",
+      action: "SELL",
+      name: "Shared Company Ltd.",
+      assetType: "equity",
+      quantity: 10,
+      amount: 1_000,
+      currency: "INR",
+      tradeDate: "2026-08-07",
+    }],
+    authorizedOpeningBaseline: {
+      date: "2026-08-25",
+      snapshotThroughDate: "2026-08-31",
+      carryUnchangedThroughDate: "2026-08-31",
+    },
+  }));
+
+  assert.equal(report.investments.length, 3);
+  assert.deepEqual(report.investments.map((row) => row.status), ["ok", "ok", "ok"]);
+  assert.equal(report.assetClasses[0].excludedCount, 0);
+  assert.equal(report.assetClasses[0].startValue, 60_000);
+  assert.equal(report.assetClasses[0].endValue, 60_000);
+});
+
 test("authorized opening baseline treats displayed PMS value as unchanged opening position", async () => {
   const pms: GainsPortfolio = {
     id: "pms-1", name: "Mandate", type: "PMS", currency: "INR", entityId: "e1",

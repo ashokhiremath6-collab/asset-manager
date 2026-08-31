@@ -359,6 +359,13 @@ export async function buildPeriodPerformanceReport(
       };
     }
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
+    // The one-time prospective bridge declares the displayed positions to be
+    // the complete opening state on the authorized baseline date. Ledger rows
+    // on or before that cutover are already reflected in those displayed
+    // quantities/values and must not be replayed from an older statement date.
+    const transactionEvidenceStart = withinAuthorizedBaselineWindow
+      ? authorizedOpeningBaseline!.date
+      : snapshotDate;
     const snapshotIsRecent = snapshotDate >= addDaysIso(boundary, -maxSnapshotAgeDays);
     const holdings = (await getHoldings(snapshot.id)).filter((h) =>
       matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
@@ -371,7 +378,7 @@ export async function buildPeriodPerformanceReport(
     for (const txn of scopedTxns) {
       if (txn.portfolioId !== portfolio.id) continue;
       const iso = isoTradeDate(txn.tradeDate) || "";
-      if (iso > snapshotDate && iso <= boundary) {
+      if (iso > transactionEvidenceStart && iso <= boundary) {
         const exactIdentity = exactIdentityOf(txn);
         if (!exactIdentity) {
           const name = normalizedHoldingName(txn);
