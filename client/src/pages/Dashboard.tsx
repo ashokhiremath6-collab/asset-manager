@@ -24,6 +24,7 @@ import { AssetDateInput } from "@/components/AssetDateInput";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { useToast } from "@/hooks/use-toast";
 import type { CoverageIssue } from "../../../shared/coverage-issues";
+import { projectLiveReconciliationClass } from "../../../shared/dashboard-bridge";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -359,59 +360,78 @@ export default function Dashboard() {
       const raw = (bridgeQuery.data?.assetClasses || []).find((row: BridgeClass) => row.assetClass === assetClass.assetClass);
       const rawOpening = raw?.currency === "INR" ? (raw.knownOpening ?? raw.startValue ?? null) : null;
       const variance = rawOpening == null ? null : assetClass.dashboardValueInr - rawOpening;
-      const movementComplete = raw?.currency === "INR"
-        && raw.complete
-        && raw.startValue != null
-        && raw.endValue != null;
-      const postBaselineDelta = movementComplete ? raw.endValue - raw.startValue : null;
-      const openingValue = postBaselineDelta == null ? null : assetClass.dashboardValueInr - postBaselineDelta;
-      const invested = movementComplete ? (raw.invested ?? 0) : 0;
-      const withdrawn = movementComplete ? (raw.withdrawn ?? 0) : 0;
-      const gain = movementComplete ? (raw.gain ?? postBaselineDelta) : null;
       const unavailableReasons = raw?.details
         ?.filter((detail) => detail.status === "unavailable")
         .flatMap((detail) => detail.reasons || [])
         .filter(Boolean) || [];
+      const detailInvested = raw?.currency === "INR"
+        ? raw.details.reduce((sum, detail) => sum + Number(detail.invested || 0), 0)
+        : 0;
+      const detailWithdrawn = raw?.currency === "INR"
+        ? raw.details.reduce((sum, detail) => sum + Number(detail.withdrawn || 0), 0)
+        : 0;
+      const hasInrDetails = raw?.currency === "INR" && raw.details.length > 0;
+      const projection = projectLiveReconciliationClass({
+        liveClosing: assetClass.dashboardValueInr,
+        dashboardSourceOpening: assetClass.sourceValueInr,
+        coveredOpening: rawOpening,
+        coveredCurrent: raw?.currency === "INR"
+          ? (raw.knownCurrentValue ?? null)
+          : null,
+        invested: hasInrDetails ? detailInvested : (raw?.currency === "INR" ? raw.invested : 0),
+        withdrawn: hasInrDetails ? detailWithdrawn : (raw?.currency === "INR" ? raw.withdrawn : 0),
+      });
+      const usedPartialCarry = projection.method === "dated-plus-uncovered-carry"
+        && Math.abs(projection.carriedUnchanged) > reconciliationDashboardTally.toleranceInr;
+      const hasReviewExceptions = !raw
+        || raw.currency !== "INR"
+        || raw.complete === false
+        || (raw.excludedCount ?? 0) > 0
+        || unavailableReasons.length > 0;
       return {
         assetClass: assetClass.assetClass,
         assetClassKey: raw?.assetClassKey,
         currency: "INR",
-        startValue: openingValue,
+        startValue: projection.opening,
         endValue: assetClass.dashboardValueInr,
-        knownOpening: openingValue,
+        knownOpening: projection.opening,
         knownClosing: assetClass.dashboardValueInr,
         knownCurrentValue: assetClass.dashboardValueInr,
-        invested,
-        withdrawn,
-        gain,
-        totalDelta: postBaselineDelta,
+        invested: projection.invested,
+        withdrawn: projection.withdrawn,
+        gain: projection.gain,
+        totalDelta: projection.totalDelta,
         investmentCount: assetClass.accountCount,
-        excludedCount: movementComplete ? 0 : Math.max(raw?.excludedCount ?? 0, 1),
+        excludedCount: raw?.excludedCount ?? 0,
         recordCount: assetClass.rowCount,
-        complete: movementComplete,
+        complete: !hasReviewExceptions,
         dashboardVariance: variance,
-        varianceReason: !movementComplete
-          ? raw?.currency && raw.currency !== "INR"
-            ? `${raw.currency} movement is kept in a separate native-currency row; an INR opening is not inferred without dated FX evidence.`
-            : "The live closing tallies to the dashboard, but opening movement remains under review because boundary evidence is incomplete."
+        varianceReason: raw?.currency && raw.currency !== "INR"
+          ? `${raw.currency} movement is kept in a separate native-currency row. The INR opening uses the dashboard source basis and FX-aware live closing.`
+          : usedPartialCarry
+            ? `Opening keeps covered 25 August evidence and carries the remaining ${formatCurrencyExact(projection.carriedUnchanged, "INR")} dashboard balance unchanged. Review the underlying exceptions.`
+            : projection.method === "dashboard-source"
+              ? "No complete dated opening was available, so opening uses the dashboard source basis; the difference to live closing is shown as valuation gain/loss."
           : variance == null || Math.abs(variance) <= reconciliationDashboardTally.toleranceInr
             ? "Opening uses the dashboard's scoped live value."
             : "The live dashboard baseline includes current price/NAV and FX overlays; statements remain audit evidence and fallback only.",
         details: [{
           key: `dashboard-baseline:${assetClass.assetClass}`,
           name: `${assetClass.assetClass} live dashboard total`,
-          status: movementComplete ? "ok" : "unavailable",
-          reasons: movementComplete
-            ? [`Conserves ${assetClass.accountCount} dashboard valuation source${assetClass.accountCount === 1 ? "" : "s"} and ${assetClass.rowCount} underlying row${assetClass.rowCount === 1 ? "" : "s"}.`]
-            : unavailableReasons.length
-              ? unavailableReasons
-              : ["Post-cutover opening movement does not have complete boundary evidence."],
-          startValue: openingValue,
+          status: raw?.excludedCount ? "projected · review exceptions" : "ok",
+          reasons: [
+            `Conserves ${assetClass.accountCount} dashboard valuation source${assetClass.accountCount === 1 ? "" : "s"} and ${assetClass.rowCount} underlying row${assetClass.rowCount === 1 ? "" : "s"}.`,
+            ...(usedPartialCarry
+              ? [`The uncovered live balance of ${formatCurrencyExact(projection.carriedUnchanged, "INR")} is carried unchanged in opening.`]
+              : []),
+            ...unavailableReasons,
+          ],
+          startValue: projection.opening,
           endValue: assetClass.dashboardValueInr,
           knownCurrentValue: assetClass.dashboardValueInr,
-          invested,
-          withdrawn,
-          gain,
+          invested: projection.invested,
+          withdrawn: projection.withdrawn,
+          gain: projection.gain,
           startValuationDate: "2026-08-25",
           endValuationDate: range.endDate,
         }],
@@ -460,16 +480,24 @@ export default function Dashboard() {
     const otherInflows = Number(source.otherInflows ?? 0);
     const otherOutflows = Number(source.otherOutflows ?? 0);
     const totalValue = reconciliationDashboardTally.totalValue;
-    const movementComplete = source.complete !== false
-      && source.startValue != null
-      && source.endValue != null
-      && source.totalDelta != null;
-    const postBaselineDelta = movementComplete ? Number(source.totalDelta) : null;
-    const openingValue = postBaselineDelta == null ? null : totalValue - postBaselineDelta;
+    const openingValue = bridgeAssetClasses
+      .filter((asset) => asset.currency === "INR")
+      .reduce((sum, asset) => sum + Number(asset.startValue || 0), 0);
+    const postBaselineDelta = totalValue - openingValue;
+    const informationalPurchases = bridgeAssetClasses
+      .filter((asset) => asset.currency === "INR")
+      .reduce((sum, asset) => sum + Number(asset.invested || 0), 0);
+    const informationalSales = bridgeAssetClasses
+      .filter((asset) => asset.currency === "INR")
+      .reduce((sum, asset) => sum + Number(asset.withdrawn || 0), 0);
+    const hasProjectedExceptions = bridgeAssetClasses
+      .filter((asset) => asset.currency === "INR")
+      .some((asset) => !asset.complete);
     return [{
       ...source,
       currency: "INR",
-      complete: movementComplete,
+      complete: !hasProjectedExceptions,
+      projected: hasProjectedExceptions,
       opening: openingValue,
       openingValue,
       startValue: openingValue,
@@ -481,13 +509,15 @@ export default function Dashboard() {
       taxes,
       otherInflows,
       otherOutflows,
-      changeInValue: openingValue == null
-        ? null
-        : totalValue - openingValue - freshInfusions - otherInflows + spending + taxes + otherOutflows,
+      changeInValue: totalValue - openingValue - freshInfusions - otherInflows + spending + taxes + otherOutflows,
       totalDelta: postBaselineDelta,
       coveredOpening: openingValue,
       coveredClosing: totalValue,
       coveredNetChange: postBaselineDelta,
+      informationalPurchases,
+      informationalSales,
+      coveredInformationalPurchases: informationalPurchases,
+      coveredInformationalSales: informationalSales,
     }];
   })();
 
@@ -591,7 +621,7 @@ export default function Dashboard() {
            {isAuthorizedDisplayedValueBaseline && (
              <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.045] px-3 py-2 text-xs">
                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
-               <span><strong>Live dashboard reconciliation for {reconciliationScope.label}.</strong> The 31 August closing tallies to the scoped live dashboard, including current price/NAV and FX overlays. The 25 August opening backs out recorded 26–31 August movement. Statements are evidence or fallback only; purchase dates and costs are unchanged.</span>
+                <span><strong>Live dashboard reconciliation for {reconciliationScope.label}.</strong> The 31 August closing tallies to the scoped live dashboard. The 25 August opening keeps dated evidence, carries only any uncovered balance unchanged, and separates recorded transactions from valuation gain/loss. Statements remain evidence or fallback; purchase dates and costs are unchanged.</span>
              </div>
            )}
 
@@ -647,6 +677,7 @@ export default function Dashboard() {
          ) : bridgeQuery.data ? (
            <>
                {reconciliationCurrencyTotals.length > 0 ? reconciliationCurrencyTotals.map((total: any) => {
+                  const projected = total.projected === true;
                  const reportedOpening = total.opening ?? total.openingValue ?? total.startValue ?? null;
                  const reportedFreshInfusions = total.freshInfusions ?? total.freshInfusion ?? null;
                  const reportedSpending = total.householdSpending ?? total.spending ?? null;
@@ -661,22 +692,22 @@ export default function Dashboard() {
                    && reportedOpening != null
                    && reportedClosing != null
                    && reportedChange != null;
-                  const opening = complete ? reportedOpening : (total.coveredOpening ?? null);
+                   const opening = complete || projected ? reportedOpening : (total.coveredOpening ?? null);
                   const freshInfusions = reportedFreshInfusions;
                   const spending = reportedSpending;
                   const taxes = reportedTaxes;
                   const otherInflows = reportedOtherInflows;
                   const otherOutflows = reportedOtherOutflows;
-                  const changeInValue = complete ? reportedChange : (total.coveredNetChange ?? null);
-                  const closing = complete ? reportedClosing : (total.coveredClosing ?? null);
-                  const purchases = complete
+                   const changeInValue = complete || projected ? reportedChange : (total.coveredNetChange ?? null);
+                   const closing = complete || projected ? reportedClosing : (total.coveredClosing ?? null);
+                   const purchases = complete || projected
                     ? (total.informationalPurchases ?? total.purchases ?? total.invested ?? null)
                     : (total.coveredInformationalPurchases ?? total.informationalPurchases ?? null);
-                  const sales = complete
+                   const sales = complete || projected
                     ? (total.informationalSales ?? total.salesRedemptions ?? total.sales ?? total.withdrawn ?? null)
                     : (total.coveredInformationalSales ?? total.informationalSales ?? null);
                  const cards: Array<[string, number | null, string]> = [
-                    [complete ? "Opening" : "Covered opening", opening, bridgeQuery.data.openingDate],
+                     [complete ? "Opening" : projected ? "Projected opening" : "Covered opening", opening, bridgeQuery.data.openingDate],
                    ["Fresh infusions", freshInfusions, "External capital"],
                  ];
                  if (otherInflows != null && Number(otherInflows) !== 0) cards.push(["Other inflows", otherInflows, "External flow"]);
@@ -686,11 +717,11 @@ export default function Dashboard() {
                  );
                  if (otherOutflows != null && Number(otherOutflows) !== 0) cards.push(["Other outflows", -Number(otherOutflows), "External flow"]);
                   cards.push(
-                    [complete ? "Change in value" : "Covered net change", changeInValue, complete ? "Valuation movement" : "Known holdings only"],
-                    [complete ? "Closing" : "Covered closing", closing, bridgeQuery.data.endDate],
+                     [complete ? "Change in value" : projected ? "Projected change in value" : "Covered net change", changeInValue, complete || projected ? "Valuation movement" : "Known holdings only"],
+                     [complete ? "Closing" : projected ? "Live closing" : "Covered closing", closing, bridgeQuery.data.endDate],
                   );
                  return <div key={total.currency}>
-                 {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</span></div>}
+                  {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span>{projected ? <><strong>Projected reconciliation with review exceptions.</strong> The opening is shown by carrying only uncovered balances unchanged; recorded activity and residual valuation movement still reconcile to the live closing.</> : <><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</>}</span></div>}
                  <div className={`grid gap-px border-y border-border bg-border sm:grid-cols-2 ${cards.length > 6 ? "xl:grid-cols-8" : "xl:grid-cols-6"}`}>
                    {cards.map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-4 py-4 ${label === "Closing" ? "xl:bg-primary/[0.055]" : ""}`}>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
@@ -698,7 +729,7 @@ export default function Dashboard() {
                     <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
                   </div>)}
                 </div>
-                  <p className="px-5 py-2 text-[10px] text-muted-foreground">{complete
+                  <p className="px-5 py-2 text-[10px] text-muted-foreground">{complete || projected
                     ? `Opening + Fresh infusions${otherInflows != null && Number(otherInflows) !== 0 ? " + Other inflows" : ""} − Household spending − Taxes${otherOutflows != null && Number(otherOutflows) !== 0 ? " − Other outflows" : ""} + Change in value = Closing`
                     : "Covered figures include only holdings with valid boundary evidence. They are shown for inspection and are not a complete net-worth reconciliation."}</p>
                  <div className="flex flex-wrap gap-x-8 gap-y-2 border-b bg-muted/20 px-5 py-2.5 text-xs">

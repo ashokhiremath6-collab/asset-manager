@@ -1,12 +1,61 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardBridge, effectiveAppendOnlyRows, unsupportedCurrentAssetClasses, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
+import { buildDashboardBridge, effectiveAppendOnlyRows, projectLiveReconciliationClass, unsupportedCurrentAssetClasses, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 
 test("India business date does not depend on the runtime timezone", () => {
   assert.equal(currentIstIsoDate(new Date("2026-08-29T18:29:59Z")), "2026-08-29");
   assert.equal(currentIstIsoDate(new Date("2026-08-29T18:30:00Z")), "2026-08-30");
   assert.equal(currentIstIsoDate(new Date("2026-08-29T18:30:00Z"), -6), "2026-08-24");
+});
+
+test("live reconciliation keeps covered opening evidence and carries only the uncovered balance", () => {
+  const projected = projectLiveReconciliationClass({
+    liveClosing: 1_000,
+    dashboardSourceOpening: 950,
+    coveredOpening: 700,
+    coveredCurrent: 760,
+    invested: 50,
+    withdrawn: 10,
+  });
+  assert.equal(projected.carriedUnchanged, 240);
+  assert.equal(projected.opening, 940);
+  assert.equal(projected.totalDelta, 60);
+  assert.equal(projected.gain, 20);
+  assert.equal(projected.opening + projected.invested - projected.withdrawn + projected.gain, projected.closing);
+  assert.equal(projected.method, "dated-plus-uncovered-carry");
+});
+
+test("live reconciliation falls back to the dashboard source basis when dated opening evidence is absent", () => {
+  const projected = projectLiveReconciliationClass({
+    liveClosing: 500,
+    dashboardSourceOpening: 460,
+    invested: 0,
+    withdrawn: 0,
+  });
+  assert.equal(projected.opening, 460);
+  assert.equal(projected.gain, 40);
+  assert.equal(projected.method, "dashboard-source");
+});
+
+test("live reconciliation uses live closing rather than a false zero when no opening basis exists", () => {
+  const projected = projectLiveReconciliationClass({
+    liveClosing: 500,
+    dashboardSourceOpening: null,
+  });
+  assert.equal(projected.opening, 500);
+  assert.equal(projected.gain, 0);
+});
+
+test("live reconciliation rejects non-finite accounting inputs", () => {
+  assert.throws(() => projectLiveReconciliationClass({
+    liveClosing: Number.NaN,
+    dashboardSourceOpening: 100,
+  }), /liveClosing must be a finite number/);
+  assert.throws(() => projectLiveReconciliationClass({
+    liveClosing: 100,
+    dashboardSourceOpening: "90" as unknown as number,
+  }), /dashboardSourceOpening must be a finite number/);
 });
 
 test("dashboard bridge derives deltas without persisting or combining currencies", () => {
