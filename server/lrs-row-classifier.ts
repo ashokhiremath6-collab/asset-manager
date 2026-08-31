@@ -25,7 +25,7 @@ export type LrsRawRow = Record<string, unknown> & {
 
 const NON_PRICEABLE = /\b(?:structured (?:note|product)|equity[ -]?linked|equity linked note|fixed[ -]?coupon|coupon note|deposit|fixed deposit|term deposit|bank balance|cash(?: balance)?|private (?:equity|fund|company|placement)|venture capital|vcc|unlisted|non[ -]?priceable|no[ -]?price|not (?:priced|priceable)|unsupported|unavailable|false)\b/i;
 const KNOWN_UNSUPPORTED = /(?:DBS(?: BANK)?(?:-| ).*(?:BANK|SAVINGS|INVESTMENT)|EXPORT IMPORT BANK.*\d+(?:\.\d+)?\s*%|VANGUARD FTSE ALL-WORLD UCITS ETF|AZURE POWER GLOBAL|SELAN EXPLORATION|K US EQUITIES FUND-II)/i;
-const KNOWN_AMBIGUOUS = /(?:INVESCO NASDAQ 100 ETF|OPPORTUNITIES FUND)$/i;
+const KNOWN_AMBIGUOUS = /(?:OPPORTUNITIES FUND)$/i;
 const LISTED = /\b(?:ordinary shares?|common shares?|equity shares?|listed (?:share|stock|equity)|adr|american depositary receipt|gdr|global depositary receipt|etf|exchange[ -]?traded fund)\b/i;
 const FUND = /\b(?:mutual fund|ucits|sicav|oeic|unit trust|open[ -]?ended fund|collective investment scheme)\b/i;
 const COMPANY_SUFFIX = /\b(?:inc\.?|incorporated|corp\.?|corporation|ltd\.?|limited|plc|p\.?l\.?c\.?|llc|co\.?|company|ag|nv|n\.?v\.?|sa|s\.?a\.?|spa|gmbh|ab|asa|oyj|bhd|berhad|sdn|tbk)\b/i;

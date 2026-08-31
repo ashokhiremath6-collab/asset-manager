@@ -45,7 +45,7 @@ test("conservative name patterns identify public securities and public funds", (
   assert.equal(classifyLrsRow({ companyName: "Acme Fund II" }).kind, "REVIEW");
   assert.equal(classifyLrsRow({ companyName: "Vintage 2024 Opportunities Fund" }).kind, "REVIEW");
   assert.equal(classifyLrsRow({ companyName: "Opportunities Fund" }).kind, "REVIEW");
-  assert.equal(classifyLrsRow({ companyName: "Invesco NASDAQ 100 ETF" }).kind, "REVIEW");
+  assert.equal(classifyLrsRow({ companyName: "Invesco NASDAQ 100 ETF" }).kind, "LISTED_SECURITY");
   assert.equal(classifyLrsRow({ companyName: "Vanguard FTSE All-World UCITS ETF" }).kind, "NON_PRICEABLE");
 });
 

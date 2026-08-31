@@ -3869,6 +3869,7 @@ export async function registerRoutes(
             } : null,
             internationalFundCandidate: classification.kind === "INTERNATIONAL_FUND"
               && !fundMapping
+              && !fundResearch?.statementOnly
               && isPrimaryReviewRow,
             fundPriceMapping: fundMapping ? {
               symbol: fundMapping.ticker,

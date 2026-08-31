@@ -12,6 +12,7 @@ test("current obvious public holdings resolve to exact supported identities", ()
     "ASML Holding N.V.": "ASML",
     "Crowdstrike Holdings Inc-Ordinary Shares-Class A": "CRWD",
     "IFAST Corp Ltd": "AIY.SI",
+    "Invesco NASDAQ 100 ETF": "QQQ",
     "Invesco QQQ Trust Series 1 ETF": "QQQ",
     "Iren Limited": "IREN",
     "Meta Platforms Inc": "META",
@@ -25,7 +26,6 @@ test("current obvious public holdings resolve to exact supported identities", ()
 
 test("ambiguous or unsupported lookalikes are never exact catalogue matches", () => {
   for (const name of [
-    "Invesco NASDAQ 100 ETF",
     "Vanguard FTSE All-World UCITS ETF",
     "Azure Power Global Limited",
     "Selan Exploration Technology Ltd.",
@@ -43,6 +43,7 @@ test("fund research distinguishes one exact public class from genuine ambiguity"
   assert.equal(findLrsFundResearch("Ninety One GSF Global Gold Fund")?.exact?.provider, "FT_FUNDS");
   assert.equal(findLrsFundResearch("Pictet CH Precious Metals Fund - Physical Gold")?.suggestedQuery, "CH0104850497");
   assert.equal(findLrsFundResearch("Pictet CH Precious Metals Fund - Physical Gold")?.exact, undefined);
+  assert.equal(findLrsFundResearch("Pictet CH Precious Metals Fund - Physical Gold")?.statementOnly, true);
   assert.equal(findLrsFundResearch("BGF World Technology Fund- A2")?.exact?.symbol, "LU0056508442:USD");
   assert.equal(findLrsFundResearch("BGF World Technology Fund- A2")?.exact?.isin, "LU0056508442");
 });

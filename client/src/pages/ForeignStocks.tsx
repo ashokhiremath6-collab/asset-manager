@@ -129,7 +129,8 @@ export default function ForeignStocks() {
   const lrsExcludedPricing = useMemo(
     () => filteredHoldings.filter((holding: any) =>
       holding.pricingReviewPrimary
-      && ["NON_PRICEABLE", "REVIEW"].includes(holding.pricingClassification)),
+      && ["NON_PRICEABLE", "REVIEW"].includes(holding.pricingClassification)
+      && !/(?:\b(?:bank|cash) balance\b|\bsavings\b|\bELN\b|equity[ -]?linked note|fixed[ -]?coupon note|coupon note|^DBS[- ]BANK\b)/i.test(holding.name || "")),
     [filteredHoldings],
   );
   const pricingExclusionGroups = useMemo(() => {

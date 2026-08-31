@@ -14,3 +14,7 @@ description: Safety rules for confirmed foreign stock and ETF mappings, FX evide
 **Rule:** Automatic LRS mappings are allowed only for classifier-eligible rows with an exact curated public identity and explicit provenance. Enrichment writes require analyst access and share one transaction lock with manual confirmations.
 **Why:** A familiar issuer name can appear inside a structured note, and a background match must never overwrite a concurrent user-confirmed identity or let a viewer mutate tenant data.
 **How to apply:** Enforce classification inside every resolver used by LRS, Dashboard, and Family Summary; accept automatic records only when exact-public metadata matches the expected instrument kind.
+
+**Rule:** In this portfolio, the statement alias “Invesco NASDAQ 100 ETF” is user-confirmed as Invesco QQQ Trust Series 1 (QQQ), not QQQM.
+**Why:** The statement alias alone was initially ambiguous; the user supplied matching DBS QQQ evidence and explicitly confirmed the identity.
+**How to apply:** Keep this alias in the curated exact QQQ identity and do not return it to manual review unless contradictory statement evidence appears.
