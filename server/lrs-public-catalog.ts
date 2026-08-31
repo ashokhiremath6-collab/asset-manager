@@ -67,9 +67,17 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["AMOVA SINGAPORE DIVIDEND EQUITY FUND"],
-    message: "DBS evidence identifies the SGD monthly cash-payout class.",
+    message: "DBS evidence identifies the SGD monthly cash-payout class (ISIN SG9999003826).",
     suggestedQuery: "SG9999003826",
     evidenceDetails: "ISIN SG9999003826 · SGD · Monthly cash payout",
+    exact: {
+      provider: "YAHOO",
+      symbol: "0P00006O9U.SI",
+      nativeCurrency: "SGD",
+      isin: "SG9999003826",
+      name: "Amova Singapore Dividend Equity Fund — SGD Monthly Cash Payout",
+      evidenceUrl: "https://www.dbs.com.sg/personal/investments/unit-trusts/default.page",
+    },
   },
   {
     aliases: ["NINETY ONE GSF GLOBAL GOLD FUND"],

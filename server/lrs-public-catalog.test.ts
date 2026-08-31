@@ -34,7 +34,8 @@ test("ambiguous or unsupported lookalikes are never exact catalogue matches", ()
 
 test("fund research distinguishes one exact public class from genuine ambiguity", () => {
   assert.equal(findLrsFundResearch("Jupiter Gold & Silver Fund L USD Acc")?.exact?.symbol, "0P00017J97");
-  assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.suggestedQuery, "SG9999003826");
+  assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.exact?.isin, "SG9999003826");
+  assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.exact?.symbol, "0P00006O9U.SI");
   assert.match(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.evidenceDetails || "", /Monthly cash payout/);
   assert.match(findLrsFundResearch("BGF World Technology Fund- A2")?.message || "", /LU0171310443/);
 });
