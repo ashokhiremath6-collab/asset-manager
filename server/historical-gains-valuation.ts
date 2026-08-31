@@ -29,6 +29,7 @@ export interface GainsSnapshot extends SnapshotLike {
 
 export interface GainsHolding {
   entityId?: string | null;
+  accountId?: string | null;
   companyName: string;
   ticker?: string | null;
   isin?: string | null;

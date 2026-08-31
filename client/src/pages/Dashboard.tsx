@@ -103,19 +103,21 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 
 
 export default function Dashboard() {
+  const bridgeStartDate = "2026-08-26";
+  const bridgeEndDate = "2026-08-31";
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
-  const [range, setRange] = useState(() => ({ startDate: isoToday(-6), endDate: isoToday() }));
+  const [range, setRange] = useState(() => ({ startDate: bridgeStartDate, endDate: bridgeEndDate }));
   const [draftRange, setDraftRange] = useState(() => ({
-    startDate: formatAssetDate(isoToday(-6)),
-    endDate: formatAssetDate(isoToday()),
+    startDate: formatAssetDate(bridgeStartDate),
+    endDate: formatAssetDate(bridgeEndDate),
   }));
   const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
   const [valuationTarget, setValuationTarget] = useState<{ assetClass: string; assetId: string; name: string; currency: string } | null>(null);
   const [valuationForm, setValuationForm] = useState({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
   const [valuationCorrectionId, setValuationCorrectionId] = useState<string | null>(null);
   const [bridgeSetupOpen, setBridgeSetupOpen] = useState(false);
-  const setupStartDate = "2026-09-01";
+  const setupStartDate = bridgeStartDate;
   const { toast } = useToast();
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.

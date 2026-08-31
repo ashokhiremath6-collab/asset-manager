@@ -3,8 +3,8 @@ name: Prospective bridge cutover
 description: Fixed opening date and evidence rules for the incremental bridge-setup workflow.
 ---
 
-The prospective household bridge starts on 1 September 2026, so bank opening evidence must be dated 31 August 2026. Monthly PMS statements arrive with a lag: on 1 September the latest available statements are dated 31 July 2026, so those are the setup evidence for PMS mandates. Setup is completed section by section rather than through one large backfill.
+The household bridge has a one-time authorized opening baseline on 25 August 2026, with the first movement period running from 26 through 31 August. Every holding and balance already shown/imported is deemed present at its displayed value on 25 August. Original purchase dates and acquisition costs remain historical metadata; the baseline must never rewrite them. No purchase, sale, contribution, withdrawal, or transfer is synthesized for this cutover window. Future transactions are recorded prospectively.
 
-**Why:** The user chose a clean prospective start to avoid reconstructing unreliable history and confirmed that July month-end PMS statements are what will be available at the September start. Monthly PMS evidence must be a genuinely uploaded statement, not a manual corpus/top-up snapshot that happens to share the date.
+**Why:** The user confirmed that data entry began around this date, all existing heads should be treated as already present, and there was no intervening buy/sell activity. This supplies explicit authorization to use displayed values as the opening evidence without confusing them with purchase cost.
 
-**How to apply:** Treat bank accounts as ready only with a 31 August dated balance. Treat a PMS mandate as ready for initial setup when an attached PMS statement is dated 31 July; do not request an unavailable August statement.
+**How to apply:** Apply this exception only to the fixed 26–31 August bridge report. Use the latest imported/displayed position through 31 August as the 25 August opening; unresolved manual values carry unchanged through 31 August, while exactly identified market instruments may use dated live pricing. Other historical periods retain strict evidence rules.

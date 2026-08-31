@@ -62,6 +62,66 @@ test("held position across the full period: IRR from boundary statement values",
   assert.equal(report.totals[0].gain, 20000);
 });
 
+test("authorized opening baseline deems latest imported positions present without synthesizing trades", async () => {
+  const foreignPortfolio: GainsPortfolio = {
+    id: "lrs", name: "DBS LRS", type: "FOREIGN_STOCKS", currency: "USD", entityId: "e1",
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-08-26",
+    endDate: "2026-08-31",
+    portfolios: [foreignPortfolio],
+    snapshots: [
+      { id: "old", portfolioId: "lrs", asOfDate: "2026-08-14", createdAt: new Date("2026-08-15") },
+      { id: "shown", portfolioId: "lrs", asOfDate: "2026-08-28", createdAt: new Date("2026-08-29") },
+    ],
+    getHoldings: async (id) => id === "shown"
+      ? [holding({ companyName: "Private statement-priced fund", quantity: 10, currentValue: 5000, currency: "USD" })]
+      : [],
+    authorizedOpeningBaseline: {
+      date: "2026-08-25",
+      snapshotThroughDate: "2026-08-31",
+      carryUnchangedThroughDate: "2026-08-31",
+    },
+  }));
+
+  assert.equal(report.openingDate, "2026-08-25");
+  assert.equal(report.investments.length, 1);
+  assert.equal(report.investments[0].status, "ok");
+  assert.equal(report.investments[0].startValue, 5000);
+  assert.equal(report.investments[0].endValue, 5000);
+  assert.equal(report.investments[0].invested, 0);
+  assert.equal(report.investments[0].withdrawn, 0);
+  assert.equal(report.investments[0].gain, 0);
+});
+
+test("authorized opening baseline treats displayed PMS value as unchanged opening position", async () => {
+  const pms: GainsPortfolio = {
+    id: "pms-1", name: "Mandate", type: "PMS", currency: "INR", entityId: "e1",
+  };
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-08-26",
+    endDate: "2026-08-31",
+    portfolios: [pms],
+    snapshots: [{
+      id: "pms-shown", portfolioId: "pms-1", asOfDate: "2026-07-31",
+      createdAt: new Date("2026-08-26"), totalValue: 5_000_000,
+    }],
+    pmsCashFlows: [{ portfolioId: "pms-1", date: "2026-08-28", amount: 300_000, type: "INVESTMENT" }],
+    authorizedOpeningBaseline: {
+      date: "2026-08-25",
+      snapshotThroughDate: "2026-08-31",
+      carryUnchangedThroughDate: "2026-08-31",
+    },
+  }));
+  const row = report.investments[0];
+  assert.equal(row.status, "ok");
+  assert.equal(row.startValue, 5_000_000);
+  assert.equal(row.endValue, 5_000_000);
+  assert.equal(row.invested, 0);
+  assert.equal(row.withdrawn, 0);
+  assert.equal(row.gain, 0);
+});
+
 test("position opened during the period starts from zero with buy flows", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],

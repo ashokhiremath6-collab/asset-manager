@@ -40,14 +40,31 @@ export function datedValuationRow(
   rows: AssetValuationObservation[],
   openingDate: string,
   endDate: string,
+  authorizedBaseline?: {
+    date: string;
+    carryUnchangedThroughDate: string;
+  },
 ): PeriodInvestmentRow {
   const opening = latestValuationOnOrBefore(rows, asset.assetClass, asset.id, asset.currency, openingDate);
   const closing = latestValuationOnOrBefore(rows, asset.assetClass, asset.id, asset.currency, endDate);
+  const hasAuthorizedCurrentValue = authorizedBaseline?.date === openingDate
+    && endDate <= authorizedBaseline.carryUnchangedThroughDate
+    && asset.currentValue != null
+    && Number.isFinite(asset.currentValue);
+  // This one-time owner-authorized cutover deliberately takes precedence over
+  // older observations: the value currently shown in the register is the
+  // deemed 25-Aug opening and unchanged manual closing through 31 Aug.
+  const openingAmount = hasAuthorizedCurrentValue
+    ? minorToMoneyNumber(moneyToMinor(asset.currentValue!))
+    : opening ? minorToMoneyNumber(moneyToMinor(opening.amount)) : null;
+  const closingAmount = hasAuthorizedCurrentValue
+    ? minorToMoneyNumber(moneyToMinor(asset.currentValue!))
+    : closing ? minorToMoneyNumber(moneyToMinor(closing.amount)) : null;
   const reasons: string[] = [];
-  if (!opening) reasons.push(`Add a dated valuation on or before ${openingDate} for the opening boundary.`);
-  if (!closing) reasons.push(`Add a dated valuation on or before ${endDate} for the closing boundary.`);
-  const complete = !!opening && !!closing;
-  const periodEvidence = complete
+  if (openingAmount == null) reasons.push(`Add a dated valuation on or before ${openingDate} for the opening boundary.`);
+  if (closingAmount == null) reasons.push(`Add a dated valuation on or before ${endDate} for the closing boundary.`);
+  const complete = openingAmount != null && closingAmount != null;
+  const periodEvidence = complete && !hasAuthorizedCurrentValue
     ? effectiveValuationObservations(rows).filter((row) =>
       row.assetClass === asset.assetClass
       && row.assetId === asset.id
@@ -59,8 +76,8 @@ export function datedValuationRow(
   const withdrawn = sumMoney(periodEvidence.map((row) => row.externalOutflows));
   const gain = complete
     ? minorToMoneyNumber(
-      moneyToMinor(closing!.amount)
-      - moneyToMinor(opening!.amount)
+      moneyToMinor(closingAmount!)
+      - moneyToMinor(openingAmount!)
       - moneyToMinor(invested)
       + moneyToMinor(withdrawn),
     )
@@ -76,11 +93,11 @@ export function datedValuationRow(
     accountName: asset.name,
     status: complete ? "ok" : "unavailable",
     reasons,
-    startValue: opening ? minorToMoneyNumber(moneyToMinor(opening.amount)) : null,
-    endValue: closing ? minorToMoneyNumber(moneyToMinor(closing.amount)) : null,
+    startValue: openingAmount,
+    endValue: closingAmount,
     knownCurrentValue: asset.currentValue,
-    startValuationDate: opening?.valuationDate || null,
-    endValuationDate: closing?.valuationDate || null,
+    startValuationDate: hasAuthorizedCurrentValue ? openingDate : opening?.valuationDate || null,
+    endValuationDate: hasAuthorizedCurrentValue ? openingDate : closing?.valuationDate || null,
     invested,
     withdrawn,
     gain,

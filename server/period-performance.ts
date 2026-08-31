@@ -93,6 +93,18 @@ export interface PeriodPerformanceOptions {
   entities?: Array<{ id: string; name: string }>;
   /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
   requireExactPmsBoundaries?: boolean;
+  /**
+   * One-time prospective cutover authorized by the workspace owner. The
+   * latest imported positions through `snapshotThroughDate` are deemed to
+   * exist at their displayed values on `date`; purchase dates/costs remain
+   * untouched. Unchanged positions may carry that value through
+   * `carryUnchangedThroughDate` when no exact boundary price is available.
+   */
+  authorizedOpeningBaseline?: {
+    date: string;
+    snapshotThroughDate: string;
+    carryUnchangedThroughDate: string;
+  };
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
@@ -308,8 +320,9 @@ export async function buildPeriodPerformanceReport(
     maxPmsSnapshotAgeDays = 60,
     entities = [],
     requireExactPmsBoundaries = false,
+    authorizedOpeningBaseline,
   } = options;
-  const openingDate = addDaysIso(startDate, -1);
+  const openingDate = authorizedOpeningBaseline?.date ?? addDaysIso(startDate, -1);
   const warnings = new Set<string>();
   const investments: PeriodInvestmentRow[] = [];
   const entityNameById = new Map(entities.map((e) => [e.id, e.name]));
@@ -330,7 +343,15 @@ export async function buildPeriodPerformanceReport(
     boundary: string,
   ): Promise<BoundaryResult> => {
     const portfolioSnaps = snapshots.filter((s) => s.portfolioId === portfolio.id);
-    const snapshot = selectSnapshotOnOrBefore(portfolioSnaps, boundary);
+    const withinAuthorizedBaselineWindow = !!authorizedOpeningBaseline
+      && boundary >= authorizedOpeningBaseline.date
+      && boundary <= authorizedOpeningBaseline.carryUnchangedThroughDate;
+    const isAuthorizedOpening = withinAuthorizedBaselineWindow
+      && boundary === authorizedOpeningBaseline!.date;
+    const snapshotBoundary = withinAuthorizedBaselineWindow
+      ? authorizedOpeningBaseline!.snapshotThroughDate
+      : boundary;
+    const snapshot = selectSnapshotOnOrBefore(portfolioSnaps, snapshotBoundary);
     if (!snapshot) {
       return {
         status: "failed",
@@ -382,7 +403,8 @@ export async function buildPeriodPerformanceReport(
         failed.set(bkey, `${holding.companyName}: activity after the ${snapshotDate} statement lacks an exact identifier; quantity at ${boundary} cannot be reconciled`);
         continue;
       }
-      if (portfolio.type !== "DIRECT_EQUITY" && !exactIdentity && !snapshotIsRecent) {
+      if (!withinAuthorizedBaselineWindow
+        && portfolio.type !== "DIRECT_EQUITY" && !exactIdentity && !snapshotIsRecent) {
         failed.set(bkey, `${holding.companyName}: the ${snapshotDate} statement is older than ${maxSnapshotAgeDays} days and has no exact identifier for repricing`);
         continue;
       }
@@ -438,6 +460,14 @@ export async function buildPeriodPerformanceReport(
       if (boundaryQuantity === 0) {
         value = 0;
         valuationDate = boundary;
+      } else if (isAuthorizedOpening
+        && boundaryQuantity === holding.quantity
+        && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
+        // The owner explicitly authorized the displayed imported value as the
+        // opening valuation. It is not acquisition cost and does not alter the
+        // holding's purchase date.
+        value = holding.currentValue;
+        valuationDate = boundary;
       } else if (snapshotDate === boundary && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
         value = holding.currentValue;
         valuationDate = snapshotDate;
@@ -446,7 +476,7 @@ export async function buildPeriodPerformanceReport(
         if (historical) {
           value = historical.marketValue;
           valuationDate = historical.priceDate;
-        } else if ((snapshotIsRecent || portfolio.type === "DIRECT_EQUITY") &&
+        } else if ((snapshotIsRecent || portfolio.type === "DIRECT_EQUITY" || withinAuthorizedBaselineWindow) &&
           boundaryQuantity === holding.quantity &&
           holding.currentValue != null && Number.isFinite(holding.currentValue)) {
           // Direct Stocks is prospective: an unchanged position carries its
@@ -857,6 +887,36 @@ export async function buildPeriodPerformanceReport(
       }
     }
     const portfolioSnaps = Array.from(snapByDate.values());
+    if (authorizedOpeningBaseline) {
+      const shown = selectSnapshotOnOrBefore(
+        portfolioSnaps,
+        authorizedOpeningBaseline.snapshotThroughDate,
+      );
+      if (shown?.totalValue != null && Number.isFinite(shown.totalValue)) {
+        investments.push({
+          key: `PMS|${currency}|fund:${groupKey}`,
+          name: portfolio.name,
+          assetClass: "PMS",
+          currency,
+          entityId: portfolio.entityId ?? null,
+          entityName: entityDisplayName(portfolio.entityId),
+          accountId: portfolio.id,
+          accountName: portfolio.name,
+          status: "ok",
+          reasons: [],
+          startValue: shown.totalValue,
+          endValue: shown.totalValue,
+          startValuationDate: authorizedOpeningBaseline.date,
+          endValuationDate: authorizedOpeningBaseline.date,
+          invested: 0,
+          withdrawn: 0,
+          gain: 0,
+          irrPct: 0,
+          flows: [],
+        });
+        continue;
+      }
+    }
     const flowsAll = pmsCashFlows
       .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
