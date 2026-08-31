@@ -95,7 +95,9 @@ const FUND_RESEARCH: LrsFundResearch[] = [
   },
   {
     aliases: ["PICTET CH PRECIOUS METALS FUND – PHYSICAL GOLD", "PICTET CH PRECIOUS METALS FUND - PHYSICAL GOLD"],
-    message: "The public fund has multiple registered share classes; the statement name does not identify one uniquely.",
+    message: "DBS evidence identifies the USD Cash Payout P share class, but no supported daily provider currently returns this exact ISIN.",
+    suggestedQuery: "CH0104850497",
+    evidenceDetails: "ISIN CH0104850497 · USD · Cash payout (P) · Statement pricing retained",
   },
   {
     aliases: ["POLAR CAPITAL ARTIFICIAL INTELLIGENCE FUND"],

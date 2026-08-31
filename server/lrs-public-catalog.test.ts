@@ -41,5 +41,7 @@ test("fund research distinguishes one exact public class from genuine ambiguity"
   assert.equal(findLrsFundResearch("Polar Capital Artificial Intelligence Fund")?.exact?.isin, "IE0003BWGFN3");
   assert.equal(findLrsFundResearch("Ninety One GSF Global Gold Fund")?.exact?.symbol, "LU0345780281:USD");
   assert.equal(findLrsFundResearch("Ninety One GSF Global Gold Fund")?.exact?.provider, "FT_FUNDS");
+  assert.equal(findLrsFundResearch("Pictet CH Precious Metals Fund - Physical Gold")?.suggestedQuery, "CH0104850497");
+  assert.equal(findLrsFundResearch("Pictet CH Precious Metals Fund - Physical Gold")?.exact, undefined);
   assert.match(findLrsFundResearch("BGF World Technology Fund- A2")?.message || "", /LU0171310443/);
 });
