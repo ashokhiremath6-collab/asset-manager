@@ -10,3 +10,7 @@ description: Safety rules for confirmed foreign stock and ETF mappings, FX evide
 **Rule:** Interactive quote confirmations must merge only their explicitly fetched security/FX evidence into the durable close-price cache under the same global lock as the scheduled refresh, retaining the newest market date per symbol.
 **Why:** Rewriting the cache from process-local memory can erase unrelated or newer prices written by another app instance.
 **How to apply:** Re-read durable state while locked, merge narrowly by symbol/date, preserve scheduler attempt/completion markers, and retain statement values whenever durable evidence is unavailable.
+
+**Rule:** Automatic LRS mappings are allowed only for classifier-eligible rows with an exact curated public identity and explicit provenance. Enrichment writes require analyst access and share one transaction lock with manual confirmations.
+**Why:** A familiar issuer name can appear inside a structured note, and a background match must never overwrite a concurrent user-confirmed identity or let a viewer mutate tenant data.
+**How to apply:** Enforce classification inside every resolver used by LRS, Dashboard, and Family Summary; accept automatic records only when exact-public metadata matches the expected instrument kind.

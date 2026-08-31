@@ -127,6 +127,8 @@ import {
   mergeDatedQuoteMaps,
   type ListedSecurityType,
 } from "./lrs-listed-pricing";
+import { classifyLrsRow, lrsReviewCandidateKey } from "./lrs-row-classifier";
+import { findExactLrsPublicSecurity, findLrsFundResearch } from "./lrs-public-catalog";
 import {
   fetchFtFundQuote,
   searchFtFunds,
@@ -3116,6 +3118,9 @@ export async function registerRoutes(
         return holding ? { portfolio, holding, latest } : null;
       });
       if (!source) return res.status(404).json({ message: "LRS fund holding not found in the latest statement" });
+      if (classifyLrsRow(source.holding).kind === "NON_PRICEABLE") {
+        return res.status(422).json({ message: "This statement row is not eligible for public fund pricing." });
+      }
 
       const symbol = input.providerSymbol.toUpperCase();
       let providerIsin: string | null = null;
@@ -3199,6 +3204,7 @@ export async function registerRoutes(
       }
 
       const item = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"lrs-public-identities:" + tenantId}))`);
         const aliasKey = normalizedInstrumentAlias(input.holdingName);
         const [existing] = await tx.select().from(instrumentIdentityResolutions).where(and(
           eq(instrumentIdentityResolutions.tenantId, tenantId),
@@ -3367,6 +3373,9 @@ export async function registerRoutes(
         return holding ? { portfolio, holding, latest, holdingRows } : null;
       });
       if (!source) return res.status(404).json({ message: "Listed LRS holding not found in the latest statement" });
+      if (classifyLrsRow(source.holding).kind === "NON_PRICEABLE") {
+        return res.status(422).json({ message: "This statement row is not eligible for listed-security pricing." });
+      }
 
       const symbol = normalizeListedYahooSymbol(input.providerSymbol, input.exchange);
       const providerSearch: any = await yahooFinanceRoutes.search(
@@ -3451,6 +3460,7 @@ export async function registerRoutes(
 
       const mappingScope = listedSecurityMappingScope(source.portfolio, source.holding);
       const item = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"lrs-public-identities:" + tenantId}))`);
         const aliasKey = normalizedInstrumentAlias(input.holdingName);
         const existing = await tx.select().from(instrumentIdentityResolutions).where(and(
           eq(instrumentIdentityResolutions.tenantId, tenantId),
@@ -3558,14 +3568,15 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const lrsIdentityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, tx =>
+      const initialLrsIdentityRows = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, tx =>
         tx.select().from(instrumentIdentityResolutions).where(and(
           eq(instrumentIdentityResolutions.tenantId, tenantId),
           eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
         )));
-      const lrsIdentityMap = identityResolutionMap(lrsIdentityRows);
       const rows: any[] = [];
-      // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
+      // Phase 1: gather latest holdings before resolving identities. Public
+      // catalogue matches are persisted once so every wealth view uses the same
+      // exact evidence rather than repeating name searches independently.
       const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
         const snaps = await storage.getSnapshotsByPortfolio(p.id);
         const sortedSnaps = [...snaps].sort((a: any, b: any) => {
@@ -3578,20 +3589,202 @@ export async function registerRoutes(
         const latest = sortedSnaps[0];
         if (!latest) return null;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
-        const symByHolding = new Map<string, string>();
-        for (const h of holdings as any[]) {
+        return { p, latest, holdings };
+      }))).filter(Boolean) as Array<{ p: any; latest: any; holdings: any[] }>;
+
+      const initialIdentityMap = identityResolutionMap(initialLrsIdentityRows);
+      const canAutoResolve = await hasRole(getUserId(req), tenantId, "analyst");
+      const autoMatches = new Map<string, { p: any; h: any; security: ReturnType<typeof findExactLrsPublicSecurity> }>();
+      const autoFundMatches = new Map<string, { p: any; h: any; research: NonNullable<ReturnType<typeof findLrsFundResearch>> }>();
+      for (const { p, holdings } of lrsData) {
+        for (const h of holdings) {
           if ((h.quantity || 0) <= 0) continue;
-          const fundMapping = findInternationalFundMapping(p, h, lrsIdentityMap, holdings);
-          const listedMapping = findListedSecurityMapping(p, h, lrsIdentityMap, holdings);
+          const classification = classifyLrsRow(h);
+          const security = classification.kind === "LISTED_SECURITY"
+            ? findExactLrsPublicSecurity(h.companyName)
+            : null;
+          if (!security) continue;
+          const scope = listedSecurityMappingScope(p, h);
+          const currency = (h.currency || p.currency || "INR").toUpperCase();
+          const key = ["FOREIGN_STOCKS", scope, normalizedInstrumentAlias(h.companyName || ""), currency].join("\u0000");
+          const existing = initialIdentityMap.get(key);
+          if (existing?.resolutionSource === "USER_CONFIRMED") continue;
+          const metadata = existing?.evidenceMetadata as Record<string, unknown> | null;
+          if (existing?.resolutionSource === "AUTO_EXACT"
+            && metadata?.exactPublicEvidence === true
+            && existing.ticker === security.symbol) continue;
+          autoMatches.set(`${scope}\u0000${currency}`, { p, h, security });
+        }
+        for (const h of holdings) {
+          if ((h.quantity || 0) <= 0 || !isInternationalFundPortfolioName(p.name)) continue;
+          const classification = classifyLrsRow(h);
+          const research = classification.kind === "INTERNATIONAL_FUND"
+            ? findLrsFundResearch(h.companyName)
+            : null;
+          if (!research?.exact) continue;
+          const scope = internationalFundMappingScope(p, h);
+          const currency = (h.currency || p.currency || "INR").toUpperCase();
+          const key = ["FOREIGN_STOCKS", scope, normalizedInstrumentAlias(h.companyName || ""), currency].join("\u0000");
+          const existing = initialIdentityMap.get(key);
+          if (existing?.resolutionSource === "USER_CONFIRMED") continue;
+          const metadata = existing?.evidenceMetadata as Record<string, unknown> | null;
+          if (existing?.resolutionSource === "AUTO_EXACT"
+            && metadata?.exactPublicEvidence === true
+            && existing.ticker === research.exact.symbol) continue;
+          autoFundMatches.set(`${scope}\u0000${currency}`, { p, h, research });
+        }
+      }
+
+      if (canAutoResolve && (autoMatches.size > 0 || autoFundMatches.size > 0)) {
+        await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"lrs-public-identities:" + tenantId}))`);
+          for (const { p, h, security } of autoMatches.values()) {
+            if (!security) continue;
+            const sourceScope = listedSecurityMappingScope(p, h);
+            const currency = (h.currency || p.currency || "INR").toUpperCase();
+            const [existing] = await tx.select().from(instrumentIdentityResolutions).where(and(
+              eq(instrumentIdentityResolutions.tenantId, tenantId),
+              eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+              eq(instrumentIdentityResolutions.sourceScope, sourceScope),
+              eq(instrumentIdentityResolutions.currency, currency),
+            )).limit(1);
+            if (existing?.resolutionSource === "USER_CONFIRMED") continue;
+            const values = {
+              tenantId,
+              assetClass: "FOREIGN_STOCKS",
+              sourceScope,
+              aliasKey: normalizedInstrumentAlias(h.companyName || ""),
+              displayName: h.companyName,
+              currency,
+              isin: security.isin,
+              ticker: security.symbol,
+              schemeCode: null,
+              exchange: security.exchange,
+              status: "CONFIRMED",
+              resolutionSource: "AUTO_EXACT",
+              evidenceMetadata: {
+                instrumentKind: "LISTED_SECURITY",
+                provider: "YAHOO",
+                providerInstrumentKey: security.symbol,
+                providerDisplayName: security.name,
+                nativeCurrency: security.nativeCurrency,
+                securityType: security.securityType,
+                exactPublicEvidence: true,
+                evidenceUrl: security.evidenceUrl,
+                confirmedFrom: "CURATED_PUBLIC_SECURITY_CATALOG",
+              },
+              actorUserId: getUserId(req),
+              reviewedAt: new Date(),
+              updatedAt: new Date(),
+            } as const;
+            if (existing) {
+              await tx.update(instrumentIdentityResolutions).set(values)
+                .where(eq(instrumentIdentityResolutions.id, existing.id));
+            } else {
+              await tx.insert(instrumentIdentityResolutions).values(values);
+            }
+          }
+          for (const { p, h, research } of autoFundMatches.values()) {
+            if (!research.exact) continue;
+            const sourceScope = internationalFundMappingScope(p, h);
+            const currency = (h.currency || p.currency || "INR").toUpperCase();
+            const [existing] = await tx.select().from(instrumentIdentityResolutions).where(and(
+              eq(instrumentIdentityResolutions.tenantId, tenantId),
+              eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+              eq(instrumentIdentityResolutions.sourceScope, sourceScope),
+              eq(instrumentIdentityResolutions.currency, currency),
+            )).limit(1);
+            if (existing?.resolutionSource === "USER_CONFIRMED") continue;
+            const values = {
+              tenantId,
+              assetClass: "FOREIGN_STOCKS",
+              sourceScope,
+              aliasKey: normalizedInstrumentAlias(h.companyName || ""),
+              displayName: h.companyName,
+              currency,
+              isin: research.exact.isin,
+              ticker: research.exact.symbol,
+              schemeCode: null,
+              exchange: "FUND",
+              status: "CONFIRMED",
+              resolutionSource: "AUTO_EXACT",
+              evidenceMetadata: {
+                instrumentKind: "INTERNATIONAL_FUND",
+                provider: research.exact.provider,
+                providerInstrumentKey: research.exact.symbol,
+                providerDisplayName: research.exact.name,
+                nativeCurrency: research.exact.nativeCurrency,
+                exactPublicEvidence: true,
+                evidenceUrl: research.exact.evidenceUrl,
+                confirmedFrom: "CURATED_PUBLIC_FUND_CATALOG",
+              },
+              actorUserId: getUserId(req),
+              reviewedAt: new Date(),
+              updatedAt: new Date(),
+            } as const;
+            if (existing) {
+              await tx.update(instrumentIdentityResolutions).set(values)
+                .where(eq(instrumentIdentityResolutions.id, existing.id));
+            } else {
+              await tx.insert(instrumentIdentityResolutions).values(values);
+            }
+          }
+        });
+
+        const listedSymbols = new Set<string>();
+        const fundSymbols = new Set<string>();
+        for (const { p, h, security } of autoMatches.values()) {
+          if (!security) continue;
+          listedSymbols.add(security.symbol);
+          for (const fxSymbol of requiredInternationalFundFxSymbols(
+            security.nativeCurrency,
+            (h.currency || p.currency || "INR").toUpperCase(),
+            (p.currency || "INR").toUpperCase(),
+          )) listedSymbols.add(fxSymbol);
+        }
+        for (const { p, h, research } of autoFundMatches.values()) {
+          if (!research.exact) continue;
+          fundSymbols.add(research.exact.symbol);
+          for (const fxSymbol of requiredInternationalFundFxSymbols(
+            research.exact.nativeCurrency,
+            (h.currency || p.currency || "INR").toUpperCase(),
+            (p.currency || "INR").toUpperCase(),
+          )) fundSymbols.add(fxSymbol);
+        }
+        for (const symbol of listedSymbols) await registerLrsListedSymbol(symbol);
+        for (const symbol of fundSymbols) await registerLrsFundSymbol(symbol);
+        const fetched = await fetchClosingQuotes(Array.from(new Set([...listedSymbols, ...fundSymbols])));
+        const fetchedEntries = Object.entries(fetched);
+        if (fetchedEntries.length > 0) {
+          for (const [symbol, quote] of fetchedEntries) liveQuoteCache.set(symbol, { ...quote, ts: Date.now() });
+          await persistConfirmedLiveQuotesWithoutCompletingRefresh(fetched);
+        }
+      }
+
+      const lrsIdentityRows = canAutoResolve && (autoMatches.size > 0 || autoFundMatches.size > 0)
+        ? await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, tx =>
+            tx.select().from(instrumentIdentityResolutions).where(and(
+              eq(instrumentIdentityResolutions.tenantId, tenantId),
+              eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
+            )))
+        : initialLrsIdentityRows;
+      const lrsIdentityMap = identityResolutionMap(lrsIdentityRows);
+      for (const datum of lrsData) {
+        const symByHolding = new Map<string, string>();
+        for (const h of datum.holdings) {
+          if ((h.quantity || 0) <= 0) continue;
+          const fundMapping = findInternationalFundMapping(datum.p, h, lrsIdentityMap, datum.holdings);
+          const listedMapping = findListedSecurityMapping(datum.p, h, lrsIdentityMap, datum.holdings);
           const sym = fundMapping?.ticker || listedMapping?.ticker;
           if (sym) symByHolding.set(h.id, sym);
         }
-        return { p, latest, holdings, symByHolding };
-      }))).filter(Boolean) as Array<{ p: any; latest: any; holdings: any[]; symByHolding: Map<string, string> }>;
+        (datum as any).symByHolding = symByHolding;
+      }
       // Phase 2: one persisted-price lookup for every provider key.
-      const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d) => Array.from(d.symByHolding.values()))));
+      const lrsAllSymbols = Array.from(new Set(lrsData.flatMap((d: any) => Array.from(d.symByHolding.values()) as string[])));
       const quotes = lrsAllSymbols.length > 0 ? await getLiveQuotes(lrsAllSymbols) : {};
-      for (const { p, latest, holdings, symByHolding } of lrsData) {
+      const reviewKeys = new Set<string>();
+      for (const { p, latest, holdings, symByHolding } of lrsData as any[]) {
         for (const h of holdings) {
           // Prefer the holding's own entity link; fall back to the portfolio's.
           const entityId = h.entityId || p.entityId || null;
@@ -3611,6 +3804,22 @@ export async function registerRoutes(
             ? Math.round(livePrice * h.quantity * 100) / 100
             : null;
           const currentValue = liveValue ?? h.currentValue ?? null;
+          const fundResearch = findLrsFundResearch(h.companyName);
+          const classification = classifyLrsRow({
+            ...h,
+            companyName: h.companyName,
+            currency: h.currency || p.currency,
+            rawRowJson: h.rawRowJson,
+          });
+          const reviewKey = lrsReviewCandidateKey({
+            ...h,
+            portfolioId: p.id,
+            companyName: h.companyName,
+            currency: h.currency || p.currency,
+            rawRowJson: h.rawRowJson,
+          });
+          const isPrimaryReviewRow = !reviewKeys.has(`${classification.kind}\u0000${reviewKey}`);
+          reviewKeys.add(`${classification.kind}\u0000${reviewKey}`);
           rows.push({
             id: h.id,
             name: h.companyName,
@@ -3635,14 +3844,27 @@ export async function registerRoutes(
             priceStale: !!(fundMapping || listedMapping) && isValuationDateStale(providerPriceDate),
             nativePrice: fundPrice?.nativePrice ?? listedPrice?.nativePrice ?? null,
             nativeCurrency: fundPrice?.nativeCurrency ?? listedPrice?.nativeCurrency ?? null,
-            internationalFundCandidate: isInternationalFundPortfolioName(p.name),
+            pricingClassification: classification.kind,
+            pricingClassificationReason: classification.reason,
+            pricingReviewPrimary: isPrimaryReviewRow,
+            fundResearch: fundResearch ? {
+              message: fundResearch.message,
+              exact: !!fundResearch.exact,
+              isin: fundResearch.exact?.isin || null,
+            } : null,
+            internationalFundCandidate: classification.kind === "INTERNATIONAL_FUND"
+              && !fundMapping
+              && isPrimaryReviewRow,
             fundPriceMapping: fundMapping ? {
               symbol: fundMapping.ticker,
               nativeCurrency: (fundMapping.evidenceMetadata as any)?.nativeCurrency || null,
               providerDisplayName: (fundMapping.evidenceMetadata as any)?.providerDisplayName || null,
               provider: (fundMapping.evidenceMetadata as any)?.provider || null,
+              automatic: fundMapping.resolutionSource === "AUTO_EXACT",
             } : null,
-            listedSecurityCandidate: !isInternationalFundPortfolioName(p.name),
+            listedSecurityCandidate: classification.kind === "LISTED_SECURITY"
+              && !listedMapping
+              && isPrimaryReviewRow,
             listedPriceMapping: listedMapping ? {
               symbol: listedMapping.ticker,
               exchange: listedMapping.exchange,
@@ -3650,12 +3872,15 @@ export async function registerRoutes(
               nativeCurrency: (listedMapping.evidenceMetadata as any)?.nativeCurrency || null,
               providerDisplayName: (listedMapping.evidenceMetadata as any)?.providerDisplayName || null,
               securityType: (listedMapping.evidenceMetadata as any)?.securityType || null,
+              automatic: listedMapping.resolutionSource === "AUTO_EXACT",
             } : null,
             gainValue: (currentValue != null && h.purchaseValue != null) ? currentValue - h.purchaseValue : (h.gainValue ?? null),
             gainPct: (livePrice && currentValue != null && h.purchaseValue)
               ? ((currentValue - h.purchaseValue) / h.purchaseValue) * 100
               : (h.gainPct ?? null),
             accountId: h.accountId || null,
+            isin: h.isin || null,
+            rawRowJson: h.rawRowJson || null,
             irr: typeof h.irr === "number" ? h.irr
               : (h.rawRowJson ? (() => {
                   for (const [k, v] of Object.entries(h.rawRowJson as Record<string, any>)) {

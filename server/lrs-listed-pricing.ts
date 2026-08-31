@@ -1,6 +1,7 @@
 import type { InstrumentIdentityResolution } from "@shared/schema";
 import { normalizedInstrumentAlias } from "./instrument-identity";
 import { isInternationalFundPortfolioName, isInternationalFundPriceDateFresh } from "./lrs-fund-pricing";
+import { classifyLrsRow } from "./lrs-row-classifier";
 
 export type ListedSecurityType = "ORDINARY_SHARE" | "ADR" | "ETF";
 
@@ -79,25 +80,30 @@ export function findListedSecurityMapping(
   siblingHoldings: HoldingLike[] = [holding],
 ): InstrumentIdentityResolution | null {
   if (isInternationalFundPortfolioName(portfolio.name)) return null;
+  const classification = classifyLrsRow(holding);
+  if (classification.kind === "NON_PRICEABLE" || classification.kind === "INTERNATIONAL_FUND") return null;
   const sourceCurrency = (holding.currency || portfolio.currency || "INR").toUpperCase();
   const hasExactIdentity = !!exactListedHoldingIsin(holding)
     || !!normalizedInstrumentAlias(holding.accountId || "");
-  if (!hasExactIdentity) {
-    const scope = listedSecurityMappingScope(portfolio, holding);
+  const scope = listedSecurityMappingScope(portfolio, holding);
+  const sourceKey = [
+    "FOREIGN_STOCKS",
+    scope,
+    normalizedInstrumentAlias(holding.companyName || ""),
+    sourceCurrency,
+  ].join("\u0000");
+  const preliminary = mappings.get(sourceKey);
+  const preliminaryMetadata = preliminary?.evidenceMetadata as Record<string, unknown> | null;
+  const exactPublicMapping = preliminary?.resolutionSource === "AUTO_EXACT"
+    && preliminaryMetadata?.exactPublicEvidence === true;
+  if (!hasExactIdentity && !exactPublicMapping) {
     const matches = siblingHoldings.filter((candidate) =>
       !exactListedHoldingIsin(candidate)
       && !normalizedInstrumentAlias(candidate.accountId || "")
       && listedSecurityMappingScope(portfolio, candidate) === scope);
     if (matches.length !== 1) return null;
   }
-  const scope = listedSecurityMappingScope(portfolio, holding);
-  const key = [
-    "FOREIGN_STOCKS",
-    scope,
-    normalizedInstrumentAlias(holding.companyName || ""),
-    sourceCurrency,
-  ].join("\u0000");
-  const mapping = mappings.get(key)
+  const mapping = preliminary
     || (hasExactIdentity
       ? Array.from(mappings.values()).filter((candidate) =>
           candidate.assetClass === "FOREIGN_STOCKS"
@@ -107,10 +113,12 @@ export function findListedSecurityMapping(
         .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())[0]
       : null);
   const metadata = mapping?.evidenceMetadata as Record<string, unknown> | null;
+  if (mapping?.resolutionSource === "AUTO_EXACT" && classification.kind !== "LISTED_SECURITY") return null;
   if (
     !mapping
     || mapping.status !== "CONFIRMED"
-    || mapping.resolutionSource !== "USER_CONFIRMED"
+    || (mapping.resolutionSource !== "USER_CONFIRMED"
+      && !(mapping.resolutionSource === "AUTO_EXACT" && metadata?.exactPublicEvidence === true))
     || metadata?.instrumentKind !== "LISTED_SECURITY"
     || metadata?.provider !== "YAHOO"
     || !["ORDINARY_SHARE", "ADR", "ETF"].includes(String(metadata?.securityType || ""))

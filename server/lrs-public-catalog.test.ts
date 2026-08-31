@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { findExactLrsPublicSecurity, findLrsFundResearch } from "./lrs-public-catalog";
+
+test("current obvious public holdings resolve to exact supported identities", () => {
+  const expected: Record<string, string> = {
+    "Advanced Micro Devices Inc.": "AMD",
+    "Alphabet Inc Class A": "GOOGL",
+    "Amazon.com Inc.": "AMZN",
+    "Apple Inc.": "AAPL",
+    "Applied Materials Inc.": "AMAT",
+    "ASML Holding N.V.": "ASML",
+    "Crowdstrike Holdings Inc-Ordinary Shares-Class A": "CRWD",
+    "IFAST Corp Ltd": "AIY.SI",
+    "Invesco QQQ Trust Series 1 ETF": "QQQ",
+    "Iren Limited": "IREN",
+    "Meta Platforms Inc": "META",
+    "NVIDIA Corporation": "NVDA",
+    "Taiwan Semiconductor Manufacturing Company Ltd.": "TSM",
+  };
+  for (const [name, ticker] of Object.entries(expected)) {
+    assert.equal(findExactLrsPublicSecurity(name)?.symbol, ticker, name);
+  }
+});
+
+test("ambiguous or unsupported lookalikes are never exact catalogue matches", () => {
+  for (const name of [
+    "Invesco NASDAQ 100 ETF",
+    "Vanguard FTSE All-World UCITS ETF",
+    "Azure Power Global Limited",
+    "Selan Exploration Technology Ltd.",
+  ]) assert.equal(findExactLrsPublicSecurity(name), null, name);
+});
+
+test("fund research distinguishes one exact public class from genuine ambiguity", () => {
+  assert.equal(findLrsFundResearch("Jupiter Gold & Silver Fund L USD Acc")?.exact?.symbol, "0P00017J97");
+  assert.equal(findLrsFundResearch("Amova Singapore Dividend Equity Fund")?.exact, undefined);
+  assert.match(findLrsFundResearch("BGF World Technology Fund- A2")?.message || "", /LU0171310443/);
+});

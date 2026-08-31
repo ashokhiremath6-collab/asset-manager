@@ -145,6 +145,33 @@ test("ambiguous, auto-resolved, and stock mappings cannot price international fu
   }
 });
 
+test("only curated exact public fund evidence may use an automatic resolution", () => {
+  const sourceScope = "portfolio-1:account:DBS:alias:JUPITER GOLD & SILVER FUND L USD ACC:INR";
+  const exactPublic = {
+    ...mapping,
+    sourceScope,
+    aliasKey: "JUPITER GOLD & SILVER FUND L USD ACC",
+    ticker: "0P00017J97",
+    resolutionSource: "AUTO_EXACT",
+    evidenceMetadata: {
+      instrumentKind: "INTERNATIONAL_FUND",
+      provider: "YAHOO",
+      providerInstrumentKey: "0P00017J97",
+      nativeCurrency: "USD",
+      exactPublicEvidence: true,
+    },
+  } as InstrumentIdentityResolution;
+  const map = new Map([[
+    ["FOREIGN_STOCKS", sourceScope, exactPublic.aliasKey, "INR"].join("\u0000"),
+    exactPublic,
+  ]]);
+  assert.equal(findInternationalFundMapping(
+    { id: "portfolio-1", name: "LRS – Equity Mutual Funds", currency: "INR" },
+    { companyName: "Jupiter Gold & Silver Fund L USD Acc", accountId: "DBS", currency: "INR" },
+    map,
+  )?.ticker, "0P00017J97");
+});
+
 test("native price conversion is explicit and keeps provider date", () => {
   assert.deepEqual(computeInternationalFundLivePrice(
     mapping,

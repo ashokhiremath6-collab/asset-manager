@@ -89,6 +89,33 @@ test("mutual-fund portfolios and ambiguous alias-only rows cannot use stock mapp
   ), null);
 });
 
+test("curated exact public evidence can safely price repeated identifier-less rows", () => {
+  const auto = {
+    ...mapping,
+    sourceScope: "p1:listed:alias:APPLE INC.:INR",
+    aliasKey: "APPLE INC.",
+    ticker: "AAPL",
+    isin: "US0378331005",
+    resolutionSource: "AUTO_EXACT",
+    evidenceMetadata: {
+      ...(mapping.evidenceMetadata as any),
+      providerInstrumentKey: "AAPL",
+      exactPublicEvidence: true,
+    },
+  } as InstrumentIdentityResolution;
+  const map = new Map([[
+    ["FOREIGN_STOCKS", auto.sourceScope, auto.aliasKey, "INR"].join("\u0000"),
+    auto,
+  ]]);
+  const duplicates = [
+    { companyName: "Apple Inc.", currency: "INR" },
+    { companyName: "Apple Inc.", currency: "INR" },
+  ];
+  assert.equal(findListedSecurityMapping(
+    { id: "p1", name: "LRS – Stocks", currency: "INR" }, duplicates[0], map, duplicates,
+  )?.ticker, "AAPL");
+});
+
 test("listed native quote conversion requires matching fresh currency evidence", () => {
   const options = { now: Date.parse("2026-08-31T12:00:00Z") };
   assert.deepEqual(computeListedSecurityLivePrice(

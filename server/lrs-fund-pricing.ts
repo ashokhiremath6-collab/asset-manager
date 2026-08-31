@@ -1,5 +1,6 @@
 import type { InstrumentIdentityResolution } from "@shared/schema";
 import { normalizedInstrumentAlias } from "./instrument-identity";
+import { classifyLrsRow } from "./lrs-row-classifier";
 
 type PortfolioLike = { id: string; name?: string | null; currency?: string | null };
 type HoldingLike = {
@@ -58,9 +59,21 @@ export function findInternationalFundMapping(
 ): InstrumentIdentityResolution | null {
   const sourceCurrency = (holding.currency || portfolio.currency || "INR").toUpperCase();
   if (!isInternationalFundPortfolioName(portfolio.name)) return null;
+  const classification = classifyLrsRow(holding);
+  if (classification.kind === "NON_PRICEABLE" || classification.kind === "LISTED_SECURITY") return null;
   const hasExactIdentity = !!exactHoldingIsin(holding) || !!normalizedInstrumentAlias(holding.accountId || "");
-  if (!hasExactIdentity) {
-    const scope = internationalFundMappingScope(portfolio, holding);
+  const scope = internationalFundMappingScope(portfolio, holding);
+  const stableKey = [
+    "FOREIGN_STOCKS",
+    scope,
+    normalizedInstrumentAlias(holding.companyName || ""),
+    sourceCurrency,
+  ].join("\u0000");
+  const preliminary = mappings.get(stableKey);
+  const preliminaryMetadata = preliminary?.evidenceMetadata as Record<string, unknown> | null;
+  const exactPublicMapping = preliminary?.resolutionSource === "AUTO_EXACT"
+    && preliminaryMetadata?.exactPublicEvidence === true;
+  if (!hasExactIdentity && !exactPublicMapping) {
     const matchingIdentifierlessRows = siblingHoldings.filter((candidate) =>
       !exactHoldingIsin(candidate)
       && !normalizedInstrumentAlias(candidate.accountId || "")
@@ -68,13 +81,7 @@ export function findInternationalFundMapping(
     );
     if (matchingIdentifierlessRows.length !== 1) return null;
   }
-  const stableKey = [
-    "FOREIGN_STOCKS",
-    internationalFundMappingScope(portfolio, holding),
-    normalizedInstrumentAlias(holding.companyName || ""),
-    sourceCurrency,
-  ].join("\u0000");
-  const mapping = mappings.get(stableKey)
+  const mapping = preliminary
     || (exactHoldingIsin(holding)
       ? Array.from(mappings.values()).find((candidate) =>
           candidate.assetClass === "FOREIGN_STOCKS"
@@ -82,10 +89,12 @@ export function findInternationalFundMapping(
           && candidate.currency === sourceCurrency)
       : null);
   const metadata = mapping?.evidenceMetadata as Record<string, unknown> | null;
+  if (mapping?.resolutionSource === "AUTO_EXACT" && classification.kind !== "INTERNATIONAL_FUND") return null;
   if (
     !mapping
     || mapping.status !== "CONFIRMED"
-    || mapping.resolutionSource !== "USER_CONFIRMED"
+    || (mapping.resolutionSource !== "USER_CONFIRMED"
+      && !(mapping.resolutionSource === "AUTO_EXACT" && metadata?.exactPublicEvidence === true))
     || metadata?.instrumentKind !== "INTERNATIONAL_FUND"
     || !["YAHOO", "FT_FUNDS"].includes(String(metadata?.provider || ""))
     || !mapping.ticker

@@ -116,6 +116,32 @@ export default function ForeignStocks() {
     () => filteredHoldings.filter((holding: any) => holding.listedSecurityCandidate),
     [filteredHoldings],
   );
+  const automaticallyResolvedListed = useMemo(
+    () => filteredHoldings.filter((holding: any) =>
+      holding.pricingReviewPrimary && holding.listedPriceMapping?.automatic),
+    [filteredHoldings],
+  );
+  const automaticallyResolvedFunds = useMemo(
+    () => filteredHoldings.filter((holding: any) =>
+      holding.pricingReviewPrimary && holding.fundPriceMapping?.automatic),
+    [filteredHoldings],
+  );
+  const lrsExcludedPricing = useMemo(
+    () => filteredHoldings.filter((holding: any) =>
+      holding.pricingReviewPrimary
+      && ["NON_PRICEABLE", "REVIEW"].includes(holding.pricingClassification)),
+    [filteredHoldings],
+  );
+  const pricingExclusionGroups = useMemo(() => {
+    const groups = new Map<string, { reason: string; names: string[] }>();
+    for (const holding of lrsExcludedPricing) {
+      const reason = holding.pricingClassificationReason || "Not eligible for automatic exchange pricing.";
+      const group = groups.get(reason) || { reason, names: [] };
+      if (!group.names.includes(holding.name)) group.names.push(holding.name);
+      groups.set(reason, group);
+    }
+    return Array.from(groups.values());
+  }, [lrsExcludedPricing]);
 
   // Chevron view: map filtered holdings to the shared ChevronHoldingsTable rows.
   const chevronRows = useMemo<ChevronRow[]>(() => {
@@ -240,6 +266,7 @@ export default function ForeignStocks() {
     setFundSearch(holding.name);
     setFundSearchResults([]);
     setSelectedFundResult(null);
+    fundSearchMutation.mutate(holding.name);
   }
 
   const listedSearchMutation = useMutation({
@@ -323,6 +350,7 @@ export default function ForeignStocks() {
       isin: mapping?.isin || statementIsin,
       securityType: mapping?.securityType || "ORDINARY_SHARE",
     });
+    if (!mapping) listedSearchMutation.mutate(holding.ticker || holding.name);
   }
 
   async function handleWealthUpload(file: File) {
@@ -879,18 +907,18 @@ export default function ForeignStocks() {
         </div>
       )}
 
-      {lrsListedCandidates.length > 0 && (
+      {(lrsListedCandidates.length > 0 || automaticallyResolvedListed.length > 0) && (
         <Card data-testid="card-lrs-listed-pricing">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <CardTitle className="text-base">Listed security daily prices</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Ninad can confirm the exact Nasdaq, NYSE, or SGX listing once. Daily native closing prices are converted using dated FX evidence.
+                  Public issuer identities are researched automatically. Only genuinely uncertain Nasdaq, NYSE, or SGX listings appear below.
                 </p>
               </div>
               <Badge variant="outline">
-                {lrsListedCandidates.filter((holding: any) => holding.listedPriceMapping).length}/{lrsListedCandidates.length} mapped
+                {automaticallyResolvedListed.length} identified automatically
               </Badge>
             </div>
           </CardHeader>
@@ -907,16 +935,16 @@ export default function ForeignStocks() {
                     </p>
                   ) : (
                     <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                      Needs ticker, exchange, currency, type, and preferably ISIN
+                      {holding.pricingClassificationReason || "Exact listing still needs review"}
                     </p>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Badge variant={holding.livePriced ? "secondary" : "outline"}>
-                    {holding.livePriced ? "Daily price active" : holding.listedPriceMapping ? "Price unavailable" : "Needs information"}
+                    {holding.livePriced ? "Daily price active" : holding.listedPriceMapping ? "Price unavailable" : "Genuine ambiguity"}
                   </Badge>
                   <Button size="sm" variant="outline" onClick={() => openListedMapping(holding)}>
-                    {holding.listedPriceMapping ? "Review mapping" : "Enter details"}
+                    {holding.listedPriceMapping ? "Review mapping" : "Review researched matches"}
                   </Button>
                 </div>
               </div>
@@ -925,18 +953,18 @@ export default function ForeignStocks() {
         </Card>
       )}
 
-      {lrsFundCandidates.length > 0 && (
+      {(lrsFundCandidates.length > 0 || automaticallyResolvedFunds.length > 0) && (
         <Card data-testid="card-lrs-fund-pricing">
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <CardTitle className="text-base">International fund daily prices</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Each fund needs a one-time exact share-class confirmation. Unmapped or unavailable prices keep the statement value.
+                  Public fund sources are searched automatically when opened. Only exact share-class uncertainty remains for review.
                 </p>
               </div>
               <Badge variant="outline">
-                {lrsFundCandidates.filter((holding: any) => holding.fundPriceMapping).length}/{lrsFundCandidates.length} mapped
+                {automaticallyResolvedFunds.length} identified automatically · {lrsFundCandidates.length} need review
               </Badge>
             </div>
           </CardHeader>
@@ -952,9 +980,16 @@ export default function ForeignStocks() {
                       {!holding.livePriced ? holding.priceStale ? " · stale price, statement fallback" : " · statement fallback" : ""}
                     </p>
                   ) : (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                      Not mapped — statement value is preserved
-                    </p>
+                    <>
+                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                        Exact currency/share class still needs confirmation; statement value is preserved
+                      </p>
+                      {holding.fundResearch?.message && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Public research: {holding.fundResearch.message}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -965,6 +1000,33 @@ export default function ForeignStocks() {
                     {holding.fundPriceMapping ? "Review mapping" : "Map fund"}
                   </Button>
                 </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {lrsExcludedPricing.length > 0 && (
+        <Card data-testid="card-lrs-pricing-exclusions">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Not sent for exchange pricing</CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  These balances remain in the portfolio at statement value, but are not ordinary exchange-priced shares or public fund classes.
+                </p>
+              </div>
+              <Badge variant="outline">{lrsExcludedPricing.length} excluded</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {pricingExclusionGroups.map((group) => (
+              <div key={group.reason} className="rounded-md border px-3 py-2">
+                <p className="text-sm font-medium">{group.reason}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {group.names.slice(0, 3).join(" · ")}
+                  {group.names.length > 3 ? ` · and ${group.names.length - 3} more` : ""}
+                </p>
               </div>
             ))}
           </CardContent>
