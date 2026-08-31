@@ -803,15 +803,21 @@ export default function ForeignStocks() {
       }}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Confirm daily price source</DialogTitle>
+            <DialogTitle>Choose the exact fund share class</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="rounded-md border bg-muted/30 p-3">
               <p className="text-xs text-muted-foreground">Statement holding</p>
               <p className="font-medium">{fundToMap?.name}</p>
+              <p className="mt-2 text-sm font-medium">What information is needed?</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Select only the exact share class. The app will verify its native currency before saving.
+                The ISIN or full share-class name, including currency and whether it is Accumulation or Distribution. You can find this on the statement or fund factsheet.
               </p>
+              {fundToMap?.fundResearch?.message && (
+                <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                  Why this is unresolved: {fundToMap.fundResearch.message}
+                </p>
+              )}
             </div>
             <div className="flex gap-2">
               <Input
@@ -862,20 +868,28 @@ export default function ForeignStocks() {
                   );
                 })}
               </div>
+            ) : fundSearchMutation.isPending ? (
+              <p className="py-5 text-center text-sm text-muted-foreground">
+                Looking for matching public share classes…
+              </p>
+            ) : fundSearchMutation.isSuccess ? (
+              <p className="py-5 text-center text-sm text-muted-foreground">
+                No exact public match was found. Keep the statement value unless you can provide the ISIN or full share-class name.
+              </p>
             ) : (
               <p className="py-5 text-center text-sm text-muted-foreground">
-                Search by the exact fund and share-class name. Results include the ISIN and native currency where available.
+                Public results will appear here. Select only the class shown on your statement.
               </p>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setFundToMap(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setFundToMap(null)}>Keep statement value</Button>
             <Button
               disabled={!fundToMap || !selectedFundResult || saveFundMappingMutation.isPending}
               onClick={() => saveFundMappingMutation.mutate({ holding: fundToMap, result: selectedFundResult })}
               data-testid="button-confirm-lrs-fund-mapping"
             >
-              {saveFundMappingMutation.isPending ? "Verifying…" : "Verify and enable"}
+              {saveFundMappingMutation.isPending ? "Verifying…" : "Use selected share class"}
             </Button>
           </DialogFooter>
         </DialogContent>
