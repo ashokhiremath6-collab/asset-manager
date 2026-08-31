@@ -129,8 +129,7 @@ export default function ForeignStocks() {
   const lrsExcludedPricing = useMemo(
     () => filteredHoldings.filter((holding: any) =>
       holding.pricingReviewPrimary
-      && ["NON_PRICEABLE", "REVIEW"].includes(holding.pricingClassification)
-      && !/(?:\b(?:bank|cash) balance\b|\bsavings\b|\bELN\b|equity[ -]?linked note|fixed[ -]?coupon note|coupon note|^DBS[- ]BANK\b)/i.test(holding.name || "")),
+      && holding.pricingClassification === "REVIEW"),
     [filteredHoldings],
   );
   const pricingExclusionGroups = useMemo(() => {
@@ -1033,12 +1032,12 @@ export default function ForeignStocks() {
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <CardTitle className="text-base">Not sent for exchange pricing</CardTitle>
+                <CardTitle className="text-base">Needs pricing review</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  These balances remain in the portfolio at statement value, but are not ordinary exchange-priced shares or public fund classes.
+                  Only holdings with a genuinely ambiguous public instrument identity appear here.
                 </p>
               </div>
-              <Badge variant="outline">{lrsExcludedPricing.length} excluded</Badge>
+              <Badge variant="outline">{lrsExcludedPricing.length} need review</Badge>
             </div>
           </CardHeader>
           <CardContent className="space-y-2">
