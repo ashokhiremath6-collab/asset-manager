@@ -150,23 +150,24 @@ export function projectLiveReconciliationClass(input: LiveReconciliationProjecti
   const carriedUnchanged = hasCoveredOpening
     ? liveClosing - (hasCoveredCurrent ? coveredCurrent : liveClosing)
     : 0;
-  const opening = hasCoveredOpening
-    ? coveredOpening + carriedUnchanged
-    : dashboardSourceOpening != null
-      ? dashboardSourceOpening
-      : liveClosing;
-  const gain = liveClosing - opening - invested + withdrawn;
+  // A current dashboard basis is not historical opening evidence (especially
+  // for Direct Equity). Keep the boundary unavailable rather than reverse
+  // engineering an opening from today's value.
+  const opening = hasCoveredOpening ? coveredOpening + carriedUnchanged : null;
+  const gain = opening == null ? null : liveClosing - opening - invested + withdrawn;
+  const method: "dated-plus-uncovered-carry" | "dated-opening" | "dashboard-source" | "unavailable" =
+    hasCoveredOpening
+      ? (hasCoveredCurrent ? "dated-plus-uncovered-carry" : "dated-opening")
+      : "unavailable";
   return {
     opening,
     closing: liveClosing,
     invested,
     withdrawn,
     gain,
-    totalDelta: liveClosing - opening,
+    totalDelta: opening == null ? null : liveClosing - opening,
     carriedUnchanged,
-    method: hasCoveredOpening
-      ? (hasCoveredCurrent ? "dated-plus-uncovered-carry" : "dated-opening")
-      : "dashboard-source",
+    method,
   } as const;
 }
 
@@ -348,6 +349,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
   }
 
   return {
+    asOf: report.endDate,
     startDate: report.startDate,
     endDate: report.endDate,
     openingDate: report.openingDate,

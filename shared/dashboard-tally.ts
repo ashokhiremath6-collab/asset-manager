@@ -1,5 +1,19 @@
 export const DASHBOARD_TALLY_TOLERANCE_INR = 0.5;
 
+/** Current FX is not admissible evidence for a historical snapshot. */
+export function resolveDashboardFxRate(
+  currency: string,
+  historical: boolean,
+  currentRate?: number | null,
+  datedRate?: number | null,
+): number | null {
+  if (currency.toUpperCase() === "INR") return 1;
+  const candidate = historical ? datedRate : currentRate;
+  return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0
+    ? candidate
+    : null;
+}
+
 export type DashboardTallyStatus = "tallied" | "adjusted" | "review";
 
 export interface DashboardValuationContribution {
@@ -20,6 +34,9 @@ export interface DashboardValuationContribution {
   marketAdjustment: number;
   finalValue: number;
   rowCount: number;
+  /** Historical coverage is explicit; unavailable rows never contribute zero. */
+  availability?: "available" | "stale" | "unavailable";
+  unavailableReason?: string | null;
   notes?: string[];
   /** Final INR values allocated to owners; must sum to finalValue * fxRate. */
   entityValuesInr?: Record<string, number>;
@@ -61,6 +78,7 @@ export interface DashboardClassTally {
 }
 
 export interface DashboardPortfolioTally {
+  id: string;
   name: string;
   type: string;
   value: number;
@@ -72,6 +90,8 @@ export interface DashboardPortfolioTally {
   valuationSource?: "cached" | "statement" | "mixed";
   priceDate?: string | null;
   valuationStale?: boolean;
+  availability?: "available" | "stale" | "unavailable";
+  unavailableReason?: string | null;
 }
 
 export function dashboardTypeLabel(type: string, category?: string | null): string {
@@ -113,10 +133,11 @@ export function projectDashboardPortfolioBreakdown(
       market: contribution.currency === "INR" ? "India" : "International",
       fxRate: contribution.fxRate,
     };
-    const finalValueInr = money(contribution.finalValue) * (money(contribution.fxRate) || 1);
+    const finalValueInr = money(contribution.finalValue) * money(contribution.fxRate);
     const existing = groups.get(meta.key);
     if (!existing) {
       groups.set(meta.key, {
+        id: meta.key,
         name: meta.name,
         type: meta.type,
         value: meta.currency === contribution.currency
@@ -130,6 +151,8 @@ export function projectDashboardPortfolioBreakdown(
         valuationSource: meta.valuationSource,
         priceDate: meta.priceDate,
         valuationStale: meta.valuationStale,
+        availability: contribution.availability,
+        unavailableReason: contribution.unavailableReason,
       });
       continue;
     }
@@ -141,6 +164,12 @@ export function projectDashboardPortfolioBreakdown(
     if (existing.valuationSource !== meta.valuationSource) existing.valuationSource = undefined;
     if (existing.priceDate !== meta.priceDate) existing.priceDate = null;
     existing.valuationStale = !!existing.valuationStale || !!meta.valuationStale;
+    if (contribution.availability === "unavailable") {
+      existing.availability = "unavailable";
+      existing.unavailableReason = contribution.unavailableReason || existing.unavailableReason;
+    } else if (contribution.availability === "stale" && existing.availability !== "unavailable") {
+      existing.availability = "stale";
+    }
   }
   return Array.from(groups.values());
 }
@@ -155,7 +184,9 @@ export function buildDashboardTally(
   ).filter(([, count]) => count > 1).map(([id]) => id);
 
   const accounts: DashboardAccountTally[] = contributions.map((row) => {
-    const fxRate = money(row.fxRate) || 1;
+    // Zero is meaningful for an unavailable historical foreign-currency row.
+    // Never turn it into an implicit 1:1 INR conversion.
+    const fxRate = money(row.fxRate);
     const sourceValueInr = money(row.sourceTotal) * fxRate;
     const rowValueInr = money(row.rowTotal) * fxRate;
     const adjustmentInr = money(row.marketAdjustment) * fxRate;

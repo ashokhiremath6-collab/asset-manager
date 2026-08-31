@@ -18,11 +18,26 @@ import { useToast } from "@/hooks/use-toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
+import { AssetDateInput } from "@/components/AssetDateInput";
 
 export default function PMSDetail() {
   const params = useParams<{ id: string }>();
   const portfolioId = params.id;
   const [showPerformance, setShowPerformance] = useState(false);
+  const [asOf, setAsOf] = useState(() =>
+    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10)
+  );
+  const [asOfInput, setAsOfInput] = useState(() => formatAssetDate(
+    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10),
+  ));
+  const setAsOfDate = (value: string) => {
+    setAsOf(value);
+    const url = new URL(window.location.href);
+    url.searchParams.set("asOf", value);
+    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+  };
+  const backQuery = new URLSearchParams(window.location.search);
+  backQuery.delete("upload");
 
   const { data: portfolio, isLoading } = useQuery({
     queryKey: ["/api/portfolios", portfolioId],
@@ -43,7 +58,7 @@ export default function PMSDetail() {
     return (
       <div className="text-center py-12">
         <p className="text-muted-foreground">Portfolio not found.</p>
-        <Link href="/pms">
+        <Link href={`/pms?${backQuery.toString()}`}>
           <Button variant="link" className="mt-2">Back to PMS</Button>
         </Link>
       </div>
@@ -63,6 +78,21 @@ export default function PMSDetail() {
           </Button>
         </Link>
         <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            As of
+            <AssetDateInput
+              value={asOfInput}
+              onValueChange={setAsOfInput}
+              onBlur={() => {
+                const iso = assetDateToIso(asOfInput);
+                const today = new Date().toISOString().slice(0, 10);
+                if (iso && iso <= today) setAsOfDate(iso);
+                else setAsOfInput(formatAssetDate(asOf));
+              }}
+              className="h-9 w-[130px] text-foreground"
+              data-testid="input-pms-detail-as-of"
+            />
+          </label>
           <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <AddPmsStatementDialog
             portfolioId={portfolioId}
@@ -86,12 +116,13 @@ export default function PMSDetail() {
       </div>
 
       {showPerformance && (
-        <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
+        <PerformanceTaxSection portfolioId={portfolioId} currency={portfolio.currency || "INR"} asOf={asOf} />
       )}
 
-      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} />
+      <PmsTimeline portfolioId={portfolioId} currency={portfolio.currency || "INR"} asOf={asOf} />
+      <StatementHistory portfolioId={portfolioId} currency={portfolio.currency || "INR"} asOf={asOf} />
 
-      <Portfolio
+      {asOf === new Date().toISOString().slice(0, 10) ? <Portfolio
         portfolioId={portfolioId}
         portfolioName={displayName}
         portfolioMeta={{
@@ -101,7 +132,14 @@ export default function PMSDetail() {
           type: portfolio.type || "PMS",
           entityName: portfolio.entityName || undefined,
         }}
-      />
+      /> : (
+        <Card className="border-amber-500/30 bg-amber-500/5">
+          <CardContent className="py-4 text-xs text-amber-800 dark:text-amber-300">
+            Position-level holdings are not shown for this historical boundary because no future holding snapshot may be used.
+            The dated valuation and ledger totals above remain authoritative.
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
@@ -121,6 +159,7 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
     mutationFn: () => api.addPmsCorpus(portfolioId, {
       date: assetDateToIso(form.date)!,
       amount: Number(form.amount),
+      type: "CONTRIBUTION",
       description: form.description.trim() || null,
     }),
     onSuccess: () => {
@@ -131,7 +170,7 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
           key.includes("snapshot") || key.includes("scorecard")
         );
       }});
-      toast({ title: "Investment added", description: `The additional corpus is now reflected in ${fundName}.` });
+      toast({ title: "Contribution added", description: `The additional contribution is now reflected in ${fundName}.` });
       setOpen(false);
       setForm({ date: new Date().toISOString().slice(0, 10), amount: "", description: "" });
     },
@@ -145,20 +184,20 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button size="sm" className="gap-2" data-testid="button-add-pms-corpus">
-          <Plus className="size-3.5" /> Add Investment
+          <Plus className="size-3.5" /> Add Contribution
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add Investment to {fundName}</DialogTitle>
+          <DialogTitle>Add Contribution to {fundName}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Record additional corpus invested in this existing fund. The invested amount and current value will both increase by this amount until you import the next statement.
+            Record an additional dated capital contribution. The ledger remains append-only and the next eligible statement determines valuation.
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label htmlFor="pms-corpus-date">Investment date</Label>
+              <Label htmlFor="pms-corpus-date">Contribution date</Label>
               <Input
                 id="pms-corpus-date"
                 type="text"
@@ -193,7 +232,7 @@ function AddPmsCorpusDialog({ portfolioId, fundName, currency }: { portfolioId: 
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
             <Button disabled={!canSave} onClick={() => mutation.mutate()} data-testid="button-save-pms-corpus">
-              {mutation.isPending ? "Adding…" : "Add investment"}
+              {mutation.isPending ? "Adding…" : "Add contribution"}
             </Button>
           </div>
         </div>
@@ -207,33 +246,35 @@ const FY_OPTIONS = [
 ];
 
 const FLOW_TYPES = [
-  { value: "INVESTMENT", label: "Investment", icon: DollarSign, color: "text-blue-400" },
-  { value: "TAX_PAYMENT", label: "Tax Payment", icon: Receipt, color: "text-red-400" },
+  { value: "CONTRIBUTION", label: "Contribution", icon: DollarSign, color: "text-blue-400" },
   { value: "WITHDRAWAL", label: "Withdrawal", icon: TrendingDown, color: "text-amber-400" },
-  { value: "DISTRIBUTION", label: "Distribution", icon: TrendingUp, color: "text-emerald-700 font-semibold" },
+  { value: "CAPITAL_DISTRIBUTION", label: "Capital Distribution", icon: TrendingUp, color: "text-emerald-700 font-semibold" },
+  // Retained only to render existing tax records. New capital entries use the
+  // three canonical ledger event types above.
+  { value: "TAX_PAYMENT", label: "Tax Payment", icon: Receipt, color: "text-red-400" },
 ];
 
-function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string; currency: string }) {
+function PerformanceTaxSection({ portfolioId, currency, asOf }: { portfolioId: string; currency: string; asOf: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showAdd, setShowAdd] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmReverseId, setConfirmReverseId] = useState<string | null>(null);
   const [newFlow, setNewFlow] = useState({
     date: new Date().toISOString().split("T")[0],
     amount: "",
-    type: "INVESTMENT",
+    type: "CONTRIBUTION",
     financialYear: "",
     description: "",
   });
 
   const { data: cashFlows = [], isLoading: flowsLoading } = useQuery({
-    queryKey: ["pms-cash-flows", portfolioId],
-    queryFn: () => api.getPmsCashFlows(portfolioId),
+    queryKey: ["pms-cash-flows", portfolioId, asOf],
+    queryFn: () => api.getPmsCashFlows(portfolioId, asOf),
   });
 
   const { data: irrData, isLoading: irrLoading } = useQuery({
-    queryKey: ["pms-real-irr", portfolioId],
-    queryFn: () => api.getPmsRealIRR(portfolioId),
+    queryKey: ["pms-real-irr", portfolioId, asOf],
+    queryFn: () => api.getPmsRealIRR(portfolioId, asOf),
     enabled: cashFlows.length > 0,
   });
 
@@ -243,31 +284,31 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
       setShowAdd(false);
-      setNewFlow({ date: new Date().toISOString().split("T")[0], amount: "", type: "INVESTMENT", financialYear: "", description: "" });
+      setNewFlow({ date: new Date().toISOString().split("T")[0], amount: "", type: "CONTRIBUTION", financialYear: "", description: "" });
       toast({ title: "Cash flow recorded" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deletePmsCashFlow(id),
+  const reverseMutation = useMutation({
+    mutationFn: (id: string) => api.reversePmsCashFlow(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
-      toast({ title: "Cash flow deleted" });
+      toast({ title: "Cash flow reversed", description: "The original entry remains in the audit history." });
     },
   });
 
   const [editFlow, setEditFlow] = useState<any | null>(null);
-  const [editForm, setEditForm] = useState({ date: "", amount: "", type: "INVESTMENT", financialYear: "", description: "" });
+  const [editForm, setEditForm] = useState({ date: "", amount: "", type: "CONTRIBUTION", financialYear: "", description: "" });
 
   const updateMutation = useMutation({
-    mutationFn: (vars: { id: string; data: any }) => api.updatePmsCashFlow(vars.id, vars.data),
+    mutationFn: (vars: { id: string; data: any }) => api.correctPmsCashFlow(vars.id, vars.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", portfolioId] });
       queryClient.invalidateQueries({ queryKey: ["pms-real-irr", portfolioId] });
       setEditFlow(null);
-      toast({ title: "Cash flow updated" });
+      toast({ title: "Correction appended", description: "The original entry remains in the audit history." });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -276,7 +317,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
     setEditForm({
       date: flow.date || "",
       amount: flow.amount != null ? String(flow.amount) : "",
-      type: flow.type || "INVESTMENT",
+      type: flow.type === "INVESTMENT" ? "CONTRIBUTION" : flow.type === "DISTRIBUTION" ? "CAPITAL_DISTRIBUTION" : (flow.type || "CONTRIBUTION"),
       financialYear: flow.financialYear || "",
       description: flow.description || "",
     });
@@ -297,7 +338,8 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
     return `${(v * 100).toFixed(2)}%`;
   };
 
-  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === t) || FLOW_TYPES[0];
+  const typeConfig = (t: string) => FLOW_TYPES.find(f => f.value === t)
+    || (t === "INVESTMENT" ? FLOW_TYPES[0] : t === "DISTRIBUTION" ? FLOW_TYPES[2] : FLOW_TYPES[0]);
 
   return (
     <Card className="border-primary/20" data-testid="card-performance-tax">
@@ -454,7 +496,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                 {cashFlows.map((flow: any) => {
                   const tc = typeConfig(flow.type);
                   return (
-                    <TableRow key={flow.id} data-testid={`row-cash-flow-${flow.id}`}>
+                     <TableRow key={flow.id} className={flow.effective === false ? "opacity-60" : ""} data-testid={`row-cash-flow-${flow.id}`}>
                       <TableCell className="font-mono text-sm">{formatAssetDate(flow.date)}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={`text-xs ${tc.color}`}>
@@ -476,13 +518,11 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
                           >
                             <Pencil className="size-3.5" />
                           </button>
-                          <DeleteActionMenu
-                            itemLabel="cash flow"
-                            triggerLabel="Cash flow actions"
-                            triggerTestId={`button-actions-flow-${flow.id}`}
-                            menuItemTestId={`button-delete-flow-${flow.id}`}
-                            onDelete={() => setConfirmDeleteId(flow.id)}
-                          />
+                           {flow.effective !== false && <button
+                             onClick={() => setConfirmReverseId(flow.id)}
+                             className="px-2 py-1 rounded text-xs text-muted-foreground hover:text-red-500 hover:bg-red-500/10"
+                             data-testid={`button-reverse-flow-${flow.id}`}
+                           >Reverse</button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -514,18 +554,18 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
       </CardContent>
 
       <ConfirmDialog
-        open={!!confirmDeleteId}
-        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null); }}
-        title="Delete this cash flow entry?"
-        description="This will remove this entry and recalculate the XIRR figures."
-        confirmLabel="Delete"
-        onConfirm={() => confirmDeleteId && deleteMutation.mutate(confirmDeleteId)}
+        open={!!confirmReverseId}
+        onOpenChange={(open) => { if (!open) setConfirmReverseId(null); }}
+        title="Reverse this cash flow entry?"
+        description="A reversal is appended to the ledger. The original evidence is never deleted."
+        confirmLabel="Reverse"
+        onConfirm={() => confirmReverseId && reverseMutation.mutate(confirmReverseId)}
       />
 
       <Dialog open={!!editFlow} onOpenChange={(o) => { if (!o) setEditFlow(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit Cash Flow</DialogTitle>
+            <DialogTitle>Correct Cash Flow</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 mt-4">
             <div>
@@ -600,7 +640,7 @@ function PerformanceTaxSection({ portfolioId, currency }: { portfolioId: string;
               })}
               data-testid="button-update-cash-flow"
             >
-              {updateMutation.isPending ? "Saving..." : "Save Changes"}
+              {updateMutation.isPending ? "Saving..." : "Append Correction"}
             </Button>
           </div>
         </DialogContent>
@@ -883,8 +923,100 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
   );
 }
 
+// ─── Dated ledger timeline ────────────────────────────────────────────────────
+function PmsTimeline({ portfolioId, currency, asOf }: { portfolioId: string; currency: string; asOf: string }) {
+  const { data, isLoading, isError } = useQuery<any>({
+    queryKey: ["pms-timeline", portfolioId, asOf],
+    queryFn: () => api.getPmsTimeline(portfolioId, asOf),
+  });
+  const rawEvents: any[] = Array.isArray(data)
+    ? data
+    : [
+      ...(data?.events || data?.timeline || []),
+      ...(data?.auditChain || data?.auditEvents || data?.ledgerEvents || []),
+    ];
+  // The audit chain can accompany the effective timeline. Retain every
+  // immutable row once, while never rendering a future-dated event locally.
+  const seenEventKeys = new Set<string>();
+  const events = rawEvents.filter((event, index) => {
+    const date = event.date || event.asOfDate || event.valuationDate;
+    if (date && date > asOf) return false;
+    const key = String(event.id || event.snapshotId || `${date}:${event.entryKind || event.kind}:${event.amount ?? event.value}:${index}`);
+    if (seenEventKeys.has(key)) return false;
+    seenEventKeys.add(key);
+    return true;
+  }).sort((a, b) => String(b.date || b.asOfDate || b.valuationDate || "").localeCompare(String(a.date || a.asOfDate || a.valuationDate || "")));
+  const supersededIds = new Set(events.map(event =>
+    event.supersedesId || event.correctsEventId || event.reversalOfEventId,
+  ).filter(Boolean));
+  const summary = !Array.isArray(data) ? (data?.summary || data?.totals) : null;
+  const sym = currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "₹";
+  const amount = (value: any) => value == null ? "—" : `${sym}${Number(value).toLocaleString("en-IN")}`;
+  return (
+    <Card data-testid="card-pms-timeline">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Receipt className="size-4 text-primary" />
+          Fund timeline
+          <Badge variant="outline" className="ml-1 font-normal">through {formatAssetDate(asOf)}</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {summary && (
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <MetricTile label="Capital invested" value={amount(summary.capitalInvested ?? summary.invested)} />
+            <MetricTile label="Capital distributed" value={amount(summary.capitalDistributed ?? summary.distributed ?? summary.withdrawn)} />
+            <MetricTile label="Current valuation" value={amount(summary.currentValue ?? summary.valuation)} sub={summary.valuationDate ? `Evidence ${formatAssetDate(summary.valuationDate)}` : "No eligible valuation"} />
+            <MetricTile label="Gain / loss" value={amount(summary.gain)} />
+          </div>
+        )}
+        {isLoading ? <Skeleton className="h-20 w-full" /> : isError ? (
+          <p className="text-xs text-amber-700">The dated timeline is unavailable. No current or future values have been substituted.</p>
+        ) : events.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No eligible ledger or valuation evidence exists on or before this date.</p>
+        ) : (
+          <div className="divide-y">
+            {events.map((event, index) => {
+              const kind = event.kind || event.eventKind || (event.currentValue != null || event.valuation != null ? "VALUATION" : event.type);
+              const canonicalKind = kind === "INVESTMENT" ? "CONTRIBUTION"
+                : kind === "DISTRIBUTION" ? "CAPITAL_DISTRIBUTION"
+                : kind;
+              const value = event.value ?? event.currentValue ?? event.valuation ?? event.amount;
+              const evidence = event.evidenceReference || event.sourceName || event.evidence?.fileName || event.evidence?.reference;
+              const isReversal = event.entryKind === "REVERSAL" || !!event.reversalOfEventId;
+              const isSuperseded = event.effective === false || (!isReversal && supersededIds.has(event.id));
+              const isEffective = !isReversal && !isSuperseded && event.effective !== false;
+              const lineage = event.entryKind === "CORRECTION" || event.correctsEventId || event.supersedesId
+                ? `Correction of ${event.correctsEventId || event.supersedesId || "earlier entry"}`
+                : isReversal
+                  ? `Reversal of ${event.reversalOfEventId || event.supersedesId || "earlier entry"}`
+                  : null;
+              return (
+                <div key={event.id || event.snapshotId || index} className="grid grid-cols-[105px_1fr_auto] gap-3 py-3 text-sm" data-testid={`row-pms-timeline-${event.id || index}`}>
+                  <span className="font-mono text-xs text-muted-foreground">{formatAssetDate(event.date || event.asOfDate || event.valuationDate)}</span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={String(canonicalKind).includes("VALUATION") ? "secondary" : "outline"} className="text-[10px]">{String(canonicalKind || "EVENT").replaceAll("_", " ")}</Badge>
+                      {isEffective && <Badge variant="outline" className="border-emerald-500/40 text-[10px] text-emerald-700">Effective</Badge>}
+                      {isSuperseded && <Badge variant="outline" className="text-[10px]">Superseded</Badge>}
+                      {isReversal && <Badge variant="destructive" className="text-[10px]">Reversal</Badge>}
+                    </div>
+                    <p className="mt-1 truncate text-xs text-muted-foreground">{event.description || evidence || "Manual ledger entry"}</p>
+                    {lineage && <p className="mt-0.5 text-[10px] text-amber-700">{lineage}</p>}
+                  </div>
+                  <span className="font-mono font-semibold tabular-nums" data-private>{amount(value)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ─── Statement History ────────────────────────────────────────────────────────
-function StatementHistory({ portfolioId, currency }: { portfolioId: string; currency: string }) {
+function StatementHistory({ portfolioId, currency, asOf }: { portfolioId: string; currency: string; asOf: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -902,8 +1034,8 @@ function StatementHistory({ portfolioId, currency }: { portfolioId: string; curr
   };
 
   const { data: statements = [], isLoading } = useQuery<any[]>({
-    queryKey: ["pms-statements", portfolioId],
-    queryFn: () => api.getPmsStatements(portfolioId),
+    queryKey: ["pms-statements", portfolioId, asOf],
+    queryFn: () => api.getPmsStatements(portfolioId, asOf),
   });
 
   const deleteMutation = useMutation({

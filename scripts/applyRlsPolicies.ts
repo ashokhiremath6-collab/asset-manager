@@ -41,6 +41,35 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
+    // Safely upgrade the legacy portfolio-child PMS flow table before RLS is
+    // enabled. No rows are deleted or merged: identical tranches remain
+    // distinct, while every old row receives direct tenant/fund ownership.
+    await client.query(`
+      UPDATE pms_cash_flows flow
+      SET tenant_id = portfolio.tenant_id,
+          entity_id = portfolio.entity_id,
+          fund_group_key = upper(trim(portfolio.name)),
+          type = CASE flow.type
+            WHEN 'INVESTMENT' THEN 'CONTRIBUTION'
+            WHEN 'DISTRIBUTION' THEN 'CAPITAL_DISTRIBUTION'
+            ELSE flow.type
+          END,
+          currency = coalesce(nullif(upper(portfolio.currency), ''), 'INR'),
+          source_type = coalesce(flow.source_type, 'MANUAL'),
+          entry_kind = coalesce(flow.entry_kind, 'ORIGINAL')
+      FROM portfolios portfolio
+      WHERE flow.portfolio_id = portfolio.id
+        AND (flow.tenant_id IS NULL OR flow.fund_group_key IS NULL
+          OR flow.type IN ('INVESTMENT', 'DISTRIBUTION'))
+    `);
+    await client.query(`ALTER TABLE pms_cash_flows ALTER COLUMN tenant_id SET NOT NULL`);
+    await client.query(`ALTER TABLE pms_cash_flows ALTER COLUMN fund_group_key SET NOT NULL`);
+    await client.query(`ALTER TABLE pms_cash_flows DROP CONSTRAINT IF EXISTS pms_flows_type_check`);
+    await client.query(`
+      ALTER TABLE pms_cash_flows ADD CONSTRAINT pms_flows_type_check
+      CHECK (type IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT'))
+    `);
+
     // Every MF snapshot writer participates in one tenant-scoped transaction
     // lock, including older code paths that do not explicitly call a lock
     // helper. Reconciliation acquires the same lock before freshness reads.
@@ -557,7 +586,7 @@ async function apply() {
     console.log("[rls] holding_corrections: SELECT+INSERT policies applied, RLS enabled and forced");
 
     // ── reconciliation source ledgers (append-only) ────────────────────────
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
       }
@@ -587,7 +616,7 @@ async function apply() {
     await client.query(`GRANT reconciliation_ledger_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO reconciliation_ledger_runtime`);
     await client.query(`GRANT SELECT ON entities, portfolios, real_estate_properties, private_investments, private_equity_funds, insurance_policies, debt_funds, fixed_income_holdings, equity_line_holdings TO reconciliation_ledger_runtime`);
-    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations, pms_cash_flows TO reconciliation_ledger_runtime`);
     await client.query(`GRANT SELECT, INSERT, UPDATE ON instrument_identity_resolutions TO reconciliation_ledger_runtime`);
     await client.query(`
       CREATE OR REPLACE FUNCTION enforce_reconciliation_ledger_consistency()
@@ -600,7 +629,7 @@ async function apply() {
         -- Equity-line registers carry a tenant-scoped free-text owner rather
         -- than an entity FK. Their valuation rows legitimately have no
         -- entity_id and are validated against the authoritative parent below.
-        IF TG_TABLE_NAME <> 'asset_valuation_observations' OR NEW.entity_id IS NOT NULL THEN
+        IF TG_TABLE_NAME NOT IN ('asset_valuation_observations', 'pms_cash_flows') OR NEW.entity_id IS NOT NULL THEN
           IF NOT EXISTS (
             SELECT 1 FROM entities
             WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
@@ -694,11 +723,32 @@ async function apply() {
             RAISE EXCEPTION 'Valuation correction parent and asset do not match' USING ERRCODE = '23514';
           END IF;
         END IF;
+
+        IF TG_TABLE_NAME = 'pms_cash_flows' THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM portfolios
+            WHERE id = NEW.portfolio_id
+              AND tenant_id = NEW.tenant_id
+              AND entity_id IS NOT DISTINCT FROM NEW.entity_id
+              AND type = 'PMS'
+          ) THEN
+            RAISE EXCEPTION 'PMS flow portfolio, entity, and tenant do not match' USING ERRCODE = '23514';
+          END IF;
+          IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM pms_cash_flows
+            WHERE id = NEW.supersedes_id
+              AND tenant_id = NEW.tenant_id
+              AND entity_id IS NOT DISTINCT FROM NEW.entity_id
+              AND portfolio_id = NEW.portfolio_id
+          ) THEN
+            RAISE EXCEPTION 'PMS correction parent and fund do not match' USING ERRCODE = '23514';
+          END IF;
+        END IF;
         RETURN NEW;
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_consistency ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_consistency BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_ledger_consistency()`);
     }
@@ -718,7 +768,7 @@ async function apply() {
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_immutable ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_immutable BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION reject_reconciliation_ledger_mutation()`);
     }

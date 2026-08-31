@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDashboardTally, projectDashboardPortfolioBreakdown, type DashboardValuationContribution } from "@shared/dashboard-tally";
+import { buildDashboardTally, projectDashboardPortfolioBreakdown, resolveDashboardFxRate, type DashboardValuationContribution } from "@shared/dashboard-tally";
 
 const row = (overrides: Partial<DashboardValuationContribution> = {}): DashboardValuationContribution => ({
   id: "statement:one",
@@ -18,6 +18,30 @@ const row = (overrides: Partial<DashboardValuationContribution> = {}): Dashboard
   rowCount: 2,
   entityValuesInr: { Family: 105 },
   ...overrides,
+});
+
+test("historical snapshot FX ignores every current cache value", () => {
+  assert.equal(resolveDashboardFxRate("USD", true, 83.25), null);
+  assert.equal(resolveDashboardFxRate("USD", true, 99.75), null);
+  assert.equal(resolveDashboardFxRate("USD", true, 99.75, 82.1), 82.1);
+  assert.equal(resolveDashboardFxRate("INR", true, 999), 1);
+});
+
+test("zero FX unavailable rows never leak native value into class, entity, or grand totals", () => {
+  const result = buildDashboardTally([row({
+    currency: "USD",
+    fxRate: 0,
+    sourceTotal: 100,
+    rowTotal: 100,
+    marketAdjustment: 0,
+    finalValue: 100,
+    entityValuesInr: { Family: 0 },
+    availability: "unavailable",
+  })], 0);
+  assert.equal(result.totalValue, 0);
+  assert.equal(result.typeBreakdown["Direct Equity"], 0);
+  assert.equal(result.entityBreakdown.Family, 0);
+  assert.equal(result.assetClasses[0].dashboardValueInr, 0);
 });
 
 test("one contribution drives class, entity, portfolio, and grand totals", () => {
@@ -102,4 +126,36 @@ test("displayed portfolio rows are projected from the exact canonical contributi
   ]);
   const projectedTotal = projected.reduce((sum, entry) => sum + entry.valueInr, 0);
   assert.equal(buildDashboardTally(contributions, projectedTotal).portfolioVarianceInr, 0);
+});
+
+test("historical foreign-currency rows stay visibly unavailable without an INR conversion", () => {
+  const projected = projectDashboardPortfolioBreakdown([
+    row({
+      id: "usd-history",
+      name: "Historical USD account",
+      assetClass: "LRS",
+      currency: "USD",
+      fxRate: 0,
+      finalValue: 125,
+      availability: "unavailable",
+      unavailableReason: "No dated USD/INR FX evidence",
+      entityValuesInr: {},
+      portfolioGroup: {
+        key: "usd-history",
+        name: "Historical USD account",
+        type: "FOREIGN_STOCKS",
+        snapshotDate: "2026-06-30",
+        currency: "USD",
+        market: "International",
+        fxRate: 0,
+      },
+    }),
+  ]);
+
+  assert.equal(projected.length, 1);
+  assert.equal(projected[0].id, "usd-history");
+  assert.equal(projected[0].valueInr, 0);
+  assert.equal(projected[0].fxRate, 0);
+  assert.equal(projected[0].availability, "unavailable");
+  assert.match(projected[0].unavailableReason || "", /dated USD\/INR FX/);
 });

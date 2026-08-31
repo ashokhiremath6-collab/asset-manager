@@ -30,6 +30,7 @@ import {
   type PeriodInvestmentRow,
 } from "@shared/period-report";
 import { buildCoverageIssues, type CoverageIssue } from "@shared/coverage-issues";
+import { effectivePmsCapitalFlows } from "./pms-capital-flows";
 
 export type { PeriodAggregateRow, PeriodCashFlow, PeriodInvestmentRow };
 
@@ -41,6 +42,7 @@ export interface PeriodSnapshot {
   asOfDate: string; // raw text from DB — ISO or dd-MMM-yyyy
   createdAt: Date | string;
   totalValue?: number | null;
+  sourceName?: string | null;
 }
 
 export interface PeriodTradeTxn {
@@ -65,10 +67,13 @@ export interface PeriodTradeTxn {
 }
 
 export interface PeriodPmsCashFlow {
+  id?: string;
   portfolioId: string;
   date: string;
   amount: number;
   type: string;
+  entryKind?: string | null;
+  supersedesId?: string | null;
 }
 
 export interface PeriodPerformanceOptions {
@@ -935,6 +940,7 @@ export async function buildPeriodPerformanceReport(
     const snapByDate = new Map<string, PeriodSnapshot>();
     for (const s of snapshots) {
       if (!s.portfolioId || !groupIds.has(s.portfolioId)) continue;
+      if (s.sourceName === "Manual PMS corpus") continue;
       const date = parseSnapshotAsOf(s.asOfDate);
       if (!date) continue;
       const prev = snapByDate.get(date);
@@ -975,7 +981,10 @@ export async function buildPeriodPerformanceReport(
         continue;
       }
     }
-    const flowsAll = pmsCashFlows
+    const flowsAll = effectivePmsCapitalFlows(pmsCashFlows.map((flow, index) => ({
+      ...flow,
+      id: flow.id || `legacy:${index}`,
+    })))
       .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
@@ -1006,7 +1015,8 @@ export async function buildPeriodPerformanceReport(
       const earliestFlow = flowsAll
         .slice()
         .sort((a, b) => a.iso.localeCompare(b.iso))[0];
-      if (earliestFlow && earliestFlow.iso > openingDate && earliestFlow.type === "INVESTMENT") {
+      if (earliestFlow && earliestFlow.iso > openingDate &&
+        (earliestFlow.type === "CONTRIBUTION" || earliestFlow.type === "INVESTMENT")) {
         startValue = 0; // fund verifiably began inside the period
       } else if (!earliestFlow) {
         status = "unavailable";
@@ -1040,7 +1050,8 @@ export async function buildPeriodPerformanceReport(
     if (status === "ok" && endAnchor < endDate) {
       const gapFlowCount = flowsAll.filter((f) =>
         f.iso > endAnchor && f.iso <= endDate &&
-        (f.type === "INVESTMENT" || f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION")).length;
+        (f.type === "CONTRIBUTION" || f.type === "INVESTMENT" || f.type === "WITHDRAWAL" ||
+          f.type === "CAPITAL_DISTRIBUTION" || f.type === "DISTRIBUTION")).length;
       if (gapFlowCount > 0) {
         status = "unavailable";
         reasons.push(`${portfolio.name}: ${gapFlowCount} cash flow(s) recorded after its ${endAnchor} statement; the period up to ${endDate} cannot be measured`);
@@ -1050,8 +1061,10 @@ export async function buildPeriodPerformanceReport(
     const flows: PeriodCashFlow[] = flowsAll
       .filter((f) => f.iso > (requireExactPmsBoundaries ? openingDate : startAnchor) && f.iso <= endAnchor)
       .map((f) => {
-        if (f.type === "INVESTMENT") return { date: f.iso, amount: -f.amount };
-        if (f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION") return { date: f.iso, amount: f.amount };
+        if (f.type === "CONTRIBUTION" || f.type === "INVESTMENT") return { date: f.iso, amount: -f.amount };
+        if (f.type === "WITHDRAWAL" || f.type === "CAPITAL_DISTRIBUTION" || f.type === "DISTRIBUTION") {
+          return { date: f.iso, amount: f.amount };
+        }
         return null;
       })
       .filter((f): f is PeriodCashFlow => f !== null)

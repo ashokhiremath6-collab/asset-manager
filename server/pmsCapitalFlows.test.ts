@@ -11,8 +11,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeExtractedCapitalFlows,
+  assignStatementEvidenceIdentities,
   dedupeCapitalFlows,
   financialYearOf,
+  pmsCapitalMetrics,
+  buildPmsFundTimeline,
   type ExtractedCapitalFlow,
 } from "./pms-capital-flows";
 
@@ -52,12 +55,13 @@ test("normalize keeps valid rows and normalizes dates to ISO", () => {
 });
 
 test("normalize maps synonyms onto canonical types", () => {
-  const { flows } = normalizeExtractedCapitalFlows([
+  const { flows, dropped } = normalizeExtractedCapitalFlows([
     { date: "2023-01-01", type: "contribution", amount: 100 },
     { date: "2023-01-02", type: "Redemption", amount: 200 },
     { date: "2023-01-03", type: "DIVIDEND", amount: 300 },
   ]);
-  assert.deepEqual(flows.map(f => f.type), ["INVESTMENT", "WITHDRAWAL", "DISTRIBUTION"]);
+  assert.deepEqual(flows.map(f => f.type), ["CONTRIBUTION", "WITHDRAWAL"]);
+  assert.equal(dropped, 1, "income dividends are not silently classified as return of capital");
 });
 
 test("normalize takes absolute value of sign-conventioned outflows", () => {
@@ -94,16 +98,16 @@ test("normalize truncates oversized descriptions", () => {
 
 // ─── dedupeCapitalFlows ──────────────────────────────────────────────────────
 
-const flow = (date: string, type: ExtractedCapitalFlow["type"], amount: number): ExtractedCapitalFlow =>
-  ({ date, type, amount, description: null });
+const flow = (date: string, type: ExtractedCapitalFlow["type"], amount: number, evidenceIdentity: string | null = null): ExtractedCapitalFlow =>
+  ({ date, type, amount, description: null, evidenceIdentity });
 
-test("dedupe skips flows already recorded for the fund group", () => {
+test("dedupe skips only an exact statement evidence row", () => {
   const candidates = [
-    flow("2023-06-15", "INVESTMENT", 5000000),
+    flow("2023-06-15", "CONTRIBUTION", 5000000, "statement-hash:row:0"),
     flow("2024-02-01", "WITHDRAWAL", 1000000),
   ];
   const existing = [
-    { date: "2023-06-15", type: "INVESTMENT", amount: 5000000 },
+    { date: "2023-06-15", type: "CONTRIBUTION", amount: 5000000, evidenceIdentity: "statement-hash:row:0" },
   ];
   const { toInsert, skipped } = dedupeCapitalFlows(candidates, existing);
   assert.equal(toInsert.length, 1);
@@ -111,37 +115,76 @@ test("dedupe skips flows already recorded for the fund group", () => {
   assert.equal(skipped.length, 1);
 });
 
-test("dedupe matches even when the existing row's date is non-ISO free text", () => {
-  const candidates = [flow("2023-06-15", "INVESTMENT", 5000000)];
-  const existing = [{ date: "15-Jun-2023", type: "INVESTMENT", amount: 5000000 }];
+test("dedupe evidence identity is independent of source date formatting", () => {
+  const candidates = [flow("2023-06-15", "CONTRIBUTION", 5000000, "doc:line:1")];
+  const existing = [{ date: "15-Jun-2023", type: "CONTRIBUTION", amount: 5000000, evidenceIdentity: "doc:line:1" }];
   const { toInsert, skipped } = dedupeCapitalFlows(candidates, existing);
   assert.equal(toInsert.length, 0);
   assert.equal(skipped.length, 1);
 });
 
-test("dedupe collapses duplicates within the candidate list itself", () => {
+test("recurring statements dedupe prior events across file versions but retain duplicate occurrences", () => {
+  const monthOne = assignStatementEvidenceIdentities(normalizeExtractedCapitalFlows([
+    { date: "2024-01-01", type: "CONTRIBUTION", amount: 100 },
+    { date: "2024-01-01", type: "CONTRIBUTION", amount: 100 },
+  ]).flows);
+  const monthTwo = assignStatementEvidenceIdentities(normalizeExtractedCapitalFlows([
+    { date: "2024-01-01", type: "CONTRIBUTION", amount: 100 },
+    { date: "2024-01-01", type: "CONTRIBUTION", amount: 100 },
+    { date: "2024-02-01", type: "CONTRIBUTION", amount: 50 },
+  ]).flows);
+  assert.notEqual(monthOne[0].evidenceIdentity, monthOne[1].evidenceIdentity);
+  const result = dedupeCapitalFlows(monthTwo, monthOne);
+  assert.equal(result.skipped.length, 2);
+  assert.equal(result.toInsert.length, 1);
+  assert.equal(result.toInsert[0].amount, 50);
+});
+
+test("identical manual tranches remain distinct", () => {
   const candidates = [
-    flow("2023-06-15", "INVESTMENT", 5000000),
-    flow("2023-06-15", "INVESTMENT", 5000000),
+    flow("2023-06-15", "CONTRIBUTION", 5000000),
+    flow("2023-06-15", "CONTRIBUTION", 5000000),
   ];
   const { toInsert, skipped } = dedupeCapitalFlows(candidates, []);
-  assert.equal(toInsert.length, 1);
-  assert.equal(skipped.length, 1);
+  assert.equal(toInsert.length, 2);
+  assert.equal(skipped.length, 0);
 });
 
 test("dedupe treats same date+amount but different type as distinct", () => {
   const candidates = [
     flow("2023-06-15", "WITHDRAWAL", 5000000),
   ];
-  const existing = [{ date: "2023-06-15", type: "INVESTMENT", amount: 5000000 }];
+  const existing = [{ date: "2023-06-15", type: "CONTRIBUTION", amount: 5000000 }];
   const { toInsert } = dedupeCapitalFlows(candidates, existing);
   assert.equal(toInsert.length, 1);
 });
 
-test("dedupe ignores amount sign on existing rows", () => {
+test("same economics without exact evidence identity are not deduplicated", () => {
   const candidates = [flow("2023-06-15", "WITHDRAWAL", 1000000)];
   const existing = [{ date: "2023-06-15", type: "WITHDRAWAL", amount: -1000000 }];
   const { toInsert, skipped } = dedupeCapitalFlows(candidates, existing);
-  assert.equal(toInsert.length, 0);
-  assert.equal(skipped.length, 1);
+  assert.equal(toInsert.length, 1);
+  assert.equal(skipped.length, 0);
+});
+
+test("dated capital reaches ₹12Cr only when the recent ₹3Cr tranche is eligible", () => {
+  const rows = [
+    { id: "a", date: "2025-01-01", type: "CONTRIBUTION", amount: 90_000_000 },
+    { id: "b", date: "2026-06-01", type: "CONTRIBUTION", amount: 30_000_000 },
+  ];
+  assert.equal(pmsCapitalMetrics(rows, "2026-05-31").contributions, 90_000_000);
+  assert.equal(pmsCapitalMetrics(rows, "2026-06-01").contributions, 120_000_000);
+});
+
+test("timeline excludes future flows and valuations and retains correction lineage", () => {
+  const flows = [
+    { id: "old", date: "2026-01-01", type: "CONTRIBUTION", amount: 10, entryKind: "ORIGINAL", supersedesId: null },
+    { id: "fix", date: "2026-01-01", type: "CONTRIBUTION", amount: 12, entryKind: "CORRECTION", supersedesId: "old" },
+    { id: "future", date: "2026-09-01", type: "CONTRIBUTION", amount: 30, entryKind: "ORIGINAL", supersedesId: null },
+  ];
+  const timeline = buildPmsFundTimeline(flows, [
+    { id: "june", asOfDate: "2026-06-30", totalValue: 15 },
+    { id: "aug", asOfDate: "2026-08-31", totalValue: 20 },
+  ], "2026-07-15");
+  assert.deepEqual(timeline.map((event) => event.row.id), ["june", "fix"]);
 });

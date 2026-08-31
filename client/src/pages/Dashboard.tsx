@@ -106,6 +106,18 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 
 
 export default function Dashboard() {
+  const [asOf, setAsOf] = useState(() =>
+    new URLSearchParams(window.location.search).get("asOf") || isoToday()
+  );
+  const [asOfInput, setAsOfInput] = useState(() => formatAssetDate(
+    new URLSearchParams(window.location.search).get("asOf") || isoToday(),
+  ));
+  const setDashboardAsOf = (value: string) => {
+    setAsOf(value);
+    const url = new URL(window.location.href);
+    url.searchParams.set("asOf", value);
+    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+  };
   const bridgeStartDate = "2026-08-26";
   const bridgeEndDate = "2026-08-31";
   const [showBreakup, setShowBreakup] = useState(false);
@@ -147,15 +159,15 @@ export default function Dashboard() {
         : null;
 
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard", idsKey],
-    queryFn: () => api.getDashboard(entityIds, includeUnassigned),
+    queryKey: ["dashboard", idsKey, asOf],
+    queryFn: () => api.getDashboard(entityIds, includeUnassigned, asOf),
     staleTime: 24 * 60 * 60 * 1000,
     refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : 24 * 60 * 60 * 1000,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
-    queryKey: ["dashboard-classification", idsKey],
-    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
+    queryKey: ["dashboard-classification", idsKey, asOf],
+    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned, asOf),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -171,10 +183,11 @@ export default function Dashboard() {
     enabled: showReconciliation && range.startDate <= range.endDate,
   });
   const reconciliationDashboardQuery = useQuery({
-    queryKey: ["dashboard", reconciliationIdsKey],
+    queryKey: ["dashboard", reconciliationIdsKey, range.endDate],
     queryFn: () => api.getDashboard(
       reconciliationScope.entityIds,
       reconciliationScope.includeUnassigned,
+      range.endDate,
     ),
     staleTime: 60 * 1000,
     enabled: showReconciliation,
@@ -282,6 +295,22 @@ export default function Dashboard() {
       </SelectContent>
     </Select>
   );
+  const asOfSelect = (
+    <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+      As of
+      <AssetDateInput
+        value={asOfInput}
+        onValueChange={setAsOfInput}
+        onBlur={() => {
+          const iso = assetDateToIso(asOfInput);
+          if (iso && iso <= isoToday()) setDashboardAsOf(iso);
+          else setAsOfInput(formatAssetDate(asOf));
+        }}
+        className="h-9 w-[130px] text-foreground"
+        data-testid="input-dashboard-as-of"
+      />
+    </label>
+  );
 
   if (!data?.hasSnapshot && isActive) {
     return (
@@ -291,7 +320,7 @@ export default function Dashboard() {
             <h2 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h2>
             <p className="text-muted-foreground">No investments found for {activeEntityName || "this entity"}</p>
           </div>
-          {entitySelect}
+          <div className="flex items-center gap-2">{asOfSelect}{entitySelect}</div>
         </div>
         <div className="flex flex-col items-center justify-center min-h-[40vh] text-center text-muted-foreground">
           <p>Nothing is tagged to this entity yet. Choose another entity or switch back to All entities.</p>
@@ -305,6 +334,7 @@ export default function Dashboard() {
   if (!data?.hasSnapshot) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-6">
+        {asOfSelect}
         <div className="size-20 rounded-2xl bg-muted flex items-center justify-center">
           <Upload className="size-10 text-muted-foreground" />
         </div>
@@ -323,6 +353,15 @@ export default function Dashboard() {
     );
   }
 
+  const unavailableRows = [
+    ...(Array.isArray(data.unavailableRows) ? data.unavailableRows : []),
+    ...(Array.isArray(data.omittedRows) ? data.omittedRows : []),
+  ];
+  const omittedAssetClasses = [
+    ...(Array.isArray(data.omittedAssetClasses) ? data.omittedAssetClasses : []),
+    ...unavailableRows.map((row: any) => row.assetClass || row.type).filter(Boolean),
+  ].map((row: any) => typeof row === "string" ? { name: row } : row)
+    .filter((row: any, index: number, rows: any[]) => rows.findIndex(candidate => (candidate.name || candidate.assetClass) === (row.name || row.assetClass)) === index);
   const typeData = Object.entries(data.typeBreakdown || {}).map(([name, value]) => ({
     name,
     value: value as number,
@@ -335,18 +374,36 @@ export default function Dashboard() {
     fill: ENTITY_COLORS[i % ENTITY_COLORS.length],
   }));
 
-  const portfolioData = (data.portfolioBreakdown || []).map((p: any) => ({
+  const portfolioData = [
+    ...(data.portfolioBreakdown || []),
+    ...unavailableRows.filter((row: any) => !((data.portfolioBreakdown || []) as any[]).some((portfolio: any) =>
+      (row.id && row.id === portfolio.id) || (row.name && row.name === portfolio.name && row.type === portfolio.type),
+    )),
+  ].map((p: any) => ({
+    id: p.id,
     name: p.name,
     value: p.value,
-    valueInr: p.valueInr || p.value,
+    valueInr: p.valueInr ?? p.value ?? null,
     type: p.type,
     date: p.snapshotDate,
     currency: p.currency || "INR",
-    fxRate: p.fxRate || 1,
+    fxRate: p.fxRate ?? (p.currency === "INR" || !p.currency ? 1 : null),
     valuationSource: p.valuationSource,
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
+    coverageStatus: p.availability || p.coverageStatus || p.status,
+    unavailableReason: p.unavailableReason || p.coverageReason || p.reason,
   }));
+  const historicalClassificationRequested = asOf !== isoToday();
+  const classificationStatus = String(classData?.status || classData?.coverageStatus || "").toLowerCase();
+  // A date echoed by an endpoint is not proof that classification itself was
+  // reconstructed from dated evidence. Historical charts require both an
+  // explicit bounded flag and an affirmative success status.
+  const classificationHistoricallyBounded = !historicalClassificationRequested || (
+    classData?.historicallyBounded === true
+    && ["available", "complete", "ok", "success"].includes(classificationStatus)
+  );
+  const classificationUnavailableMessage = `Classification is unavailable for ${formatAssetDate(asOf)}. Current sector and market-cap classifications are not substituted without historically bounded server evidence.`;
   const dashboardTally = data.tally as DashboardTally | undefined;
   const reconciliationDashboardTally = reconciliationDashboardQuery.data?.tally as DashboardTally | undefined;
   const isAuthorizedDisplayedValueBaseline = range.startDate === bridgeStartDate
@@ -361,14 +418,14 @@ export default function Dashboard() {
       const rawOpening = raw?.currency === "INR" ? (raw.knownOpening ?? raw.startValue ?? null) : null;
       const variance = rawOpening == null ? null : assetClass.dashboardValueInr - rawOpening;
       const unavailableReasons = raw?.details
-        ?.filter((detail) => detail.status === "unavailable")
-        .flatMap((detail) => detail.reasons || [])
+        ?.filter((detail: BridgeDetail) => detail.status === "unavailable")
+        .flatMap((detail: BridgeDetail) => detail.reasons || [])
         .filter(Boolean) || [];
       const detailInvested = raw?.currency === "INR"
-        ? raw.details.reduce((sum, detail) => sum + Number(detail.invested || 0), 0)
+        ? raw.details.reduce((sum: number, detail: BridgeDetail) => sum + Number(detail.invested || 0), 0)
         : 0;
       const detailWithdrawn = raw?.currency === "INR"
-        ? raw.details.reduce((sum, detail) => sum + Number(detail.withdrawn || 0), 0)
+        ? raw.details.reduce((sum: number, detail: BridgeDetail) => sum + Number(detail.withdrawn || 0), 0)
         : 0;
       const hasInrDetails = raw?.currency === "INR" && raw.details.length > 0;
       const projection = projectLiveReconciliationClass({
@@ -410,7 +467,7 @@ export default function Dashboard() {
           ? `${raw.currency} movement is kept in a separate native-currency row. The INR opening uses the dashboard source basis and FX-aware live closing.`
           : usedPartialCarry
             ? `Opening keeps covered 25 August evidence and carries the remaining ${formatCurrencyExact(projection.carriedUnchanged, "INR")} dashboard balance unchanged. Review the underlying exceptions.`
-            : projection.method === "dashboard-source"
+            : String(projection.method) === "dashboard-source"
               ? "No complete dated opening was available, so opening uses the dashboard source basis; the difference to live closing is shown as valuation gain/loss."
           : variance == null || Math.abs(variance) <= reconciliationDashboardTally.toleranceInr
             ? "Opening uses the dashboard's scoped live value."
@@ -533,6 +590,7 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex w-full items-center gap-2 md:w-auto">
+          {asOfSelect}
           <Button
             variant="outline"
             onClick={() => {
@@ -550,6 +608,21 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
+      {(data.coverageIssues?.length || data.unavailableReasons?.length) ? (
+        <Card className="border-amber-500/30 bg-amber-500/5" data-testid="dashboard-as-of-coverage">
+          <CardContent className="flex gap-3 py-3 text-xs text-amber-800 dark:text-amber-300">
+            <CircleAlert className="size-4 shrink-0" />
+            <div>
+              <p className="font-semibold">Historical coverage as of {formatAssetDate(asOf)}</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {[...(data.coverageIssues || []), ...(data.unavailableReasons || [])].map((issue: any, index: number) => (
+                  <li key={issue.id || index}>{typeof issue === "string" ? issue : issue.reason || issue.message || `${issue.assetClass || "Asset"} is unavailable`}</li>
+                ))}
+              </ul>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Dialog open={showReconciliation} onOpenChange={setShowReconciliation}>
         <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-7xl overflow-y-auto p-0 sm:w-[calc(100vw-2rem)]">
@@ -1077,6 +1150,19 @@ export default function Dashboard() {
                 </div>
               </div>
             )}
+            {omittedAssetClasses.length > 0 && (
+              <div className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="dashboard-omitted-asset-classes">
+                <p className="font-semibold">Asset classes retained without a value</p>
+                <p className="mt-1">These classes have no eligible evidence on or before {formatAssetDate(asOf)} and are excluded from totals, not treated as zero.</p>
+                <ul className="mt-2 list-disc space-y-1 pl-4">
+                  {omittedAssetClasses.map((asset: any, index: number) => (
+                    <li key={asset.id || asset.name || asset.assetClass || index}>
+                      {asset.name || asset.assetClass}{asset.reason ? ` — ${asset.reason}` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="space-y-3">
               {portfolioData.map((p: any, i: number) => (
                 <div key={i} className="flex items-center justify-between py-2 border-b border-border last:border-0">
@@ -1086,11 +1172,18 @@ export default function Dashboard() {
                       <p className="text-sm font-medium">{p.name}</p>
                       {p.date && <p className="text-xs text-muted-foreground">statement as of {p.date}</p>}
                       <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} />
+                      {(p.coverageStatus === "unavailable" || p.coverageStatus === "stale" || p.unavailableReason) && (
+                        <p className="mt-0.5 max-w-sm text-[10px] text-amber-700 dark:text-amber-300">
+                          {p.coverageStatus === "stale" ? "Stale evidence: " : "Unavailable: "}
+                          {p.unavailableReason || `No eligible evidence on or before ${formatAssetDate(asOf)}`}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="text-right" data-private>
                     <p className="text-sm font-mono font-medium">
-                      {p.currency !== "INR" ? (
+                      {p.coverageStatus === "unavailable" || p.value == null ? "Unavailable" :
+                      p.currency !== "INR" ? (
                         <>
                           <AmountWithTooltip value={p.value} currency={p.currency as CurrencyCode} />
                           <span className="text-xs text-muted-foreground ml-1">(<AmountWithTooltip value={p.valueInr} />)</span>
@@ -1100,9 +1193,9 @@ export default function Dashboard() {
                     {p.currency !== "INR" && p.fxRate > 1 && (
                       <p className="text-[10px] text-muted-foreground font-mono">1 {p.currency} = ₹{p.fxRate.toFixed(2)}</p>
                     )}
-                    <p className="text-xs text-muted-foreground font-mono">
+                    {p.valueInr != null && <p className="text-xs text-muted-foreground font-mono">
                       {((p.valueInr / (data.totalValue || 1)) * 100).toFixed(2)}%
-                    </p>
+                    </p>}
                   </div>
                 </div>
               ))}
@@ -1116,7 +1209,9 @@ export default function Dashboard() {
             <CardDescription>Portfolio allocation by sector</CardDescription>
           </CardHeader>
           <CardContent>
-            {classLoading ? (
+            {!classificationHistoricallyBounded ? (
+              <p className="text-sm text-muted-foreground text-center py-8" data-testid="historical-classification-unavailable">{classificationUnavailableMessage}</p>
+            ) : classLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Skeleton className="h-[200px] w-[200px] rounded-full" />
               </div>
@@ -1243,7 +1338,9 @@ export default function Dashboard() {
             <CardDescription>Portfolio allocation by market capitalization</CardDescription>
           </CardHeader>
           <CardContent>
-            {classLoading ? (
+            {!classificationHistoricallyBounded ? (
+              <p className="text-sm text-muted-foreground text-center py-8" data-testid="historical-classification-unavailable">{classificationUnavailableMessage}</p>
+            ) : classLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Skeleton className="h-[200px] w-[200px] rounded-full" />
               </div>

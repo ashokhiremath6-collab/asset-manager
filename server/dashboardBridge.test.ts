@@ -26,25 +26,25 @@ test("live reconciliation keeps covered opening evidence and carries only the un
   assert.equal(projected.method, "dated-plus-uncovered-carry");
 });
 
-test("live reconciliation falls back to the dashboard source basis when dated opening evidence is absent", () => {
+test("live reconciliation does not infer an opening from the current dashboard basis", () => {
   const projected = projectLiveReconciliationClass({
     liveClosing: 500,
     dashboardSourceOpening: 460,
     invested: 0,
     withdrawn: 0,
   });
-  assert.equal(projected.opening, 460);
-  assert.equal(projected.gain, 40);
-  assert.equal(projected.method, "dashboard-source");
+  assert.equal(projected.opening, null);
+  assert.equal(projected.gain, null);
+  assert.equal(projected.method, "unavailable");
 });
 
-test("live reconciliation uses live closing rather than a false zero when no opening basis exists", () => {
+test("live reconciliation remains unavailable when no opening evidence exists", () => {
   const projected = projectLiveReconciliationClass({
     liveClosing: 500,
     dashboardSourceOpening: null,
   });
-  assert.equal(projected.opening, 500);
-  assert.equal(projected.gain, 0);
+  assert.equal(projected.opening, null);
+  assert.equal(projected.gain, null);
 });
 
 test("live reconciliation rejects non-finite accounting inputs", () => {

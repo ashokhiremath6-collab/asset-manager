@@ -24,6 +24,7 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
+import { AssetDateInput } from "@/components/AssetDateInput";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -95,6 +96,23 @@ function EvidenceBadge({ pms }: { pms: PmsItem }) {
 export default function PMS() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [asOf, setAsOf] = useState(() =>
+    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10)
+  );
+  const [asOfInput, setAsOfInput] = useState(() => formatAssetDate(
+    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10),
+  ));
+  const setAsOfDate = (value: string) => {
+    setAsOf(value);
+    const url = new URL(window.location.href);
+    url.searchParams.set("asOf", value);
+    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+  };
+  const detailHref = (id: string) => {
+    const query = new URLSearchParams(window.location.search);
+    query.set("asOf", asOf);
+    return `/pms/${id}?${query.toString()}`;
+  };
 
   // Filters
   const [entityFilter, setEntityFilter] = useState<string>("all");
@@ -202,8 +220,8 @@ export default function PMS() {
 
   // Data
   const { data: pmsList, isLoading } = useQuery<PmsItem[]>({
-    queryKey: ["pms-list"],
-    queryFn: () => fetch("/api/portfolios/pms-list").then(r => r.json()),
+    queryKey: ["pms-list", asOf],
+    queryFn: () => api.getPmsList(asOf),
     staleTime: 60000,
   });
 
@@ -221,7 +239,7 @@ export default function PMS() {
   const entityOptions = useMemo(() => {
     // Only offer entities visible under the sidebar (master) filter — offering
     // an excluded entity's chip just yields a confusing empty result list.
-    const names = [...new Set(globalBase.map(p => p.entityName).filter(Boolean))] as string[];
+    const names = Array.from(new Set(globalBase.map(p => p.entityName).filter(Boolean))) as string[];
     return names.sort();
   }, [pmsList, globalEntityFilter]);
 
@@ -233,7 +251,7 @@ export default function PMS() {
 
   // Unique fund/manager names for fund filter
   const fundOptions = useMemo(() => {
-    const names = [...new Set((pmsList || []).map(p => p.manager).filter(Boolean))] as string[];
+    const names = Array.from(new Set((pmsList || []).map(p => p.manager).filter(Boolean))) as string[];
     return names.sort();
   }, [pmsList]);
 
@@ -339,6 +357,21 @@ export default function PMS() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+        <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          As of
+          <AssetDateInput
+            value={asOfInput}
+            onValueChange={setAsOfInput}
+            onBlur={() => {
+              const iso = assetDateToIso(asOfInput);
+              const today = new Date().toISOString().slice(0, 10);
+              if (iso && iso <= today) setAsOfDate(iso);
+              else setAsOfInput(formatAssetDate(asOf));
+            }}
+            className="h-9 w-[130px] text-foreground"
+            data-testid="input-pms-as-of"
+          />
+        </label>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
@@ -613,7 +646,7 @@ export default function PMS() {
                   "Evidence note": pms.evidenceStatus.reason,
                 },
                 rowActions: [{ label: "Upload statement", onClick: () => setStatementPms(pms) }],
-                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
+                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = detailHref(pms.id); } }],
               }))}
               editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."
               purchaseDateLabel="Date of Inception"
@@ -645,7 +678,7 @@ export default function PMS() {
                       key={pms.id}
                       className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
                       data-testid={`row-pms-${pms.id}`}
-                      onClick={() => window.location.href = `/pms/${pms.id}`}
+                      onClick={() => window.location.href = detailHref(pms.id)}
                     >
                       {/* Fund name */}
                       <td className="px-4 py-3">
@@ -722,7 +755,7 @@ export default function PMS() {
                           >
                             <Upload className="size-3.5" />
                           </button>
-                          <Link href={`/pms/${pms.id}`}>
+                          <Link href={detailHref(pms.id)}>
                             <button
                               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-colors whitespace-nowrap"
                               data-testid={`button-view-pms-${pms.id}`}
