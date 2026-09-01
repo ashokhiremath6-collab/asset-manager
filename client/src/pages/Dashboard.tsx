@@ -376,14 +376,15 @@ export default function Dashboard() {
   const bridgeAssetClasses: BridgeClass[] = (() => {
     const rows: BridgeClass[] = bridgeQuery.data?.assetClasses || [];
     if (range.endDate !== isoToday()) return rows;
-    const currentDirectEquity = data.typeBreakdown?.["Direct Equity"];
-    if (typeof currentDirectEquity !== "number") return rows;
-    return rows.map((asset) => asset.assetClass === "Direct Equity" && asset.currency === "INR"
-      ? {
-          ...asset,
-          knownCurrentValue: currentDirectEquity,
-        }
-      : asset);
+    const dashboardCurrentClasses = new Set(["Direct Equity", "LRS"]);
+    return rows.map((asset) => {
+      const currentValue = data.typeBreakdown?.[asset.assetClass];
+      return asset.currency === "INR"
+        && dashboardCurrentClasses.has(asset.assetClass)
+        && typeof currentValue === "number"
+        ? { ...asset, knownCurrentValue: currentValue }
+        : asset;
+    });
   })();
   const dashboardTally = data.tally as DashboardTally | undefined;
 
@@ -588,13 +589,14 @@ export default function Dashboard() {
                     {bridgeAssetClasses.map((asset: BridgeClass) => {
                       const rowKey = `${asset.assetClass}-${asset.currency}`;
                       const open = !!expandedClasses[rowKey];
-                        const isCurrentDirectEquity = asset.assetClass === "Direct Equity"
+                        const isCurrentDashboardClass = ["Direct Equity", "LRS"].includes(asset.assetClass)
                           && asset.currency === "INR"
                           && range.endDate === isoToday();
-                        const displayedOpening = isCurrentDirectEquity && !asset.complete
+                        const hideIncompleteLrsBoundary = asset.assetClass === "LRS" && !asset.complete;
+                        const displayedOpening = (isCurrentDashboardClass && !asset.complete) || hideIncompleteLrsBoundary
                           ? null
                           : asset.knownOpening !== undefined ? asset.knownOpening : asset.startValue;
-                        const displayedClosing = isCurrentDirectEquity && !asset.complete
+                        const displayedClosing = (isCurrentDashboardClass && !asset.complete) || hideIncompleteLrsBoundary
                           ? null
                           : asset.knownClosing !== undefined ? asset.knownClosing : asset.endValue;
                         const displayedGain = asset.complete ? asset.gain : null;
