@@ -115,7 +115,9 @@ import {
   enrichHoldingIdentity,
   identityResolutionMap,
   normalizedInstrumentAlias,
+  persistExactIdentityCandidates,
 } from "./instrument-identity";
+import { collectIndianPublicIdentityCandidates } from "./india-security-master";
 import {
   computeInternationalFundLivePrice,
   findInternationalFundMapping,
@@ -8222,9 +8224,22 @@ export async function registerRoutes(
           insuranceRows, debtFundRows, fixedIncomeRows, holdings, pmsFlowRows,
         };
       });
+      const publicIdentityCandidates = await collectIndianPublicIdentityCandidates(
+        baseData.ports.map((portfolio) => ({
+          portfolio,
+          holdings: Array.from(baseData.holdings.entries())
+            .filter(([snapshotId]) => baseData.snaps.some((snapshot) =>
+              snapshot.id === snapshotId && snapshot.portfolioId === portfolio.id))
+            .flatMap(([, holdings]) => holdings),
+        })),
+      );
       const ledgerData = await withReconciliationLedgerTenantDbContext(getUserId(req), tenantId, async (tx) => {
-        const identityRows = await tx.select().from(instrumentIdentityResolutions)
-          .where(eq(instrumentIdentityResolutions.tenantId, tenantId));
+        const identityRows = publicIdentityCandidates.length
+          ? await persistExactIdentityCandidates(
+              tx, tenantId, getUserId(req), publicIdentityCandidates,
+            )
+          : await tx.select().from(instrumentIdentityResolutions)
+              .where(eq(instrumentIdentityResolutions.tenantId, tenantId));
         const [cashEventRows, improvementRows, valuationRows] = await Promise.all([
           tx.select().from(externalCashEvents).where(eq(externalCashEvents.tenantId, tenantId)),
           tx.select().from(propertyCapitalImprovements).where(eq(propertyCapitalImprovements.tenantId, tenantId)),
@@ -10765,14 +10780,28 @@ export async function registerRoutes(
         })
         .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
     }
-    const dashboardLrsIdentityRows = portfolioEntries.some(entry => entry.portfolio.type === "FOREIGN_STOCKS")
-      ? await withReconciliationLedgerTenantDbContext((req.user as any).id, tenantId, tx =>
-          tx.select().from(instrumentIdentityResolutions).where(and(
-            eq(instrumentIdentityResolutions.tenantId, tenantId),
-            eq(instrumentIdentityResolutions.assetClass, "FOREIGN_STOCKS"),
-          )))
+    const dashboardPublicIdentityCandidates = await collectIndianPublicIdentityCandidates(portfolioEntries);
+    const dashboardIdentityRows = portfolioEntries.some(entry =>
+      entry.portfolio.type === "FOREIGN_STOCKS" || entry.portfolio.type === "DIRECT_EQUITY")
+      ? await withReconciliationLedgerTenantDbContext((req.user as any).id, tenantId, async tx =>
+          dashboardPublicIdentityCandidates.length
+            ? persistExactIdentityCandidates(
+                tx, tenantId, (req.user as any).id, dashboardPublicIdentityCandidates,
+              )
+            : tx.select().from(instrumentIdentityResolutions).where(and(
+                eq(instrumentIdentityResolutions.tenantId, tenantId),
+                inArray(instrumentIdentityResolutions.assetClass, ["FOREIGN_STOCKS", "DIRECT_EQUITY"]),
+              )))
       : [];
-    const dashboardLrsIdentityMap = identityResolutionMap(dashboardLrsIdentityRows);
+    const dashboardLrsIdentityMap = identityResolutionMap(dashboardIdentityRows);
+    portfolioEntries = portfolioEntries.map((entry) =>
+      entry.portfolio.type === "DIRECT_EQUITY"
+        ? {
+            ...entry,
+            holdings: entry.holdings.map((holding) =>
+              enrichHoldingIdentity(entry.portfolio, holding, dashboardLrsIdentityMap)),
+          }
+        : entry);
     const liveSymbols: string[] = [];
     for (const { portfolio, holdings } of portfolioEntries) {
       if (LIVE_PRICED_TYPES.has(portfolio.type)) {
