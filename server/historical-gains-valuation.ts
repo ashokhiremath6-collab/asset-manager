@@ -282,6 +282,12 @@ function quoteDateIso(value: unknown): string | null {
   return date.toISOString().slice(0, 10);
 }
 
+export function historicalQuotePrice(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 ? price : null;
+}
+
 /**
  * Order Yahoo search hits for an ISIN lookup: NSE first, then BSE, then the
  * rest. Yahoo search is not identifier-authoritative (hits do not echo the
@@ -385,13 +391,12 @@ async function stockValueOnDate(
       const candidatesOnOrBefore = (result?.quotes || [])
         .map((quote: any) => ({
           date: quoteDateIso(quote?.date),
-          price: Number(quote?.close ?? quote?.adjclose),
+          price: historicalQuotePrice(quote?.close ?? quote?.adjclose),
         }))
         .filter((quote: any) =>
           quote.date &&
           quote.date <= boundaryDate &&
-          Number.isFinite(quote.price) &&
-          quote.price >= 0)
+          quote.price != null)
         .sort((a: any, b: any) => b.date.localeCompare(a.date));
       const quote = candidatesOnOrBefore[0];
       if (!quote) {

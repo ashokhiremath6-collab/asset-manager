@@ -5,6 +5,7 @@ import {
   expectedMarketDateOnOrBefore,
   historicalHoldingValue,
   historicalObservationNeedsRefresh,
+  historicalQuotePrice,
   isAcceptableQuoteCurrency,
   pickIsinSearchSymbols,
   type GainsHolding,
@@ -395,4 +396,16 @@ test("isAcceptableQuoteCurrency rejects minor units and cross-currency listings"
   assert.equal(isAcceptableQuoteCurrency("GBp", "GBP"), false); // pence ≠ pounds (100x)
   assert.equal(isAcceptableQuoteCurrency("ZAc", "ZAR"), false);
   assert.equal(isAcceptableQuoteCurrency("USD", "INR"), false);
+});
+
+test("missing and zero historical closes are not converted into zero-valued holdings", () => {
+  assert.equal(historicalQuotePrice(null), null);
+  assert.equal(historicalQuotePrice(undefined), null);
+  assert.equal(historicalQuotePrice(""), null);
+  assert.equal(historicalQuotePrice(0), null);
+  assert.equal(historicalQuotePrice("0"), null);
+  assert.equal(historicalQuotePrice(-1), null);
+  assert.equal(historicalQuotePrice("not-a-price"), null);
+  assert.equal(historicalQuotePrice(447.25), 447.25);
+  assert.equal(historicalQuotePrice("447.25"), 447.25);
 });
