@@ -20,7 +20,7 @@ import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
-import { AssetDateInput } from "@/components/AssetDateInput";
+import { AssetDatePicker } from "@/components/AssetDatePicker";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { useToast } from "@/hooks/use-toast";
 import type { CoverageIssue } from "../../../shared/coverage-issues";
@@ -109,9 +109,6 @@ export default function Dashboard() {
   const [asOf, setAsOf] = useState(() =>
     new URLSearchParams(window.location.search).get("asOf") || isoToday()
   );
-  const [asOfInput, setAsOfInput] = useState(() => formatAssetDate(
-    new URLSearchParams(window.location.search).get("asOf") || isoToday(),
-  ));
   const setDashboardAsOf = (value: string) => {
     setAsOf(value);
     const url = new URL(window.location.href);
@@ -315,26 +312,22 @@ export default function Dashboard() {
     </Select>
   );
   const asOfSelect = (
-    <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-      As of
-      <AssetDateInput
-        value={asOfInput}
+    <div className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+      <span>As of</span>
+      <AssetDatePicker
+        value={formatAssetDate(asOf)}
         onValueChange={(value) => {
-          setAsOfInput(value);
           const iso = assetDateToIso(value);
           if (iso && iso <= isoToday() && iso !== asOf) {
             setDashboardAsOf(iso);
           }
         }}
-        onBlur={() => {
-          const iso = assetDateToIso(asOfInput);
-          if (iso && iso <= isoToday()) setDashboardAsOf(iso);
-          else setAsOfInput(formatAssetDate(asOf));
-        }}
+        maxDate={isoToday()}
+        aria-label="Dashboard as of date"
         className="h-9 w-[130px] text-foreground"
         data-testid="input-dashboard-as-of"
       />
-    </label>
+    </div>
   );
 
   if (!data?.hasSnapshot && isActive) {
@@ -693,24 +686,29 @@ export default function Dashboard() {
               <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setBridgeSetupOpen(current => !current)} data-testid="button-open-bridge-setup">
                 <Banknote className="mr-2 size-3.5" />Complete bridge setup
               </Button>
-             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-               From
-                 <AssetDateInput
+              <div className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                <span>From</span>
+                  <AssetDatePicker
                    aria-label="Bridge start date"
                    value={draftRange.startDate}
                    onValueChange={(value) => setDraftRange(current => ({ ...current, startDate: value }))}
+                    maxDate={draftEndIso && draftEndIso <= isoToday() ? draftEndIso : isoToday()}
+                    align="start"
                    className="h-8 w-full bg-background text-xs sm:w-[142px]"
                  />
-             </label>
-             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-               To
-                 <AssetDateInput
+              </div>
+              <div className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                <span>To</span>
+                  <AssetDatePicker
                    aria-label="Bridge end date"
                    value={draftRange.endDate}
                    onValueChange={(value) => setDraftRange(current => ({ ...current, endDate: value }))}
+                    minDate={draftStartIso || "1950-01-01"}
+                    maxDate={isoToday()}
+                    align="end"
                    className="h-8 w-full bg-background text-xs sm:w-[142px]"
                  />
-             </label>
+              </div>
               <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
                  if (draftStartIso && draftEndIso) {
                    setRange({ startDate: draftStartIso, endDate: draftEndIso });
