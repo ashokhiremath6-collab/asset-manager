@@ -446,6 +446,7 @@ function securityNameKey(value: unknown): string {
   return String(value ?? "")
     .toUpperCase()
     .replace(/&/g, " AND ")
+    .replace(/\bCORPN\b/g, "CORPORATION")
     .replace(/\b(?:PRIVATE|PVT|LIMITED|LTD)\b\.?/g, " ")
     .replace(/[^A-Z0-9]+/g, "");
 }

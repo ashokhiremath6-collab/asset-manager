@@ -214,6 +214,25 @@ test("public NSE evidence supplies an exact missing equity ISIN", () => {
   assert.match(candidates[0].evidenceId, /nseindia\.com/);
 });
 
+test("public CDSL evidence resolves the broker ONGC legal-name abbreviation", () => {
+  const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
+  const candidates = collectIdentityCandidates({
+    portfolios: [equity],
+    snapshots: [{ id: "statement", portfolioId: equity.id, asOfDate: "2026-09-01", createdAt: new Date() }],
+    holdings: new Map([["statement", [{
+      companyName: "Oil & Natural Gas Corpn Ltd",
+      quantity: 835,
+      currency: "INR",
+    }]]]),
+    trades: [],
+  });
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].isin, "INE213A01029");
+  assert.equal(candidates[0].ticker, "ONGC");
+  assert.equal(candidates[0].evidenceKind, "PUBLIC_REFERENCE");
+  assert.match(candidates[0].evidenceId, /cdslindia\.com/);
+});
+
 test("public AMFI evidence preserves the exact plan and supplies scheme identity", () => {
   const candidates = collectIdentityCandidates({
     portfolios: [portfolio],

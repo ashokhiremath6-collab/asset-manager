@@ -31,4 +31,4 @@ Indian public identity discovery uses a persisted last-known-good master built f
 
 **Why:** New listed instruments should resolve from authoritative public data without reconciliation making live network calls, while issuer outages or malformed feeds must not erase previously usable identities.
 
-**How to apply:** Refresh public masters only in the scheduled market-data job; validate feed size and identifiers before replacing the cache. Resolve explicit source IDs first, then foundational aliases, then exact master aliases. Preserve ambiguity rather than fuzzy-matching.
+**How to apply:** Refresh public masters only in the scheduled market-data job; validate feed size and identifiers before replacing the cache. Resolve explicit source IDs first, then authoritative foundational aliases, then exact master aliases. Add narrowly scoped legal-name abbreviation aliases for well-known listed securities instead of surfacing routine manual review. Preserve ambiguity rather than fuzzy-matching, and never override conflicting explicit identifiers.

@@ -370,6 +370,34 @@ test("summary identifiers enrich every detailed fill only when side quantities r
   assert.equal(reconciled.reconciliationComplete, true);
 });
 
+test("ONGC Corpn broker abbreviation reconciles to the official ISIN-bearing company name", () => {
+  const { trades } = normalizeParsedTrades([{
+    name: "Oil & Natural Gas Corpn Ltd",
+    action: "BUY",
+    quantity: 835,
+    price: 239,
+    netAmount: 199_565,
+    rawSourceText: "OIL & NATURAL GAS CORPN LTD BUY 835 239",
+  }]);
+  const reconciled = reconcileTradesWithEquitySummary(trades, [{
+    name: "OIL AND NATURAL GAS CORPORATION LIMITED",
+    isin: "INE213A01029",
+    symbol: "ONGC",
+    exchange: "NSE",
+    series: "EQ",
+    buyQuantity: 835,
+    sellQuantity: 0,
+    rawSourceText: "ONGC INE213A01029 BUY 835",
+  }]);
+
+  assert.equal(reconciled.reconciliationComplete, true);
+  assert.equal(reconciled.verifiedTradeCount, 1);
+  assert.equal(reconciled.trades[0].isin, "INE213A01029");
+  assert.equal(reconciled.trades[0].symbol, "ONGC");
+  assert.equal(reconciled.trades[0].summaryVerified, true);
+  assert.ok(!reconciled.trades[0].needsReview);
+});
+
 test("split company-name and ISIN summary fragments are merged without duplicating a one-sided quantity", () => {
   const { trades } = normalizeParsedTrades([
     {

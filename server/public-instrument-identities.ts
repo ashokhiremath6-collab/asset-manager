@@ -23,6 +23,7 @@ type PublicInstrumentIdentityPersistence = {
 
 const NSE_EQUITY_SOURCE = "https://archives.nseindia.com/content/equities/EQUITY_L.csv";
 const AMFI_NAV_SOURCE = "https://portal.amfiindia.com/spages/NAVAll.txt";
+const ONGC_SOURCE = "https://www.cdslindia.com/investors/popup-isin.aspx?isin_code=INE213A01029";
 const ANTELOPUS_SOURCE = "https://www.geojit.com/equity-detail/antelopus-selan-energy-ltd/530075/4822";
 const BANCO_PRODUCTS_SOURCE = "https://www.arihantcapital.com/company-information/company-information/991";
 const EIKO_SOURCE = "https://www.eikolifesciences.com/html/corporate_governance_report/Integrated%20Corporate%20Governance%20Report-%2031.03.2025.html";
@@ -69,6 +70,8 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "DIRECT_EQUITY", alias: "LEMONTREE HOTELS", isin: "INE970X01018", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "NETWORK 18 MEDIA & INVESTMENT LTD.", isin: "INE870H01013", sourceUrl: "https://economictimes.indiatimes.com/network18-media-investments-ltd/infocompanylisting/companyid-30096.cms" },
   { assetClass: "DIRECT_EQUITY", alias: "NBCC (INDIA) LTD.", isin: "INE095N01031", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "OIL AND NATURAL GAS CORPORATION LIMITED", isin: "INE213A01029", ticker: "ONGC", exchange: "NSE", sourceUrl: ONGC_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "OIL & NATURAL GAS CORPN LTD", isin: "INE213A01029", ticker: "ONGC", exchange: "NSE", sourceUrl: ONGC_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "PATEL ENGINEERING LTD.", isin: "INE244B01030", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "PERMANENT MAGNETS", isin: "INE418E01018", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "PCBL LIMITED", isin: "INE602A01031", sourceUrl: "https://www.marketscreener.com/quote/stock/PCBL-CHEMICAL-LIMITED-46728861/company/" },
