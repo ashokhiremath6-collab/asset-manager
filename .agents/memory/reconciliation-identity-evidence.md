@@ -9,6 +9,12 @@ Exact instrument aliases are stored per tenant, asset class, source account, nor
 
 **How to apply:** Prefer the source-account mapping. Fall back across accounts only for one agreed ISIN with an exact alias, asset-class, and currency match. Serialize automatic discovery per tenant, retain conflicts, never fuzzy-match names, and never rewrite imported rows. Public references must retain their source URL.
 
+K US Equities Fund-II and Silverdale Fund VCC are user-confirmed private investments. Do not search for or infer public identifiers for them.
+
+**Why:** Public-name matching would misclassify private fund interests and could attach an unrelated listed share class.
+
+**How to apply:** Keep both instruments outside automatic public-reference lookup; use only explicit manager or statement evidence if identity is needed later.
+
 Accepted provider prices are durable observations keyed by provider instrument, actual provider market date, and native currency. Mixed-case minor units such as GBp must not be normalized into major currencies.
 
 **Why:** Historical reports must remain reproducible after restart or provider outage, and unit/currency normalization can create 100x valuation errors.

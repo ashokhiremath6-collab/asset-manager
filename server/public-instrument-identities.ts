@@ -100,6 +100,7 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "FOREIGN_STOCKS", alias: "BGF WORLD TECHNOLOGY FUND- A2", isin: "LU0056508442", investmentCurrency: "USD", sourceUrl: "https://www.blackrock.com/lu/intermediaries/products/230010/blackrock-world-technology-a2-usd-fund" },
   { assetClass: "FOREIGN_STOCKS", alias: "CROWDSTRIKE HOLDINGS INC-ORDINARY SHARES-CLASS A", isin: "US22788C1053", investmentCurrency: "USD", sourceUrl: "https://www.fidelity.co.uk/factsheet-data/factsheet/US22788C1053-crowdstrike-holdings-inc/profile" },
   { assetClass: "FOREIGN_STOCKS", alias: "IFAST CORP LTD", isin: "SG1AF5000000", investmentCurrency: "SGD", sourceUrl: "https://links.sgx.com/1.0.0/corporate-information/2612" },
+  { assetClass: "FOREIGN_STOCKS", alias: "INVESCO NASDAQ 100 ETF", isin: "US46138G6492", investmentCurrency: "USD", sourceUrl: "https://www.invesco.com/us/en/financial-products/etfs/invesco-nasdaq-100-etf.html" },
   { assetClass: "FOREIGN_STOCKS", alias: "INVESCO QQQ TRUST SERIES 1 ETF", isin: "US46090E1038", investmentCurrency: "USD", sourceUrl: "https://www.invesco.com/content/dam/invesco/hk/en/pdf/factsheet/Invesco_QQQ_factsheet_EN.pdf" },
   { assetClass: "FOREIGN_STOCKS", alias: "IREN LIMITED", isin: "AU0000185993", investmentCurrency: "USD", sourceUrl: "https://cbonds.com/stocks/AU0000185993/" },
   { assetClass: "FOREIGN_STOCKS", alias: "JUPITER GOLD & SILVER FUND L USD ACC", isin: "IE00BYVJR809", investmentCurrency: "USD", sourceUrl: "https://docs.data2report.lu/documents/Jupiter/UCITS_KIID/UCITS_KIID_IE00BYVJR809_en_GB.pdf" },
@@ -107,8 +108,10 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "FOREIGN_STOCKS", alias: "NINETY ONE GSF GLOBAL GOLD FUND", isin: "LU0345780281", investmentCurrency: "USD", sourceUrl: "https://ninetyone.com/en/south-africa/funds-strategies/funds/global-gold-a-acc-usd-lu0345780281" },
   { assetClass: "FOREIGN_STOCKS", alias: "NVIDIA CORPORATION", isin: "US67066G1040", investmentCurrency: "USD", sourceUrl: "https://live.deutsche-boerse.com/equity/nvidia-corp" },
   { assetClass: "FOREIGN_STOCKS", alias: "PICTET CH PRECIOUS METALS FUND – PHYSICAL GOLD", isin: "CH0104850497", investmentCurrency: "USD", sourceUrl: "https://am.pictet.com/ch/en/individuals/funds/ppmf-ch-physical-gold/CH0104850497" },
+  { assetClass: "FOREIGN_STOCKS", alias: "POLAR CAPITAL ARTIFICIAL INTELLIGENCE FUND", isin: "IE0003BWGFN3", investmentCurrency: "USD", sourceUrl: "https://www.polarcapital.co.uk/gb/professional/Our-Funds/Artificial-Intelligence/" },
   { assetClass: "FOREIGN_STOCKS", alias: "SELAN EXPLORATION TECHNOLOGY LTD.", isin: "INE818A01017", investmentCurrency: "USD", sourceUrl: ANTELOPUS_SOURCE },
   { assetClass: "FOREIGN_STOCKS", alias: "TAIWAN SEMICONDUCTOR MANUFACTURING COMPANY LTD.", isin: "US8740391003", investmentCurrency: "USD", sourceUrl: "https://depositaryreceipts.citi.com/adr/guides/estfee.aspx?cusip=874039100&pageId=15&subpageID=114" },
+  { assetClass: "FOREIGN_STOCKS", alias: "VANGUARD FTSE ALL-WORLD UCITS ETF", isin: "IE00BK5BQT80", investmentCurrency: "USD", sourceUrl: "https://www.vanguardoffshore.com/en/product/etf/equity/9679/vanguard-ftse-all-world-ucits-etf-usd-accumulating" },
 ];
 
 function aliasKey(value: string): string {
