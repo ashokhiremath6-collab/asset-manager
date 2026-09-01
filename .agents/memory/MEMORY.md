@@ -54,3 +54,4 @@
 - [Dated valuation evidence](dated-valuation-evidence.md) — historical boundaries are append-only observations; never prefill from current value; attach segment flows and use fixed-point math.
 - [Reconciliation identity evidence](reconciliation-identity-evidence.md) — exact aliases are account-scoped and conflict-preserving; accepted market prices retain provider date, key, and native currency.
 - [Prospective bridge cutover](prospective-bridge-cutover.md) — bridge starts 1 Sep 2026; opening evidence is dated 31 Aug, with exact attached monthly PMS statements.
+- [LRS DBS valuation evidence](lrs-dbs-valuation-evidence.md) — use DBS native currencies and SGD statement totals; income retained as cash is performance, not external flow.
