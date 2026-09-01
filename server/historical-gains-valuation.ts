@@ -4,7 +4,7 @@ import { toYahooTicker } from "./financial-data";
 import { db } from "./db";
 import { instrumentPriceObservations } from "@shared/schema";
 import type { InstrumentIdentityResolution } from "@shared/schema";
-import { and, desc, eq, gte, lte } from "drizzle-orm";
+import { and, desc, eq, lte } from "drizzle-orm";
 import {
   addDaysIso,
   parseSnapshotAsOf,
@@ -137,7 +137,6 @@ async function storedUnitPrice(
     eq(instrumentPriceObservations.providerInstrumentKey, providerInstrumentKey),
     eq(instrumentPriceObservations.currency, expectedCurrency),
     lte(instrumentPriceObservations.observationDate, boundaryDate),
-    gte(instrumentPriceObservations.observationDate, addDaysIso(boundaryDate, -7)),
   )).orderBy(desc(instrumentPriceObservations.observationDate)).limit(1);
   if (!row) return null;
   return {
@@ -352,7 +351,11 @@ async function stockValueOnDate(
     try {
       const result: any = await Promise.race([
         yahooFinance.chart(symbol, {
-          period1: new Date(`${addDaysIso(boundaryDate, -10)}T00:00:00Z`),
+          // Use a broad lookback so a suspended/illiquid listing can still use
+          // the latest real close on or before the boundary. Historical
+          // eligibility is bounded by date, not by an arbitrary freshness
+          // cutoff; staleness is reported separately to the caller.
+          period1: new Date(`${addDaysIso(boundaryDate, -45)}T00:00:00Z`),
           period2: new Date(`${addDaysIso(boundaryDate, 1)}T00:00:00Z`),
           interval: "1d",
         } as any, { validateResult: false } as any),
@@ -374,7 +377,7 @@ async function stockValueOnDate(
           quote.price >= 0)
         .sort((a: any, b: any) => b.date.localeCompare(a.date));
       const quote = candidatesOnOrBefore[0];
-      if (!quote || quote.date < addDaysIso(boundaryDate, -7)) {
+      if (!quote) {
         priceCache.set(key, null);
         continue;
       }
@@ -499,7 +502,7 @@ async function mutualFundValueOnDate(
     .sort((a: any, b: any) => b.date.localeCompare(a.date))[0] as
       { date: string; nav: number } | undefined;
 
-  if (!match || match.date < addDaysIso(boundaryDate, -7)) {
+  if (!match) {
     priceCache.set(key, null);
     return null;
   }

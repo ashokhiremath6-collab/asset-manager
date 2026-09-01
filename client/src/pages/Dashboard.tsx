@@ -201,6 +201,16 @@ export default function Dashboard() {
     staleTime: 60 * 1000,
     enabled: showReconciliation,
   });
+  const reconciliationCurrentDashboardQuery = useQuery({
+    queryKey: ["dashboard", reconciliationIdsKey, isoToday()],
+    queryFn: () => api.getDashboard(
+      reconciliationScope.entityIds,
+      reconciliationScope.includeUnassigned,
+      isoToday(),
+    ),
+    staleTime: 60 * 1000,
+    enabled: showReconciliation,
+  });
   const setupOpeningDate = previousIsoDate(setupStartDate);
   const bankInputsAvailable = setupOpeningDate <= isoToday();
   const bankSetupQuery = useQuery({
@@ -415,6 +425,7 @@ export default function Dashboard() {
   const classificationUnavailableMessage = `Classification is unavailable for ${formatAssetDate(asOf)}. Current sector and market-cap classifications are not substituted without historically bounded server evidence.`;
   const dashboardTally = data.tally as DashboardTally | undefined;
   const reconciliationDashboardTally = reconciliationDashboardQuery.data?.tally as DashboardTally | undefined;
+  const reconciliationCurrentDashboardTally = reconciliationCurrentDashboardQuery.data?.tally as DashboardTally | undefined;
   const isAuthorizedDisplayedValueBaseline = range.startDate === bridgeStartDate
     && range.endDate === bridgeEndDate
     && !!reconciliationDashboardTally;
@@ -424,6 +435,8 @@ export default function Dashboard() {
   const bridgeAssetClasses: BridgeClass[] = isAuthorizedDisplayedValueBaseline
     ? reconciliationDashboardTally.assetClasses.map((assetClass) => {
       const raw = (bridgeQuery.data?.assetClasses || []).find((row: BridgeClass) => row.assetClass === assetClass.assetClass);
+      const currentClass = reconciliationCurrentDashboardTally?.assetClasses
+        .find((row) => row.assetClass === assetClass.assetClass);
       const rawOpening = raw?.currency === "INR" ? (raw.knownOpening ?? raw.startValue ?? null) : null;
       const variance = rawOpening == null ? null : assetClass.dashboardValueInr - rawOpening;
       const unavailableReasons = raw?.details
@@ -462,7 +475,7 @@ export default function Dashboard() {
         endValue: assetClass.dashboardValueInr,
         knownOpening: projection.opening,
         knownClosing: assetClass.dashboardValueInr,
-        knownCurrentValue: assetClass.dashboardValueInr,
+        knownCurrentValue: currentClass?.dashboardValueInr ?? assetClass.dashboardValueInr,
         invested: projection.invested,
         withdrawn: projection.withdrawn,
         gain: projection.gain,
@@ -494,7 +507,7 @@ export default function Dashboard() {
           ],
           startValue: projection.opening,
           endValue: assetClass.dashboardValueInr,
-          knownCurrentValue: assetClass.dashboardValueInr,
+          knownCurrentValue: currentClass?.dashboardValueInr ?? assetClass.dashboardValueInr,
           invested: projection.invested,
           withdrawn: projection.withdrawn,
           gain: projection.gain,
@@ -504,7 +517,7 @@ export default function Dashboard() {
       };
     })
     : (bridgeQuery.data?.assetClasses || []).map((asset: BridgeClass) => {
-      const currentClass = reconciliationDashboardTally?.assetClasses.find((row) => row.assetClass === asset.assetClass);
+      const currentClass = reconciliationCurrentDashboardTally?.assetClasses.find((row) => row.assetClass === asset.assetClass);
       if (!currentClass) return asset;
       const datedClosing = asset.currency === "INR" ? (asset.knownClosing ?? asset.endValue) : null;
       const variance = datedClosing == null ? null : currentClass.dashboardValueInr - datedClosing;
@@ -709,7 +722,7 @@ export default function Dashboard() {
            {isAuthorizedDisplayedValueBaseline && (
              <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.045] px-3 py-2 text-xs">
                <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
-                <span><strong>Live dashboard reconciliation for {reconciliationScope.label}.</strong> The 31 August closing tallies to the scoped live dashboard. The 25 August opening keeps dated evidence, carries only any uncovered balance unchanged, and separates recorded transactions from valuation gain/loss. Statements remain evidence or fallback; purchase dates and costs are unchanged.</span>
+                <span><strong>Dashboard reconciliation for {reconciliationScope.label}.</strong> The 31 August closing tallies to the scoped dashboard valued on 31 August. The current-value column separately shows today&apos;s scoped dashboard. The 25 August opening keeps dated evidence, carries only any uncovered balance unchanged, and separates recorded transactions from valuation gain/loss. Statements remain evidence or fallback; purchase dates and costs are unchanged.</span>
              </div>
            )}
 
@@ -806,7 +819,7 @@ export default function Dashboard() {
                  if (otherOutflows != null && Number(otherOutflows) !== 0) cards.push(["Other outflows", -Number(otherOutflows), "External flow"]);
                   cards.push(
                      [complete ? "Change in value" : projected ? "Projected change in value" : "Covered net change", changeInValue, complete || projected ? "Valuation movement" : "Known holdings only"],
-                     [complete ? "Closing" : projected ? "Live closing" : "Covered closing", closing, bridgeQuery.data.endDate],
+                    [complete ? "Closing" : projected ? "Dated closing" : "Covered closing", closing, bridgeQuery.data.endDate],
                   );
                  return <div key={total.currency}>
                   {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span>{projected ? <><strong>Projected reconciliation with review exceptions.</strong> The opening is shown by carrying only uncovered balances unchanged; recorded activity and residual valuation movement still reconcile to the live closing.</> : <><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</>}</span></div>}

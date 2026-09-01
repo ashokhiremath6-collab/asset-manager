@@ -8349,11 +8349,15 @@ export async function registerRoutes(
                 .filter((row) => row.accountId === account.id && row.balanceDate <= endDate)
                 .sort((a, b) => b.balanceDate.localeCompare(a.balanceDate) || b.createdAt.getTime() - a.createdAt.getTime())[0] || null
             : null;
-          const opening = latestShownBalance || openingEvidence.balance;
+          // The authorized baseline may use the latest eligible balance for
+          // closing, but opening must remain the actual boundary evidence.
+          // Reusing the closing row for both sides erases real bank movement.
+          const opening = openingEvidence.balance;
           const closing = latestShownBalance || closingEvidence.balance;
-          const available = authorizedOpeningBaseline && latestShownBalance
-            ? true
-            : openingEvidence.status === "fresh" && closingEvidence.status === "fresh";
+          const available = openingEvidence.status === "fresh"
+            && (authorizedOpeningBaseline && latestShownBalance
+              ? true
+              : closingEvidence.status === "fresh");
           const evidenceReason = (label: string, boundary: string, evidence: typeof openingEvidence) => {
             if (evidence.status === "missing") {
               return `${label} evidence is missing: no explicit balance exists on or before ${boundary}.`;

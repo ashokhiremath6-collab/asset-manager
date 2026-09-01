@@ -100,14 +100,18 @@ test("resolved Amova, QQQ, and VWRA holdings contribute native price times dated
   }
 });
 
-test("resolved LRS valuation remains unavailable without fresh dated price evidence", async () => {
+test("resolved LRS valuation uses the latest exact dated price without a seven-day cutoff", async () => {
   const result = await historicalResolvedLrsHoldingValue(
     portfolio,
     { companyName: "QQQ", accountId: "DBS", currency: "INR", quantity: 2 },
     mapping("QQQ", "YAHOO", providerKeys[1], "LISTED_SECURITY"),
     "2026-09-10",
   );
-  assert.equal(result, null);
+  assert.deepEqual(result, {
+    marketValue: 3320,
+    priceDate: "2026-08-28",
+    source: "historical_stock_close",
+  });
 });
 
 test("period report and dashboard bridge include every safely resolved LRS boundary", async () => {
