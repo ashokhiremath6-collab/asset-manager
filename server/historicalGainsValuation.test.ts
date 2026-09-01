@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildBoundaryValuation,
+  expectedMarketDateOnOrBefore,
   historicalHoldingValue,
+  historicalObservationNeedsRefresh,
   isAcceptableQuoteCurrency,
   pickIsinSearchSymbols,
   type GainsHolding,
@@ -42,6 +44,14 @@ const allEntities = {
   entityIds: null,
   includeUnassigned: false,
 };
+
+test("historical stored observations refresh toward the selected market date", () => {
+  assert.equal(expectedMarketDateOnOrBefore("2026-08-26"), "2026-08-26");
+  assert.equal(expectedMarketDateOnOrBefore("2026-08-30"), "2026-08-28");
+  assert.equal(historicalObservationNeedsRefresh("2026-08-21", "2026-08-26"), true);
+  assert.equal(historicalObservationNeedsRefresh("2026-08-26", "2026-08-26"), false);
+  assert.equal(historicalObservationNeedsRefresh("2026-08-28", "2026-08-30"), false);
+});
 
 test("uses statement value when the snapshot exactly matches the requested date", async () => {
   let historicalCalls = 0;

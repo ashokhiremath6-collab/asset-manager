@@ -126,6 +126,23 @@ type MutableCurrencyTotal = Omit<BoundaryCurrencyTotal, "gain" | "cost" | "value
 const priceCache = new Map<string, HistoricalHoldingValue | null>();
 const schemeCodeCache = new Map<string, string | null>();
 
+export function expectedMarketDateOnOrBefore(boundaryDate: string): string {
+  let expected = boundaryDate;
+  for (let attempts = 0; attempts < 2; attempts++) {
+    const day = new Date(`${expected}T12:00:00Z`).getUTCDay();
+    if (day !== 0 && day !== 6) return expected;
+    expected = addDaysIso(expected, -1);
+  }
+  return expected;
+}
+
+export function historicalObservationNeedsRefresh(
+  observationDate: string,
+  boundaryDate: string,
+): boolean {
+  return observationDate < expectedMarketDateOnOrBefore(boundaryDate);
+}
+
 async function storedUnitPrice(
   provider: "YAHOO" | "AMFI" | "FT_FUNDS",
   providerInstrumentKey: string,
@@ -344,7 +361,7 @@ async function stockValueOnDate(
       continue;
     }
     const stored = await storedUnitPrice("YAHOO", symbol, expectedCurrency, boundaryDate).catch(() => null);
-    if (stored) {
+    if (stored && !historicalObservationNeedsRefresh(stored.priceDate, boundaryDate)) {
       priceCache.set(key, stored);
       return { ...stored, marketValue: stored.marketValue * holding.quantity };
     }
@@ -378,8 +395,16 @@ async function stockValueOnDate(
         .sort((a: any, b: any) => b.date.localeCompare(a.date));
       const quote = candidatesOnOrBefore[0];
       if (!quote) {
+        if (stored) {
+          priceCache.set(key, stored);
+          return { ...stored, marketValue: stored.marketValue * holding.quantity };
+        }
         priceCache.set(key, null);
         continue;
+      }
+      if (stored && stored.priceDate > quote.date) {
+        priceCache.set(key, stored);
+        return { ...stored, marketValue: stored.marketValue * holding.quantity };
       }
       const unitValue: HistoricalHoldingValue = {
         marketValue: quote.price,
@@ -403,6 +428,10 @@ async function stockValueOnDate(
     } catch {
       // Transient fetch failure — do not cache as "no price"; a later call
       // (or the next boundary) may succeed.
+      if (stored) {
+        priceCache.set(key, stored);
+        return { ...stored, marketValue: stored.marketValue * holding.quantity };
+      }
     }
   }
 
@@ -483,7 +512,7 @@ async function mutualFundValueOnDate(
     return cached ? { ...cached, marketValue: cached.marketValue * holding.quantity } : null;
   }
   const stored = await storedUnitPrice("AMFI", schemeCode, "INR", boundaryDate).catch(() => null);
-  if (stored) {
+  if (stored && !historicalObservationNeedsRefresh(stored.priceDate, boundaryDate)) {
     priceCache.set(key, stored);
     return { ...stored, marketValue: stored.marketValue * holding.quantity };
   }
@@ -503,8 +532,16 @@ async function mutualFundValueOnDate(
       { date: string; nav: number } | undefined;
 
   if (!match) {
+    if (stored) {
+      priceCache.set(key, stored);
+      return { ...stored, marketValue: stored.marketValue * holding.quantity };
+    }
     priceCache.set(key, null);
     return null;
+  }
+  if (stored && stored.priceDate > match.date) {
+    priceCache.set(key, stored);
+    return { ...stored, marketValue: stored.marketValue * holding.quantity };
   }
   const unitValue: HistoricalHoldingValue = {
     marketValue: match.nav,
