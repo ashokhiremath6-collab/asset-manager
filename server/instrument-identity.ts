@@ -123,7 +123,7 @@ export function collectIdentityCandidates(input: {
       );
       const fields = publicReference ? {
         ...sourceFields,
-        isin: publicReference.isin,
+        isin: publicReference.isin || null,
         schemeCode: publicReference.schemeCode || null,
       } : sourceFields;
       if (!canonicalKey(fields)) continue;
@@ -153,7 +153,7 @@ export function collectIdentityCandidates(input: {
     );
     const fields = publicReference ? {
       ...sourceFields,
-      isin: publicReference.isin,
+      isin: publicReference.isin || null,
       schemeCode: publicReference.schemeCode || null,
     } : sourceFields;
     if (!canonicalKey(fields)) continue;

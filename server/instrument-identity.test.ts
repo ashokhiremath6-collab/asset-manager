@@ -160,6 +160,35 @@ test("public AMFI evidence preserves the exact plan and supplies scheme identity
   assert.match(candidates[0].evidenceId, /amfiindia\.com/);
 });
 
+test("legacy Indian mutual-fund aliases resolve to exact AMFI plans", () => {
+  const mutualFunds = { ...portfolio, id: "mf-account", type: "MUTUAL_FUND", currency: "INR" };
+  const aliases = [
+    ["BANDHAN TAX ADVT(ELSS) FUND(G)-DIRECT PLAN", "INF194K01Y29", "118473"],
+    ["BANDHAN TAX ADVT(ELSS) FUND-REG(G)", "INF194K01292", "111569"],
+    ["CANARA ROB EMERG EQUITIES FUND-REG(G)", "INF760K01167", "102920"],
+    ["FRANKLIN INDIA EQUITY ADVANTAGE FUND(G)-DIRECT PLAN", "INF090I01IN1", "118510"],
+    ["ICICI PRU INDIA OPP FUND(G)-DIRECT PLAN", "INF109KC1RH9", "145897"],
+    ["ICICI PRU MULTI-ASSET FUND(G)", "INF109K01761", "101144"],
+    ["NIPPON INDIA ETF NIFTY BEES", "INF204KB14I2", "140084"],
+    ["SBI FLEXI CAP FUND-REG(G)", "INF200K01222", "103215"],
+    ["UTI MEPUS", null, "101834"],
+  ];
+  const candidates = collectIdentityCandidates({
+    portfolios: [mutualFunds],
+    snapshots: [{ id: "mf-statement", portfolioId: mutualFunds.id, asOfDate: "2026-08-02", createdAt: new Date() }],
+    holdings: new Map([["mf-statement", aliases.map(([companyName]) => ({
+      companyName: companyName as string,
+      quantity: 1,
+      currency: "INR",
+    }))]]),
+    trades: [],
+  });
+  assert.deepEqual(
+    candidates.map((candidate) => [candidate.displayName, candidate.isin, candidate.schemeCode]),
+    aliases,
+  );
+});
+
 test("public evidence requires an exact alias and INR asset-class match", () => {
   const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
   const candidates = collectIdentityCandidates({

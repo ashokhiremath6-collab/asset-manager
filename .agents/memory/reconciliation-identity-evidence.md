@@ -15,6 +15,12 @@ K US Equities Fund-II and Silverdale Fund VCC are user-confirmed private investm
 
 **How to apply:** Keep both instruments outside automatic public-reference lookup; use only explicit manager or statement evidence if identity is needed later.
 
+Kotak Pre IPO Class A2 Direct is also user-confirmed private. UTI MEPUS is the Regular Growth legacy scheme: AMFI scheme code 101834, with no ISIN published in the current AMFI master.
+
+**Why:** Private funds must not be forced onto public schemes, and a missing official ISIN must remain missing rather than being borrowed from UTI MEPUS IDCW.
+
+**How to apply:** Exclude Kotak Pre IPO from public lookup. Identify UTI MEPUS by AMFI scheme code 101834 for NAV lookup and leave its ISIN empty unless authoritative new evidence supplies one.
+
 Accepted provider prices are durable observations keyed by provider instrument, actual provider market date, and native currency. Mixed-case minor units such as GBp must not be normalized into major currencies.
 
 **Why:** Historical reports must remain reproducible after restart or provider outage, and unit/currency normalization can create 100x valuation errors.

@@ -1,7 +1,7 @@
 export type PublicInstrumentIdentity = {
   assetClass: "DIRECT_EQUITY" | "MUTUAL_FUND" | "FOREIGN_STOCKS";
   alias: string;
-  isin: string;
+  isin?: string;
   schemeCode?: string;
   investmentCurrency?: string;
   sourceUrl: string;
@@ -72,11 +72,17 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "MUTUAL_FUND", alias: "ADITYA BIRLA SUN LIFE LARGE & MID CAP FUND-REGULAR GROWTH", isin: "INF209K01165", schemeCode: "100033", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "AXIS FLEXI CAP FUND-REG(G)", isin: "INF846K01B51", schemeCode: "141927", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "AXIS LARGE & MID CAP FUND-REGULAR PLAN-GROWTH", isin: "INF846K01J79", schemeCode: "145112", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "BANDHAN TAX ADVT(ELSS) FUND(G)-DIRECT PLAN", isin: "INF194K01Y29", schemeCode: "118473", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "BANDHAN TAX ADVT(ELSS) FUND-REG(G)", isin: "INF194K01292", schemeCode: "111569", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "CANARA ROB EMERG EQUITIES FUND-REG(G)", isin: "INF760K01167", schemeCode: "102920", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "FRANKLIN INDIA EQUITY ADVANTAGE FUND(G)-DIRECT PLAN", isin: "INF090I01IN1", schemeCode: "118510", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "HDFC BALANCED ADVANTAGE FUND(G)-DIRECT PLAN", isin: "INF179K01WA6", schemeCode: "118968", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "HDFC FLEXI CAP FUND(G)", isin: "INF179K01608", schemeCode: "101762", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "HDFC FLEXI CAP FUND(G)-DIRECT PLAN", isin: "INF179K01UT0", schemeCode: "118955", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "HDFC MID CAP FUND-GROWTH OPTION-DIRECT PLAN", isin: "INF179K01XQ0", schemeCode: "118989", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "HSBC FOCUSED FUND-REGULAR GROWTH", isin: "INF336L01PE6", schemeCode: "148409", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "ICICI PRU INDIA OPP FUND(G)-DIRECT PLAN", isin: "INF109KC1RH9", schemeCode: "145897", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "ICICI PRU MULTI-ASSET FUND(G)", isin: "INF109K01761", schemeCode: "101144", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "KOTAK FLEXI CAP FUND(G)", isin: "INF174K01336", schemeCode: "112090", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "KOTAK MIDCAP FUND-GROWTH", isin: "INF174K01DS9", schemeCode: "104908", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "MIRAE ASSET LARGE & MIDCAP FUND-REGULAR PLAN-GROWTH", isin: "INF769K01101", schemeCode: "112932", sourceUrl: AMFI_NAV_SOURCE },
@@ -84,10 +90,13 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "MUTUAL_FUND", alias: "MOTILAL OSWAL LARGE & MIDCAP FUND-REG(G)", isin: "INF247L01965", schemeCode: "147701", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "NIPPON INDIA LARGE CAP FUND(G)-DIRECT PLAN", isin: "INF204K01XI3", schemeCode: "118632", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "NIPPON INDIA LARGE CAP FUND-DIRECT GROWTH", isin: "INF204K01XI3", schemeCode: "118632", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "NIPPON INDIA ETF NIFTY BEES", isin: "INF204KB14I2", schemeCode: "140084", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "PARAG PARIKH FLEXI CAP FUND-DIRECT-GROWTH", isin: "INF879O01027", schemeCode: "122639", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "SBI BANKING & FINANCIAL SERVICES FUND(G)-DIRECT PLAN", isin: "INF200KA1507", schemeCode: "133859", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "SBI BANKING & FINANCIAL SERVICES FUND-REG(G)", isin: "INF200KA1473", schemeCode: "133858", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "SBI FLEXI CAP FUND-REG(G)", isin: "INF200K01222", schemeCode: "103215", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "SBI LARGE & MIDCAP FUND-REG(G)", isin: "INF200K01305", schemeCode: "103024", sourceUrl: AMFI_NAV_SOURCE },
+  { assetClass: "MUTUAL_FUND", alias: "UTI MEPUS", schemeCode: "101834", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "MUTUAL_FUND", alias: "UTI NIFTY 200 MOMENTUM 30 INDEX FUND-DIRECT PLAN-GROWTH", isin: "INF789F1AUT5", schemeCode: "148703", sourceUrl: AMFI_NAV_SOURCE },
   { assetClass: "FOREIGN_STOCKS", alias: "ADVANCED MICRO DEVICES INC.", isin: "US0079031078", investmentCurrency: "USD", sourceUrl: "https://www.justetf.com/en/stock-profiles/US0079031078" },
   { assetClass: "FOREIGN_STOCKS", alias: "ALPHABET INC CLASS A", isin: "US02079K3059", investmentCurrency: "USD", sourceUrl: "https://live.deutsche-boerse.com/equity/alphabet-inc-class-a" },
