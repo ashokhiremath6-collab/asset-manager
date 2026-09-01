@@ -62,6 +62,53 @@ test("held position across the full period: IRR from boundary statement values",
   assert.equal(report.totals[0].gain, 20000);
 });
 
+test("one-day reconciliation reads the selected opening and closing statements directly", async () => {
+  const report = await buildPeriodPerformanceReport(baseOptions({
+    startDate: "2026-08-31",
+    endDate: "2026-09-01",
+    openingDate: "2026-08-31",
+    portfolios: [equityPortfolio],
+    snapshots: [
+      {
+        id: "opening-statement",
+        portfolioId: "p1",
+        asOfDate: "2026-08-31",
+        createdAt: new Date("2026-08-31T18:00:00Z"),
+        sourceName: "Broker Holdings — 31 August 2026",
+      },
+      {
+        id: "closing-statement",
+        portfolioId: "p1",
+        asOfDate: "2026-09-01",
+        createdAt: new Date("2026-09-01T18:00:00Z"),
+        sourceName: "Broker Holdings — 1 September 2026",
+      },
+    ],
+    getHoldings: async (id) => id === "opening-statement"
+      ? [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 100000 })]
+      : [holding({ companyName: "Acme Ltd", isin: "INE000000001", quantity: 100, currentValue: 101000 })],
+  }));
+
+  const row = report.investments[0];
+  assert.equal(report.openingDate, "2026-08-31");
+  assert.equal(row.startValue, 100000);
+  assert.equal(row.endValue, 101000);
+  assert.deepEqual(row.openingEvidence, {
+    requestedDate: "2026-08-31",
+    sourceDate: "2026-08-31",
+    sourceName: "Broker Holdings — 31 August 2026",
+    sourceId: "opening-statement",
+    method: "EXACT_STATEMENT",
+  });
+  assert.deepEqual(row.closingEvidence, {
+    requestedDate: "2026-09-01",
+    sourceDate: "2026-09-01",
+    sourceName: "Broker Holdings — 1 September 2026",
+    sourceId: "closing-statement",
+    method: "EXACT_STATEMENT",
+  });
+});
+
 test("position opened during the period starts from zero with buy flows", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],

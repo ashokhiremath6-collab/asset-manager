@@ -750,6 +750,22 @@ export default function PeriodPerformance() {
                                 {row.entityName ? <> · {row.entityName}</> : null}
                                 {row.accountName && row.accountName !== row.name ? <> · {row.accountName}</> : null}
                               </div>
+                              {(row.openingEvidence || row.closingEvidence) && (
+                                <div className="text-xs text-muted-foreground mt-1" data-testid={`evidence-${row.key}`}>
+                                  {row.openingEvidence && (
+                                    <div>
+                                      Opening read: {row.openingEvidence.sourceName} · {formatAssetDate(row.openingEvidence.sourceDate || row.openingEvidence.requestedDate)}
+                                      {row.openingEvidence.method !== "EXACT_STATEMENT" ? " · not an exact-boundary statement" : ""}
+                                    </div>
+                                  )}
+                                  {row.closingEvidence && (
+                                    <div>
+                                      Closing read: {row.closingEvidence.sourceName} · {formatAssetDate(row.closingEvidence.sourceDate || row.closingEvidence.requestedDate)}
+                                      {row.closingEvidence.method !== "EXACT_STATEMENT" ? " · not an exact-boundary statement" : ""}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {row.status === "unavailable" && (
                                 <Tooltip>
                                   <TooltipTrigger asChild>

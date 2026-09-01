@@ -26,6 +26,7 @@ import { calculateXIRR, normalizeDateToIso } from "./xirr";
 import {
   aggregatePeriodRows,
   type PeriodAggregateRow,
+  type PeriodBoundaryEvidence,
   type PeriodCashFlow,
   type PeriodInvestmentRow,
 } from "@shared/period-report";
@@ -41,6 +42,7 @@ export interface PeriodSnapshot {
   asOfDate: string; // raw text from DB — ISO or dd-MMM-yyyy
   createdAt: Date | string;
   totalValue?: number | null;
+  sourceName?: string | null;
 }
 
 export interface PeriodTradeTxn {
@@ -74,6 +76,8 @@ export interface PeriodPmsCashFlow {
 export interface PeriodPerformanceOptions {
   startDate: string; // inclusive ISO
   endDate: string;   // inclusive ISO
+  /** Override the performance convention when a reconciliation compares two direct boundaries. */
+  openingDate?: string;
   portfolios: GainsPortfolio[];
   snapshots: PeriodSnapshot[];
   getHoldings: (snapshotId: string) => Promise<GainsHolding[]>;
@@ -209,6 +213,7 @@ type BoundaryResult =
       currencies: Map<string, string>;
       /** Entity+identity keys present in the statement that could not be valued. */
       failed: Map<string, string>;
+      evidence: PeriodBoundaryEvidence;
     }
   | { status: "failed"; reason: string };
 
@@ -309,7 +314,7 @@ export async function buildPeriodPerformanceReport(
     entities = [],
     requireExactPmsBoundaries = false,
   } = options;
-  const openingDate = addDaysIso(startDate, -1);
+  const openingDate = options.openingDate ?? addDaysIso(startDate, -1);
   const warnings = new Set<string>();
   const investments: PeriodInvestmentRow[] = [];
   const entityNameById = new Map(entities.map((e) => [e.id, e.name]));
@@ -482,7 +487,20 @@ export async function buildPeriodPerformanceReport(
       }
     }
     for (const bkey of Array.from(failed.keys())) values.delete(bkey);
-    return { status: "ok", values, names, currencies, failed };
+    return {
+      status: "ok",
+      values,
+      names,
+      currencies,
+      failed,
+      evidence: {
+        requestedDate: boundary,
+        sourceDate: snapshotDate,
+        sourceName: snapshot.sourceName?.trim() || portfolio.name,
+        sourceId: snapshot.id,
+        method: snapshotDate === boundary ? "EXACT_STATEMENT" : "REPRICED_STATEMENT",
+      },
+    };
   };
 
   // Collect boundary values per identity per entity per account per asset
@@ -501,6 +519,8 @@ export async function buildPeriodPerformanceReport(
     end: BoundaryHoldingValue | null;
     startKnown: boolean; // start boundary had a usable statement for its portfolios
     endKnown: boolean;
+    startEvidence?: PeriodBoundaryEvidence;
+    endEvidence?: PeriodBoundaryEvidence;
     reasons: Set<string>;
     /** Set by the entity re-tag guard; forces the row unavailable. */
     forcedUnavailable?: string;
@@ -574,6 +594,7 @@ export async function buildPeriodPerformanceReport(
           portfolio.name,
         );
         if (which === "start") {
+          state.startEvidence = result.evidence;
           state.start = {
             value: (state.start?.value || 0) + boundaryValue.value,
             valuationDate: state.start && state.start.valuationDate < boundaryValue.valuationDate
@@ -581,6 +602,7 @@ export async function buildPeriodPerformanceReport(
               : boundaryValue.valuationDate,
           };
         } else {
+          state.endEvidence = result.evidence;
           state.end = {
             value: (state.end?.value || 0) + boundaryValue.value,
             valuationDate: state.end && state.end.valuationDate < boundaryValue.valuationDate
@@ -819,6 +841,8 @@ export async function buildPeriodPerformanceReport(
       endValue: status === "ok" ? endValue : null,
       startValuationDate: status === "ok" && state.startKnown ? openingDate : null,
       endValuationDate: status === "ok" && state.endKnown ? endDate : null,
+      openingEvidence: state.startEvidence,
+      closingEvidence: state.endEvidence,
       invested,
       withdrawn,
       gain,
@@ -868,7 +892,7 @@ export async function buildPeriodPerformanceReport(
       const date = parseSnapshotAsOf(snap.asOfDate)!;
       if (date < addDaysIso(boundary, -maxPmsSnapshotAgeDays)) return null;
       if (snap.totalValue == null || !Number.isFinite(snap.totalValue)) return null;
-      return { date, value: snap.totalValue };
+      return { date, value: snap.totalValue, id: snap.id, sourceName: snap.sourceName?.trim() || portfolio.name };
     };
 
     const startSnap = boundarySnap(openingDate);
@@ -964,6 +988,20 @@ export async function buildPeriodPerformanceReport(
       endValue: status === "ok" ? endValue : null,
       startValuationDate: status === "ok" ? startAnchor : null,
       endValuationDate: status === "ok" ? endAnchor : null,
+      openingEvidence: startSnap ? {
+        requestedDate: openingDate,
+        sourceDate: startSnap.date,
+        sourceName: startSnap.sourceName,
+        sourceId: startSnap.id,
+        method: startSnap.date === openingDate ? "EXACT_STATEMENT" : "CARRIED_STATEMENT",
+      } : undefined,
+      closingEvidence: endSnap ? {
+        requestedDate: endDate,
+        sourceDate: endSnap.date,
+        sourceName: endSnap.sourceName,
+        sourceId: endSnap.id,
+        method: endSnap.date === endDate ? "EXACT_STATEMENT" : "CARRIED_STATEMENT",
+      } : undefined,
       invested,
       withdrawn,
       gain: status === "ok" ? endValue - startValue + flows.reduce((sum, f) => sum + f.amount, 0) : null,

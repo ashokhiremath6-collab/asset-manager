@@ -6858,7 +6858,8 @@ export async function registerRoutes(
         res.status(400).json({ message: "endDate cannot be in the future" });
         return;
       }
-      const openingDate = addDaysIso(startDate, -1);
+      const directBoundaries = req.query.boundaryMode === "direct";
+      const openingDate = directBoundaries ? startDate : addDaysIso(startDate, -1);
       const rawEntityIds = typeof req.query.entityIds === "string"
         ? req.query.entityIds.split(",").map((id) => id.trim()).filter(Boolean)
         : null;
@@ -6975,6 +6976,7 @@ export async function registerRoutes(
       const report = await buildPeriodPerformanceReport({
         startDate,
         endDate,
+        openingDate,
         portfolios: dbData.ports,
         snapshots: dbData.snaps,
         getHoldings: async (snapshotId) => {
@@ -7164,6 +7166,31 @@ export async function registerRoutes(
         report.excludedAssetClasses = report.excludedAssetClasses.filter(
           (excluded) => !coveredExclusions.has(canonicalDashboardAssetClass(excluded.assetClass)),
         );
+        for (const row of supplementalRows) {
+          const sourceName = row.accountName?.trim() || row.name;
+          row.openingEvidence = {
+            requestedDate: openingDate,
+            sourceDate: row.startValuationDate,
+            sourceName,
+            sourceId: row.key,
+            method: !row.startValuationDate
+              ? "UNAVAILABLE"
+              : row.startValuationDate === openingDate
+                ? "DATED_OBSERVATION"
+                : "CARRIED_STATEMENT",
+          };
+          row.closingEvidence = {
+            requestedDate: endDate,
+            sourceDate: row.endValuationDate,
+            sourceName,
+            sourceId: row.key,
+            method: !row.endValuationDate
+              ? "UNAVAILABLE"
+              : row.endValuationDate === endDate
+                ? "DATED_OBSERVATION"
+                : "CARRIED_STATEMENT",
+          };
+        }
         const scopedCashEvents = effectiveAppendOnlyRows(dbData.cashEventRows)
           .filter((row) => matchesEntity(row.entityId, null) && row.eventDate >= startDate && row.eventDate <= endDate)
           .map((row) => ({

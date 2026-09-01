@@ -8,6 +8,14 @@ import type { CoverageIssue } from "./coverage-issues";
 
 export interface PeriodCashFlow { date: string; amount: number }
 
+export interface PeriodBoundaryEvidence {
+  requestedDate: string;
+  sourceDate: string | null;
+  sourceName: string;
+  sourceId?: string | null;
+  method: "EXACT_STATEMENT" | "REPRICED_STATEMENT" | "CARRIED_STATEMENT" | "DATED_OBSERVATION" | "UNAVAILABLE";
+}
+
 export interface PeriodInvestmentRow {
   key: string;
   name: string;
@@ -30,6 +38,9 @@ export interface PeriodInvestmentRow {
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
+  /** Auditable record of what source was actually read at each boundary. */
+  openingEvidence?: PeriodBoundaryEvidence;
+  closingEvidence?: PeriodBoundaryEvidence;
   invested: number;   // money put in during the period
   withdrawn: number;  // money taken out during the period
   gain: number | null;
