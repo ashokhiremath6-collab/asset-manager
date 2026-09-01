@@ -312,6 +312,26 @@ async function apply() {
     await client.query(`ALTER TABLE trade_transactions ENABLE ROW LEVEL SECURITY`);
     console.log("[rls] trade_transactions: 4 policies applied, RLS enabled");
 
+    // ── pms_cash_flows (append-only tenant evidence) ─────────────────────────
+    await client.query(`DROP POLICY IF EXISTS pms_cash_flows_select_policy ON pms_cash_flows`);
+    await client.query(`DROP POLICY IF EXISTS pms_cash_flows_insert_policy ON pms_cash_flows`);
+    await client.query(`
+      CREATE POLICY pms_cash_flows_select_policy ON pms_cash_flows
+        FOR SELECT
+        USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY pms_cash_flows_insert_policy ON pms_cash_flows
+        FOR INSERT
+        WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND actor_user_id = current_app_user_id()
+        )
+    `);
+    await client.query(`ALTER TABLE pms_cash_flows ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE pms_cash_flows FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] pms_cash_flows: SELECT+INSERT policies applied, RLS enabled and forced");
+
     // ── contract_note_imports (contract note dedup fingerprints) ─────────────
     await client.query(`DROP POLICY IF EXISTS contract_note_imports_select_policy ON contract_note_imports`);
     await client.query(`DROP POLICY IF EXISTS contract_note_imports_insert_policy ON contract_note_imports`);

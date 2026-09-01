@@ -146,6 +146,7 @@ export const snapshots = pgTable("snapshots", {
   portfolioId: varchar("portfolio_id"),
   asOfDate: text("as_of_date").notNull(),
   sourceName: text("source_name"),
+  evidenceKind: text("evidence_kind"),
   totalValue: real("total_value"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Stated period returns (%) from the PMS statement — if present, used in the
@@ -707,7 +708,31 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   financialYear: text("financial_year"),
   description: text("description"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
+  fundGroupKey: text("fund_group_key"),
+  currency: text("currency").notNull().default("INR"),
+  sourceType: text("source_type").notNull().default("MANUAL"),
+  evidenceReference: text("evidence_reference"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  evidenceIdentity: text("evidence_identity"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").references(() => users.id, { onDelete: "restrict" }),
+}, (t) => [
+  index("idx_pms_flows_tenant_fund_date").on(t.tenantId, t.entityId, t.portfolioId, t.date),
+  uniqueIndex("uq_pms_flows_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_pms_flows_evidence")
+    .on(t.tenantId, sql`COALESCE(${t.entityId}, '')`, t.fundGroupKey, t.evidenceIdentity)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.evidenceIdentity} IS NOT NULL`),
+  check("pms_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("pms_flows_amount_check", sql`${t.amount} > 0`),
+  check("pms_flows_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("pms_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
+  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION')`),
+]);
 
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
 export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
