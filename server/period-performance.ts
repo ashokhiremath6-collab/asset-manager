@@ -64,6 +64,10 @@ export interface PeriodTradeTxn {
   /** Non-null on appended undo rows (inverse action, negated amount). */
   reversalOfTransactionId?: string | null;
   needsReview?: boolean | null;
+  /** Mutable dashboard snapshots already include this ledger effect. */
+  appliedSnapshotId?: string | null;
+  appliedHoldingId?: string | null;
+  createdAt?: Date | string | null;
 }
 
 export interface PeriodPmsCashFlow {
@@ -172,6 +176,116 @@ function exactIdentityOf(row: {
   if (/^\d+$/.test(schemeCode)) return `scheme:${schemeCode}`;
   const ticker = (row.ticker || "").trim().toUpperCase();
   return ticker ? `ticker:${ticker}` : null;
+}
+
+export type ReconstructedHolding<T> = {
+  holding: T;
+  carried: boolean;
+  reason?: string;
+};
+
+/**
+ * Reconstruct statement quantities using only exact ISIN/scheme/ticker
+ * identities. Name-only transactions are deliberately not applied. A
+ * transaction without an owner is ambiguous when more than one owner has the
+ * same instrument in an account; retain that statement value as a carried
+ * contribution instead of converting uncertainty into a zero.
+ */
+export function reconstructSnapshotHoldingsAtAsOf(
+  holdings: GainsHolding[],
+  portfolio: GainsPortfolio,
+  selectedSnapshotId: string,
+  asOf: string,
+  transactions: PeriodTradeTxn[],
+): ReconstructedHolding<GainsHolding>[] {
+  const relevant = transactions.filter((txn) => {
+    const date = isoTradeDate(txn.tradeDate);
+    return txn.portfolioId === portfolio.id
+      && txn.appliedSnapshotId === selectedSnapshotId
+      && !!date && date > asOf;
+  }).sort((a, b) => {
+    const date = (isoTradeDate(b.tradeDate) || "").localeCompare(isoTradeDate(a.tradeDate) || "");
+    if (date) return date;
+    const created = new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    return created || String(b.id || "").localeCompare(String(a.id || ""));
+  });
+  const result = holdings.map(holding => ({ holding: { ...holding }, carried: false } as ReconstructedHolding<GainsHolding>));
+  const findHolding = (txn: PeriodTradeTxn) => {
+    if (txn.appliedHoldingId) {
+      const byId = result.find(row => (row.holding as any).id === txn.appliedHoldingId);
+      if (byId) return byId;
+    }
+    const identity = exactIdentityOf(txn);
+    if (!identity) return null;
+    const candidates = result.filter(row => exactIdentityOf(row.holding) === identity
+      && (!txn.entityId || (row.holding.entityId ?? portfolio.entityId ?? null) === txn.entityId));
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  for (const txn of relevant) {
+    const action = txn.action.toUpperCase();
+    if (action === "DIVIDEND") continue;
+    const identity = exactIdentityOf(txn);
+    const effectSign = action === "BUY" || action === "SWITCH_IN" ? 1
+      : action === "SELL" || action === "SWITCH_OUT" ? -1 : null;
+    if (!identity || effectSign == null || txn.quantity == null || !Number.isFinite(txn.quantity) || txn.needsReview) {
+      continue;
+    }
+    let row = findHolding(txn);
+    // A future full sale deletes its mutable holding. Recreate only from an
+    // exact future outflow; its transaction amount remains a nonzero carry if
+    // no historical close can subsequently price it.
+    if (!row) {
+      const sameIdentityRows = result.filter(candidate => exactIdentityOf(candidate.holding) === identity);
+      if (sameIdentityRows.length > 1) {
+        for (const candidate of sameIdentityRows) {
+          candidate.carried = true;
+          candidate.reason = "Future exact-identity activity cannot be allocated across multiple owners; canonical value retained.";
+        }
+        continue;
+      }
+    }
+    if (!row && effectSign < 0) {
+      const quantity = -effectSign * Number(txn.quantity);
+      const basis = Math.abs(Number(txn.amount || 0)) || Math.abs(quantity * Number(txn.charges || 0)) || 1;
+      row = {
+        holding: {
+          id: txn.appliedHoldingId || undefined,
+          companyName: txn.name,
+          ticker: txn.ticker || null,
+          isin: txn.isin || null,
+          quantity,
+          currentValue: basis,
+          purchaseValue: basis,
+          avgCost: quantity ? basis / quantity : null,
+          currency: txn.currency || portfolio.currency || "INR",
+          entityId: txn.entityId || portfolio.entityId || null,
+          __dashboardRestoredTransactionBasis: basis,
+        } as GainsHolding,
+        carried: true,
+        reason: "Holding was absent after a future full sale; restored from exact transaction basis pending historical price evidence.",
+      };
+      result.push(row);
+      continue;
+    }
+    if (!row) continue;
+    const holdingCurrency = (row.holding.currency || portfolio.currency || "INR").toUpperCase();
+    if ((txn.currency || portfolio.currency || "INR").toUpperCase() !== holdingCurrency) {
+      row.carried = true;
+      row.reason = "Future ledger activity has a currency mismatch; canonical quantity/value retained.";
+      continue;
+    }
+    // The mutable snapshot already contains each applied effect. Walk backwards
+    // and undo this row's own signed effect; reversal rows are independent
+    // opposite-action effects and therefore naturally net correctly.
+    const nextQuantity = row.holding.quantity - effectSign * Number(txn.quantity);
+    if (nextQuantity < -1e-9) {
+      row.carried = true;
+      row.reason = "Undoing future activity would make quantity negative; canonical quantity/value retained.";
+      continue;
+    }
+    row.holding.quantity = Math.abs(nextQuantity) < 1e-9 ? 0 : nextQuantity;
+  }
+  return result;
 }
 
 function normalizedHoldingName(row: { name?: string; companyName?: string }): string {

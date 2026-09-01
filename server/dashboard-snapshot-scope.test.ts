@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+import { DASHBOARD_HOLDING_SNAPSHOT_ID, selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 
 const portfolio = { entityId: null };
 const entries = [
@@ -46,6 +46,10 @@ test("filtered family scope composes each selected owner's newest snapshot", () 
     [["ashok", 30], ["chitra", 9]],
   );
   assert.equal(selected?.partial, true);
+  assert.deepEqual(
+    selected?.holdings.map((holding: any) => holding[DASHBOARD_HOLDING_SNAPSHOT_ID]),
+    ["ashok-new", "family-old"],
+  );
 });
 
 test("one unassigned row cannot make another branch's mixed snapshot override the family register", () => {

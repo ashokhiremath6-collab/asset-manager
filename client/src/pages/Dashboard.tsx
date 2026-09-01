@@ -123,10 +123,19 @@ export default function Dashboard() {
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [reconciliationSelection, setReconciliationSelection] = useState("all");
-  const [range, setRange] = useState(() => ({ startDate: bridgeStartDate, endDate: bridgeEndDate }));
+  const [range, setRange] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    const startDate = query.get("startDate") || bridgeStartDate;
+    const endDate = query.get("endDate") || bridgeEndDate;
+    return /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+      && /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+      && startDate <= endDate
+      ? { startDate, endDate }
+      : { startDate: bridgeStartDate, endDate: bridgeEndDate };
+  });
   const [draftRange, setDraftRange] = useState(() => ({
-    startDate: formatAssetDate(bridgeStartDate),
-    endDate: formatAssetDate(bridgeEndDate),
+    startDate: formatAssetDate(range.startDate),
+    endDate: formatAssetDate(range.endDate),
   }));
   const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
   const [valuationTarget, setValuationTarget] = useState<{ assetClass: string; assetId: string; name: string; currency: string } | null>(null);
@@ -684,7 +693,13 @@ export default function Dashboard() {
                  />
              </label>
               <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
-                if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
+                 if (draftStartIso && draftEndIso) {
+                   setRange({ startDate: draftStartIso, endDate: draftEndIso });
+                   const url = new URL(window.location.href);
+                   url.searchParams.set("startDate", draftStartIso);
+                   url.searchParams.set("endDate", draftEndIso);
+                   window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+                 }
               }} data-testid="button-apply-bridge-range">Reconcile</Button>
            </div>
          </div>

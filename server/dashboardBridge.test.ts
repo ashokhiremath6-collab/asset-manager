@@ -26,16 +26,17 @@ test("live reconciliation keeps covered opening evidence and carries only the un
   assert.equal(projected.method, "dated-plus-uncovered-carry");
 });
 
-test("live reconciliation does not infer an opening from the current dashboard basis", () => {
+test("live reconciliation carries the canonical dashboard source when dated opening evidence is missing", () => {
   const projected = projectLiveReconciliationClass({
     liveClosing: 500,
     dashboardSourceOpening: 460,
     invested: 0,
     withdrawn: 0,
   });
-  assert.equal(projected.opening, null);
-  assert.equal(projected.gain, null);
-  assert.equal(projected.method, "unavailable");
+  assert.equal(projected.opening, 460);
+  assert.equal(projected.gain, 40);
+  assert.equal(projected.opening + projected.invested - projected.withdrawn + projected.gain, projected.closing);
+  assert.equal(projected.method, "dashboard-source");
 });
 
 test("live reconciliation remains unavailable when no opening evidence exists", () => {

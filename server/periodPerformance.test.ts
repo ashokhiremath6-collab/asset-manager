@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildPeriodPerformanceReport,
   computePeriodCoverage,
+  reconstructSnapshotHoldingsAtAsOf,
   type PeriodPerformanceOptions,
 } from "./period-performance";
 import { aggregatePeriodRows } from "@shared/period-report";
@@ -36,6 +37,74 @@ function baseOptions(overrides: Partial<PeriodPerformanceOptions>): PeriodPerfor
 const equityPortfolio: GainsPortfolio = {
   id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1",
 };
+
+test("dashboard reconstruction does not double-count a buy already applied on or before as-of", () => {
+  const initial = holding({ companyName: "Acme", isin: "INE000000001", quantity: 15, currentValue: 1_000 });
+  const result = reconstructSnapshotHoldingsAtAsOf([initial], equityPortfolio, "selected", "2026-09-01", [
+    { portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 5, tradeDate: "2026-09-01", currency: "INR" },
+  ]);
+  assert.equal(result[0].holding.quantity, 15);
+  assert.equal(result[0].carried, false);
+});
+
+test("dashboard reconstruction undoes future sell and buy effects", () => {
+  const sell = reconstructSnapshotHoldingsAtAsOf(
+    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 6 })],
+    equityPortfolio, "selected", "2026-09-01",
+    [{ portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
+  );
+  const buy = reconstructSnapshotHoldingsAtAsOf(
+    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 14 })],
+    equityPortfolio, "selected", "2026-09-01",
+    [{ portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
+  );
+  assert.equal(sell[0].holding.quantity, 10);
+  assert.equal(buy[0].holding.quantity, 10);
+});
+
+test("dashboard reconstruction undoes independent future reversal effects in reverse order", () => {
+  const initial = holding({ companyName: "Acme", isin: "INE000000001", quantity: 10 });
+  const result = reconstructSnapshotHoldingsAtAsOf([initial], equityPortfolio, "selected", "2026-09-01", [
+    { id: "sell", portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR", createdAt: "2026-09-02T10:00:00Z" },
+    { portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 4, reversalOfTransactionId: "sell", tradeDate: "2026-09-03", currency: "INR", createdAt: "2026-09-03T10:00:00Z" },
+  ]);
+  assert.equal(result[0].holding.quantity, 10);
+  assert.equal(result[0].carried, false);
+});
+
+test("ambiguous activity retains the canonical statement position rather than zeroing it", () => {
+  const result = reconstructSnapshotHoldingsAtAsOf([
+    holding({ companyName: "Acme", isin: "INE000000001", entityId: "e1", quantity: 10, currentValue: 1_000 }),
+    holding({ companyName: "Acme", isin: "INE000000001", entityId: "e2", quantity: 20, currentValue: 2_000 }),
+  ], { ...equityPortfolio, entityId: null }, "selected", "2026-09-01", [
+    { portfolioId: "p1", appliedSnapshotId: "selected", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 2, tradeDate: "2026-09-02", currency: "INR" },
+  ]);
+  assert.deepEqual(result.map(row => row.holding.quantity), [10, 20]);
+  assert.ok(result.every(row => row.carried));
+});
+
+test("transaction applied to another mutable snapshot is ignored", () => {
+  const result = reconstructSnapshotHoldingsAtAsOf(
+    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 6 })],
+    equityPortfolio, "selected", "2026-09-01",
+    [{ portfolioId: "p1", appliedSnapshotId: "another", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
+  );
+  assert.equal(result[0].holding.quantity, 6);
+});
+
+test("future full sale restores an exact-identity transaction-basis holding", () => {
+  const result = reconstructSnapshotHoldingsAtAsOf([], equityPortfolio, "selected", "2026-09-01", [
+    {
+      portfolioId: "p1", appliedSnapshotId: "selected", appliedHoldingId: "deleted",
+      entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001",
+      quantity: 4, amount: 400, tradeDate: "2026-09-02", currency: "INR",
+    },
+  ]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].holding.quantity, 4);
+  assert.equal(result[0].holding.currentValue, 400);
+  assert.equal(result[0].carried, true);
+});
 
 test("held position across the full period: IRR from boundary statement values", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({

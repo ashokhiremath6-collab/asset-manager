@@ -150,15 +150,17 @@ export function projectLiveReconciliationClass(input: LiveReconciliationProjecti
   const carriedUnchanged = hasCoveredOpening
     ? liveClosing - (hasCoveredCurrent ? coveredCurrent : liveClosing)
     : 0;
-  // A current dashboard basis is not historical opening evidence (especially
-  // for Direct Equity). Keep the boundary unavailable rather than reverse
-  // engineering an opening from today's value.
-  const opening = hasCoveredOpening ? coveredOpening + carriedUnchanged : null;
+  // The canonical scoped dashboard contribution is authoritative when
+  // independent dated evidence is incomplete. This is a disclosed carry, not
+  // a claim that the current source is independent historical evidence.
+  const opening = hasCoveredOpening
+    ? coveredOpening + carriedUnchanged
+    : dashboardSourceOpening;
   const gain = opening == null ? null : liveClosing - opening - invested + withdrawn;
   const method: "dated-plus-uncovered-carry" | "dated-opening" | "dashboard-source" | "unavailable" =
     hasCoveredOpening
       ? (hasCoveredCurrent ? "dated-plus-uncovered-carry" : "dated-opening")
-      : "unavailable";
+      : dashboardSourceOpening != null ? "dashboard-source" : "unavailable";
   return {
     opening,
     closing: liveClosing,

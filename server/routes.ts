@@ -83,7 +83,7 @@ import { getMarketClock, shouldRunEndOfDayRefresh, startEndOfDayScheduler } from
 import { classifyValuationSource, isValuationDateStale, latestValuationDate, type PortfolioValuationSource } from "./valuationFreshness";
 import { cacheCasSession, computeFileHash, computeEntityMatchForCas, registerMfReconciliationRoutes } from "./mf-reconciliation-routes";
 import { registerResearchReportRoutes } from "./research-reports-routes";
-import { selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
+import { DASHBOARD_HOLDING_SNAPSHOT_ID, selectDashboardSnapshotForScope } from "./dashboard-snapshot-scope";
 import { purchaseDateValidationError } from "./purchase-date-validation";
 import { detectedInsuranceDocumentMime, insurancePolicyCreateValidationError, insurancePolicyValidationError } from "./insurance-policy-validation";
 import { detectedRealEstateDocumentMime, REAL_ESTATE_DOCUMENT_CATEGORIES } from "./real-estate-vault";
@@ -99,15 +99,16 @@ import {
 } from "./gains-statement";
 import {
   buildBoundaryValuation,
+  historicalFxRate,
   historicalHoldingValue,
   historicalResolvedLrsHoldingValue,
   type BoundaryValuation,
   type EntityScope,
 } from "./historical-gains-valuation";
 import { matchesIdentitySafeEntityScope } from "@shared/entity-scope";
-import { buildPeriodPerformanceReport, computePeriodCoverage, type PeriodTradeTxn } from "./period-performance";
+import { buildPeriodPerformanceReport, computePeriodCoverage, reconstructSnapshotHoldingsAtAsOf, type PeriodTradeTxn } from "./period-performance";
 import { buildDashboardBridge, canonicalDashboardAssetClass, DASHBOARD_ASSET_CLASS_LABELS, effectiveAppendOnlyRows, unsupportedPortfolioClosingEvidence } from "@shared/dashboard-bridge";
-import { buildDashboardTally, dashboardTypeLabel, projectDashboardPortfolioBreakdown, resolveDashboardFxRate, type DashboardValuationContribution } from "@shared/dashboard-tally";
+import { applyHistoricalContributionEvidence, buildDashboardTally, dashboardTypeLabel, historicalSnapshotFinalValue, projectDashboardPortfolioBreakdown, resolveDashboardFxRate, type DashboardValuationContribution } from "@shared/dashboard-tally";
 import type { PeriodInvestmentRow } from "@shared/period-report";
 import { datedValuationRow, effectiveValuationObservations, type ValuationAsset } from "./asset-valuation-observations";
 import {
@@ -10542,11 +10543,19 @@ export async function registerRoutes(
 
     const uniqueCurrencies = Array.from(new Set(dashboardPortfolios.map(p => (p.currency || "INR").toUpperCase())));
     const fxRates: Record<string, number> = { INR: 1 };
+    // A carry basis is an accepted current dashboard INR amount, not dated FX
+    // evidence. It is used only to keep a historical contribution visible when
+    // no dated conversion exists, and is normalized to INR before tallying.
+    const canonicalCarryFxRates: Record<string, number> = { INR: 1 };
     for (const cur of uniqueCurrencies) {
       // The closing-rate cache is current evidence. Historical snapshots must
       // never be translated with it; absent a dated FX ledger they fail closed.
       if (!isHistoricalDashboard && cur !== "INR" && !fxRates[cur]) {
         fxRates[cur] = await getClosingExchangeRate(cur, "INR");
+      } else if (isHistoricalDashboard && cur !== "INR" && !fxRates[cur]) {
+        const datedRate = await historicalFxRate(cur, "INR", asOf);
+        if (datedRate) fxRates[cur] = datedRate;
+        else canonicalCarryFxRates[cur] = await getClosingExchangeRate(cur, "INR");
       }
     }
 
@@ -10557,6 +10566,8 @@ export async function registerRoutes(
     const [
       dashboardCompanies,
       snapshotEntriesByPortfolio,
+      currentSnapshotEntriesByPortfolio,
+      dashboardTransactions,
       rawPiInvestments,
       rawPeFunds,
       insurancePolicies,
@@ -10573,6 +10584,10 @@ export async function registerRoutes(
     ] = await Promise.all([
       storage.getCompanies(),
       loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id), asOf),
+      isHistoricalDashboard
+        ? loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id))
+        : Promise.resolve(new Map<string, { latest: any; holdings: any[] }[]>()),
+      storage.getTradeTransactions(tenantId),
       storage.getPrivateInvestments(undefined, tenantId),
       storage.getPrivateEquityFunds(undefined, tenantId),
       storage.getInsurancePolicies(undefined, tenantId),
@@ -10612,18 +10627,44 @@ export async function registerRoutes(
       }
       const snapshotOwners = new Map<string, any>();
       const snapshotEntries: { latest: any; holdings: any[] }[] = [];
+      const currentSnapshotEntries: { latest: any; holdings: any[] }[] = [];
       for (const candidate of candidatePortfolios) {
         for (const entry of snapshotEntriesByPortfolio.get(candidate.id) ?? []) {
           snapshotOwners.set(entry.latest.id, candidate);
           snapshotEntries.push(entry);
         }
+        for (const entry of currentSnapshotEntriesByPortfolio.get(candidate.id) ?? []) {
+          currentSnapshotEntries.push(entry);
+        }
       }
-      const selected = selectDashboardSnapshotForScope(
+      let selected = selectDashboardSnapshotForScope(
         portfolio,
         snapshotEntries,
-        entityFilter,
-        includeUnassigned,
+        isHistoricalDashboard ? null : entityFilter,
+        isHistoricalDashboard ? true : includeUnassigned,
       );
+      if (isHistoricalDashboard) {
+        const currentSelected = selectDashboardSnapshotForScope(
+          portfolio,
+          currentSnapshotEntries,
+          isHistoricalDashboard ? null : entityFilter,
+          isHistoricalDashboard ? true : includeUnassigned,
+        );
+        if (!selected) {
+          selected = currentSelected ? { ...currentSelected, partial: true } : null;
+        } else if (currentSelected) {
+          // Preserve the historically selected state for owners it covers.
+          // Only owners absent from all eligible dated snapshots are carried
+          // from the canonical scoped dashboard, so they cannot disappear.
+          const historicalOwners = new Set(selected.holdings.map((holding: any) =>
+            holding.entityId || portfolio.entityId || "__unassigned__"));
+          const carried = currentSelected.holdings.filter((holding: any) =>
+            !historicalOwners.has(holding.entityId || portfolio.entityId || "__unassigned__"));
+          if (carried.length > 0) {
+            selected = { ...selected, holdings: [...selected.holdings, ...carried], partial: true };
+          }
+        }
+      }
       if (selected) {
         const sourcePortfolio = snapshotOwners.get(selected.latest.id) ?? portfolio;
         portfolioEntriesRaw.push({ portfolio: sourcePortfolio, ...selected });
@@ -10658,7 +10699,7 @@ export async function registerRoutes(
     // Drop duplicate same-name portfolios (same register imported by more
     // than one shared-group user) before totalling — keep the newest snapshot.
     let portfolioEntries = dedupePortfolioEntries(portfolioEntriesRaw);
-    if (entityFilter) {
+    if (entityFilter && !isHistoricalDashboard) {
       // Keep a portfolio when it belongs to the entity, or when it contains
       // holdings tagged to the entity (holding tag overrides portfolio tag).
       portfolioEntries = portfolioEntries
@@ -10673,6 +10714,52 @@ export async function registerRoutes(
           return { ...entry, holdings: kept, partial: true } as any;
         })
         .filter((e): e is NonNullable<typeof e> => e !== null);
+    }
+    if (isHistoricalDashboard) {
+      portfolioEntries = portfolioEntries.map((entry: any) => {
+        if (!["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(entry.portfolio.type)) {
+          return entry;
+        }
+        const holdingsBySnapshot = new Map<string, any[]>();
+        for (const holding of entry.holdings) {
+          const snapshotId = holding[DASHBOARD_HOLDING_SNAPSHOT_ID] || entry.latest.id;
+          const group = holdingsBySnapshot.get(snapshotId) || [];
+          group.push(holding);
+          holdingsBySnapshot.set(snapshotId, group);
+        }
+        const reconstructed = Array.from(holdingsBySnapshot.entries()).flatMap(([snapshotId, holdings]) =>
+          reconstructSnapshotHoldingsAtAsOf(
+            holdings,
+            entry.portfolio,
+            snapshotId,
+            asOf,
+            dashboardTransactions as PeriodTradeTxn[],
+          ));
+        const reconstructionWarnings = reconstructed
+          .filter(row => row.carried && row.reason)
+          .map(row => `${row.holding.companyName}: ${row.reason}`);
+        return {
+          ...entry,
+          holdings: reconstructed.map(row => row.holding),
+          reconstructionWarnings,
+          partial: !!entry.partial || reconstructionWarnings.length > 0,
+        };
+      });
+    }
+    if (entityFilter) {
+      // Historical reconstruction must see every owner in a shared account
+      // before this projection; filtering earlier can falsely make an
+      // ownerless transaction appear safe to allocate.
+      portfolioEntries = portfolioEntries
+        .map(entry => {
+          const kept = entry.holdings.filter((holding: any) => {
+            const rowEntityId = holding.entityId || entry.portfolio.entityId || "";
+            return rowEntityId ? entityFilter.has(rowEntityId) : includeUnassigned;
+          });
+          if (!kept.length) return null;
+          return kept.length === entry.holdings.length ? entry : { ...entry, holdings: kept, partial: true };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
     }
     const dashboardLrsIdentityRows = portfolioEntries.some(entry => entry.portfolio.type === "FOREIGN_STOCKS")
       ? await withReconciliationLedgerTenantDbContext((req.user as any).id, tenantId, tx =>
@@ -10715,7 +10802,27 @@ export async function registerRoutes(
     for (const entry of portfolioEntries) {
       const { portfolio, latest, holdings } = entry;
       const isPartial = !!(entry as any).partial;
+      const reconstructionWarnings: string[] = (entry as any).reconstructionWarnings || [];
       const rowTotal = holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0);
+      // A future full sale can have deleted a holding from a mutable snapshot.
+      // Its basis is already in rowTotal. Add it separately only when a
+      // distinct comparable statement header is the source and excluded the
+      // synthetic row; row-fallback sources already include it.
+      const restoredTransactionBasis = holdings.reduce((sum, holding: any) =>
+        sum + Number(holding.__dashboardRestoredTransactionBasis || 0), 0);
+      const historicalPriceDates: string[] = [];
+      let historicallyPricedHoldings = 0;
+      if (isHistoricalDashboard && ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(portfolio.type)) {
+        const valued = await Promise.all(holdings.map((holding) =>
+          historicalHoldingValue(portfolio, holding, asOf).catch(() => null)));
+        for (let index = 0; index < holdings.length; index++) {
+          const historical = valued[index];
+          if (!historical) continue;
+          holdings[index].currentValue = Math.round(historical.marketValue * 100) / 100;
+          historicalPriceDates.push(historical.priceDate);
+          historicallyPricedHoldings++;
+        }
+      }
       const comparableStatementTotal = !isPartial
         && latest.totalValue != null
         && Number.isFinite(latest.totalValue)
@@ -10768,6 +10875,18 @@ export async function registerRoutes(
           priceDate = lastCompletedQuoteDate || latestValuationDate(cachedDates);
           valuationStale = isValuationDateStale(priceDate);
         }
+      } else if (isHistoricalDashboard && ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(portfolio.type)) {
+        const repricedRowTotal = holdings.reduce((sum, holding) => sum + (holding.currentValue || 0), 0);
+        pValue = historicalSnapshotFinalValue(
+          sourceTotal,
+          rowTotal,
+          repricedRowTotal,
+          restoredTransactionBasis,
+          comparableStatementTotal != null,
+        );
+        valuationSource = classifyValuationSource(historicallyPricedHoldings, holdings.filter(h => (h.quantity || 0) > 0).length);
+        priceDate = latestValuationDate(historicalPriceDates);
+        valuationStale = historicallyPricedHoldings < holdings.filter(h => (h.quantity || 0) > 0).length;
       } else if (portfolio.type === "MUTUAL_FUND" && mfOverlay) {
         // Snapshot base + persisted AMFI NAV delta; unmatched holdings keep
         // statement values. Mutates matched holdings' currentValue so the
@@ -10793,10 +10912,19 @@ export async function registerRoutes(
         pValue = sourceTotal;
       }
       const currency = (portfolio.currency || "INR").toUpperCase();
-      const resolvedFxRate = resolveDashboardFxRate(currency, isHistoricalDashboard, fxRates[currency], null);
+      const resolvedFxRate = resolveDashboardFxRate(
+        currency,
+        isHistoricalDashboard,
+        fxRates[currency],
+        isHistoricalDashboard ? fxRates[currency] : null,
+      );
       const missingHistoricalFx = resolvedFxRate == null;
+      const carryFxRate = missingHistoricalFx ? (canonicalCarryFxRates[currency] || 0) : 0;
       const fxRate = resolvedFxRate ?? 0;
-      const valueInr = missingHistoricalFx ? 0 : pValue * fxRate;
+      const valueInr = missingHistoricalFx ? pValue * carryFxRate : pValue * fxRate;
+      const contributionCurrency = missingHistoricalFx ? "INR" : currency;
+      const contributionFxRate = missingHistoricalFx ? 1 : fxRate;
+      const contributionScale = missingHistoricalFx ? carryFxRate : 1;
       grandTotal += valueInr;
 
       const entityName = portfolio.entityId ? entityMap[portfolio.entityId] || null : null;
@@ -10821,9 +10949,9 @@ export async function registerRoutes(
           value: pValue,
           valueInr,
           snapshotDate: latest.asOfDate || null,
-          currency: portfolio.currency || "INR",
+          currency: contributionCurrency,
           market: portfolio.market || "India",
-          fxRate,
+          fxRate: contributionFxRate,
           valuationSource,
           priceDate,
           valuationStale,
@@ -10838,7 +10966,7 @@ export async function registerRoutes(
         const owner = holding.entityId
           ? entityMap[holding.entityId] || "Unassigned"
           : (portfolio.entityId ? entityMap[portfolio.entityId] || "Unassigned" : "Unassigned");
-        entityValuesInr[owner] = (entityValuesInr[owner] || 0) + (holding.currentValue || 0) * fxRate;
+        entityValuesInr[owner] = (entityValuesInr[owner] || 0) + (holding.currentValue || 0) * fxRate * contributionScale;
       }
       const allocatedValue = Object.values(entityValuesInr).reduce((sum, value) => sum + value, 0);
       const allocationResidual = valueInr - allocatedValue;
@@ -10853,38 +10981,56 @@ export async function registerRoutes(
         name: displayName,
         assetClass: typeLabel,
         sourceFamily: comparableStatementTotal == null ? "source_rows" : "statement",
-        currency,
-        fxRate,
+        currency: contributionCurrency,
+        fxRate: contributionFxRate,
         statementDate: latest.asOfDate || null,
-        statementTotal: comparableStatementTotal,
-        rowTotal: missingHistoricalFx ? 0 : rowTotal,
-        sourceTotal: missingHistoricalFx ? 0 : sourceTotal,
-        marketAdjustment: missingHistoricalFx ? 0 : pValue - sourceTotal,
-        finalValue: missingHistoricalFx ? 0 : pValue,
+        statementTotal: comparableStatementTotal == null ? null : comparableStatementTotal * contributionScale,
+        rowTotal: rowTotal * contributionScale,
+        sourceTotal: sourceTotal * contributionScale,
+        marketAdjustment: (pValue - sourceTotal) * contributionScale,
+        finalValue: pValue * contributionScale,
         rowCount: holdings.length,
-        availability: missingHistoricalFx ? "unavailable" : "available",
+        availability: missingHistoricalFx
+          ? "stale"
+          : isHistoricalDashboard && (isPartial
+            || historicallyPricedHoldings < holdings.filter(h => (h.quantity || 0) > 0).length)
+            ? "stale"
+            : "available",
         unavailableReason: missingHistoricalFx
-          ? `No dated ${currency}/INR FX evidence on or before ${asOf}; the current FX rate was not substituted.`
+          ? `No dated ${currency}/INR FX evidence on or before ${asOf}; the accepted canonical INR value is carried/projected without claiming current FX is historical evidence.`
           : null,
-        notes: isPartial
-          ? ["This filtered or merged total uses only the selected statement rows; the full statement header is not comparable."]
-          : [],
-        entityValuesInr: missingHistoricalFx ? {} : entityValuesInr,
+        notes: [
+          ...(isPartial
+            ? ["This filtered or merged total uses only the selected statement rows; the full statement header is not comparable."]
+            : []),
+          ...(isHistoricalDashboard && historicallyPricedHoldings < holdings.filter(h => (h.quantity || 0) > 0).length
+            ? ["Missing dated prices were carried from the latest eligible scoped holding state; provenance is projected and the amount remains included."]
+            : []),
+          ...reconstructionWarnings,
+        ],
+        entityValuesInr,
         portfolioGroup: {
           key: portfolio.type === "ALTERNATIVES" ? `alternatives:${typeLabel}` : `portfolio:${portfolio.id}`,
           name: portfolio.type === "ALTERNATIVES" ? typeLabel : displayName,
           type: portfolio.type,
           snapshotDate: latest.asOfDate || null,
-          currency,
+          currency: contributionCurrency,
           market: portfolio.market || "India",
-          fxRate,
+          fxRate: contributionFxRate,
           valuationSource,
           priceDate,
           valuationStale,
         },
       });
 
-      allHoldings.push(...holdings.map(h => ({ ...h, portfolioName: displayName, portfolioType: portfolio.type, fxRate })));
+      allHoldings.push(...holdings.map((h: any) => {
+        const {
+          [DASHBOARD_HOLDING_SNAPSHOT_ID]: _snapshotProvenance,
+          __dashboardRestoredTransactionBasis: _restorationProvenance,
+          ...publicHolding
+        } = h;
+        return { ...publicHolding, portfolioName: displayName, portfolioType: portfolio.type, fxRate: missingHistoricalFx ? carryFxRate : fxRate };
+      }));
     }
 
     for (const agg of Array.from(altBreakdownByCategory.values())) {
@@ -10904,9 +11050,19 @@ export async function registerRoutes(
       const piCurrency = (pi.currency || "INR").toUpperCase();
       if (!isHistoricalDashboard && piCurrency !== "INR" && !fxRates[piCurrency]) {
         fxRates[piCurrency] = await getClosingExchangeRate(piCurrency, "INR");
+      } else if (isHistoricalDashboard && piCurrency !== "INR" && !fxRates[piCurrency]) {
+        const datedRate = await historicalFxRate(piCurrency, "INR", asOf);
+        if (datedRate) fxRates[piCurrency] = datedRate;
       }
-      const piFxRate = isHistoricalDashboard && piCurrency !== "INR" ? 0 : (fxRates[piCurrency] || 1);
-      const valInr = (pi.currentValuation || 0) * piFxRate;
+      const piMissingHistoricalFx = isHistoricalDashboard && piCurrency !== "INR" && !fxRates[piCurrency];
+      if (piMissingHistoricalFx && !canonicalCarryFxRates[piCurrency]) {
+        canonicalCarryFxRates[piCurrency] = await getClosingExchangeRate(piCurrency, "INR");
+      }
+      const piFxRate = piCurrency === "INR" ? 1 : (fxRates[piCurrency] || 0);
+      const piCarryFxRate = piMissingHistoricalFx ? canonicalCarryFxRates[piCurrency] : 0;
+      const piScale = piMissingHistoricalFx ? piCarryFxRate : 1;
+      const piValue = (pi.currentValuation || 0) * piScale;
+      const valInr = piValue * (piMissingHistoricalFx ? 1 : piFxRate);
       grandTotal += valInr;
       typeBreakdown["Private Investments"] = (typeBreakdown["Private Investments"] || 0) + valInr;
       const entityName = pi.entityId ? entityMap[pi.entityId] || "Unassigned" : "Unassigned";
@@ -10918,16 +11074,20 @@ export async function registerRoutes(
         name: pi.companyName,
         assetClass: "Private Investments",
         sourceFamily: "source_rows",
-        currency: piCurrency,
-        fxRate: piFxRate,
+        currency: piMissingHistoricalFx ? "INR" : piCurrency,
+        fxRate: piMissingHistoricalFx ? 1 : piFxRate,
         statementDate: null,
         statementTotal: null,
-        rowTotal: pi.currentValuation || 0,
-        sourceTotal: pi.currentValuation || 0,
+        rowTotal: piValue,
+        sourceTotal: piValue,
         marketAdjustment: 0,
-        finalValue: pi.currentValuation || 0,
+        finalValue: piValue,
         rowCount: 1,
         entityValuesInr: { [entityName]: valInr },
+        availability: piMissingHistoricalFx ? "stale" : "available",
+        unavailableReason: piMissingHistoricalFx
+          ? `No dated ${piCurrency}/INR FX evidence on or before ${asOf}; accepted canonical INR value carried/projected.`
+          : null,
         portfolioGroup: {
           key: `private-investments:${entityName}`, name: `Private Investments — ${entityName}`,
           type: "PRIVATE_INVESTMENT", snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
@@ -10954,9 +11114,19 @@ export async function registerRoutes(
       const peCurrency = (pe.currency || "INR").toUpperCase();
       if (!isHistoricalDashboard && peCurrency !== "INR" && !fxRates[peCurrency]) {
         fxRates[peCurrency] = await getClosingExchangeRate(peCurrency, "INR");
+      } else if (isHistoricalDashboard && peCurrency !== "INR" && !fxRates[peCurrency]) {
+        const datedRate = await historicalFxRate(peCurrency, "INR", asOf);
+        if (datedRate) fxRates[peCurrency] = datedRate;
       }
-      const peFxRate = isHistoricalDashboard && peCurrency !== "INR" ? 0 : (fxRates[peCurrency] || 1);
-      const valInr = (pe.nav || 0) * peFxRate;
+      const peMissingHistoricalFx = isHistoricalDashboard && peCurrency !== "INR" && !fxRates[peCurrency];
+      if (peMissingHistoricalFx && !canonicalCarryFxRates[peCurrency]) {
+        canonicalCarryFxRates[peCurrency] = await getClosingExchangeRate(peCurrency, "INR");
+      }
+      const peFxRate = peCurrency === "INR" ? 1 : (fxRates[peCurrency] || 0);
+      const peCarryFxRate = peMissingHistoricalFx ? canonicalCarryFxRates[peCurrency] : 0;
+      const peScale = peMissingHistoricalFx ? peCarryFxRate : 1;
+      const peValue = (pe.nav || 0) * peScale;
+      const valInr = peValue * (peMissingHistoricalFx ? 1 : peFxRate);
       grandTotal += valInr;
       typeBreakdown["Private Equity"] = (typeBreakdown["Private Equity"] || 0) + valInr;
       const entityName = pe.entityId ? entityMap[pe.entityId] || "Unassigned" : "Unassigned";
@@ -10968,16 +11138,20 @@ export async function registerRoutes(
         name: pe.fundName,
         assetClass: "Private Equity",
         sourceFamily: "source_rows",
-        currency: peCurrency,
-        fxRate: peFxRate,
+        currency: peMissingHistoricalFx ? "INR" : peCurrency,
+        fxRate: peMissingHistoricalFx ? 1 : peFxRate,
         statementDate: null,
         statementTotal: null,
-        rowTotal: pe.nav || 0,
-        sourceTotal: pe.nav || 0,
+        rowTotal: peValue,
+        sourceTotal: peValue,
         marketAdjustment: 0,
-        finalValue: pe.nav || 0,
+        finalValue: peValue,
         rowCount: 1,
         entityValuesInr: { [entityName]: valInr },
+        availability: peMissingHistoricalFx ? "stale" : "available",
+        unavailableReason: peMissingHistoricalFx
+          ? `No dated ${peCurrency}/INR FX evidence on or before ${asOf}; accepted canonical INR value carried/projected.`
+          : null,
         portfolioGroup: {
           key: `private-equity:${entityName}`, name: `Private Equity — ${entityName}`,
           type: "PRIVATE_EQUITY", snapshotDate: null, currency: "INR", market: "India", fxRate: 1,
@@ -11323,41 +11497,25 @@ export async function registerRoutes(
         const assetClass = Object.entries(prefixByAssetClass).find(([, candidate]) => candidate === prefix)?.[0];
         const observation = assetClass && assetId ? latestByAsset.get(`${assetClass}:${assetId}`) : undefined;
         if (!observation) {
-          contribution.availability = "unavailable";
-          contribution.unavailableReason = `No dated valuation evidence on or before ${asOf}; the current register value was not substituted.`;
-          contribution.rowTotal = 0;
-          contribution.sourceTotal = 0;
-          contribution.finalValue = 0;
-          contribution.marketAdjustment = 0;
-          contribution.entityValuesInr = {};
+          Object.assign(contribution, applyHistoricalContributionEvidence(contribution, asOf));
           continue;
         }
         const value = Number(observation.amount);
         const currency = observation.currency.toUpperCase();
-        // getClosingExchangeRate is a current closing cache. It is never
-        // historical evidence, so non-INR observations fail closed until a
-        // dated FX evidence source is introduced.
-        if (currency !== "INR") {
-          contribution.availability = "unavailable";
-          contribution.unavailableReason = `No dated ${currency}/INR FX evidence on or before ${asOf}; the current FX rate was not substituted.`;
-          contribution.rowTotal = 0;
-          contribution.sourceTotal = 0;
-          contribution.finalValue = 0;
-          contribution.marketAdjustment = 0;
-          contribution.entityValuesInr = {};
+        const datedFxRate = await historicalFxRate(currency, "INR", asOf);
+        if (datedFxRate == null) {
+          Object.assign(contribution, applyHistoricalContributionEvidence(contribution, asOf));
+          contribution.unavailableReason = `No dated ${currency}/INR FX evidence on or before ${asOf}; the canonical scoped INR contribution is carried/projected without using current FX.`;
           continue;
         }
-        const fxRate = 1;
-        contribution.currency = currency;
-        contribution.fxRate = fxRate;
-        contribution.statementDate = observation.valuationDate;
-        contribution.rowTotal = value;
-        contribution.sourceTotal = value;
-        contribution.finalValue = value;
-        contribution.marketAdjustment = 0;
-        contribution.availability = observation.valuationDate === asOf ? "available" : "stale";
         const owner = observation.entityId ? entityMap[observation.entityId] || "Unassigned" : "Unassigned";
-        contribution.entityValuesInr = { [owner]: value * fxRate };
+        Object.assign(contribution, applyHistoricalContributionEvidence(contribution, asOf, {
+          amount: value,
+          currency,
+          fxRate: datedFxRate,
+          valuationDate: observation.valuationDate,
+          entityName: owner,
+        }));
       }
     }
     const historicalUnavailableRows = isHistoricalDashboard

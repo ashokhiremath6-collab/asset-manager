@@ -168,6 +168,19 @@ async function storedFxRate(
   }
   return null;
 }
+
+/**
+ * Resolve only persisted FX evidence dated on or before the requested boundary.
+ * This is intentionally separate from the live FX cache so historical callers
+ * cannot accidentally translate an old holding with today's exchange rate.
+ */
+export async function historicalFxRate(
+  fromCurrency: string,
+  toCurrency: string,
+  boundaryDate: string,
+): Promise<number | null> {
+  return storedFxRate(fromCurrency, toCurrency, boundaryDate);
+}
 async function persistAcceptedUnitPrice(input: {
   provider: "YAHOO" | "AMFI";
   providerInstrumentKey: string;

@@ -14,6 +14,9 @@ type HoldingScope = {
   entityId?: string | null;
 };
 
+/** Internal reconstruction provenance; dashboard routes remove it before API output. */
+export const DASHBOARD_HOLDING_SNAPSHOT_ID = "__dashboardSnapshotId";
+
 export type SnapshotEntry<
   TSnapshot extends SnapshotLike = SnapshotLike,
   THolding extends HoldingScope = HoldingScope,
@@ -31,6 +34,8 @@ export function selectDashboardSnapshotForScope<
   entityIds: Set<string> | null,
   includeUnassigned: boolean,
 ): (SnapshotEntry<TSnapshot, THolding> & { partial?: boolean }) | null {
+  const withOrigin = (snapshot: TSnapshot, holdings: THolding[]) =>
+    holdings.map((holding) => ({ ...holding, [DASHBOARD_HOLDING_SNAPSHOT_ID]: snapshot.id } as THolding));
   const entriesBySnapshotId = new Map(entries.map((entry) => [entry.latest.id, entry]));
   const orderedSnapshots = sortSnapshotsByStatementDate(entries.map((entry) => entry.latest));
 
@@ -54,7 +59,7 @@ export function selectDashboardSnapshotForScope<
       for (const [owner, holdings] of holdingsByOwner) {
         if (seenOwners.has(owner)) continue;
         seenOwners.add(owner);
-        mergedHoldings.push(...holdings);
+        mergedHoldings.push(...withOrigin(snapshot, holdings));
         contributed = true;
       }
       if (contributed) {
@@ -71,7 +76,8 @@ export function selectDashboardSnapshotForScope<
       };
     }
     const newest = orderedSnapshots[0];
-    return newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
+    const newestEntry = newest ? entriesBySnapshotId.get(newest.id) ?? null : null;
+    return newestEntry ? { ...newestEntry, holdings: withOrigin(newestEntry.latest, newestEntry.holdings) } : null;
   }
 
   const mergedHoldings: THolding[] = [];
@@ -116,7 +122,7 @@ export function selectDashboardSnapshotForScope<
     for (const [owner, ownerHoldings] of byOwner) {
       if (seenOwners.has(owner)) continue;
       seenOwners.add(owner);
-      mergedHoldings.push(...ownerHoldings);
+      mergedHoldings.push(...withOrigin(snapshot, ownerHoldings));
       contributed = true;
     }
     if (contributed) {

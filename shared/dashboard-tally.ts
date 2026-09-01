@@ -54,6 +54,100 @@ export interface DashboardValuationContribution {
   };
 }
 
+export type HistoricalContributionEvidence = {
+  amount: number;
+  currency: string;
+  fxRate: number;
+  valuationDate: string;
+  entityName: string;
+};
+
+/**
+ * Apply eligible dated evidence without ever deleting a canonical dashboard
+ * contribution. Missing evidence changes provenance, not inclusion: the
+ * accepted scoped value is carried until a dated valuation can replace it.
+ */
+export function applyHistoricalContributionEvidence(
+  contribution: DashboardValuationContribution,
+  asOf: string,
+  evidence?: HistoricalContributionEvidence | null,
+): DashboardValuationContribution {
+  if (!evidence) {
+    return {
+      ...contribution,
+      availability: "stale",
+      unavailableReason: `No independent dated valuation on or before ${asOf}; the canonical scoped value is carried/projected.`,
+      notes: [
+        ...(contribution.notes || []),
+        "Canonical dashboard contribution carried/projected; review provenance without suppressing the amount.",
+      ],
+    };
+  }
+  if (!Number.isFinite(evidence.amount) || !Number.isFinite(evidence.fxRate) || evidence.fxRate <= 0) {
+    throw new RangeError("Historical valuation evidence must contain finite amount and positive FX");
+  }
+  const valueInr = evidence.amount * evidence.fxRate;
+  return {
+    ...contribution,
+    currency: evidence.currency.toUpperCase(),
+    fxRate: evidence.fxRate,
+    statementDate: evidence.valuationDate,
+    rowTotal: evidence.amount,
+    sourceTotal: evidence.amount,
+    finalValue: evidence.amount,
+    marketAdjustment: 0,
+    availability: evidence.valuationDate === asOf ? "available" : "stale",
+    unavailableReason: null,
+    entityValuesInr: { [evidence.entityName]: valueInr },
+  };
+}
+
+/** Normalize an accepted dashboard carry to INR without labelling its FX as dated evidence. */
+export function carryHistoricalContributionInr(
+  contribution: DashboardValuationContribution,
+  asOf: string,
+  canonicalInrPerNative: number,
+): DashboardValuationContribution {
+  if (!Number.isFinite(canonicalInrPerNative) || canonicalInrPerNative <= 0) {
+    throw new RangeError("Canonical INR carry basis must be a positive finite number");
+  }
+  const scale = canonicalInrPerNative;
+  const entities = Object.fromEntries(Object.entries(contribution.entityValuesInr || {})
+    .map(([name, value]) => [name, value * scale]));
+  return {
+    ...contribution,
+    currency: "INR",
+    fxRate: 1,
+    statementTotal: contribution.statementTotal == null ? null : contribution.statementTotal * scale,
+    rowTotal: contribution.rowTotal * scale,
+    sourceTotal: contribution.sourceTotal * scale,
+    marketAdjustment: contribution.marketAdjustment * scale,
+    finalValue: contribution.finalValue * scale,
+    entityValuesInr: entities,
+    availability: "stale",
+    unavailableReason: `No dated ${contribution.currency}/INR FX evidence on or before ${asOf}; accepted canonical INR value carried/projected, not historical FX evidence.`,
+    notes: [...(contribution.notes || []), "Canonical INR carry; current conversion is not represented as dated FX evidence."],
+    portfolioGroup: contribution.portfolioGroup && {
+      ...contribution.portfolioGroup,
+      currency: "INR",
+      fxRate: 1,
+    },
+  };
+}
+
+/** Preserve restored full-sale transaction basis in a zero-header historical snapshot equation. */
+export function historicalSnapshotFinalValue(
+  sourceTotal: number,
+  preRepriceRowTotal: number,
+  repricedRowTotal: number,
+  restoredTransactionBasis = 0,
+  sourceExcludesRestoredRows = false,
+): number {
+  return sourceTotal
+    + (repricedRowTotal - preRepriceRowTotal)
+    + (sourceExcludesRestoredRows ? restoredTransactionBasis : 0);
+}
+
 export interface DashboardAccountTally extends DashboardValuationContribution {
   sourceValueInr: number;
   rowValueInr: number;
