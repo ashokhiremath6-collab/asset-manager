@@ -27,8 +27,7 @@
 - [Equity-line free-text names](equity-line-name-matching.md) — equity_line_holdings.entity_name is free text; exact-match filters drop misspelled rows ("Astec Crop Care" vs "…Pvt Ltd") that summary fallback still counts.
 - [Snapshot dates & stated IRR](snapshot-dates-and-irr.md) — as_of_date is free-text ("04-Aug-2026"); never sort lexically; IRR = value-weighted holdings irr → rSI fallback; parse "260.10 *" leniently.
 - [Shared chevron table](chevron-table.md) — all section pages use ChevronHoldingsTable; per-currency totals; fixed-income purchasePrice total-vs-unit heuristic.
-- [Live quote overlay](live-quote-overlay.md) — live prices require exact durable identity, matching native units and fresh FX; ambiguous rows retain statement values.
-- [Listed LRS pricing](lrs-listed-pricing.md) — confirm NASDAQ/NYSE/SGX identity and fresh close+FX; interactive cache writes merge narrowly by newest date.
+- [Live quote overlay](live-quote-overlay.md) — Yahoo repricing must currency-match the portfolio (native-currency quotes otherwise misvalue); stored values are the fallback.
 - [MF live NAV overlay](mf-live-nav-overlay.md) — mf-consolidated reprices holdings units×AMFI NAV at read time; totals = snapshot base + live delta; other MF consumers still use stored values.
 - [PMS re-import history](pms-reimport-history.md) — each PMS statement import creates a NEW portfolio row; group by name+entityId and union snapshots (createdAt tie-break) to build a fund's value-series.
 - [PMS capital-flow extraction](pms-capital-flow-extraction.md) — statement-extracted pms_cash_flows must dedupe by date+type+amount across the fund's name+entityId group; per-row statement evidence in description.
@@ -43,7 +42,6 @@
 - [Dev auth session cookie](dev-auth-session-cookie.md) — session cookie is secure-only; browser/curl auth checks must use the https dev domain, http://127.0.0.1 silently drops the session.
 - [Published database roles](published-database-roles.md) — custom PostgreSQL roles may not exist after publish; RLS helpers must safely support the non-bypass production role.
 - [RLS after schema sync](rls-after-schema-sync.md) — db:push can remove table policies; always run db:rls afterward and do not schema-push again before tenant tests.
-- [Named check constraint drift](named-check-constraint-drift.md) — db:push may leave an existing named CHECK unchanged even when its Drizzle definition changes; verify the live constraint.
 - [Production Google account links](production-google-account-links.md) — Google login depends on email values in production users; development email links are not copied by publishing.
 - [Insurance protection and investment](insurance-protection-register.md) — protection is excluded; only investment-linked fund/surrender value enters net worth; documents stay atomic and private.
 - [Real estate legal vault](real-estate-legal-vault.md) — seller-linked legal files require direct tenant IDs, forced RLS, and database-enforced parent/seller consistency.
@@ -55,7 +53,4 @@
 - [Destructive action menus](destructive-action-menus.md) — hide row-level delete actions inside a consistent three-dot menu; never show standalone trash buttons.
 - [Dated valuation evidence](dated-valuation-evidence.md) — historical boundaries are append-only observations; never prefill from current value; attach segment flows and use fixed-point math.
 - [Reconciliation identity evidence](reconciliation-identity-evidence.md) — exact aliases are account-scoped and conflict-preserving; accepted market prices retain provider date, key, and native currency.
-- [Prospective bridge cutover](prospective-bridge-cutover.md) — 25 Aug 2026 is the authorized displayed-value baseline; purchase history stays intact and future activity is prospective.
-- [Permanent operating surfaces](permanent-operating-surfaces.md) — recurring bank/PMS inputs belong on their asset pages; reconciliation consumes evidence and links back without duplicating forms.
-- [Fund NAV date freshness](fund-nav-date-freshness.md) — date-only NAV observations age from the end of their market day so weekends do not cause false statement fallbacks.
-- [Publish backfill ordering](publish-backfill-order.md) — physical dev nullability drives Publish SQL; populated-table ownership columns must stay nullable until production backfill.
+- [Prospective bridge cutover](prospective-bridge-cutover.md) — bridge starts 1 Sep 2026; opening evidence is dated 31 Aug, with exact attached monthly PMS statements.

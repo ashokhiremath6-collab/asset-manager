@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ExternalCashEvent, type ExternalCashEventInput, type ExternalCashEventType } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -40,17 +40,6 @@ export function ExternalCashEvents({ startDate, endDate, entityIds, entities }: 
   const [form, setForm] = useState(blank(entityIds?.length === 1 ? entityIds[0] : ""));
   const [correcting, setCorrecting] = useState<ExternalCashEvent | null>(null);
   const [reversing, setReversing] = useState<ExternalCashEvent | null>(null);
-  const scopedEntities = useMemo(
-    () => entityIds ? entities.filter((entity) => entityIds.includes(entity.id)) : entities,
-    [entityIds, entities],
-  );
-  useEffect(() => {
-    const defaultEntityId = entityIds?.length === 1 ? entityIds[0] : "";
-    setCorrecting(null);
-    setForm((current) => scopedEntities.some((entity) => entity.id === current.entityId)
-      ? current
-      : blank(defaultEntityId));
-  }, [entityIds, scopedEntities]);
   const key = ["external-cash-events", startDate, endDate, (entityIds || []).join(",")];
   const events = useQuery({
     queryKey: key,
@@ -91,8 +80,7 @@ export function ExternalCashEvents({ startDate, endDate, entityIds, entities }: 
     : form.type === "TAX"
       ? !!normalizedTaxYear
       : true;
-  const canSave = scopedEntities.some((entity) => entity.id === form.entityId)
-    && !!dateIso && dateIso <= currentIstIsoDate() && Number(form.amount) > 0 && periodComplete && !save.isPending;
+  const canSave = !!form.entityId && !!dateIso && dateIso <= currentIstIsoDate() && Number(form.amount) > 0 && periodComplete && !save.isPending;
   const submit = () => {
     if (!canSave || !dateIso) return;
     save.mutate({
@@ -134,7 +122,7 @@ export function ExternalCashEvents({ startDate, endDate, entityIds, entities }: 
         <div className="space-y-3 rounded-lg border bg-muted/15 p-3">
           {correcting && <Badge variant="outline">Correcting {formatAssetDate(correcting.eventDate)}</Badge>}
           <div className="grid grid-cols-2 gap-2">
-            <div className="col-span-2"><Label className="text-xs">Entity *</Label><Select value={form.entityId} onValueChange={entityId => setForm({ ...form, entityId })}><SelectTrigger data-testid="select-cash-event-entity"><SelectValue placeholder="Select entity" /></SelectTrigger><SelectContent>{scopedEntities.map(entity => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="col-span-2"><Label className="text-xs">Entity *</Label><Select value={form.entityId} onValueChange={entityId => setForm({ ...form, entityId })}><SelectTrigger data-testid="select-cash-event-entity"><SelectValue placeholder="Select entity" /></SelectTrigger><SelectContent>{entities.map(entity => <SelectItem key={entity.id} value={entity.id}>{entity.name}</SelectItem>)}</SelectContent></Select></div>
             <div><Label className="text-xs">Type *</Label><Select value={form.type} onValueChange={(type: ExternalCashEventType) => setForm({ ...form, type })}><SelectTrigger data-testid="select-cash-event-type"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="FRESH_INFUSION">Fresh infusion</SelectItem><SelectItem value="HOUSEHOLD_SPENDING">Household spending</SelectItem><SelectItem value="TAX">Tax paid</SelectItem></SelectContent></Select></div>
             <div><Label className="text-xs">Date *</Label><Input value={assetDateInputValue(form.eventDate)} onChange={e => setForm({ ...form, eventDate: e.target.value })} placeholder="DD-MM-YY" data-testid="input-cash-event-date" />{form.eventDate && (!dateIso || dateIso > currentIstIsoDate()) && <p className="mt-1 text-[10px] text-destructive">{dateIso ? "Future dates are not allowed." : "Use DD-MM-YY."}</p>}</div>
             <div><Label className="text-xs">Amount *</Label><Input inputMode="decimal" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} data-testid="input-cash-event-amount" /></div>

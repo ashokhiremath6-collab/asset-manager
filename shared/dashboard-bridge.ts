@@ -109,70 +109,6 @@ export type DashboardPropertyImprovement = {
   description: string;
 };
 
-export type LiveReconciliationProjectionInput = {
-  liveClosing: number;
-  dashboardSourceOpening?: number | null;
-  coveredOpening?: number | null;
-  coveredCurrent?: number | null;
-  invested?: number | null;
-  withdrawn?: number | null;
-};
-
-/**
- * Project a full opening from partial dated evidence without hiding the
- * uncovered dashboard balance. Covered rows keep their evidenced opening;
- * only the uncovered live balance is carried unchanged. Recorded security
- * activity remains explicit and the residual is valuation gain/loss.
- */
-export function projectLiveReconciliationClass(input: LiveReconciliationProjectionInput) {
-  const requiredMoney = (value: unknown, field: string) => {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      throw new RangeError(`${field} must be a finite number`);
-    }
-    return value;
-  };
-  const optionalMoney = (value: unknown, field: string) =>
-    value == null ? 0 : requiredMoney(value, field);
-  const liveClosing = requiredMoney(input.liveClosing, "liveClosing");
-  const invested = optionalMoney(input.invested, "invested");
-  const withdrawn = optionalMoney(input.withdrawn, "withdrawn");
-  const coveredOpening = input.coveredOpening == null
-    ? null
-    : requiredMoney(input.coveredOpening, "coveredOpening");
-  const coveredCurrent = input.coveredCurrent == null
-    ? null
-    : requiredMoney(input.coveredCurrent, "coveredCurrent");
-  const dashboardSourceOpening = input.dashboardSourceOpening == null
-    ? null
-    : requiredMoney(input.dashboardSourceOpening, "dashboardSourceOpening");
-  const hasCoveredOpening = coveredOpening != null;
-  const hasCoveredCurrent = coveredCurrent != null;
-  const carriedUnchanged = hasCoveredOpening
-    ? liveClosing - (hasCoveredCurrent ? coveredCurrent : liveClosing)
-    : 0;
-  // The canonical scoped dashboard contribution is authoritative when
-  // independent dated evidence is incomplete. This is a disclosed carry, not
-  // a claim that the current source is independent historical evidence.
-  const opening = hasCoveredOpening
-    ? coveredOpening + carriedUnchanged
-    : dashboardSourceOpening;
-  const gain = opening == null ? null : liveClosing - opening - invested + withdrawn;
-  const method: "dated-plus-uncovered-carry" | "dated-opening" | "dashboard-source" | "unavailable" =
-    hasCoveredOpening
-      ? (hasCoveredCurrent ? "dated-plus-uncovered-carry" : "dated-opening")
-      : dashboardSourceOpening != null ? "dashboard-source" : "unavailable";
-  return {
-    opening,
-    closing: liveClosing,
-    invested,
-    withdrawn,
-    gain,
-    totalDelta: opening == null ? null : liveClosing - opening,
-    carriedUnchanged,
-    method,
-  } as const;
-}
-
 /** Return only live leaves from an immutable correction/reversal chain. */
 export function effectiveAppendOnlyRows<T extends { id: string; supersedesId: string | null; entryKind: string }>(rows: T[]): T[] {
   const superseded = new Set(rows.map((row) => row.supersedesId).filter((id): id is string => !!id));
@@ -351,7 +287,6 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
   }
 
   return {
-    asOf: report.endDate,
     startDate: report.startDate,
     endDate: report.endDate,
     openingDate: report.openingDate,

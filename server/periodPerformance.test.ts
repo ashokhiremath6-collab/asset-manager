@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   buildPeriodPerformanceReport,
   computePeriodCoverage,
-  reconstructSnapshotHoldingsAtAsOf,
   type PeriodPerformanceOptions,
 } from "./period-performance";
 import { aggregatePeriodRows } from "@shared/period-report";
@@ -38,74 +37,6 @@ const equityPortfolio: GainsPortfolio = {
   id: "p1", name: "Zerodha", type: "DIRECT_EQUITY", currency: "INR", entityId: "e1",
 };
 
-test("dashboard reconstruction does not double-count a buy already applied on or before as-of", () => {
-  const initial = holding({ companyName: "Acme", isin: "INE000000001", quantity: 15, currentValue: 1_000 });
-  const result = reconstructSnapshotHoldingsAtAsOf([initial], equityPortfolio, "selected", "2026-09-01", [
-    { portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 5, tradeDate: "2026-09-01", currency: "INR" },
-  ]);
-  assert.equal(result[0].holding.quantity, 15);
-  assert.equal(result[0].carried, false);
-});
-
-test("dashboard reconstruction undoes future sell and buy effects", () => {
-  const sell = reconstructSnapshotHoldingsAtAsOf(
-    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 6 })],
-    equityPortfolio, "selected", "2026-09-01",
-    [{ portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
-  );
-  const buy = reconstructSnapshotHoldingsAtAsOf(
-    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 14 })],
-    equityPortfolio, "selected", "2026-09-01",
-    [{ portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
-  );
-  assert.equal(sell[0].holding.quantity, 10);
-  assert.equal(buy[0].holding.quantity, 10);
-});
-
-test("dashboard reconstruction undoes independent future reversal effects in reverse order", () => {
-  const initial = holding({ companyName: "Acme", isin: "INE000000001", quantity: 10 });
-  const result = reconstructSnapshotHoldingsAtAsOf([initial], equityPortfolio, "selected", "2026-09-01", [
-    { id: "sell", portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR", createdAt: "2026-09-02T10:00:00Z" },
-    { portfolioId: "p1", appliedSnapshotId: "selected", entityId: "e1", action: "BUY", name: "Acme", isin: "INE000000001", quantity: 4, reversalOfTransactionId: "sell", tradeDate: "2026-09-03", currency: "INR", createdAt: "2026-09-03T10:00:00Z" },
-  ]);
-  assert.equal(result[0].holding.quantity, 10);
-  assert.equal(result[0].carried, false);
-});
-
-test("ambiguous activity retains the canonical statement position rather than zeroing it", () => {
-  const result = reconstructSnapshotHoldingsAtAsOf([
-    holding({ companyName: "Acme", isin: "INE000000001", entityId: "e1", quantity: 10, currentValue: 1_000 }),
-    holding({ companyName: "Acme", isin: "INE000000001", entityId: "e2", quantity: 20, currentValue: 2_000 }),
-  ], { ...equityPortfolio, entityId: null }, "selected", "2026-09-01", [
-    { portfolioId: "p1", appliedSnapshotId: "selected", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 2, tradeDate: "2026-09-02", currency: "INR" },
-  ]);
-  assert.deepEqual(result.map(row => row.holding.quantity), [10, 20]);
-  assert.ok(result.every(row => row.carried));
-});
-
-test("transaction applied to another mutable snapshot is ignored", () => {
-  const result = reconstructSnapshotHoldingsAtAsOf(
-    [holding({ companyName: "Acme", isin: "INE000000001", quantity: 6 })],
-    equityPortfolio, "selected", "2026-09-01",
-    [{ portfolioId: "p1", appliedSnapshotId: "another", entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001", quantity: 4, tradeDate: "2026-09-02", currency: "INR" }],
-  );
-  assert.equal(result[0].holding.quantity, 6);
-});
-
-test("future full sale restores an exact-identity transaction-basis holding", () => {
-  const result = reconstructSnapshotHoldingsAtAsOf([], equityPortfolio, "selected", "2026-09-01", [
-    {
-      portfolioId: "p1", appliedSnapshotId: "selected", appliedHoldingId: "deleted",
-      entityId: "e1", action: "SELL", name: "Acme", isin: "INE000000001",
-      quantity: 4, amount: 400, tradeDate: "2026-09-02", currency: "INR",
-    },
-  ]);
-  assert.equal(result.length, 1);
-  assert.equal(result[0].holding.quantity, 4);
-  assert.equal(result[0].holding.currentValue, 400);
-  assert.equal(result[0].carried, true);
-});
-
 test("held position across the full period: IRR from boundary statement values", async () => {
   const report = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],
@@ -129,141 +60,6 @@ test("held position across the full period: IRR from boundary statement values",
   assert.equal(report.totals.length, 1);
   assert.equal(report.totals[0].complete, true);
   assert.equal(report.totals[0].gain, 20000);
-});
-
-test("authorized opening baseline deems latest imported positions present without synthesizing trades", async () => {
-  const foreignPortfolio: GainsPortfolio = {
-    id: "lrs", name: "DBS LRS", type: "FOREIGN_STOCKS", currency: "USD", entityId: "e1",
-  };
-  const report = await buildPeriodPerformanceReport(baseOptions({
-    startDate: "2026-08-26",
-    endDate: "2026-08-31",
-    portfolios: [foreignPortfolio],
-    snapshots: [
-      { id: "old", portfolioId: "lrs", asOfDate: "2026-08-14", createdAt: new Date("2026-08-15") },
-      { id: "shown", portfolioId: "lrs", asOfDate: "2026-08-28", createdAt: new Date("2026-08-29") },
-    ],
-    getHoldings: async (id) => id === "shown"
-      ? [holding({ companyName: "Private statement-priced fund", quantity: 10, currentValue: 5000, currency: "USD" })]
-      : [],
-    authorizedOpeningBaseline: {
-      date: "2026-08-25",
-      snapshotThroughDate: "2026-08-31",
-      carryUnchangedThroughDate: "2026-08-31",
-    },
-  }));
-
-  assert.equal(report.openingDate, "2026-08-25");
-  assert.equal(report.investments.length, 1);
-  assert.equal(report.investments[0].status, "ok");
-  assert.equal(report.investments[0].startValue, 5000);
-  assert.equal(report.investments[0].endValue, 5000);
-  assert.equal(report.investments[0].invested, 0);
-  assert.equal(report.investments[0].withdrawn, 0);
-  assert.equal(report.investments[0].gain, 0);
-});
-
-test("authorized opening baseline does not replay pre-cutover name-only activity across owners", async () => {
-  const sharedPortfolio: GainsPortfolio = {
-    id: "shared-equity", name: "Direct Equity", type: "DIRECT_EQUITY", currency: "INR", entityId: null,
-  };
-  const report = await buildPeriodPerformanceReport(baseOptions({
-    startDate: "2026-08-26",
-    endDate: "2026-08-31",
-    portfolios: [sharedPortfolio],
-    snapshots: [{
-      id: "old-shown", portfolioId: "shared-equity", asOfDate: "2026-03-08",
-      createdAt: new Date("2026-08-25"),
-    }],
-    getHoldings: async () => [
-      holding({ companyName: "Shared Company Ltd.", entityId: "e1", quantity: 100, currentValue: 10_000 }),
-      holding({ companyName: "Shared Company Ltd.", entityId: "e2", quantity: 200, currentValue: 20_000 }),
-      holding({ companyName: "Shared Company Ltd.", entityId: "e3", quantity: 300, currentValue: 30_000 }),
-    ],
-    tradeTransactions: [{
-      portfolioId: "shared-equity",
-      entityId: "e1",
-      action: "SELL",
-      name: "Shared Company Ltd.",
-      assetType: "equity",
-      quantity: 10,
-      amount: 1_000,
-      currency: "INR",
-      tradeDate: "2026-08-07",
-    }],
-    authorizedOpeningBaseline: {
-      date: "2026-08-25",
-      snapshotThroughDate: "2026-08-31",
-      carryUnchangedThroughDate: "2026-08-31",
-    },
-  }));
-
-  assert.equal(report.investments.length, 3);
-  assert.deepEqual(report.investments.map((row) => row.status), ["ok", "ok", "ok"]);
-  assert.equal(report.assetClasses[0].excludedCount, 0);
-  assert.equal(report.assetClasses[0].startValue, 60_000);
-  assert.equal(report.assetClasses[0].endValue, 60_000);
-});
-
-test("authorized opening baseline composes each owner's newest eligible shared snapshot", async () => {
-  const sharedPortfolio: GainsPortfolio = {
-    id: "shared-equity", name: "Direct Equity", type: "DIRECT_EQUITY", currency: "INR", entityId: null,
-  };
-  const report = await buildPeriodPerformanceReport(baseOptions({
-    startDate: "2026-08-26",
-    endDate: "2026-08-31",
-    portfolios: [sharedPortfolio],
-    snapshots: [
-      { id: "new-owner-upload", portfolioId: "shared-equity", asOfDate: "2026-08-25", createdAt: new Date("2026-08-26") },
-      { id: "older-shared-upload", portfolioId: "shared-equity", asOfDate: "2026-08-20", createdAt: new Date("2026-08-21") },
-    ],
-    getHoldings: async (snapshotId) => snapshotId === "new-owner-upload"
-      ? [holding({ companyName: "New B", entityId: "e2", isin: "INE000000002", quantity: 2, currentValue: 20_000 })]
-      : [
-          holding({ companyName: "Current A", entityId: "e1", isin: "INE000000001", quantity: 1, currentValue: 15_000 }),
-          holding({ companyName: "Stale B", entityId: "e2", isin: "INE000000002", quantity: 1, currentValue: 8_000 }),
-        ],
-    authorizedOpeningBaseline: {
-      date: "2026-08-25",
-      snapshotThroughDate: "2026-08-31",
-      carryUnchangedThroughDate: "2026-08-31",
-    },
-  }));
-
-  assert.deepEqual(
-    report.investments.map((row) => [row.entityId, row.name, row.startValue]).sort(),
-    [["e1", "Current A", 15_000], ["e2", "New B", 20_000]],
-  );
-  assert.equal(report.assetClasses[0].startValue, 35_000);
-  assert.equal(report.assetClasses[0].endValue, 35_000);
-});
-
-test("authorized opening baseline treats displayed PMS value as unchanged opening position", async () => {
-  const pms: GainsPortfolio = {
-    id: "pms-1", name: "Mandate", type: "PMS", currency: "INR", entityId: "e1",
-  };
-  const report = await buildPeriodPerformanceReport(baseOptions({
-    startDate: "2026-08-26",
-    endDate: "2026-08-31",
-    portfolios: [pms],
-    snapshots: [{
-      id: "pms-shown", portfolioId: "pms-1", asOfDate: "2026-07-31",
-      createdAt: new Date("2026-08-26"), totalValue: 5_000_000,
-    }],
-    pmsCashFlows: [{ portfolioId: "pms-1", date: "2026-08-28", amount: 300_000, type: "INVESTMENT" }],
-    authorizedOpeningBaseline: {
-      date: "2026-08-25",
-      snapshotThroughDate: "2026-08-31",
-      carryUnchangedThroughDate: "2026-08-31",
-    },
-  }));
-  const row = report.investments[0];
-  assert.equal(row.status, "ok");
-  assert.equal(row.startValue, 5_000_000);
-  assert.equal(row.endValue, 5_000_000);
-  assert.equal(row.invested, 0);
-  assert.equal(row.withdrawn, 0);
-  assert.equal(row.gain, 0);
 });
 
 test("position opened during the period starts from zero with buy flows", async () => {
@@ -820,7 +616,7 @@ test("computePeriodCoverage marks a class with an undated account as never fully
   assert.equal(equity.fullFrom, null);
 });
 
-test("unchanged Direct Equity carries its last explicit statement value without periodic filing", async () => {
+test("name-only holding falls back to its in-window statement value, but never a stale one", async () => {
   // A statement 3 days before the boundary is as fresh as a price 3 days
   // before the boundary — a name-only row (no ISIN, no ticker) must not be
   // reported unavailable when its own statement carries the value.
@@ -841,8 +637,8 @@ test("unchanged Direct Equity carries its last explicit statement value without 
   assert.equal(row.startValue, 80000);
   assert.equal(row.endValue, 80000);
 
-  // Direct Stocks remains supported from its explicit baseline even when no
-  // fresh checkpoint was filed, provided no contract note changed the row.
+  // The same holding with only a statement OUTSIDE the window stays failed at
+  // the portfolio level — the fallback never widens the staleness rules.
   const stale = await buildPeriodPerformanceReport(baseOptions({
     portfolios: [equityPortfolio],
     snapshots: [
@@ -855,10 +651,7 @@ test("unchanged Direct Equity carries its last explicit statement value without 
     valueHolding: async () => null,
   }));
   const staleRow = stale.investments.find((r) => r.name === "Astec Crop Care")!;
-  assert.equal(staleRow.status, "ok");
-  assert.equal(staleRow.startValue, 80000);
-  assert.equal(staleRow.endValue, 80000);
-  assert.equal(staleRow.gain, 0);
+  assert.equal(staleRow.status, "unavailable");
 });
 
 test("PMS fund split across re-import rows is one investment with unioned statements and flows", async () => {

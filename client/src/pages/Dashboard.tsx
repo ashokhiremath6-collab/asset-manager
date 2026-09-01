@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { resolveEntitySelection, useEntityFilter } from "@/contexts/EntityFilterContext";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type BankBridgeSetupAccount } from "@/lib/api";
+import { useEntityFilter } from "@/contexts/EntityFilterContext";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { entityShortName } from "@/lib/entity-utils";
 import { formatCurrency, formatCurrencyExact, formatMarketCap, detectCurrencyFromMarket, type CurrencyCode } from "@/lib/utils";
@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ResponsiveContainer, Cell, PieChart, Pie, Tooltip, BarChart, Bar, XAxis, YAxis } from "recharts";
-import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert, MoreHorizontal, Banknote, Check, FileUp } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, AlertCircle, Eye, Layers, Upload, Briefcase, TrendingUp, ChevronDown, ChevronRight, RefreshCw, Landmark, CircleAlert, MoreHorizontal, Banknote, Check, FileUp, Loader2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,11 +20,10 @@ import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { assetDateToIso, formatAssetDate } from "../../../shared/asset-date";
-import { AssetDatePicker } from "@/components/AssetDatePicker";
+import { AssetDateInput } from "@/components/AssetDateInput";
 import { currentIstIsoDate } from "../../../shared/ist-date";
 import { useToast } from "@/hooks/use-toast";
 import type { CoverageIssue } from "../../../shared/coverage-issues";
-import { projectLiveReconciliationClass } from "../../../shared/dashboard-bridge";
 
 const TYPE_COLORS: Record<string, string> = {
   "Direct Equity": "#6366f1",
@@ -69,8 +68,6 @@ type BridgeClass = {
   gain: number | null; totalDelta: number | null; investmentCount: number; excludedCount: number; complete: boolean; details: BridgeDetail[];
   recordCount?: number; knownOpening?: number | null; knownClosing?: number | null;
   knownCurrentValue?: number | null;
-  dashboardVariance?: number | null;
-  varianceReason?: string;
 };
 type DashboardAccountTally = {
   id: string; name: string; currency: string; statementDate: string | null; rowCount: number;
@@ -99,6 +96,11 @@ function previousIsoDate(date: string) {
   return value.toISOString().slice(0, 10);
 }
 
+type PmsSetupItem = {
+  id: string; name: string; manager?: string | null; entityId?: string | null;
+  entityName?: string | null; currency: string; asOfDate?: string | null; statementDates?: string[];
+};
+
 function SignedAmount({ value, currency = "INR" }: { value: number; currency?: string }) {
   const positive = value >= 0;
   return <span className={`font-mono tabular-nums ${positive ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`} data-private>{positive ? "+" : ""}{formatCurrency(value, currency)}</span>;
@@ -106,54 +108,28 @@ function SignedAmount({ value, currency = "INR" }: { value: number; currency?: s
 
 
 export default function Dashboard() {
-  const [asOf, setAsOf] = useState(() =>
-    new URLSearchParams(window.location.search).get("asOf") || isoToday()
-  );
-  const setDashboardAsOf = (value: string) => {
-    setAsOf(value);
-    const url = new URL(window.location.href);
-    url.searchParams.set("asOf", value);
-    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
-  };
-  const bridgeStartDate = "2026-08-26";
-  const bridgeEndDate = "2026-08-31";
+  const queryClient = useQueryClient();
   const [showBreakup, setShowBreakup] = useState(false);
   const [showReconciliation, setShowReconciliation] = useState(false);
-  const [reconciliationSelection, setReconciliationSelection] = useState("all");
-  const [range, setRange] = useState(() => {
-    const query = new URLSearchParams(window.location.search);
-    const startDate = query.get("startDate") || bridgeStartDate;
-    const endDate = query.get("endDate") || bridgeEndDate;
-    return /^\d{4}-\d{2}-\d{2}$/.test(startDate)
-      && /^\d{4}-\d{2}-\d{2}$/.test(endDate)
-      && startDate <= endDate
-      ? { startDate, endDate }
-      : { startDate: bridgeStartDate, endDate: bridgeEndDate };
-  });
+  const [range, setRange] = useState(() => ({ startDate: isoToday(-6), endDate: isoToday() }));
   const [draftRange, setDraftRange] = useState(() => ({
-    startDate: formatAssetDate(range.startDate),
-    endDate: formatAssetDate(range.endDate),
+    startDate: formatAssetDate(isoToday(-6)),
+    endDate: formatAssetDate(isoToday()),
   }));
   const [expandedClasses, setExpandedClasses] = useState<Record<string, boolean>>({});
   const [valuationTarget, setValuationTarget] = useState<{ assetClass: string; assetId: string; name: string; currency: string } | null>(null);
   const [valuationForm, setValuationForm] = useState({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
   const [valuationCorrectionId, setValuationCorrectionId] = useState<string | null>(null);
   const [bridgeSetupOpen, setBridgeSetupOpen] = useState(false);
-  const setupStartDate = bridgeStartDate;
+  const setupStartDate = "2026-09-01";
+  const setupUploadsAvailable = setupStartDate <= isoToday();
+  const [bankBalanceTarget, setBankBalanceTarget] = useState<BankBridgeSetupAccount | null>(null);
+  const [bankBalanceForm, setBankBalanceForm] = useState({ amount: "", balanceDate: "" });
   const { toast } = useToast();
   const { privacyMode } = usePrivacy();
   // The master entity filter (sidebar) drives every number on the page.
-  const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups, members } = useEntityFilter();
+  const { selection, setSelection, entityIds, includeUnassigned, isActive, label, entities, groups } = useEntityFilter();
   const idsKey = useMemo(() => (entityIds ? [...entityIds].sort().join(",") : "") + (includeUnassigned ? ":u1" : ""), [entityIds, includeUnassigned]);
-  const reconciliationScope = useMemo(
-    () => resolveEntitySelection(reconciliationSelection, entities, groups, members),
-    [reconciliationSelection, entities, groups, members],
-  );
-  const reconciliationIdsKey = useMemo(
-    () => (reconciliationScope.entityIds ? [...reconciliationScope.entityIds].sort().join(",") : "")
-      + (reconciliationScope.includeUnassigned ? ":u1" : ""),
-    [reconciliationScope.entityIds, reconciliationScope.includeUnassigned],
-  );
   const draftStartIso = assetDateToIso(draftRange.startDate);
   const draftEndIso = assetDateToIso(draftRange.endDate);
   const draftRangeError = !draftStartIso || !draftEndIso
@@ -165,64 +141,66 @@ export default function Dashboard() {
         : null;
 
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard", idsKey, asOf],
-    queryFn: () => api.getDashboard(entityIds, includeUnassigned, asOf),
+    queryKey: ["dashboard", idsKey],
+    queryFn: () => api.getDashboard(entityIds, includeUnassigned),
     staleTime: 24 * 60 * 60 * 1000,
     refetchInterval: (query) => query.state.data?.priceFreshness?.refreshPending ? 3000 : 24 * 60 * 60 * 1000,
   });
 
   const { data: classData, isLoading: classLoading } = useQuery({
-    queryKey: ["dashboard-classification", idsKey, asOf],
-    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned, asOf),
+    queryKey: ["dashboard-classification", idsKey],
+    queryFn: () => api.getDashboardClassification(entityIds, includeUnassigned),
     staleTime: 5 * 60 * 1000,
   });
 
   const bridgeQuery = useQuery({
-    queryKey: ["dashboard-bridge", range.startDate, range.endDate, reconciliationIdsKey],
-    queryFn: () => api.getDashboardBridge(
-      range.startDate,
-      range.endDate,
-      reconciliationScope.entityIds,
-      reconciliationScope.includeUnassigned,
-    ),
+    queryKey: ["dashboard-bridge", range.startDate, range.endDate, idsKey],
+    queryFn: () => api.getDashboardBridge(range.startDate, range.endDate, entityIds, includeUnassigned),
     staleTime: 60 * 1000,
-    enabled: showReconciliation && range.startDate <= range.endDate,
-  });
-  const reconciliationDashboardQuery = useQuery({
-    queryKey: ["dashboard", reconciliationIdsKey, range.endDate],
-    queryFn: () => api.getDashboard(
-      reconciliationScope.entityIds,
-      reconciliationScope.includeUnassigned,
-      range.endDate,
-    ),
-    staleTime: 60 * 1000,
-    enabled: showReconciliation,
-  });
-  const reconciliationCurrentDashboardQuery = useQuery({
-    queryKey: ["dashboard", reconciliationIdsKey, isoToday()],
-    queryFn: () => api.getDashboard(
-      reconciliationScope.entityIds,
-      reconciliationScope.includeUnassigned,
-      isoToday(),
-    ),
-    staleTime: 60 * 1000,
-    enabled: showReconciliation,
+    enabled: range.startDate <= range.endDate,
   });
   const setupOpeningDate = previousIsoDate(setupStartDate);
-  const bankInputsAvailable = setupOpeningDate <= isoToday();
   const bankSetupQuery = useQuery({
     queryKey: ["bank-bridge-setup", setupOpeningDate],
     queryFn: () => api.getBankBridgeSetup(setupOpeningDate),
     enabled: bridgeSetupOpen && !!setupOpeningDate,
   });
+  const pmsSetupQuery = useQuery<PmsSetupItem[]>({
+    queryKey: ["pms-list"],
+    queryFn: api.getPmsList,
+    enabled: bridgeSetupOpen,
+  });
   const visibleBankAccounts = useMemo(
     () => (bankSetupQuery.data || []).filter(account =>
-      (!reconciliationScope.entityIds || reconciliationScope.entityIds.includes(account.entityId || ""))
-      && (account.entityId != null || reconciliationScope.includeUnassigned)),
-    [bankSetupQuery.data, reconciliationScope.entityIds, reconciliationScope.includeUnassigned],
+      (!entityIds || entityIds.includes(account.entityId || ""))
+      && (account.entityId != null || includeUnassigned)),
+    [bankSetupQuery.data, entityIds, includeUnassigned],
   );
   const missingBankAccounts = visibleBankAccounts.filter(account => !account.openingCovered);
   const coveredBankAccounts = visibleBankAccounts.filter(account => account.openingCovered);
+  const visiblePms = (pmsSetupQuery.data || []).filter(item =>
+    (!entityIds || entityIds.includes(item.entityId || ""))
+    && (item.entityId != null || includeUnassigned));
+  const coveredPms = visiblePms.filter(item => (item.statementDates || []).includes(setupOpeningDate));
+  const missingPms = visiblePms.filter(item => !(item.statementDates || []).includes(setupOpeningDate));
+  const bankOpeningMutation = useMutation({
+    mutationFn: () => api.createBankOpeningBalance(bankBalanceTarget!.id, {
+      openingDate: setupOpeningDate,
+      balanceDate: bankBalanceForm.balanceDate,
+      latestBalance: bankBalanceForm.amount,
+    }),
+    onSuccess: async () => {
+      toast({ title: "Opening balance recorded" });
+      setBankBalanceTarget(null);
+      setBankBalanceForm({ amount: "", balanceDate: "" });
+      await Promise.all([
+        bankSetupQuery.refetch(),
+        bridgeQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["/api/bank-cash"] }),
+      ]);
+    },
+    onError: (error: any) => toast({ title: "Could not save opening balance", description: error.message, variant: "destructive" }),
+  });
   const valuationHistoryQuery = useQuery({
     queryKey: ["asset-valuations", valuationTarget?.assetClass, valuationTarget?.assetId],
     queryFn: () => api.getAssetValuations(valuationTarget!.assetClass, valuationTarget!.assetId),
@@ -248,7 +226,7 @@ export default function Dashboard() {
       toast({ title: valuationCorrectionId ? "Valuation correction saved" : "Dated valuation saved" });
       setValuationCorrectionId(null);
       setValuationForm({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
-      await Promise.all([bridgeQuery.refetch(), reconciliationDashboardQuery.refetch(), valuationHistoryQuery.refetch()]);
+      await Promise.all([bridgeQuery.refetch(), valuationHistoryQuery.refetch()]);
     },
     onError: (error: any) => toast({ title: "Could not save valuation", description: error.message, variant: "destructive" }),
   });
@@ -256,30 +234,43 @@ export default function Dashboard() {
     mutationFn: (id: string) => api.reverseAssetValuation(id),
     onSuccess: async () => {
       toast({ title: "Valuation reversed" });
-      await Promise.all([bridgeQuery.refetch(), reconciliationDashboardQuery.refetch(), valuationHistoryQuery.refetch()]);
+      await Promise.all([bridgeQuery.refetch(), valuationHistoryQuery.refetch()]);
     },
     onError: (error: any) => toast({ title: "Could not reverse valuation", description: error.message, variant: "destructive" }),
   });
 
   const activityQuery = useQuery({
-    queryKey: ["dashboard-activity", range.startDate, range.endDate, reconciliationIdsKey],
-    queryFn: () => api.getDashboardActivity(
-      range.startDate,
-      range.endDate,
-      reconciliationScope.entityIds,
-      reconciliationScope.includeUnassigned,
-    ),
+    queryKey: ["dashboard-activity", range.startDate, range.endDate, idsKey],
+    queryFn: () => api.getDashboardActivity(range.startDate, range.endDate, entityIds, includeUnassigned),
     staleTime: 60 * 1000,
-    enabled: showReconciliation && range.startDate <= range.endDate,
+    enabled: range.startDate <= range.endDate,
   });
 
   const activeEntityName = isActive ? label : undefined;
+  const bankBalanceDialog = (
+    <Dialog open={!!bankBalanceTarget} onOpenChange={(open) => { if (!open) setBankBalanceTarget(null); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Enter opening bank balance</DialogTitle></DialogHeader>
+        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); bankOpeningMutation.mutate(); }}>
+          <div><p className="text-sm font-medium">{bankBalanceTarget?.bankName}</p><p className="text-xs text-muted-foreground">{bankBalanceTarget?.entityName} · {bankBalanceTarget?.currency} · opening boundary {formatAssetDate(setupOpeningDate)}</p></div>
+          <label className="grid gap-1 text-xs font-medium">Balance date
+            <Input type="date" required min={setupOpeningDate} max={setupOpeningDate} value={bankBalanceForm.balanceDate} onChange={(event) => setBankBalanceForm(current => ({ ...current, balanceDate: event.target.value }))} />
+          </label>
+          <label className="grid gap-1 text-xs font-medium">Balance ({bankBalanceTarget?.currency})
+            <Input type="number" required step="0.01" value={bankBalanceForm.amount} onChange={(event) => setBankBalanceForm(current => ({ ...current, amount: event.target.value }))} />
+          </label>
+          <p className="text-[10px] text-muted-foreground">This appends dated evidence. Existing balance history is not overwritten.</p>
+          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setBankBalanceTarget(null)}>Cancel</Button><Button type="submit" disabled={bankOpeningMutation.isPending || !bankBalanceForm.balanceDate || bankBalanceForm.amount === ""}>{bankOpeningMutation.isPending && <Loader2 className="mr-2 size-3.5 animate-spin" />}Save balance</Button></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
   const emptyBridgeSetup = bridgeSetupOpen ? (
     <section className="w-full max-w-3xl rounded-xl border border-primary/20 bg-background p-4 text-left" data-testid="section-empty-bridge-setup">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Complete bridge setup</h3><p className="text-xs text-muted-foreground">Bridge starts {formatAssetDate(setupStartDate)}. Opening evidence must be dated {formatAssetDate(setupOpeningDate)}.</p></div><Badge variant="secondary">Fixed opening boundary</Badge></div>
       <div className="space-y-4">
-        <div><p className="text-sm font-semibold">1. Bank balances</p><p className="mt-1 text-[10px] text-muted-foreground">Maintain weekly dated balances permanently on Bank & Cash. Reconciliation accepts the latest explicit balance on or before the boundary when it is no more than 7 days old.</p><div className="mt-2 space-y-2">{bankSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingBankAccounts.length ? missingBankAccounts.map(account => <div key={account.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{account.boundaryBalance ? `Latest eligible: ${formatAssetDate(account.boundaryBalance.balanceDate)} (stale)` : "No eligible balance"} · boundary {formatAssetDate(setupOpeningDate)}</p></div><div className="flex gap-2"><Link href={`/bank-cash?balance=${encodeURIComponent(account.id)}`}><Button size="sm" variant="outline">Weekly balance</Button></Link><Link href={`/bank-cash?upload=${encodeURIComponent(account.id)}`}><Button size="sm">Upload statement</Button></Link></div></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visibleBankAccounts.length ? "All bank accounts have fresh boundary evidence." : "No bank accounts yet."}</p>}</div></div>
-        <div className="rounded-lg border p-3"><p className="text-sm font-semibold">2. Monthly PMS statements</p><p className="mt-1 text-xs text-muted-foreground">Upload statements permanently from each mandate on the PMS page. Reconciliation automatically uses the latest monthly statement available on or before its boundary.</p><Link href="/pms"><Button className="mt-3" size="sm" variant="outline"><FileUp className="mr-1.5 size-3.5" />Manage PMS statements</Button></Link></div>
+        <div><p className="text-sm font-semibold">1. Bank balances</p><div className="mt-2 space-y-2">{bankSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingBankAccounts.length ? missingBankAccounts.map(account => <div key={account.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{account.boundaryBalance ? `Latest: ${formatAssetDate(account.boundaryBalance.balanceDate)}` : "No eligible balance"} · needs {formatAssetDate(setupOpeningDate)}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={!setupUploadsAvailable} onClick={() => { setBankBalanceTarget(account); setBankBalanceForm({ amount: "", balanceDate: setupOpeningDate }); }}>Enter balance</Button><Link href={setupUploadsAvailable ? `/bank-cash?upload=${encodeURIComponent(account.id)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}>Upload</Button></Link></div></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visibleBankAccounts.length ? "All bank accounts are covered." : "No bank accounts yet."} {!visibleBankAccounts.length && (setupUploadsAvailable ? <Link href="/bank-cash?upload=new" className="ml-1 underline">Upload statement</Link> : <span className="ml-1 text-muted-foreground">Uploads open on 1 September.</span>)}</p>}</div></div>
+        <div><p className="text-sm font-semibold">2. Monthly PMS statements</p><div className="mt-2 space-y-2">{pmsSetupQuery.isLoading ? <Skeleton className="h-14 w-full" /> : missingPms.length ? missingPms.map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3"><div><p className="text-xs font-medium">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-muted-foreground">{item.asOfDate ? `Latest: ${formatAssetDate(item.asOfDate)}` : "No statement"} · needs {formatAssetDate(setupOpeningDate)}</p></div><Link href={setupUploadsAvailable ? `/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(setupOpeningDate)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}>Upload statement</Button></Link></div>) : <p className="rounded-lg border p-3 text-xs text-emerald-700">{visiblePms.length ? "All PMS mandates are covered." : "No PMS mandates are available yet."}</p>}</div></div>
       </div>
     </section>
   ) : null;
@@ -311,24 +302,6 @@ export default function Dashboard() {
       </SelectContent>
     </Select>
   );
-  const asOfSelect = (
-    <div className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-      <span>As of</span>
-      <AssetDatePicker
-        value={formatAssetDate(asOf)}
-        onValueChange={(value) => {
-          const iso = assetDateToIso(value);
-          if (iso && iso <= isoToday() && iso !== asOf) {
-            setDashboardAsOf(iso);
-          }
-        }}
-        maxDate={isoToday()}
-        aria-label="Dashboard as of date"
-        className="h-9 w-[130px] text-foreground"
-        data-testid="input-dashboard-as-of"
-      />
-    </div>
-  );
 
   if (!data?.hasSnapshot && isActive) {
     return (
@@ -338,13 +311,14 @@ export default function Dashboard() {
             <h2 className="text-3xl font-bold tracking-tight" data-testid="text-dashboard-title">Dashboard</h2>
             <p className="text-muted-foreground">No investments found for {activeEntityName || "this entity"}</p>
           </div>
-          <div className="flex items-center gap-2">{asOfSelect}{entitySelect}</div>
+          {entitySelect}
         </div>
         <div className="flex flex-col items-center justify-center min-h-[40vh] text-center text-muted-foreground">
           <p>Nothing is tagged to this entity yet. Choose another entity or switch back to All entities.</p>
           <Button className="mt-5" onClick={() => setBridgeSetupOpen(current => !current)}><Banknote className="mr-2 size-4" />Complete bridge setup</Button>
           <div className="mt-4">{emptyBridgeSetup}</div>
         </div>
+        {bankBalanceDialog}
       </div>
     );
   }
@@ -352,7 +326,6 @@ export default function Dashboard() {
   if (!data?.hasSnapshot) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-6">
-        {asOfSelect}
         <div className="size-20 rounded-2xl bg-muted flex items-center justify-center">
           <Upload className="size-10 text-muted-foreground" />
         </div>
@@ -367,19 +340,11 @@ export default function Dashboard() {
           <Button variant="outline" onClick={() => setBridgeSetupOpen(current => !current)}><Banknote className="mr-2 size-4" />Complete bridge setup</Button>
         </div>
         {emptyBridgeSetup}
+        {bankBalanceDialog}
       </div>
     );
   }
 
-  const unavailableRows = [
-    ...(Array.isArray(data.unavailableRows) ? data.unavailableRows : []),
-    ...(Array.isArray(data.omittedRows) ? data.omittedRows : []),
-  ];
-  const omittedAssetClasses = [
-    ...(Array.isArray(data.omittedAssetClasses) ? data.omittedAssetClasses : []),
-    ...unavailableRows.map((row: any) => row.assetClass || row.type).filter(Boolean),
-  ].map((row: any) => typeof row === "string" ? { name: row } : row)
-    .filter((row: any, index: number, rows: any[]) => rows.findIndex(candidate => (candidate.name || candidate.assetClass) === (row.name || row.assetClass)) === index);
   const typeData = Object.entries(data.typeBreakdown || {}).map(([name, value]) => ({
     name,
     value: value as number,
@@ -392,212 +357,23 @@ export default function Dashboard() {
     fill: ENTITY_COLORS[i % ENTITY_COLORS.length],
   }));
 
-  const portfolioData = [
-    ...(data.portfolioBreakdown || []),
-    ...unavailableRows.filter((row: any) => !((data.portfolioBreakdown || []) as any[]).some((portfolio: any) =>
-      (row.id && row.id === portfolio.id) || (row.name && row.name === portfolio.name && row.type === portfolio.type),
-    )),
-  ].map((p: any) => ({
-    id: p.id,
+  const portfolioData = (data.portfolioBreakdown || []).map((p: any) => ({
     name: p.name,
     value: p.value,
-    valueInr: p.valueInr ?? p.value ?? null,
+    valueInr: p.valueInr || p.value,
     type: p.type,
     date: p.snapshotDate,
     currency: p.currency || "INR",
-    fxRate: p.fxRate ?? (p.currency === "INR" || !p.currency ? 1 : null),
+    fxRate: p.fxRate || 1,
     valuationSource: p.valuationSource,
     priceDate: p.priceDate,
     valuationStale: p.valuationStale,
-    coverageStatus: p.availability || p.coverageStatus || p.status,
-    unavailableReason: p.unavailableReason || p.coverageReason || p.reason,
   }));
-  const historicalClassificationRequested = asOf !== isoToday();
-  const classificationStatus = String(classData?.status || classData?.coverageStatus || "").toLowerCase();
-  // A date echoed by an endpoint is not proof that classification itself was
-  // reconstructed from dated evidence. Historical charts require both an
-  // explicit bounded flag and an affirmative success status.
-  const classificationHistoricallyBounded = !historicalClassificationRequested || (
-    classData?.historicallyBounded === true
-    && ["available", "complete", "ok", "success"].includes(classificationStatus)
-  );
-  const classificationUnavailableMessage = `Classification is unavailable for ${formatAssetDate(asOf)}. Current sector and market-cap classifications are not substituted without historically bounded server evidence.`;
+  // The bridge is authoritative for historical coverage. Current dashboard
+  // labels use different grouping rules and must not manufacture duplicate,
+  // zero-record historical rows.
+  const bridgeAssetClasses: BridgeClass[] = bridgeQuery.data?.assetClasses || [];
   const dashboardTally = data.tally as DashboardTally | undefined;
-  const reconciliationDashboardTally = reconciliationDashboardQuery.data?.tally as DashboardTally | undefined;
-  const reconciliationCurrentDashboardTally = reconciliationCurrentDashboardQuery.data?.tally as DashboardTally | undefined;
-  const isAuthorizedDisplayedValueBaseline = range.startDate === bridgeStartDate
-    && range.endDate === bridgeEndDate
-    && !!reconciliationDashboardTally;
-  // The fixed 25-Aug opening was explicitly authorized as a displayed-value
-  // baseline. Build it from the exact same scoped contribution tally as the
-  // dashboard, rather than replaying older statements into this one bridge.
-  const bridgeAssetClasses: BridgeClass[] = isAuthorizedDisplayedValueBaseline
-    ? reconciliationDashboardTally.assetClasses.map((assetClass) => {
-      const raw = (bridgeQuery.data?.assetClasses || []).find((row: BridgeClass) => row.assetClass === assetClass.assetClass);
-      const currentClass = reconciliationCurrentDashboardTally?.assetClasses
-        .find((row) => row.assetClass === assetClass.assetClass);
-      const rawOpening = raw?.currency === "INR" ? (raw.knownOpening ?? raw.startValue ?? null) : null;
-      const variance = rawOpening == null ? null : assetClass.dashboardValueInr - rawOpening;
-      const unavailableReasons = raw?.details
-        ?.filter((detail: BridgeDetail) => detail.status === "unavailable")
-        .flatMap((detail: BridgeDetail) => detail.reasons || [])
-        .filter(Boolean) || [];
-      const detailInvested = raw?.currency === "INR"
-        ? raw.details.reduce((sum: number, detail: BridgeDetail) => sum + Number(detail.invested || 0), 0)
-        : 0;
-      const detailWithdrawn = raw?.currency === "INR"
-        ? raw.details.reduce((sum: number, detail: BridgeDetail) => sum + Number(detail.withdrawn || 0), 0)
-        : 0;
-      const hasInrDetails = raw?.currency === "INR" && raw.details.length > 0;
-      const projection = projectLiveReconciliationClass({
-        liveClosing: assetClass.dashboardValueInr,
-        dashboardSourceOpening: assetClass.sourceValueInr,
-        coveredOpening: rawOpening,
-        coveredCurrent: raw?.currency === "INR"
-          ? (raw.knownCurrentValue ?? null)
-          : null,
-        invested: hasInrDetails ? detailInvested : (raw?.currency === "INR" ? raw.invested : 0),
-        withdrawn: hasInrDetails ? detailWithdrawn : (raw?.currency === "INR" ? raw.withdrawn : 0),
-      });
-      const usedPartialCarry = projection.method === "dated-plus-uncovered-carry"
-        && Math.abs(projection.carriedUnchanged) > reconciliationDashboardTally.toleranceInr;
-      const hasReviewExceptions = !raw
-        || raw.currency !== "INR"
-        || raw.complete === false
-        || (raw.excludedCount ?? 0) > 0
-        || unavailableReasons.length > 0;
-      return {
-        assetClass: assetClass.assetClass,
-        assetClassKey: raw?.assetClassKey,
-        currency: "INR",
-        startValue: projection.opening,
-        endValue: assetClass.dashboardValueInr,
-        knownOpening: projection.opening,
-        knownClosing: assetClass.dashboardValueInr,
-        knownCurrentValue: currentClass?.dashboardValueInr ?? assetClass.dashboardValueInr,
-        invested: projection.invested,
-        withdrawn: projection.withdrawn,
-        gain: projection.gain,
-        totalDelta: projection.totalDelta,
-        investmentCount: assetClass.accountCount,
-        excludedCount: raw?.excludedCount ?? 0,
-        recordCount: assetClass.rowCount,
-        complete: !hasReviewExceptions,
-        dashboardVariance: variance,
-        varianceReason: raw?.currency && raw.currency !== "INR"
-          ? `${raw.currency} movement is kept in a separate native-currency row. The INR opening uses the dashboard source basis and FX-aware live closing.`
-          : usedPartialCarry
-            ? `Opening keeps covered 25 August evidence and carries the remaining ${formatCurrencyExact(projection.carriedUnchanged, "INR")} dashboard balance unchanged. Review the underlying exceptions.`
-            : String(projection.method) === "dashboard-source"
-              ? "No complete dated opening was available, so opening uses the dashboard source basis; the difference to live closing is shown as valuation gain/loss."
-          : variance == null || Math.abs(variance) <= reconciliationDashboardTally.toleranceInr
-            ? "Opening uses the dashboard's scoped live value."
-            : "The live dashboard baseline includes current price/NAV and FX overlays; statements remain audit evidence and fallback only.",
-        details: [{
-          key: `dashboard-baseline:${assetClass.assetClass}`,
-          name: `${assetClass.assetClass} live dashboard total`,
-          status: raw?.excludedCount ? "projected · review exceptions" : "ok",
-          reasons: [
-            `Conserves ${assetClass.accountCount} dashboard valuation source${assetClass.accountCount === 1 ? "" : "s"} and ${assetClass.rowCount} underlying row${assetClass.rowCount === 1 ? "" : "s"}.`,
-            ...(usedPartialCarry
-              ? [`The uncovered live balance of ${formatCurrencyExact(projection.carriedUnchanged, "INR")} is carried unchanged in opening.`]
-              : []),
-            ...unavailableReasons,
-          ],
-          startValue: projection.opening,
-          endValue: assetClass.dashboardValueInr,
-          knownCurrentValue: currentClass?.dashboardValueInr ?? assetClass.dashboardValueInr,
-          invested: projection.invested,
-          withdrawn: projection.withdrawn,
-          gain: projection.gain,
-          startValuationDate: "2026-08-25",
-          endValuationDate: range.endDate,
-        }],
-      };
-    })
-    : (bridgeQuery.data?.assetClasses || []).map((asset: BridgeClass) => {
-      const currentClass = reconciliationCurrentDashboardTally?.assetClasses.find((row) => row.assetClass === asset.assetClass);
-      if (!currentClass) return asset;
-      const datedClosing = asset.currency === "INR" ? (asset.knownClosing ?? asset.endValue) : null;
-      const variance = datedClosing == null ? null : currentClass.dashboardValueInr - datedClosing;
-      const reason = ["Direct Equity", "Mutual Funds", "LRS"].includes(asset.assetClass)
-        ? "Current dashboard can differ from the dated closing because it uses later market price/NAV and FX evidence."
-        : asset.assetClass === "PMS"
-          ? "Current dashboard can differ because it uses the latest available PMS statement."
-          : asset.assetClass === "Bank Cash"
-            ? "Current dashboard can differ because its cash balance evidence is newer than this closing boundary."
-            : "Current dashboard can differ because its latest recorded valuation is newer than this closing boundary.";
-      return {
-        ...asset,
-        knownCurrentValue: asset.currency === "INR" ? currentClass.dashboardValueInr : asset.knownCurrentValue,
-        dashboardVariance: variance,
-        varianceReason: variance != null && Math.abs(variance) > (reconciliationDashboardTally?.toleranceInr || 0.5)
-          ? reason
-          : undefined,
-      };
-    });
-  const nativeMovementClasses: BridgeClass[] = isAuthorizedDisplayedValueBaseline
-    ? (bridgeQuery.data?.assetClasses || [])
-      .filter((asset: BridgeClass) => asset.currency !== "INR")
-      .map((asset: BridgeClass) => ({
-        ...asset,
-        assetClass: `${asset.assetClass} — native movement evidence`,
-        knownCurrentValue: null,
-        dashboardVariance: null,
-        varianceReason: `${asset.currency} movement is shown separately and is not added to or subtracted from the live INR dashboard tally without dated FX evidence.`,
-      }))
-    : [];
-  const displayedBridgeAssetClasses = [...bridgeAssetClasses, ...nativeMovementClasses];
-  const reconciliationCurrencyTotals = (() => {
-    const totals = bridgeQuery.data?.currencyTotals || [];
-    if (!isAuthorizedDisplayedValueBaseline || !reconciliationDashboardTally) return totals;
-    const source = totals.find((total: any) => total.currency === "INR") || {};
-    const freshInfusions = Number(source.freshInfusions ?? source.freshInfusion ?? 0);
-    const spending = Number(source.householdSpending ?? source.spending ?? 0);
-    const taxes = Number(source.taxes ?? source.taxPaid ?? 0);
-    const otherInflows = Number(source.otherInflows ?? 0);
-    const otherOutflows = Number(source.otherOutflows ?? 0);
-    const totalValue = reconciliationDashboardTally.totalValue;
-    const openingValue = bridgeAssetClasses
-      .filter((asset) => asset.currency === "INR")
-      .reduce((sum, asset) => sum + Number(asset.startValue || 0), 0);
-    const postBaselineDelta = totalValue - openingValue;
-    const informationalPurchases = bridgeAssetClasses
-      .filter((asset) => asset.currency === "INR")
-      .reduce((sum, asset) => sum + Number(asset.invested || 0), 0);
-    const informationalSales = bridgeAssetClasses
-      .filter((asset) => asset.currency === "INR")
-      .reduce((sum, asset) => sum + Number(asset.withdrawn || 0), 0);
-    const hasProjectedExceptions = bridgeAssetClasses
-      .filter((asset) => asset.currency === "INR")
-      .some((asset) => !asset.complete);
-    return [{
-      ...source,
-      currency: "INR",
-      complete: !hasProjectedExceptions,
-      projected: hasProjectedExceptions,
-      opening: openingValue,
-      openingValue,
-      startValue: openingValue,
-      closing: totalValue,
-      closingValue: totalValue,
-      endValue: totalValue,
-      freshInfusions,
-      householdSpending: spending,
-      taxes,
-      otherInflows,
-      otherOutflows,
-      changeInValue: totalValue - openingValue - freshInfusions - otherInflows + spending + taxes + otherOutflows,
-      totalDelta: postBaselineDelta,
-      coveredOpening: openingValue,
-      coveredClosing: totalValue,
-      coveredNetChange: postBaselineDelta,
-      informationalPurchases,
-      informationalSales,
-      coveredInformationalPurchases: informationalPurchases,
-      coveredInformationalSales: informationalSales,
-    }];
-  })();
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
@@ -611,13 +387,9 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="flex w-full items-center gap-2 md:w-auto">
-          {asOfSelect}
           <Button
             variant="outline"
-            onClick={() => {
-              setReconciliationSelection(selection);
-              setShowReconciliation(true);
-            }}
+            onClick={() => setShowReconciliation(true)}
             className="shrink-0"
             data-testid="button-open-reconciliation"
           >
@@ -629,47 +401,14 @@ export default function Dashboard() {
       </div>
 
       <PriceFreshnessNotice freshness={data.priceFreshness} />
-      {(data.coverageIssues?.length || data.unavailableReasons?.length) ? (
-        <Card className="border-amber-500/30 bg-amber-500/5" data-testid="dashboard-as-of-coverage">
-          <CardContent className="flex gap-3 py-3 text-xs text-amber-800 dark:text-amber-300">
-            <CircleAlert className="size-4 shrink-0" />
-            <div>
-              <p className="font-semibold">Historical coverage as of {formatAssetDate(asOf)}</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                {[...(data.coverageIssues || []), ...(data.unavailableReasons || [])].map((issue: any, index: number) => (
-                  <li key={issue.id || index}>{typeof issue === "string" ? issue : issue.reason || issue.message || `${issue.assetClass || "Asset"} is unavailable`}</li>
-                ))}
-              </ul>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
 
       <Dialog open={showReconciliation} onOpenChange={setShowReconciliation}>
         <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-7xl overflow-y-auto p-0 sm:w-[calc(100vw-2rem)]">
           <DialogHeader className="border-b px-5 py-4 text-left">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <DialogTitle className="flex items-center gap-2">
-                  <Landmark className="size-4 text-primary" />
-                  Reconciliation
-                </DialogTitle>
-                <p className="mt-1 text-xs text-muted-foreground">Scope: {reconciliationScope.label}</p>
-              </div>
-              <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                Reconciliation scope
-                <Select value={reconciliationSelection} onValueChange={setReconciliationSelection}>
-                  <SelectTrigger className="h-9 w-full bg-background text-xs normal-case tracking-normal text-foreground sm:w-[260px]" data-testid="select-reconciliation-entity">
-                    <SelectValue placeholder="Choose a family or entity" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All entities</SelectItem>
-                    {groups.map(group => <SelectItem key={group.id} value={`group:${group.id}`}>{group.name}</SelectItem>)}
-                    {entities.map(entity => <SelectItem key={entity.id} value={`entity:${entity.id}`}>{entity.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </label>
-            </div>
+            <DialogTitle className="flex items-center gap-2">
+              <Landmark className="size-4 text-primary" />
+              Reconciliation
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 p-3 sm:p-5">
        <section className="rounded-xl border border-primary/20 bg-primary/[0.035] shadow-sm" data-testid="section-net-worth-bridge">
@@ -686,51 +425,33 @@ export default function Dashboard() {
               <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setBridgeSetupOpen(current => !current)} data-testid="button-open-bridge-setup">
                 <Banknote className="mr-2 size-3.5" />Complete bridge setup
               </Button>
-              <div className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                <span>From</span>
-                  <AssetDatePicker
+             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+               From
+                 <AssetDateInput
                    aria-label="Bridge start date"
                    value={draftRange.startDate}
                    onValueChange={(value) => setDraftRange(current => ({ ...current, startDate: value }))}
-                    maxDate={draftEndIso && draftEndIso <= isoToday() ? draftEndIso : isoToday()}
-                    align="start"
                    className="h-8 w-full bg-background text-xs sm:w-[142px]"
                  />
-              </div>
-              <div className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                <span>To</span>
-                  <AssetDatePicker
+             </label>
+             <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+               To
+                 <AssetDateInput
                    aria-label="Bridge end date"
                    value={draftRange.endDate}
                    onValueChange={(value) => setDraftRange(current => ({ ...current, endDate: value }))}
-                    minDate={draftStartIso || "1950-01-01"}
-                    maxDate={isoToday()}
-                    align="end"
                    className="h-8 w-full bg-background text-xs sm:w-[142px]"
                  />
-              </div>
+             </label>
               <Button size="sm" className="h-8" disabled={!!draftRangeError} onClick={() => {
-                 if (draftStartIso && draftEndIso) {
-                   setRange({ startDate: draftStartIso, endDate: draftEndIso });
-                   const url = new URL(window.location.href);
-                   url.searchParams.set("startDate", draftStartIso);
-                   url.searchParams.set("endDate", draftEndIso);
-                   window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
-                 }
+                if (draftStartIso && draftEndIso) setRange({ startDate: draftStartIso, endDate: draftEndIso });
               }} data-testid="button-apply-bridge-range">Reconcile</Button>
            </div>
          </div>
 
          {draftRangeError && <div className="mx-5 mt-3 flex items-center gap-2 text-xs text-destructive"><CircleAlert className="size-3.5" /> {draftRangeError}.</div>}
 
-           {isAuthorizedDisplayedValueBaseline && (
-             <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.045] px-3 py-2 text-xs">
-               <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
-                <span><strong>Dashboard reconciliation for {reconciliationScope.label}.</strong> The 31 August closing tallies to the scoped dashboard valued on 31 August. The current-value column separately shows today&apos;s scoped dashboard. The 25 August opening keeps dated evidence, carries only any uncovered balance unchanged, and separates recorded transactions from valuation gain/loss. Statements remain evidence or fallback; purchase dates and costs are unchanged.</span>
-             </div>
-           )}
-
-           {bridgeSetupOpen && bridgeQuery.data && (
+          {bridgeSetupOpen && bridgeQuery.data && (
             <section className="m-3 overflow-hidden rounded-xl border border-primary/20 bg-background sm:m-5" data-testid="section-bridge-setup">
               <div className="flex flex-col gap-2 border-b bg-primary/[0.035] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -741,20 +462,20 @@ export default function Dashboard() {
               </div>
               <div className="grid gap-3 p-4">
                 <div className="rounded-lg border p-3">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2">
                     <span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">1</span>
-                     <div className="flex-1"><p className="text-sm font-semibold">Bank balances</p><p className="text-[11px] text-muted-foreground">The latest explicit balance on or before {formatAssetDate(setupOpeningDate)} must be no more than 7 days old.</p></div>
+                    <div className="flex-1"><p className="text-sm font-semibold">Bank balances</p><p className="text-[11px] text-muted-foreground">A balance dated exactly on {formatAssetDate(setupOpeningDate)} completes an account.</p></div>
                     <Badge variant={missingBankAccounts.length ? "outline" : "secondary"}>{coveredBankAccounts.length}/{visibleBankAccounts.length} ready</Badge>
                   </div>
                   {bankSetupQuery.isLoading ? <Skeleton className="mt-3 h-20 w-full" /> : bankSetupQuery.isError ? (
                     <div className="mt-3 flex items-center justify-between rounded-lg border border-destructive/30 p-3 text-xs"><span>Bank setup could not be loaded.</span><Button size="sm" variant="outline" onClick={() => bankSetupQuery.refetch()}>Retry</Button></div>
                   ) : visibleBankAccounts.length === 0 ? (
-                    <div className="mt-3 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">No dedicated bank accounts are available in this entity view. {bankInputsAvailable ? <Link href="/bank-cash?upload=new" className="font-medium text-primary underline">Review a statement to add one.</Link> : "31 August balance entry opens on 31 August."}</div>
+                    <div className="mt-3 rounded-lg border border-dashed p-4 text-xs text-muted-foreground">No dedicated bank accounts are available in this entity view. {setupUploadsAvailable ? <Link href="/bank-cash?upload=new" className="font-medium text-primary underline">Review a statement to add one.</Link> : "Statement uploads open on 1 September."}</div>
                   ) : (
                     <div className="mt-3 space-y-2">
                       {missingBankAccounts.map(account => <div key={account.id} className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`bridge-bank-missing-${account.id}`}>
                         <div className="min-w-0"><p className="truncate text-xs font-semibold">{account.bankName} · {account.entityName || "Unassigned"}</p><p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{account.accountNumberMasked || account.crnMasked || "Account identifier not recorded"} · {account.currency}</p><p className="mt-1 text-[10px] text-amber-800">{account.boundaryBalance ? `Latest eligible balance is dated ${formatAssetDate(account.boundaryBalance.balanceDate)}.` : "No eligible balance exists."} Needed: {formatAssetDate(setupOpeningDate)}.</p></div>
-                        <div className="flex shrink-0 gap-2"><Link href={`/bank-cash?balance=${encodeURIComponent(account.id)}`}><Button size="sm" variant="outline">Weekly balance</Button></Link><Link href={`/bank-cash?upload=${encodeURIComponent(account.id)}`}><Button size="sm"><FileUp className="mr-1.5 size-3.5" />Upload statement</Button></Link></div>
+                        <div className="flex shrink-0 gap-2"><Button size="sm" variant="outline" disabled={!setupUploadsAvailable} title={!setupUploadsAvailable ? "Available from 1 September" : undefined} onClick={() => { setBankBalanceTarget(account); setBankBalanceForm({ amount: "", balanceDate: setupOpeningDate }); }}>Enter balance</Button><Link href={setupUploadsAvailable ? `/bank-cash?upload=${encodeURIComponent(account.id)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable}><FileUp className="mr-1.5 size-3.5" />Upload</Button></Link></div>
                       </div>)}
                       {coveredBankAccounts.length > 0 && <details className="rounded-lg border bg-muted/20 px-3 py-2">
                         <summary className="cursor-pointer text-xs font-medium text-emerald-700"><Check className="mr-1.5 inline size-3.5" />Already covered ({coveredBankAccounts.length})</summary>
@@ -764,8 +485,11 @@ export default function Dashboard() {
                   )}
                 </div>
                 <div className="rounded-lg border p-3" data-testid="section-pms-setup">
-                  <div className="flex items-center gap-2"><span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">2</span><div className="flex-1"><p className="text-sm font-semibold">Monthly PMS statements</p><p className="text-[11px] text-muted-foreground">Statements are maintained monthly on the PMS page. Reconciliation automatically uses the latest available statement on or before each boundary.</p></div></div>
-                  <Link href="/pms"><Button className="mt-3" size="sm" variant="outline"><FileUp className="mr-1.5 size-3.5" />Manage monthly statements</Button></Link>
+                  <div className="flex items-center gap-2"><span className="flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">2</span><div className="flex-1"><p className="text-sm font-semibold">Monthly PMS statements</p><p className="text-[11px] text-muted-foreground">Upload each mandate’s August closing statement for the {formatAssetDate(setupOpeningDate)} opening.</p></div><Badge variant={missingPms.length ? "outline" : "secondary"}>{coveredPms.length}/{visiblePms.length} ready</Badge></div>
+                  {pmsSetupQuery.isLoading ? <Skeleton className="mt-3 h-16 w-full" /> : visiblePms.length === 0 ? <p className="mt-3 text-xs text-muted-foreground">No PMS mandates are available in this entity view.</p> : <div className="mt-3 space-y-2">
+                    {missingPms.map(item => <div key={item.id} className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-xs font-semibold">{item.name} · {item.entityName || "Unassigned"}</p><p className="text-[10px] text-amber-800">{item.asOfDate ? `Latest statement: ${formatAssetDate(item.asOfDate)}` : "No statement recorded"} · Needed: {formatAssetDate(setupOpeningDate)}</p></div><Link href={setupUploadsAvailable ? `/pms/${encodeURIComponent(item.id)}?upload=1&asOfDate=${encodeURIComponent(setupOpeningDate)}` : "#"}><Button size="sm" disabled={!setupUploadsAvailable} title={!setupUploadsAvailable ? "Available from 1 September" : undefined}><FileUp className="mr-1.5 size-3.5" />Upload statement</Button></Link></div>)}
+                    {coveredPms.length > 0 && <details className="rounded-lg border bg-muted/20 px-3 py-2"><summary className="cursor-pointer text-xs font-medium text-emerald-700"><Check className="mr-1.5 inline size-3.5" />Already covered ({coveredPms.length})</summary><div className="mt-2 space-y-1">{coveredPms.map(item => <div key={item.id} className="flex justify-between text-[11px]"><span>{item.name}</span><span className="text-muted-foreground">{formatAssetDate(item.asOfDate!)}</span></div>)}</div></details>}
+                  </div>}
                 </div>
                 <aside className="flex flex-wrap gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground"><span className="font-semibold">Later:</span><span>Equity identity exceptions</span><span>·</span><span>LRS identifiers & currencies</span><span>·</span><span>Non-market valuations</span></aside>
               </div>
@@ -781,8 +505,7 @@ export default function Dashboard() {
            </div>
          ) : bridgeQuery.data ? (
            <>
-               {reconciliationCurrencyTotals.length > 0 ? reconciliationCurrencyTotals.map((total: any) => {
-                  const projected = total.projected === true;
+               {(bridgeQuery.data.currencyTotals || []).length > 0 ? (bridgeQuery.data.currencyTotals || []).map((total: any) => {
                  const reportedOpening = total.opening ?? total.openingValue ?? total.startValue ?? null;
                  const reportedFreshInfusions = total.freshInfusions ?? total.freshInfusion ?? null;
                  const reportedSpending = total.householdSpending ?? total.spending ?? null;
@@ -797,22 +520,22 @@ export default function Dashboard() {
                    && reportedOpening != null
                    && reportedClosing != null
                    && reportedChange != null;
-                   const opening = complete || projected ? reportedOpening : (total.coveredOpening ?? null);
+                  const opening = complete ? reportedOpening : (total.coveredOpening ?? null);
                   const freshInfusions = reportedFreshInfusions;
                   const spending = reportedSpending;
                   const taxes = reportedTaxes;
                   const otherInflows = reportedOtherInflows;
                   const otherOutflows = reportedOtherOutflows;
-                   const changeInValue = complete || projected ? reportedChange : (total.coveredNetChange ?? null);
-                   const closing = complete || projected ? reportedClosing : (total.coveredClosing ?? null);
-                   const purchases = complete || projected
+                  const changeInValue = complete ? reportedChange : (total.coveredNetChange ?? null);
+                  const closing = complete ? reportedClosing : (total.coveredClosing ?? null);
+                  const purchases = complete
                     ? (total.informationalPurchases ?? total.purchases ?? total.invested ?? null)
                     : (total.coveredInformationalPurchases ?? total.informationalPurchases ?? null);
-                   const sales = complete || projected
+                  const sales = complete
                     ? (total.informationalSales ?? total.salesRedemptions ?? total.sales ?? total.withdrawn ?? null)
                     : (total.coveredInformationalSales ?? total.informationalSales ?? null);
                  const cards: Array<[string, number | null, string]> = [
-                     [complete ? "Opening" : projected ? "Projected opening" : "Covered opening", opening, bridgeQuery.data.openingDate],
+                    [complete ? "Opening" : "Covered opening", opening, bridgeQuery.data.openingDate],
                    ["Fresh infusions", freshInfusions, "External capital"],
                  ];
                  if (otherInflows != null && Number(otherInflows) !== 0) cards.push(["Other inflows", otherInflows, "External flow"]);
@@ -822,11 +545,11 @@ export default function Dashboard() {
                  );
                  if (otherOutflows != null && Number(otherOutflows) !== 0) cards.push(["Other outflows", -Number(otherOutflows), "External flow"]);
                   cards.push(
-                     [complete ? "Change in value" : projected ? "Projected change in value" : "Covered net change", changeInValue, complete || projected ? "Valuation movement" : "Known holdings only"],
-                    [complete ? "Closing" : projected ? "Dated closing" : "Covered closing", closing, bridgeQuery.data.endDate],
+                    [complete ? "Change in value" : "Covered net change", changeInValue, complete ? "Valuation movement" : "Known holdings only"],
+                    [complete ? "Closing" : "Covered closing", closing, bridgeQuery.data.endDate],
                   );
                  return <div key={total.currency}>
-                  {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span>{projected ? <><strong>Projected reconciliation with review exceptions.</strong> The opening is shown by carrying only uncovered balances unchanged; recorded activity and residual valuation movement still reconcile to the live closing.</> : <><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</>}</span></div>}
+                 {!complete && <div className="flex items-center gap-2 border-y border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs text-amber-800"><CircleAlert className="size-3.5 shrink-0" /><span><strong>Unavailable / partial coverage.</strong> Opening, change in value, or closing valuation is incomplete; no aggregate reconciliation is reported for {total.currency}.</span></div>}
                  <div className={`grid gap-px border-y border-border bg-border sm:grid-cols-2 ${cards.length > 6 ? "xl:grid-cols-8" : "xl:grid-cols-6"}`}>
                    {cards.map(([label, value, note], index) => <div key={`${total.currency}-${String(label)}`} className={`bg-card px-4 py-4 ${label === "Closing" ? "xl:bg-primary/[0.055]" : ""}`}>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">{label} · {total.currency}</p>
@@ -834,7 +557,7 @@ export default function Dashboard() {
                     <p className="mt-1 text-[10px] text-muted-foreground">{typeof note === "string" && note.includes("-") ? formatAssetDate(note) : note}</p>
                   </div>)}
                 </div>
-                  <p className="px-5 py-2 text-[10px] text-muted-foreground">{complete || projected
+                  <p className="px-5 py-2 text-[10px] text-muted-foreground">{complete
                     ? `Opening + Fresh infusions${otherInflows != null && Number(otherInflows) !== 0 ? " + Other inflows" : ""} − Household spending − Taxes${otherOutflows != null && Number(otherOutflows) !== 0 ? " − Other outflows" : ""} + Change in value = Closing`
                     : "Covered figures include only holdings with valid boundary evidence. They are shown for inspection and are not a complete net-worth reconciliation."}</p>
                  <div className="flex flex-wrap gap-x-8 gap-y-2 border-b bg-muted/20 px-5 py-2.5 text-xs">
@@ -850,7 +573,7 @@ export default function Dashboard() {
                      <span>Asset class</span><span className="text-right">Opening</span><span className="text-right">Investment gain / loss</span><span className="text-right">Closing</span><span className="text-right">Current value</span><span />
                  </div>
                  <div className="space-y-1">
-                     {displayedBridgeAssetClasses.map((asset: BridgeClass) => {
+                    {bridgeAssetClasses.map((asset: BridgeClass) => {
                       const rowKey = `${asset.assetClass}-${asset.currency}`;
                       const open = !!expandedClasses[rowKey];
                        const displayedOpening = asset.knownOpening !== undefined ? asset.knownOpening : asset.startValue;
@@ -858,7 +581,7 @@ export default function Dashboard() {
                        const displayedRecordCount = asset.recordCount ?? (asset.investmentCount + asset.excludedCount);
                        return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
                           <button type="button" className="grid w-full grid-cols-[minmax(150px,1.5fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(82px,.7fr)_minmax(92px,.8fr)_20px] items-center gap-2 px-2 py-2.5 text-left" onClick={() => setExpandedClasses(current => ({ ...current, [rowKey]: !open }))} aria-expanded={open}>
-                           <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {displayedRecordCount} records{asset.complete ? "" : " · needs review"}</span>{asset.startValue != null && asset.endValue != null && asset.startValue !== asset.endValue ? <span className="block text-[10px] text-muted-foreground">Net change <SignedAmount value={asset.endValue - asset.startValue} currency={asset.currency} />{asset.invested ? <> · added <AmountWithTooltip value={asset.invested} currency={asset.currency} /></> : null}{asset.withdrawn ? <> · withdrawn <AmountWithTooltip value={asset.withdrawn} currency={asset.currency} /></> : null}</span> : null}{asset.varianceReason ? <span className="block text-[10px] text-primary">{asset.varianceReason}{asset.dashboardVariance != null && Math.abs(asset.dashboardVariance) > 0.5 ? <> Difference from dated evidence: <SignedAmount value={asset.dashboardVariance} currency="INR" /></> : null}</span> : null}</span>
+                          <span className="min-w-0"><span className="block truncate text-xs font-semibold">{asset.assetClass}</span><span className="block text-[10px] text-muted-foreground">{asset.currency} · {displayedRecordCount} records{asset.complete ? "" : " · needs review"}</span>{asset.startValue != null && asset.endValue != null && asset.startValue !== asset.endValue ? <span className="block text-[10px] text-muted-foreground">Net change <SignedAmount value={asset.endValue - asset.startValue} currency={asset.currency} />{asset.invested ? <> · added <AmountWithTooltip value={asset.invested} currency={asset.currency} /></> : null}{asset.withdrawn ? <> · withdrawn <AmountWithTooltip value={asset.withdrawn} currency={asset.currency} /></> : null}</span> : null}</span>
                            <span className="text-right text-xs font-mono">{displayedOpening == null ? "—" : <AmountWithTooltip value={displayedOpening} currency={asset.currency} />}</span>
                           <span className="text-right text-xs">{asset.gain == null ? "—" : <SignedAmount value={asset.gain} currency={asset.currency} />}</span>
                            <span className="text-right text-xs font-mono font-semibold">{displayedClosing == null ? "—" : <AmountWithTooltip value={displayedClosing} currency={asset.currency} />}</span>
@@ -876,9 +599,6 @@ export default function Dashboard() {
                                     setValuationForm({ valuationDate: "", amount: "", externalInflows: "0", externalOutflows: "0", evidenceReference: "" });
                                   }}>Add dated valuation</Button>
                                 : null}
-                              {detail.accountId && (detail.assetClassKey || asset.assetClassKey) === "BANK_CASH"
-                                ? <div className="mt-1 flex gap-2"><Link href={`/bank-cash?balance=${encodeURIComponent(detail.accountId)}`} className="text-[10px] font-medium text-primary underline">Enter weekly balance</Link><Link href={`/bank-cash?upload=${encodeURIComponent(detail.accountId)}`} className="text-[10px] font-medium text-primary underline">Upload statement</Link></div>
-                                : null}
                             </div>
                              <span className="self-center text-right text-[11px] font-mono">{detail.startValue == null ? "—" : <><AmountWithTooltip value={detail.startValue} currency={asset.currency} /><span className="block text-[8px] font-sans text-muted-foreground">{detail.startValuationDate ? formatAssetDate(detail.startValuationDate) : ""}</span></>}</span>
                             <span className="self-center text-right text-[11px]">{detail.gain == null ? "—" : <SignedAmount value={detail.gain} currency={asset.currency} />}</span>
@@ -889,7 +609,7 @@ export default function Dashboard() {
                      </div>;
                    })}
                  </div>
-                   {displayedBridgeAssetClasses.length === 0 && <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No valuations were available for this period. Try a wider date range.</div>}
+                  {bridgeAssetClasses.length === 0 && <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No valuations were available for this period. Try a wider date range.</div>}
                </div>
                <aside className="border-t border-border bg-muted/20 p-4 xl:border-l xl:border-t-0">
                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Reconciliation notes</p>
@@ -908,7 +628,7 @@ export default function Dashboard() {
         <ExternalCashEvents
           startDate={range.startDate}
           endDate={range.endDate}
-           entityIds={reconciliationScope.entityIds}
+          entityIds={entityIds}
           entities={entities}
         />
 
@@ -977,6 +697,7 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
 
+      {bankBalanceDialog}
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card data-testid="card-total-value" className="border-primary/20 bg-primary/5 cursor-pointer hover:bg-primary/10 transition-colors" onClick={() => setShowBreakup(true)}>
@@ -1182,19 +903,6 @@ export default function Dashboard() {
                 </div>
               </div>
             )}
-            {omittedAssetClasses.length > 0 && (
-              <div className="mb-4 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="dashboard-omitted-asset-classes">
-                <p className="font-semibold">Asset classes retained without a value</p>
-                <p className="mt-1">These classes have no eligible evidence on or before {formatAssetDate(asOf)} and are excluded from totals, not treated as zero.</p>
-                <ul className="mt-2 list-disc space-y-1 pl-4">
-                  {omittedAssetClasses.map((asset: any, index: number) => (
-                    <li key={asset.id || asset.name || asset.assetClass || index}>
-                      {asset.name || asset.assetClass}{asset.reason ? ` — ${asset.reason}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
             <div className="space-y-3">
               {portfolioData.map((p: any, i: number) => (
                 <div key={i} className="flex items-center justify-between py-2 border-b border-border last:border-0">
@@ -1204,18 +912,11 @@ export default function Dashboard() {
                       <p className="text-sm font-medium">{p.name}</p>
                       {p.date && <p className="text-xs text-muted-foreground">statement as of {p.date}</p>}
                       <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} />
-                      {(p.coverageStatus === "unavailable" || p.coverageStatus === "stale" || p.unavailableReason) && (
-                        <p className="mt-0.5 max-w-sm text-[10px] text-amber-700 dark:text-amber-300">
-                          {p.coverageStatus === "stale" ? "Stale evidence: " : "Unavailable: "}
-                          {p.unavailableReason || `No eligible evidence on or before ${formatAssetDate(asOf)}`}
-                        </p>
-                      )}
                     </div>
                   </div>
                   <div className="text-right" data-private>
                     <p className="text-sm font-mono font-medium">
-                      {p.coverageStatus === "unavailable" || p.value == null ? "Unavailable" :
-                      p.currency !== "INR" ? (
+                      {p.currency !== "INR" ? (
                         <>
                           <AmountWithTooltip value={p.value} currency={p.currency as CurrencyCode} />
                           <span className="text-xs text-muted-foreground ml-1">(<AmountWithTooltip value={p.valueInr} />)</span>
@@ -1225,9 +926,9 @@ export default function Dashboard() {
                     {p.currency !== "INR" && p.fxRate > 1 && (
                       <p className="text-[10px] text-muted-foreground font-mono">1 {p.currency} = ₹{p.fxRate.toFixed(2)}</p>
                     )}
-                    {p.valueInr != null && <p className="text-xs text-muted-foreground font-mono">
+                    <p className="text-xs text-muted-foreground font-mono">
                       {((p.valueInr / (data.totalValue || 1)) * 100).toFixed(2)}%
-                    </p>}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -1241,9 +942,7 @@ export default function Dashboard() {
             <CardDescription>Portfolio allocation by sector</CardDescription>
           </CardHeader>
           <CardContent>
-            {!classificationHistoricallyBounded ? (
-              <p className="text-sm text-muted-foreground text-center py-8" data-testid="historical-classification-unavailable">{classificationUnavailableMessage}</p>
-            ) : classLoading ? (
+            {classLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Skeleton className="h-[200px] w-[200px] rounded-full" />
               </div>
@@ -1370,9 +1069,7 @@ export default function Dashboard() {
             <CardDescription>Portfolio allocation by market capitalization</CardDescription>
           </CardHeader>
           <CardContent>
-            {!classificationHistoricallyBounded ? (
-              <p className="text-sm text-muted-foreground text-center py-8" data-testid="historical-classification-unavailable">{classificationUnavailableMessage}</p>
-            ) : classLoading ? (
+            {classLoading ? (
               <div className="flex items-center justify-center py-12">
                 <Skeleton className="h-[200px] w-[200px] rounded-full" />
               </div>

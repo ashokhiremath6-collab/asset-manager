@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Plus, Briefcase, ArrowRight, Search, ChevronUp, ChevronDown, IndianRupee, Pencil,
-  FileSpreadsheet, Loader2, Upload, List, LayoutGrid, CheckCircle2, AlertTriangle,
+  FileSpreadsheet, Loader2, Upload, List, LayoutGrid,
 } from "lucide-react";
 import { DeleteActionMenu } from "@/components/ActionsMenu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -24,7 +24,6 @@ import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldi
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { assetDateInputValue, assetDateToIso, formatAssetDate } from "@shared/asset-date";
 import { PmsCapitalFlowsReview, type ExtractedCapitalFlow } from "@/components/PmsCapitalFlowsReview";
-import { AssetDateInput } from "@/components/AssetDateInput";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface PmsItem {
@@ -44,13 +43,6 @@ interface PmsItem {
   gainValue: number | null;
   gainPct: number | null;
   purchaseDate: string | null;
-  evidenceStatus: {
-    status: "RECONCILED" | "DISCREPANCIES" | "EVIDENCE_NEEDED";
-    boundaryDate: string;
-    evidenceDate: string | null;
-    ageDays: number | null;
-    reason: string;
-  };
 }
 
 type SortKey = "name" | "entityName" | "manager" | "latestValue" | "holdingsCount" | "irr" | "asOfDate";
@@ -64,55 +56,10 @@ function fmtValue(val: number, currency = "INR") {
   return `${sym}${val.toLocaleString("en-IN")}`;
 }
 
-function evidenceLabel(pms: PmsItem) {
-  if (pms.evidenceStatus.status === "RECONCILED") {
-    return `Reconciled · statement ${formatAssetDate(pms.evidenceStatus.evidenceDate)}`;
-  }
-  return pms.evidenceStatus.status === "DISCREPANCIES" ? "Discrepancy" : "Evidence needed";
-}
-
-function EvidenceBadge({ pms }: { pms: PmsItem }) {
-  const status = pms.evidenceStatus;
-  return (
-    <Badge
-      variant={status.status === "DISCREPANCIES" ? "destructive" : "outline"}
-      className={cn(
-        "whitespace-nowrap text-[10px] font-medium",
-        status.status === "RECONCILED" && "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-        status.status === "EVIDENCE_NEEDED" && "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
-      )}
-      title={status.reason}
-      data-testid={`status-pms-evidence-${pms.id}`}
-    >
-      {status.status === "RECONCILED"
-        ? <CheckCircle2 className="mr-1 size-3" />
-        : <AlertTriangle className="mr-1 size-3" />}
-      {evidenceLabel(pms)}
-    </Badge>
-  );
-}
-
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function PMS() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [asOf, setAsOf] = useState(() =>
-    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10)
-  );
-  const [asOfInput, setAsOfInput] = useState(() => formatAssetDate(
-    new URLSearchParams(window.location.search).get("asOf") || new Date().toISOString().slice(0, 10),
-  ));
-  const setAsOfDate = (value: string) => {
-    setAsOf(value);
-    const url = new URL(window.location.href);
-    url.searchParams.set("asOf", value);
-    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
-  };
-  const detailHref = (id: string) => {
-    const query = new URLSearchParams(window.location.search);
-    query.set("asOf", asOf);
-    return `/pms/${id}?${query.toString()}`;
-  };
 
   // Filters
   const [entityFilter, setEntityFilter] = useState<string>("all");
@@ -220,8 +167,8 @@ export default function PMS() {
 
   // Data
   const { data: pmsList, isLoading } = useQuery<PmsItem[]>({
-    queryKey: ["pms-list", asOf],
-    queryFn: () => api.getPmsList(asOf),
+    queryKey: ["pms-list"],
+    queryFn: () => fetch("/api/portfolios/pms-list").then(r => r.json()),
     staleTime: 60000,
   });
 
@@ -239,7 +186,7 @@ export default function PMS() {
   const entityOptions = useMemo(() => {
     // Only offer entities visible under the sidebar (master) filter — offering
     // an excluded entity's chip just yields a confusing empty result list.
-    const names = Array.from(new Set(globalBase.map(p => p.entityName).filter(Boolean))) as string[];
+    const names = [...new Set(globalBase.map(p => p.entityName).filter(Boolean))] as string[];
     return names.sort();
   }, [pmsList, globalEntityFilter]);
 
@@ -251,7 +198,7 @@ export default function PMS() {
 
   // Unique fund/manager names for fund filter
   const fundOptions = useMemo(() => {
-    const names = Array.from(new Set((pmsList || []).map(p => p.manager).filter(Boolean))) as string[];
+    const names = [...new Set((pmsList || []).map(p => p.manager).filter(Boolean))] as string[];
     return names.sort();
   }, [pmsList]);
 
@@ -357,21 +304,6 @@ export default function PMS() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-        <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          As of
-          <AssetDateInput
-            value={asOfInput}
-            onValueChange={setAsOfInput}
-            onBlur={() => {
-              const iso = assetDateToIso(asOfInput);
-              const today = new Date().toISOString().slice(0, 10);
-              if (iso && iso <= today) setAsOfDate(iso);
-              else setAsOfInput(formatAssetDate(asOf));
-            }}
-            className="h-9 w-[130px] text-foreground"
-            data-testid="input-pms-as-of"
-          />
-        </label>
         <input ref={excelInputRef} type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" className="hidden" onChange={handleWrFile} data-testid="input-import-pms-excel" />
         <Button variant="outline" onClick={() => excelInputRef.current?.click()} disabled={uploading} data-testid="button-import-pms">
           {uploading ? <><Loader2 className="size-4 mr-2 animate-spin" /> Parsing…</> : <><FileSpreadsheet className="size-4 mr-2" /> Import Excel/PDF</>}
@@ -466,20 +398,6 @@ export default function PMS() {
         </Dialog>
         </div>
       </div>
-
-      <Card className="border-primary/20 bg-primary/[0.035]" data-testid="section-pms-monthly-evidence">
-        <CardContent className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold">Monthly statement evidence</p>
-            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">
-              Upload each mandate's monthly statement from its row. Reconciliation is read-only and uses the latest explicit
-              statement on or before the boundary, allowing the existing 60-day reporting lag. Earlier reconciled statements
-              remain the protected baseline; missing or conflicting evidence is reported rather than estimated.
-            </p>
-          </div>
-          <Badge variant="outline" className="w-fit shrink-0">Upload from mandate row</Badge>
-        </CardContent>
-      </Card>
 
       {/* Summary stats */}
       {!isLoading && (pmsList?.length ?? 0) > 0 && (
@@ -625,7 +543,7 @@ export default function PMS() {
               rows={filtered.map((pms): ChevronRow => ({
                 id: pms.id,
                 name: pms.name,
-                subLabel: `${pms.entityName || "Unassigned"} · ${evidenceLabel(pms)}`,
+                subLabel: pms.entityName || null,
                 groupId: pms.entityName || "Unassigned",
                 groupLabel: pms.entityName || "Unassigned",
                 irr: pms.irr ?? null,
@@ -640,13 +558,7 @@ export default function PMS() {
                 gainPct: pms.gainPct ?? null,
                 currency: pms.currency,
                 entityName: pms.entityName || null,
-                extraFields: {
-                  "Evidence status": evidenceLabel(pms),
-                  "Evidence boundary": formatAssetDate(pms.evidenceStatus.boundaryDate),
-                  "Evidence note": pms.evidenceStatus.reason,
-                },
-                rowActions: [{ label: "Upload statement", onClick: () => setStatementPms(pms) }],
-                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = detailHref(pms.id); } }],
+                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${pms.id}`; } }],
               }))}
               editNotice="PMS values are statement-derived. Open the fund page to correct the underlying statement or contribution history; this consolidated row is read-only."
               purchaseDateLabel="Date of Inception"
@@ -668,7 +580,6 @@ export default function PMS() {
                     <SortTh label="Holdings" k="holdingsCount" right />
                     <SortTh label="XIRR" k="irr" right />
                     <SortTh label="As of Date" k="asOfDate" right />
-                    <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">Evidence</th>
                     <th className="w-10" />
                   </tr>
                 </thead>
@@ -678,7 +589,7 @@ export default function PMS() {
                       key={pms.id}
                       className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors group cursor-pointer"
                       data-testid={`row-pms-${pms.id}`}
-                      onClick={() => window.location.href = detailHref(pms.id)}
+                      onClick={() => window.location.href = `/pms/${pms.id}`}
                     >
                       {/* Fund name */}
                       <td className="px-4 py-3">
@@ -740,10 +651,6 @@ export default function PMS() {
                         {formatAssetDate(pms.asOfDate)}
                       </td>
 
-                      <td className="px-4 py-3">
-                        <EvidenceBadge pms={pms} />
-                      </td>
-
                       {/* Actions */}
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
@@ -751,11 +658,11 @@ export default function PMS() {
                             onClick={e => { e.stopPropagation(); setStatementPms(pms); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
                             data-testid={`button-import-statement-pms-${pms.id}`}
-                            title="Upload monthly statement"
+                            title="Import statement"
                           >
                             <Upload className="size-3.5" />
                           </button>
-                          <Link href={detailHref(pms.id)}>
+                          <Link href={`/pms/${pms.id}`}>
                             <button
                               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 transition-colors whitespace-nowrap"
                               data-testid={`button-view-pms-${pms.id}`}

@@ -203,8 +203,6 @@ export type AssetValuationInput = {
 };
 
 export const api = {
-  getDirectEquityReconciliation: (portfolioId: string, checkpointSnapshotId?: string | null) =>
-    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/direct-equity-reconciliation${checkpointSnapshotId ? `?checkpointSnapshotId=${encodeURIComponent(checkpointSnapshotId)}` : ""}`),
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
   getBankBridgeSetup: (openingDate: string) =>
@@ -235,15 +233,8 @@ export const api = {
     fetchAPI("/bank-cash/statement/confirm", { method: "POST", body: JSON.stringify(data) }),
 
   // Dashboard
-  getDashboard: (...args: any[]) => {
-    const [entityIds, includeUnassigned, asOf] = args as [string[] | null | undefined, boolean | undefined, string | null | undefined];
-    const query = new URLSearchParams();
-    if (entityIds?.length) query.set("entityIds", entityIds.join(","));
-    if (includeUnassigned) query.set("includeUnassigned", "1");
-    if (asOf) query.set("asOf", asOf);
-    const qs = query.toString();
-    return fetchAPI(`/dashboard${qs ? `?${qs}` : ""}`);
-  },
+  getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+    fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getDashboardBridge: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
     const query = new URLSearchParams({ startDate, endDate });
     if (entityIds && entityIds.length) query.set("entityIds", entityIds.join(","));
@@ -326,8 +317,7 @@ export const api = {
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
   getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
-  getPmsList: (asOf?: string | null) =>
-    fetchAPI(`/portfolios/pms-list${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`),
+  getPmsList: () => fetchAPI("/portfolios/pms-list"),
   uploadPmsWealthRegister: async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -533,9 +523,9 @@ export const api = {
     return res.json();
   },
 
-  getPmsStatements: (portfolioId: string, asOf?: string | null) =>
-    fetchAPI(`/pms/${portfolioId}/statements${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`),
-  addPmsCorpus: (portfolioId: string, data: { date: string; amount: number; type?: "CONTRIBUTION"; description?: string | null }) =>
+  getPmsStatements: (portfolioId: string) =>
+    fetchAPI(`/pms/${portfolioId}/statements`),
+  addPmsCorpus: (portfolioId: string, data: { date: string; amount: number; description?: string | null }) =>
     fetchAPI(`/pms/${portfolioId}/corpus`, { method: "POST", body: JSON.stringify(data) }),
 
   updateHolding: (id: string, data: any) =>
@@ -645,15 +635,8 @@ export const api = {
 
   // Themes
   getSnapshotClassification: (snapshotId: string) => fetchAPI(`/snapshots/${snapshotId}/classification`),
-  getDashboardClassification: (...args: any[]) => {
-    const [entityIds, includeUnassigned, asOf] = args as [string[] | null | undefined, boolean | undefined, string | null | undefined];
-    const query = new URLSearchParams();
-    if (entityIds?.length) query.set("entityIds", entityIds.join(","));
-    if (includeUnassigned) query.set("includeUnassigned", "1");
-    if (asOf) query.set("asOf", asOf);
-    const qs = query.toString();
-    return fetchAPI(`/dashboard/classification${qs ? `?${qs}` : ""}`);
-  },
+  getDashboardClassification: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
+    fetchAPI(`/dashboard/classification${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
 
   getThemes: () => fetchAPI("/themes"),
   getTheme: (id: string) => fetchAPI(`/themes/${id}`),
@@ -828,18 +811,16 @@ export const api = {
   compareMfSnapshots: (id1: string, id2: string) =>
     fetchAPI(`/mf-snapshots/compare/${id1}/${id2}`),
 
-  getPmsCashFlows: (portfolioId: string, asOf?: string | null) =>
-    fetchAPI(`/portfolios/${portfolioId}/cash-flows${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`),
+  getPmsCashFlows: (portfolioId: string) =>
+    fetchAPI(`/portfolios/${portfolioId}/cash-flows`),
   createPmsCashFlow: (portfolioId: string, data: any) =>
     fetchAPI(`/portfolios/${portfolioId}/cash-flows`, { method: "POST", body: JSON.stringify(data) }),
-  correctPmsCashFlow: (id: string, data: any) =>
-    fetchAPI(`/cash-flows/${encodeURIComponent(id)}/corrections`, { method: "POST", body: JSON.stringify(data) }),
-  reversePmsCashFlow: (id: string, notes?: string | null) =>
-    fetchAPI(`/cash-flows/${encodeURIComponent(id)}/reversals`, { method: "POST", body: JSON.stringify({ notes: notes || null }) }),
-  getPmsTimeline: (portfolioId: string, asOf: string) =>
-    fetchAPI(`/portfolios/${encodeURIComponent(portfolioId)}/pms-timeline?asOf=${encodeURIComponent(asOf)}`),
-  getPmsRealIRR: (portfolioId: string, asOf?: string | null) =>
-    fetchAPI(`/portfolios/${portfolioId}/real-irr${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`),
+  updatePmsCashFlow: (id: string, data: any) =>
+    fetchAPI(`/cash-flows/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deletePmsCashFlow: (id: string) =>
+    fetchAPI(`/cash-flows/${id}`, { method: "DELETE" }),
+  getPmsRealIRR: (portfolioId: string) =>
+    fetchAPI(`/portfolios/${portfolioId}/real-irr`),
   getPmsIndustrySchemes: () =>
     fetchAPI("/pms-industry-schemes"),
   getPeIndustryFunds: () =>

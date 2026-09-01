@@ -17,9 +17,8 @@ export type IdentityCandidate = {
   ticker: string | null;
   schemeCode: string | null;
   exchange: string | null;
-  evidenceKind: "STATEMENT" | "TRADE" | "PUBLIC_REFERENCE";
+  evidenceKind: "STATEMENT" | "TRADE";
   evidenceId: string;
-  publicEvidence?: Record<string, unknown>;
 };
 
 type IdentityTradeEvidence = {
@@ -188,10 +187,6 @@ export async function persistExactIdentityCandidates(
     const status = identities.size === 1 ? "CONFIRMED" : "AMBIGUOUS";
     const resolved = status === "CONFIRMED" ? Array.from(identities.values())[0] : null;
     const representative = rows[0];
-    const resolvedFromPublicReference = resolved?.evidenceKind === "PUBLIC_REFERENCE";
-    const preservesMatchingPublicEvidence = !!current
-      && currentIdentity === (resolved ? canonicalKey(resolved) : null)
-      && (current.evidenceMetadata as Record<string, unknown> | null)?.exactPublicEvidence === true;
     const values = {
       tenantId,
       assetClass: representative.assetClass,
@@ -206,17 +201,7 @@ export async function persistExactIdentityCandidates(
       status,
       resolutionSource: "AUTO_EXACT",
       evidenceMetadata: {
-        ...((current?.evidenceMetadata as Record<string, unknown> | null) || {}),
         exactIdentityCount: identities.size,
-        exactPublicEvidence: status === "CONFIRMED"
-          && (resolvedFromPublicReference || preservesMatchingPublicEvidence),
-        ...(resolvedFromPublicReference ? {
-          instrumentKind: "LISTED_SECURITY",
-          provider: "YAHOO",
-          securityType: "ORDINARY_SHARE",
-          nativeCurrency: representative.currency,
-          publicReference: resolved.publicEvidence || null,
-        } : {}),
         evidence: [
           ...((current?.evidenceMetadata as any)?.evidence || []),
           ...rows.map((row) => ({

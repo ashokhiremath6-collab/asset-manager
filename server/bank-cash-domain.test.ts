@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   bankParseSessionBelongsTo,
   bankBalancesOnOrBefore,
-  bankBoundaryEvidence,
   findExactBankAccountCandidate,
   latestBankBalancesByAccount,
 } from "./bank-cash-domain";
@@ -45,31 +44,6 @@ test("bank opening coverage ignores balances after the requested boundary", () =
   ], "2026-08-28");
   assert.equal((balances.get("account-a") as any).id, "opening");
   assert.equal((balances.get("account-b") as any).id, "old");
-});
-
-test("bank boundary evidence uses the latest explicit date and a seven-day freshness window", () => {
-  const balances = [
-    { id: "old-inserted-late", accountId: "account-a", balanceDate: "2026-08-10", createdAt: "2026-09-01T12:00:00Z" },
-    { id: "latest-explicit", accountId: "account-a", balanceDate: "2026-08-24", createdAt: "2026-08-24T12:00:00Z" },
-    { id: "after-boundary", accountId: "account-a", balanceDate: "2026-09-01", createdAt: "2026-09-01T12:00:00Z" },
-  ];
-  const fresh = bankBoundaryEvidence(balances, "account-a", "2026-08-31");
-  assert.equal((fresh.balance as any).id, "latest-explicit");
-  assert.equal(fresh.ageDays, 7);
-  assert.equal(fresh.status, "fresh");
-  assert.equal(bankBoundaryEvidence(balances, "account-a", "2026-09-01").status, "fresh");
-  assert.equal(bankBoundaryEvidence(balances, "account-a", "2026-09-08").status, "fresh");
-});
-
-test("bank boundary evidence clearly distinguishes stale and missing evidence", () => {
-  const balances = [
-    { accountId: "account-a", balanceDate: "2026-08-23", createdAt: "2026-08-31T23:59:59Z" },
-  ];
-  const stale = bankBoundaryEvidence(balances, "account-a", "2026-08-31");
-  assert.equal(stale.status, "stale");
-  assert.equal(stale.ageDays, 8);
-  assert.equal(bankBoundaryEvidence(balances, "account-b", "2026-08-31").status, "missing");
-  assert.throws(() => bankBoundaryEvidence(balances, "account-a", "not-a-date"), /valid boundary/);
 });
 
 test("parse sessions are bound to both tenant and user and expire", () => {

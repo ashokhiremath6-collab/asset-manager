@@ -35,15 +35,15 @@ test("date inputs format known values but preserve partial invalid text", () => 
   assert.equal(assetDateInputValue(""), "");
 });
 
-test("reconciliation dates use bounded calendar pickers", () => {
+test("reconciliation dates preserve raw text while editing and normalize at blur", () => {
   const source = readFileSync("client/src/pages/Dashboard.tsx", "utf8");
   assert.match(
     source,
-    /<AssetDatePicker[\s\S]{0,160}aria-label="Bridge start date"[\s\S]{0,160}value=\{draftRange\.startDate\}/,
+    /<AssetDateInput[\s\S]{0,160}aria-label="Bridge start date"[\s\S]{0,160}value=\{draftRange\.startDate\}/,
   );
   assert.match(
     source,
-    /<AssetDatePicker[\s\S]{0,160}aria-label="Bridge end date"[\s\S]{0,160}value=\{draftRange\.endDate\}/,
+    /<AssetDateInput[\s\S]{0,160}aria-label="Bridge end date"[\s\S]{0,160}value=\{draftRange\.endDate\}/,
   );
   assert.equal(assetDateToIso("27-08-26"), "2026-08-27");
 });

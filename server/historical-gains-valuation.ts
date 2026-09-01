@@ -3,8 +3,7 @@ import { fetchNavHistory, getAmfiNavByIsin } from "./mf-data";
 import { toYahooTicker } from "./financial-data";
 import { db } from "./db";
 import { instrumentPriceObservations } from "@shared/schema";
-import type { InstrumentIdentityResolution } from "@shared/schema";
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import {
   addDaysIso,
   parseSnapshotAsOf,
@@ -30,7 +29,6 @@ export interface GainsSnapshot extends SnapshotLike {
 
 export interface GainsHolding {
   entityId?: string | null;
-  accountId?: string | null;
   companyName: string;
   ticker?: string | null;
   isin?: string | null;
@@ -126,25 +124,8 @@ type MutableCurrencyTotal = Omit<BoundaryCurrencyTotal, "gain" | "cost" | "value
 const priceCache = new Map<string, HistoricalHoldingValue | null>();
 const schemeCodeCache = new Map<string, string | null>();
 
-export function expectedMarketDateOnOrBefore(boundaryDate: string): string {
-  let expected = boundaryDate;
-  for (let attempts = 0; attempts < 2; attempts++) {
-    const day = new Date(`${expected}T12:00:00Z`).getUTCDay();
-    if (day !== 0 && day !== 6) return expected;
-    expected = addDaysIso(expected, -1);
-  }
-  return expected;
-}
-
-export function historicalObservationNeedsRefresh(
-  observationDate: string,
-  boundaryDate: string,
-): boolean {
-  return observationDate < expectedMarketDateOnOrBefore(boundaryDate);
-}
-
 async function storedUnitPrice(
-  provider: "YAHOO" | "AMFI" | "FT_FUNDS",
+  provider: "YAHOO" | "AMFI",
   providerInstrumentKey: string,
   expectedCurrency: string,
   boundaryDate: string,
@@ -154,6 +135,7 @@ async function storedUnitPrice(
     eq(instrumentPriceObservations.providerInstrumentKey, providerInstrumentKey),
     eq(instrumentPriceObservations.currency, expectedCurrency),
     lte(instrumentPriceObservations.observationDate, boundaryDate),
+    gte(instrumentPriceObservations.observationDate, addDaysIso(boundaryDate, -7)),
   )).orderBy(desc(instrumentPriceObservations.observationDate)).limit(1);
   if (!row) return null;
   return {
@@ -163,40 +145,6 @@ async function storedUnitPrice(
   };
 }
 
-async function storedFxRate(
-  fromCurrency: string,
-  toCurrency: string,
-  boundaryDate: string,
-): Promise<number | null> {
-  const from = fromCurrency.toUpperCase();
-  const to = toCurrency.toUpperCase();
-  if (from === to) return 1;
-  const direct = await storedUnitPrice("YAHOO", `${from}${to}=X`, to, boundaryDate).catch(() => null);
-  if (direct?.marketValue && direct.marketValue > 0) return direct.marketValue;
-  const inverse = await storedUnitPrice("YAHOO", `${to}${from}=X`, from, boundaryDate).catch(() => null);
-  if (inverse?.marketValue && inverse.marketValue > 0) return 1 / inverse.marketValue;
-  if (from !== "INR" && to !== "INR") {
-    const [fromInr, toInr] = await Promise.all([
-      storedFxRate(from, "INR", boundaryDate),
-      storedFxRate(to, "INR", boundaryDate),
-    ]);
-    if (fromInr && toInr) return fromInr / toInr;
-  }
-  return null;
-}
-
-/**
- * Resolve only persisted FX evidence dated on or before the requested boundary.
- * This is intentionally separate from the live FX cache so historical callers
- * cannot accidentally translate an old holding with today's exchange rate.
- */
-export async function historicalFxRate(
-  fromCurrency: string,
-  toCurrency: string,
-  boundaryDate: string,
-): Promise<number | null> {
-  return storedFxRate(fromCurrency, toCurrency, boundaryDate);
-}
 async function persistAcceptedUnitPrice(input: {
   provider: "YAHOO" | "AMFI";
   providerInstrumentKey: string;
@@ -282,12 +230,6 @@ function quoteDateIso(value: unknown): string | null {
   return date.toISOString().slice(0, 10);
 }
 
-export function historicalQuotePrice(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  const price = Number(value);
-  return Number.isFinite(price) && price > 0 ? price : null;
-}
-
 /**
  * Order Yahoo search hits for an ISIN lookup: NSE first, then BSE, then the
  * rest. Yahoo search is not identifier-authoritative (hits do not echo the
@@ -367,18 +309,14 @@ async function stockValueOnDate(
       continue;
     }
     const stored = await storedUnitPrice("YAHOO", symbol, expectedCurrency, boundaryDate).catch(() => null);
-    if (stored && !historicalObservationNeedsRefresh(stored.priceDate, boundaryDate)) {
+    if (stored) {
       priceCache.set(key, stored);
       return { ...stored, marketValue: stored.marketValue * holding.quantity };
     }
     try {
       const result: any = await Promise.race([
         yahooFinance.chart(symbol, {
-          // Use a broad lookback so a suspended/illiquid listing can still use
-          // the latest real close on or before the boundary. Historical
-          // eligibility is bounded by date, not by an arbitrary freshness
-          // cutoff; staleness is reported separately to the caller.
-          period1: new Date(`${addDaysIso(boundaryDate, -45)}T00:00:00Z`),
+          period1: new Date(`${addDaysIso(boundaryDate, -10)}T00:00:00Z`),
           period2: new Date(`${addDaysIso(boundaryDate, 1)}T00:00:00Z`),
           interval: "1d",
         } as any, { validateResult: false } as any),
@@ -391,25 +329,18 @@ async function stockValueOnDate(
       const candidatesOnOrBefore = (result?.quotes || [])
         .map((quote: any) => ({
           date: quoteDateIso(quote?.date),
-          price: historicalQuotePrice(quote?.close ?? quote?.adjclose),
+          price: Number(quote?.close ?? quote?.adjclose),
         }))
         .filter((quote: any) =>
           quote.date &&
           quote.date <= boundaryDate &&
-          quote.price != null)
+          Number.isFinite(quote.price) &&
+          quote.price >= 0)
         .sort((a: any, b: any) => b.date.localeCompare(a.date));
       const quote = candidatesOnOrBefore[0];
-      if (!quote) {
-        if (stored) {
-          priceCache.set(key, stored);
-          return { ...stored, marketValue: stored.marketValue * holding.quantity };
-        }
+      if (!quote || quote.date < addDaysIso(boundaryDate, -7)) {
         priceCache.set(key, null);
         continue;
-      }
-      if (stored && stored.priceDate > quote.date) {
-        priceCache.set(key, stored);
-        return { ...stored, marketValue: stored.marketValue * holding.quantity };
       }
       const unitValue: HistoricalHoldingValue = {
         marketValue: quote.price,
@@ -433,10 +364,6 @@ async function stockValueOnDate(
     } catch {
       // Transient fetch failure — do not cache as "no price"; a later call
       // (or the next boundary) may succeed.
-      if (stored) {
-        priceCache.set(key, stored);
-        return { ...stored, marketValue: stored.marketValue * holding.quantity };
-      }
     }
   }
 
@@ -517,7 +444,7 @@ async function mutualFundValueOnDate(
     return cached ? { ...cached, marketValue: cached.marketValue * holding.quantity } : null;
   }
   const stored = await storedUnitPrice("AMFI", schemeCode, "INR", boundaryDate).catch(() => null);
-  if (stored && !historicalObservationNeedsRefresh(stored.priceDate, boundaryDate)) {
+  if (stored) {
     priceCache.set(key, stored);
     return { ...stored, marketValue: stored.marketValue * holding.quantity };
   }
@@ -536,17 +463,9 @@ async function mutualFundValueOnDate(
     .sort((a: any, b: any) => b.date.localeCompare(a.date))[0] as
       { date: string; nav: number } | undefined;
 
-  if (!match) {
-    if (stored) {
-      priceCache.set(key, stored);
-      return { ...stored, marketValue: stored.marketValue * holding.quantity };
-    }
+  if (!match || match.date < addDaysIso(boundaryDate, -7)) {
     priceCache.set(key, null);
     return null;
-  }
-  if (stored && stored.priceDate > match.date) {
-    priceCache.set(key, stored);
-    return { ...stored, marketValue: stored.marketValue * holding.quantity };
   }
   const unitValue: HistoricalHoldingValue = {
     marketValue: match.nav,
@@ -905,41 +824,5 @@ export async function buildBoundaryValuation(options: {
     warnings: Array.from(warnings),
     complete: Object.values(totals).length > 0 &&
       Object.values(totals).every((total) => total.complete),
-  };
-}
-
-/**
- * Values a safely resolved LRS holding using only persisted dated observations.
- * The mapping resolver is intentionally kept outside this function so account
- * scope, classifier eligibility, and exact-public provenance remain centralized
- * in the live LRS pricing resolvers.
- */
-export async function historicalResolvedLrsHoldingValue(
-  portfolio: GainsPortfolio,
-  holding: GainsHolding,
-  mapping: InstrumentIdentityResolution,
-  boundaryDate: string,
-): Promise<HistoricalHoldingValue | null> {
-  if (!(holding.quantity > 0)) return null;
-  const metadata = mapping.evidenceMetadata as Record<string, unknown> | null;
-  const provider = String(metadata?.provider || "");
-  const providerInstrumentKey = String(metadata?.providerInstrumentKey || mapping.ticker || "").trim();
-  const nativeCurrency = String(metadata?.nativeCurrency || "").toUpperCase();
-  const targetCurrency = currencyOf(portfolio, holding);
-  if (
-    !["YAHOO", "FT_FUNDS"].includes(provider)
-    || !providerInstrumentKey
-    || !/^[A-Z]{3}$/.test(nativeCurrency)
-  ) return null;
-  const [unitPrice, fxRate] = await Promise.all([
-    storedUnitPrice(provider as "YAHOO" | "FT_FUNDS", providerInstrumentKey, nativeCurrency, boundaryDate)
-      .catch(() => null),
-    storedFxRate(nativeCurrency, targetCurrency, boundaryDate),
-  ]);
-  if (!unitPrice || fxRate == null || !(fxRate > 0)) return null;
-  return {
-    marketValue: unitPrice.marketValue * holding.quantity * fxRate,
-    priceDate: unitPrice.priceDate,
-    source: unitPrice.source,
   };
 }

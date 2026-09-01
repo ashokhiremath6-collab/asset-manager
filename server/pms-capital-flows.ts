@@ -7,7 +7,7 @@
 
 import { normalizeDateToIso } from "./xirr";
 
-export const CAPITAL_FLOW_TYPES = ["CONTRIBUTION", "WITHDRAWAL", "CAPITAL_DISTRIBUTION"] as const;
+export const CAPITAL_FLOW_TYPES = ["INVESTMENT", "WITHDRAWAL", "DISTRIBUTION"] as const;
 export type CapitalFlowType = (typeof CAPITAL_FLOW_TYPES)[number];
 
 export interface ExtractedCapitalFlow {
@@ -15,7 +15,6 @@ export interface ExtractedCapitalFlow {
   type: CapitalFlowType;
   amount: number; // always positive
   description: string | null;
-  evidenceIdentity: string | null;
 }
 
 /** Indian financial year label for an ISO date, e.g. "FY2024-25" (Apr–Mar). */
@@ -48,11 +47,11 @@ export function normalizeExtractedCapitalFlows(raw: unknown): {
     // Statements label inflows many ways — map common synonyms.
     const type: CapitalFlowType | null =
       typeRaw === "INVESTMENT" || typeRaw === "CONTRIBUTION" || typeRaw === "CAPITAL_IN" || typeRaw === "INFLOW"
-        ? "CONTRIBUTION"
+        ? "INVESTMENT"
         : typeRaw === "WITHDRAWAL" || typeRaw === "REDEMPTION" || typeRaw === "CAPITAL_OUT" || typeRaw === "OUTFLOW"
           ? "WITHDRAWAL"
-           : typeRaw === "CAPITAL_DISTRIBUTION" || typeRaw === "RETURN_OF_CAPITAL" || typeRaw === "DISTRIBUTION"
-            ? "CAPITAL_DISTRIBUTION"
+          : typeRaw === "DISTRIBUTION" || typeRaw === "DIVIDEND" || typeRaw === "PAYOUT"
+            ? "DISTRIBUTION"
             : null;
     const amountNum = typeof r.amount === "number"
       ? r.amount
@@ -63,103 +62,43 @@ export function normalizeExtractedCapitalFlows(raw: unknown): {
     const description = typeof r.description === "string" && r.description.trim()
       ? r.description.trim().slice(0, 300)
       : null;
-    const evidenceIdentity = typeof r.evidenceIdentity === "string" && r.evidenceIdentity.trim()
-      ? r.evidenceIdentity.trim().slice(0, 500)
-      : null;
-    flows.push({ date: iso, type, amount, description, evidenceIdentity });
+    flows.push({ date: iso, type, amount, description });
   }
   return { flows, dropped };
-}
-
-/** Stable row identity for a recurring statement history. The ordinal is only
- * among exactly equal normalized rows, so a later report can repeat prior
- * events without depending on its file hash while genuine duplicate tranches
- * in one report remain separate evidence rows. */
-export function assignStatementEvidenceIdentities(flows: ExtractedCapitalFlow[]): ExtractedCapitalFlow[] {
-  const occurrences = new Map<string, number>();
-  return flows.map((flow) => {
-    const content = JSON.stringify([
-      flow.date,
-      flow.type,
-      Number(flow.amount).toFixed(2),
-      (flow.description || "").trim().replace(/\s+/g, " ").toUpperCase(),
-    ]);
-    const ordinal = occurrences.get(content) || 0;
-    occurrences.set(content, ordinal + 1);
-    return { ...flow, evidenceIdentity: `pms-statement-row:${content}:${ordinal}` };
-  });
 }
 
 export interface ExistingFlowLike {
   date: string;
   type: string;
   amount: number;
-  evidenceIdentity?: string | null;
 }
 
-const flowKey = (f: ExistingFlowLike): string | null =>
-  f.evidenceIdentity?.trim() ? `evidence:${f.evidenceIdentity.trim()}` : null;
+const flowKey = (f: ExistingFlowLike): string => {
+  const iso = normalizeDateToIso(f.date) || f.date;
+  return `${iso}|${f.type}|${Math.abs(f.amount).toFixed(2)}`;
+};
 
 /**
  * Splits candidate flows into rows to insert vs. rows already recorded for
- * this fund. Only exact evidence identities deduplicate. Amount/date equality
- * is not identity: it is valid for two same-day tranches to be identical.
+ * this fund (matched on date + type + amount, across all re-import portfolio
+ * rows of the fund group). Also collapses duplicates within the candidates
+ * themselves.
  */
 export function dedupeCapitalFlows(
   candidates: ExtractedCapitalFlow[],
   existing: ExistingFlowLike[],
 ): { toInsert: ExtractedCapitalFlow[]; skipped: ExtractedCapitalFlow[] } {
-  const seen = new Set(existing.map(flowKey).filter((key): key is string => !!key));
+  const seen = new Set(existing.map(flowKey));
   const toInsert: ExtractedCapitalFlow[] = [];
   const skipped: ExtractedCapitalFlow[] = [];
   for (const c of candidates) {
     const key = flowKey(c);
-    if (key && seen.has(key)) {
+    if (seen.has(key)) {
       skipped.push(c);
     } else {
-      if (key) seen.add(key);
+      seen.add(key);
       toInsert.push(c);
     }
   }
   return { toInsert, skipped };
-}
-
-export interface PmsLedgerRowLike extends ExistingFlowLike {
-  id: string;
-  entryKind?: string | null;
-  supersedesId?: string | null;
-  sourceType?: string | null;
-  evidenceReference?: string | null;
-}
-
-/** Live leaves of the immutable correction graph, restricted to an as-of date. */
-export function effectivePmsCapitalFlows<T extends PmsLedgerRowLike>(rows: T[], asOf?: string): T[] {
-  const eligible = rows.filter((row) => !asOf || (normalizeDateToIso(row.date) || row.date) <= asOf);
-  const superseded = new Set(eligible.map((row) => row.supersedesId).filter((id): id is string => !!id));
-  return eligible.filter((row) => !superseded.has(row.id) && row.entryKind !== "REVERSAL");
-}
-
-export function pmsCapitalMetrics(rows: PmsLedgerRowLike[], asOf: string) {
-  const eligible = effectivePmsCapitalFlows(rows, asOf);
-  const contributions = eligible
-    .filter((row) => row.type === "CONTRIBUTION" || row.type === "INVESTMENT")
-    .reduce((sum, row) => sum + Math.abs(row.amount), 0);
-  const capitalDistributed = eligible
-    .filter((row) => row.type === "WITHDRAWAL" || row.type === "CAPITAL_DISTRIBUTION" || row.type === "DISTRIBUTION")
-    .reduce((sum, row) => sum + Math.abs(row.amount), 0);
-  return { contributions, capitalDistributed, costBasis: contributions - capitalDistributed };
-}
-
-export function buildPmsFundTimeline<T extends PmsLedgerRowLike, S extends {
-  id: string; asOfDate: string; totalValue?: number | null; createdAt?: Date | string;
-}>(flows: T[], snapshots: S[], asOf: string) {
-  const events = effectivePmsCapitalFlows(flows, asOf).map((row) => ({
-    kind: "FLOW" as const, date: normalizeDateToIso(row.date) || row.date, row,
-  }));
-  const valuations = snapshots
-    .map((row) => ({ row, date: normalizeDateToIso(row.asOfDate) }))
-    .filter((item): item is { row: S; date: string } => !!item.date && item.date <= asOf)
-    .map(({ row, date }) => ({ kind: "VALUATION" as const, date, row }));
-  return [...events, ...valuations].sort((a, b) =>
-    b.date.localeCompare(a.date) || (a.kind === "FLOW" ? -1 : 1));
 }

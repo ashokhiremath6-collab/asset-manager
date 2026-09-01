@@ -30,7 +30,6 @@ import {
   type PeriodInvestmentRow,
 } from "@shared/period-report";
 import { buildCoverageIssues, type CoverageIssue } from "@shared/coverage-issues";
-import { effectivePmsCapitalFlows } from "./pms-capital-flows";
 
 export type { PeriodAggregateRow, PeriodCashFlow, PeriodInvestmentRow };
 
@@ -42,7 +41,6 @@ export interface PeriodSnapshot {
   asOfDate: string; // raw text from DB — ISO or dd-MMM-yyyy
   createdAt: Date | string;
   totalValue?: number | null;
-  sourceName?: string | null;
 }
 
 export interface PeriodTradeTxn {
@@ -64,20 +62,13 @@ export interface PeriodTradeTxn {
   /** Non-null on appended undo rows (inverse action, negated amount). */
   reversalOfTransactionId?: string | null;
   needsReview?: boolean | null;
-  /** Mutable dashboard snapshots already include this ledger effect. */
-  appliedSnapshotId?: string | null;
-  appliedHoldingId?: string | null;
-  createdAt?: Date | string | null;
 }
 
 export interface PeriodPmsCashFlow {
-  id?: string;
   portfolioId: string;
   date: string;
   amount: number;
   type: string;
-  entryKind?: string | null;
-  supersedesId?: string | null;
 }
 
 export interface PeriodPerformanceOptions {
@@ -102,18 +93,6 @@ export interface PeriodPerformanceOptions {
   entities?: Array<{ id: string; name: string }>;
   /** A net-worth bridge must not relabel older PMS statement values as exact boundaries. */
   requireExactPmsBoundaries?: boolean;
-  /**
-   * One-time prospective cutover authorized by the workspace owner. The
-   * latest imported positions through `snapshotThroughDate` are deemed to
-   * exist at their displayed values on `date`; purchase dates/costs remain
-   * untouched. Unchanged positions may carry that value through
-   * `carryUnchangedThroughDate` when no exact boundary price is available.
-   */
-  authorizedOpeningBaseline?: {
-    date: string;
-    snapshotThroughDate: string;
-    carryUnchangedThroughDate: string;
-  };
 }
 
 // ─── Outputs ─────────────────────────────────────────────────────────────────
@@ -176,116 +155,6 @@ function exactIdentityOf(row: {
   if (/^\d+$/.test(schemeCode)) return `scheme:${schemeCode}`;
   const ticker = (row.ticker || "").trim().toUpperCase();
   return ticker ? `ticker:${ticker}` : null;
-}
-
-export type ReconstructedHolding<T> = {
-  holding: T;
-  carried: boolean;
-  reason?: string;
-};
-
-/**
- * Reconstruct statement quantities using only exact ISIN/scheme/ticker
- * identities. Name-only transactions are deliberately not applied. A
- * transaction without an owner is ambiguous when more than one owner has the
- * same instrument in an account; retain that statement value as a carried
- * contribution instead of converting uncertainty into a zero.
- */
-export function reconstructSnapshotHoldingsAtAsOf(
-  holdings: GainsHolding[],
-  portfolio: GainsPortfolio,
-  selectedSnapshotId: string,
-  asOf: string,
-  transactions: PeriodTradeTxn[],
-): ReconstructedHolding<GainsHolding>[] {
-  const relevant = transactions.filter((txn) => {
-    const date = isoTradeDate(txn.tradeDate);
-    return txn.portfolioId === portfolio.id
-      && txn.appliedSnapshotId === selectedSnapshotId
-      && !!date && date > asOf;
-  }).sort((a, b) => {
-    const date = (isoTradeDate(b.tradeDate) || "").localeCompare(isoTradeDate(a.tradeDate) || "");
-    if (date) return date;
-    const created = new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-    return created || String(b.id || "").localeCompare(String(a.id || ""));
-  });
-  const result = holdings.map(holding => ({ holding: { ...holding }, carried: false } as ReconstructedHolding<GainsHolding>));
-  const findHolding = (txn: PeriodTradeTxn) => {
-    if (txn.appliedHoldingId) {
-      const byId = result.find(row => (row.holding as any).id === txn.appliedHoldingId);
-      if (byId) return byId;
-    }
-    const identity = exactIdentityOf(txn);
-    if (!identity) return null;
-    const candidates = result.filter(row => exactIdentityOf(row.holding) === identity
-      && (!txn.entityId || (row.holding.entityId ?? portfolio.entityId ?? null) === txn.entityId));
-    return candidates.length === 1 ? candidates[0] : null;
-  };
-  for (const txn of relevant) {
-    const action = txn.action.toUpperCase();
-    if (action === "DIVIDEND") continue;
-    const identity = exactIdentityOf(txn);
-    const effectSign = action === "BUY" || action === "SWITCH_IN" ? 1
-      : action === "SELL" || action === "SWITCH_OUT" ? -1 : null;
-    if (!identity || effectSign == null || txn.quantity == null || !Number.isFinite(txn.quantity) || txn.needsReview) {
-      continue;
-    }
-    let row = findHolding(txn);
-    // A future full sale deletes its mutable holding. Recreate only from an
-    // exact future outflow; its transaction amount remains a nonzero carry if
-    // no historical close can subsequently price it.
-    if (!row) {
-      const sameIdentityRows = result.filter(candidate => exactIdentityOf(candidate.holding) === identity);
-      if (sameIdentityRows.length > 1) {
-        for (const candidate of sameIdentityRows) {
-          candidate.carried = true;
-          candidate.reason = "Future exact-identity activity cannot be allocated across multiple owners; canonical value retained.";
-        }
-        continue;
-      }
-    }
-    if (!row && effectSign < 0) {
-      const quantity = -effectSign * Number(txn.quantity);
-      const basis = Math.abs(Number(txn.amount || 0)) || Math.abs(quantity * Number(txn.charges || 0)) || 1;
-      row = {
-        holding: {
-          id: txn.appliedHoldingId || undefined,
-          companyName: txn.name,
-          ticker: txn.ticker || null,
-          isin: txn.isin || null,
-          quantity,
-          currentValue: basis,
-          purchaseValue: basis,
-          avgCost: quantity ? basis / quantity : null,
-          currency: txn.currency || portfolio.currency || "INR",
-          entityId: txn.entityId || portfolio.entityId || null,
-          __dashboardRestoredTransactionBasis: basis,
-        } as GainsHolding,
-        carried: true,
-        reason: "Holding was absent after a future full sale; restored from exact transaction basis pending historical price evidence.",
-      };
-      result.push(row);
-      continue;
-    }
-    if (!row) continue;
-    const holdingCurrency = (row.holding.currency || portfolio.currency || "INR").toUpperCase();
-    if ((txn.currency || portfolio.currency || "INR").toUpperCase() !== holdingCurrency) {
-      row.carried = true;
-      row.reason = "Future ledger activity has a currency mismatch; canonical quantity/value retained.";
-      continue;
-    }
-    // The mutable snapshot already contains each applied effect. Walk backwards
-    // and undo this row's own signed effect; reversal rows are independent
-    // opposite-action effects and therefore naturally net correctly.
-    const nextQuantity = row.holding.quantity - effectSign * Number(txn.quantity);
-    if (nextQuantity < -1e-9) {
-      row.carried = true;
-      row.reason = "Undoing future activity would make quantity negative; canonical quantity/value retained.";
-      continue;
-    }
-    row.holding.quantity = Math.abs(nextQuantity) < 1e-9 ? 0 : nextQuantity;
-  }
-  return result;
 }
 
 function normalizedHoldingName(row: { name?: string; companyName?: string }): string {
@@ -439,24 +308,14 @@ export async function buildPeriodPerformanceReport(
     maxPmsSnapshotAgeDays = 60,
     entities = [],
     requireExactPmsBoundaries = false,
-    authorizedOpeningBaseline,
   } = options;
-  const openingDate = authorizedOpeningBaseline?.date ?? addDaysIso(startDate, -1);
+  const openingDate = addDaysIso(startDate, -1);
   const warnings = new Set<string>();
   const investments: PeriodInvestmentRow[] = [];
   const entityNameById = new Map(entities.map((e) => [e.id, e.name]));
   const entityDisplayName = (entityId: string | null | undefined, fallback?: string | null): string | null =>
     (entityId ? entityNameById.get(entityId) ?? null : null) ?? (fallback || null);
   const portfolioNameById = new Map(options.portfolios.map((p) => [p.id, p.name]));
-  const holdingsLoads = new Map<string, Promise<GainsHolding[]>>();
-  const loadHoldings = (snapshotId: string) => {
-    let pending = holdingsLoads.get(snapshotId);
-    if (!pending) {
-      pending = getHoldings(snapshotId);
-      holdingsLoads.set(snapshotId, pending);
-    }
-    return pending;
-  };
 
   const scopedTxns = tradeTransactions.filter((txn) => matchesEntity(txn.entityId, txn.entityName));
 
@@ -471,72 +330,17 @@ export async function buildPeriodPerformanceReport(
     boundary: string,
   ): Promise<BoundaryResult> => {
     const portfolioSnaps = snapshots.filter((s) => s.portfolioId === portfolio.id);
-    const withinAuthorizedBaselineWindow = !!authorizedOpeningBaseline
-      && boundary >= authorizedOpeningBaseline.date
-      && boundary <= authorizedOpeningBaseline.carryUnchangedThroughDate;
-    const isAuthorizedOpening = withinAuthorizedBaselineWindow
-      && boundary === authorizedOpeningBaseline!.date;
-    const snapshotBoundary = withinAuthorizedBaselineWindow
-      ? authorizedOpeningBaseline!.snapshotThroughDate
-      : boundary;
-    let snapshot = selectSnapshotOnOrBefore(portfolioSnaps, snapshotBoundary);
+    const snapshot = selectSnapshotOnOrBefore(portfolioSnaps, boundary);
     if (!snapshot) {
       return {
         status: "failed",
         reason: `${portfolio.name}: no holdings statement on or before ${boundary}`,
       };
     }
-    let holdings: GainsHolding[];
-    if (withinAuthorizedBaselineWindow) {
-      // Shared registers are often uploaded in parts. Compose the displayed
-      // baseline from each owner's newest eligible statement so a newer upload
-      // for one owner cannot hide another owner's still-current evidence.
-      const eligible = portfolioSnaps
-        .filter((candidate) => {
-          const date = parseSnapshotAsOf(candidate.asOfDate);
-          return !!date && date <= snapshotBoundary;
-        })
-        .sort((a, b) => {
-          const dateOrder = parseSnapshotAsOf(b.asOfDate)!.localeCompare(parseSnapshotAsOf(a.asOfDate)!);
-          if (dateOrder !== 0) return dateOrder;
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        });
-      const seenOwners = new Set<string>();
-      const merged: GainsHolding[] = [];
-      let newestContributing: PeriodSnapshot | null = null;
-      for (const candidate of eligible) {
-        const candidateHoldings = (await loadHoldings(candidate.id)).filter((holding) =>
-          matchesEntity(holding.entityId ?? portfolio.entityId, null) && holding.quantity > 0);
-        const byOwner = new Map<string, GainsHolding[]>();
-        for (const holding of candidateHoldings) {
-          const owner = holding.entityId ?? portfolio.entityId ?? "__unassigned__";
-          if (!byOwner.has(owner)) byOwner.set(owner, []);
-          byOwner.get(owner)!.push(holding);
-        }
-        let contributed = false;
-        for (const [owner, ownerHoldings] of Array.from(byOwner.entries())) {
-          if (seenOwners.has(owner)) continue;
-          seenOwners.add(owner);
-          merged.push(...ownerHoldings);
-          contributed = true;
-        }
-        if (contributed) newestContributing ??= candidate;
-      }
-      if (newestContributing) snapshot = newestContributing;
-      holdings = merged;
-    } else {
-      holdings = (await loadHoldings(snapshot.id)).filter((holding) =>
-        matchesEntity(holding.entityId ?? portfolio.entityId, null) && holding.quantity > 0);
-    }
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
-    // The one-time prospective bridge declares the displayed positions to be
-    // the complete opening state on the authorized baseline date. Ledger rows
-    // on or before that cutover are already reflected in those displayed
-    // quantities/values and must not be replayed from an older statement date.
-    const transactionEvidenceStart = withinAuthorizedBaselineWindow
-      ? authorizedOpeningBaseline!.date
-      : snapshotDate;
     const snapshotIsRecent = snapshotDate >= addDaysIso(boundary, -maxSnapshotAgeDays);
+    const holdings = (await getHoldings(snapshot.id)).filter((h) =>
+      matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
     // Older statement quantities remain useful when exact identifiers let us
     // apply every intervening ledger quantity deterministically. Name-only,
     // review-required, wrong-currency, or quantity-less activity is not enough
@@ -546,7 +350,7 @@ export async function buildPeriodPerformanceReport(
     for (const txn of scopedTxns) {
       if (txn.portfolioId !== portfolio.id) continue;
       const iso = isoTradeDate(txn.tradeDate) || "";
-      if (iso > transactionEvidenceStart && iso <= boundary) {
+      if (iso > snapshotDate && iso <= boundary) {
         const exactIdentity = exactIdentityOf(txn);
         if (!exactIdentity) {
           const name = normalizedHoldingName(txn);
@@ -578,8 +382,7 @@ export async function buildPeriodPerformanceReport(
         failed.set(bkey, `${holding.companyName}: activity after the ${snapshotDate} statement lacks an exact identifier; quantity at ${boundary} cannot be reconciled`);
         continue;
       }
-      if (!withinAuthorizedBaselineWindow
-        && portfolio.type !== "DIRECT_EQUITY" && !exactIdentity && !snapshotIsRecent) {
+      if (!exactIdentity && !snapshotIsRecent) {
         failed.set(bkey, `${holding.companyName}: the ${snapshotDate} statement is older than ${maxSnapshotAgeDays} days and has no exact identifier for repricing`);
         continue;
       }
@@ -635,14 +438,6 @@ export async function buildPeriodPerformanceReport(
       if (boundaryQuantity === 0) {
         value = 0;
         valuationDate = boundary;
-      } else if (isAuthorizedOpening
-        && boundaryQuantity === holding.quantity
-        && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
-        // The owner explicitly authorized the displayed imported value as the
-        // opening valuation. It is not acquisition cost and does not alter the
-        // holding's purchase date.
-        value = holding.currentValue;
-        valuationDate = boundary;
       } else if (snapshotDate === boundary && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
         value = holding.currentValue;
         valuationDate = snapshotDate;
@@ -651,17 +446,15 @@ export async function buildPeriodPerformanceReport(
         if (historical) {
           value = historical.marketValue;
           valuationDate = historical.priceDate;
-        } else if ((snapshotIsRecent || portfolio.type === "DIRECT_EQUITY" || withinAuthorizedBaselineWindow) &&
-          boundaryQuantity === holding.quantity &&
+        } else if (snapshotIsRecent && boundaryQuantity === holding.quantity &&
           holding.currentValue != null && Number.isFinite(holding.currentValue)) {
-          // Direct Stocks is prospective: an unchanged position carries its
-          // last explicit statement value until a contract note changes it or
-          // an occasional checkpoint supplies a new value. Repeated statement
-          // filing is not required merely because time passed.
+          // No market price resolved (for example a name-only statement row),
+          // but the statement itself is inside the staleness window — its
+          // stated value is exactly as fresh as a price on the same date.
+          // (The snapshot-age check above guarantees the window; identities
+          // traded after the statement were already excluded.)
           value = holding.currentValue;
-          valuationDate = withinAuthorizedBaselineWindow
-            ? authorizedOpeningBaseline!.date
-            : snapshotDate;
+          valuationDate = snapshotDate;
         }
       }
       if (value == null || valuationDate == null) {
@@ -1054,7 +847,6 @@ export async function buildPeriodPerformanceReport(
     const snapByDate = new Map<string, PeriodSnapshot>();
     for (const s of snapshots) {
       if (!s.portfolioId || !groupIds.has(s.portfolioId)) continue;
-      if (s.sourceName === "Manual PMS corpus") continue;
       const date = parseSnapshotAsOf(s.asOfDate);
       if (!date) continue;
       const prev = snapByDate.get(date);
@@ -1065,40 +857,7 @@ export async function buildPeriodPerformanceReport(
       }
     }
     const portfolioSnaps = Array.from(snapByDate.values());
-    if (authorizedOpeningBaseline) {
-      const shown = selectSnapshotOnOrBefore(
-        portfolioSnaps,
-        authorizedOpeningBaseline.snapshotThroughDate,
-      );
-      if (shown?.totalValue != null && Number.isFinite(shown.totalValue)) {
-        investments.push({
-          key: `PMS|${currency}|fund:${groupKey}`,
-          name: portfolio.name,
-          assetClass: "PMS",
-          currency,
-          entityId: portfolio.entityId ?? null,
-          entityName: entityDisplayName(portfolio.entityId),
-          accountId: portfolio.id,
-          accountName: portfolio.name,
-          status: "ok",
-          reasons: [],
-          startValue: shown.totalValue,
-          endValue: shown.totalValue,
-          startValuationDate: authorizedOpeningBaseline.date,
-          endValuationDate: authorizedOpeningBaseline.date,
-          invested: 0,
-          withdrawn: 0,
-          gain: 0,
-          irrPct: 0,
-          flows: [],
-        });
-        continue;
-      }
-    }
-    const flowsAll = effectivePmsCapitalFlows(pmsCashFlows.map((flow, index) => ({
-      ...flow,
-      id: flow.id || `legacy:${index}`,
-    })))
+    const flowsAll = pmsCashFlows
       .filter((f) => groupIds.has(f.portfolioId))
       .map((f) => ({ ...f, iso: isoTradeDate(f.date) }))
       .filter((f): f is typeof f & { iso: string } => !!f.iso);
@@ -1129,8 +888,7 @@ export async function buildPeriodPerformanceReport(
       const earliestFlow = flowsAll
         .slice()
         .sort((a, b) => a.iso.localeCompare(b.iso))[0];
-      if (earliestFlow && earliestFlow.iso > openingDate &&
-        (earliestFlow.type === "CONTRIBUTION" || earliestFlow.type === "INVESTMENT")) {
+      if (earliestFlow && earliestFlow.iso > openingDate && earliestFlow.type === "INVESTMENT") {
         startValue = 0; // fund verifiably began inside the period
       } else if (!earliestFlow) {
         status = "unavailable";
@@ -1164,8 +922,7 @@ export async function buildPeriodPerformanceReport(
     if (status === "ok" && endAnchor < endDate) {
       const gapFlowCount = flowsAll.filter((f) =>
         f.iso > endAnchor && f.iso <= endDate &&
-        (f.type === "CONTRIBUTION" || f.type === "INVESTMENT" || f.type === "WITHDRAWAL" ||
-          f.type === "CAPITAL_DISTRIBUTION" || f.type === "DISTRIBUTION")).length;
+        (f.type === "INVESTMENT" || f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION")).length;
       if (gapFlowCount > 0) {
         status = "unavailable";
         reasons.push(`${portfolio.name}: ${gapFlowCount} cash flow(s) recorded after its ${endAnchor} statement; the period up to ${endDate} cannot be measured`);
@@ -1175,10 +932,8 @@ export async function buildPeriodPerformanceReport(
     const flows: PeriodCashFlow[] = flowsAll
       .filter((f) => f.iso > (requireExactPmsBoundaries ? openingDate : startAnchor) && f.iso <= endAnchor)
       .map((f) => {
-        if (f.type === "CONTRIBUTION" || f.type === "INVESTMENT") return { date: f.iso, amount: -f.amount };
-        if (f.type === "WITHDRAWAL" || f.type === "CAPITAL_DISTRIBUTION" || f.type === "DISTRIBUTION") {
-          return { date: f.iso, amount: f.amount };
-        }
+        if (f.type === "INVESTMENT") return { date: f.iso, amount: -f.amount };
+        if (f.type === "WITHDRAWAL" || f.type === "DISTRIBUTION") return { date: f.iso, amount: f.amount };
         return null;
       })
       .filter((f): f is PeriodCashFlow => f !== null)

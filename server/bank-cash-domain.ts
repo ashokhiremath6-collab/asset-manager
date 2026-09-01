@@ -12,20 +12,6 @@ export type BankBalanceRecord = {
   source?: string;
 };
 
-export type BankBoundaryEvidence<T extends BankBalanceRecord> = {
-  balance: T | null;
-  ageDays: number | null;
-  status: "fresh" | "stale" | "missing";
-};
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function isoDay(value: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const time = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(time) ? time : null;
-}
-
 export type BankParseSessionBinding = {
   tenantId: string;
   userId: string;
@@ -100,36 +86,6 @@ export function bankBalancesOnOrBefore<T extends BankBalanceRecord>(
   return latestBankBalancesByAccount(
     balances.filter((balance) => balance.balanceDate <= boundary),
   );
-}
-
-/**
- * Evaluates explicit dated evidence at a reconciliation boundary. Current
- * account values and account insertion/update timestamps are intentionally not
- * inputs: an old balance remains old even if its row was inserted recently.
- */
-export function bankBoundaryEvidence<T extends BankBalanceRecord>(
-  balances: T[],
-  accountId: string,
-  boundary: string,
-  freshnessDays = 7,
-): BankBoundaryEvidence<T> {
-  const boundaryDay = isoDay(boundary);
-  if (boundaryDay == null || !Number.isInteger(freshnessDays) || freshnessDays < 0) {
-    throw new Error("Bank evidence requires a valid boundary and freshness window");
-  }
-  const balance = bankBalancesOnOrBefore(
-    balances.filter((row) => row.accountId === accountId),
-    boundary,
-  ).get(accountId) || null;
-  if (!balance) return { balance: null, ageDays: null, status: "missing" };
-  const balanceDay = isoDay(balance.balanceDate);
-  if (balanceDay == null) return { balance: null, ageDays: null, status: "missing" };
-  const ageDays = Math.floor((boundaryDay - balanceDay) / DAY_MS);
-  return {
-    balance,
-    ageDays,
-    status: ageDays <= freshnessDays ? "fresh" : "stale",
-  };
 }
 
 export function bankParseSessionBelongsTo<T extends BankParseSessionBinding>(

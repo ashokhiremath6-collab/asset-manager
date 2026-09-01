@@ -146,10 +146,6 @@ export const snapshots = pgTable("snapshots", {
   portfolioId: varchar("portfolio_id"),
   asOfDate: text("as_of_date").notNull(),
   sourceName: text("source_name"),
-  // Null for legacy/general snapshots. Prospective Direct Stocks checkpoints
-  // are explicitly tagged so old portfolio history is never reinterpreted as
-  // evidence uploaded through the new reconciliation workflow.
-  evidenceKind: text("evidence_kind"),
   totalValue: real("total_value"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Stated period returns (%) from the PMS statement — if present, used in the
@@ -700,51 +696,18 @@ export const insertMfPerformanceCheckpointSchema = createInsertSchema(mfPerforma
 export type MfPerformanceCheckpoint = typeof mfPerformanceCheckpoints.$inferSelect;
 export type InsertMfPerformanceCheckpoint = z.infer<typeof insertMfPerformanceCheckpointSchema>;
 
-// ─── PMS Capital Ledger (append-only) ───────────────────
-// Unlike snapshots, ledger rows are directly tenant owned.  portfolioId is
-// retained as the source account while fund grouping is name+entity based.
+// ─── PMS Cash Flows (for Real IRR) ──────────────────────
+// Child of portfolios — inherits tenant via parent FK
 export const pmsCashFlows = pgTable("pms_cash_flows", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  // Nullable in the declarative model so Publish can add the column to a
-  // populated legacy table; the backfill plus insert trigger enforce ownership.
-  tenantId: varchar("tenant_id").references(() => tenants.id, { onDelete: "cascade" }),
-  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
-  // Preserve the legacy FK action so publish can evolve this populated table
-  // in place. Runtime portfolio deletion remains guarded by ledger immutability.
   portfolioId: varchar("portfolio_id").notNull().references(() => portfolios.id, { onDelete: "cascade" }),
-  fundGroupKey: text("fund_group_key"),
   date: text("date").notNull(),
   amount: real("amount").notNull(),
-  type: text("type").notNull(), // CONTRIBUTION | WITHDRAWAL | CAPITAL_DISTRIBUTION | TAX_PAYMENT
-  currency: text("currency").notNull().default("INR"),
+  type: text("type").notNull(),
   financialYear: text("financial_year"),
   description: text("description"),
-  sourceType: text("source_type").notNull().default("MANUAL"), // MANUAL | STATEMENT | IMPORT
-  evidenceReference: text("evidence_reference"),
-  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
-  // Exact source-row identity. Deliberately null for manual entries: two
-  // identical same-day manual tranches are two real ledger events.
-  evidenceIdentity: text("evidence_identity"),
-  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
-  supersedesId: varchar("supersedes_id"),
-  actorUserId: varchar("actor_user_id").references(() => users.id, { onDelete: "restrict" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-}, (t) => [
-  index("idx_pms_flows_tenant_fund_date").on(t.tenantId, t.entityId, t.portfolioId, t.date),
-  uniqueIndex("uq_pms_flows_supersedes").on(t.supersedesId),
-  uniqueIndex("uq_pms_flows_evidence")
-    .on(t.tenantId, sql`coalesce(${t.entityId}, '')`, t.fundGroupKey, t.evidenceIdentity)
-    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.evidenceIdentity} IS NOT NULL`),
-  // Legacy spellings are accepted only so deployment can backfill old rows;
-  // the insert trigger rejects them for all new ledger events.
-  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION')`),
-  check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
-  check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
-  check("pms_flows_amount_check", sql`${t.amount} > 0`),
-  check("pms_flows_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
-  check("pms_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
-  check("pms_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
-]);
+});
 
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
 export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
@@ -1320,7 +1283,7 @@ export const instrumentPriceObservations = pgTable("instrument_price_observation
     t.currency,
     t.observationDate,
   ),
-  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI','FT_FUNDS')`),
+  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI')`),
   check("instrument_price_date_check", sql`${t.observationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
   check("instrument_price_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
   check("instrument_price_positive_check", sql`${t.unitPrice} > 0`),

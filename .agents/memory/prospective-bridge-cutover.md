@@ -3,8 +3,8 @@ name: Prospective bridge cutover
 description: Fixed opening date and evidence rules for the incremental bridge-setup workflow.
 ---
 
-The household bridge has a one-time authorized opening baseline on 25 August 2026, with the first movement period running from 26 through 31 August. Every holding and balance already shown/imported is deemed present at its displayed value on 25 August. Original purchase dates and acquisition costs remain historical metadata; the baseline must never rewrite them. No purchase, sale, contribution, withdrawal, or transfer is synthesized for this cutover window. Future transactions are recorded prospectively.
+The prospective household bridge starts on 1 September 2026, so its opening boundary evidence must be dated 31 August 2026. Setup is completed section by section rather than through one large backfill.
 
-**Why:** The user confirmed that data entry began around this date, all existing heads should be treated as already present, and there was no intervening buy/sell activity. This supplies explicit authorization to use displayed values as the opening evidence without confusing them with purchase cost.
+**Why:** The user chose a clean prospective start to avoid reconstructing unreliable history. Monthly PMS evidence must be a genuinely uploaded statement, not a manual corpus/top-up snapshot that happens to share the date.
 
-**How to apply:** Apply this exception only to the fixed 26–31 August bridge report. Use the latest imported/displayed position through 31 August as the 25 August opening; unresolved manual values carry unchanged through 31 August, while exactly identified market instruments may use dated live pricing. Treat 25 August as the ledger cutover too: activity on or before it is already reflected in the displayed baseline and must not be replayed from an older statement date; only later activity may affect the bridge. Other historical periods retain strict evidence rules.
+**How to apply:** Treat bank accounts as ready only with a 31 August dated balance. Treat a PMS mandate as ready only when an attached PMS statement is dated 31 August; newer statements must not hide an already-present boundary statement.

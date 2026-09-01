@@ -38,7 +38,6 @@ export interface ChevronRow {
   marketPrice?: number | null;
   /** Shown in small text under the market price (e.g. valuation date). */
   priceDate?: string | null;
-  priceEvidenceLabel?: string | null;
   /** Optional source marker for a valuation, such as a live NAV or statement fallback. */
   valuationSource?: "live" | "statement";
   purchaseValue?: number | null;
@@ -833,7 +832,6 @@ export function ChevronHoldingsTable({ rows, testIdPrefix = "chevron", purchaseD
                         {h.marketPrice != null ? h.marketPrice.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}
                       </div>
                       {h.priceDate && <div className="text-[10px] text-foreground">({formatAssetDate(h.priceDate)})</div>}
-                      {h.priceEvidenceLabel && <div className="text-[10px] text-muted-foreground">{h.priceEvidenceLabel}</div>}
                     </td>
                     )}
                     <td className="px-1.5 py-1.5 text-right font-mono text-xs whitespace-nowrap text-foreground" data-private>

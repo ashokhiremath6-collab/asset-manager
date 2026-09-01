@@ -122,7 +122,7 @@ export interface IStorage {
   updateSnapshotReturns(id: string, returns: { r1m?: number | null; r3m?: number | null; r1y?: number | null; r3y?: number | null; r5y?: number | null; rSI?: number | null }): Promise<void>;
   deleteSnapshot(id: string): Promise<void>;
   saveStatementAttachment(snapshotId: string, fileName: string, mimeType: string, fileData: Buffer): Promise<void>;
-  getStatementAttachment(snapshotId: string): Promise<{ id: number; fileName: string; mimeType: string; fileData: Buffer } | null>;
+  getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null>;
   hasStatementAttachment(snapshotId: string): Promise<boolean>;
   getHolding(id: string): Promise<EquityHolding | undefined>;
   getHoldingsBySnapshot(snapshotId: string, tx?: DbClient): Promise<EquityHolding[]>;
@@ -217,10 +217,11 @@ export interface IStorage {
   deleteMfPortfolioSnapshot(id: string): Promise<void>;
   getMfSnapshotFunds(snapshotId: string): Promise<MfSnapshotFund[]>;
   createMfSnapshotFunds(funds: InsertMfSnapshotFund[]): Promise<MfSnapshotFund[]>;
-  getPmsCashFlows(portfolioId: string, tenantId: string, tx?: DbClient): Promise<PmsCashFlow[]>;
-  getPmsCashFlowsForPortfolios(portfolioIds: string[], tenantId: string, asOf?: string, tx?: DbClient): Promise<PmsCashFlow[]>;
-  getPmsCashFlow(id: string, tenantId: string, tx?: DbClient): Promise<PmsCashFlow | undefined>;
-  createPmsCashFlow(data: InsertPmsCashFlow, tx?: DbClient): Promise<PmsCashFlow>;
+  getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]>;
+  getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined>;
+  createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow>;
+  updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined>;
+  deletePmsCashFlow(id: string): Promise<void>;
   getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]>;
   createPmsIndustryScheme(data: InsertPmsIndustryScheme): Promise<PmsIndustryScheme>;
   updatePmsIndustryScheme(id: string, data: Partial<InsertPmsIndustryScheme>): Promise<PmsIndustryScheme | undefined>;
@@ -740,9 +741,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(statementAttachments).where(eq(statementAttachments.snapshotId, snapshotId));
     await db.insert(statementAttachments).values({ snapshotId, fileName, mimeType, fileData });
   }
-  async getStatementAttachment(snapshotId: string): Promise<{ id: number; fileName: string; mimeType: string; fileData: Buffer } | null> {
+  async getStatementAttachment(snapshotId: string): Promise<{ fileName: string; mimeType: string; fileData: Buffer } | null> {
     const [row] = await db.select({
-      id: statementAttachments.id,
       fileName: statementAttachments.fileName,
       mimeType: statementAttachments.mimeType,
       fileData: statementAttachments.fileData,
@@ -1275,32 +1275,23 @@ export class DatabaseStorage implements IStorage {
     return db.insert(mfSnapshotFunds).values(funds).returning();
   }
   // ─── PMS Cash Flows ──────────────────────────────────
-  async getPmsCashFlows(portfolioId: string, tenantId: string, tx: DbClient = db): Promise<PmsCashFlow[]> {
-    return tx.select().from(pmsCashFlows).where(and(
-      eq(pmsCashFlows.tenantId, tenantId),
-      eq(pmsCashFlows.portfolioId, portfolioId),
-    )).orderBy(desc(pmsCashFlows.date), desc(pmsCashFlows.createdAt));
+  async getPmsCashFlows(portfolioId: string): Promise<PmsCashFlow[]> {
+    return db.select().from(pmsCashFlows).where(eq(pmsCashFlows.portfolioId, portfolioId)).orderBy(desc(pmsCashFlows.date));
   }
-  async getPmsCashFlowsForPortfolios(portfolioIds: string[], tenantId: string, asOf?: string, tx: DbClient = db): Promise<PmsCashFlow[]> {
-    if (!portfolioIds.length) return [];
-    const conditions = [
-      eq(pmsCashFlows.tenantId, tenantId),
-      inArray(pmsCashFlows.portfolioId, portfolioIds),
-    ];
-    if (asOf) conditions.push(sql`${pmsCashFlows.date} <= ${asOf}`);
-    return tx.select().from(pmsCashFlows).where(and(...conditions))
-      .orderBy(desc(pmsCashFlows.date), desc(pmsCashFlows.createdAt));
-  }
-  async getPmsCashFlow(id: string, tenantId: string, tx: DbClient = db): Promise<PmsCashFlow | undefined> {
-    const [row] = await tx.select().from(pmsCashFlows).where(and(
-      eq(pmsCashFlows.id, id),
-      eq(pmsCashFlows.tenantId, tenantId),
-    ));
+  async getPmsCashFlow(id: string): Promise<PmsCashFlow | undefined> {
+    const [row] = await db.select().from(pmsCashFlows).where(eq(pmsCashFlows.id, id));
     return row;
   }
-  async createPmsCashFlow(data: InsertPmsCashFlow, tx: DbClient = db): Promise<PmsCashFlow> {
-    const [row] = await tx.insert(pmsCashFlows).values(data as typeof pmsCashFlows.$inferInsert).returning();
+  async createPmsCashFlow(data: InsertPmsCashFlow): Promise<PmsCashFlow> {
+    const [row] = await db.insert(pmsCashFlows).values(data).returning();
     return row;
+  }
+  async updatePmsCashFlow(id: string, data: Partial<InsertPmsCashFlow>): Promise<PmsCashFlow | undefined> {
+    const [updated] = await db.update(pmsCashFlows).set(data).where(eq(pmsCashFlows.id, id)).returning();
+    return updated;
+  }
+  async deletePmsCashFlow(id: string): Promise<void> {
+    await db.delete(pmsCashFlows).where(eq(pmsCashFlows.id, id));
   }
   // ─── PMS Industry Schemes ─────────────────────────────
   async getPmsIndustrySchemes(): Promise<PmsIndustryScheme[]> {

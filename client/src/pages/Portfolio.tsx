@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFoo
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users, FileCheck2 } from "lucide-react";
+import { Upload, FileSpreadsheet, Trash2, Search, AlertTriangle, CheckCircle, PieChart as PieChartIcon, ExternalLink, List, LayoutGrid, MoreVertical, CalendarPlus, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ChevronHoldingsTable, type ChevronRow } from "@/components/ChevronHoldingsTable";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
@@ -159,12 +159,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
   const activeSnapshotId = selectedSnapshotId && selectableSnapshots.some((snapshot: any) => snapshot.id === selectedSnapshotId)
     ? selectedSnapshotId
     : (selectableSnapshots[0]?.id ?? null);
-
-  const { data: reconciliation, isLoading: loadingReconciliation } = useQuery<any>({
-    queryKey: ["direct-equity-reconciliation", portfolioId, activeSnapshotId],
-    queryFn: () => api.getDirectEquityReconciliation(portfolioId!, activeSnapshotId),
-    enabled: isDirectEquity && !!portfolioId && !!activeSnapshotId,
-  });
 
   const { data: holdings, isLoading: loadingHoldings } = useQuery({
     queryKey: ["holdings", activeSnapshotId],
@@ -375,9 +369,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
         holdings: preview.preview,
         asOfDate: canonicalDate,
         historical: uploadMode === "historical",
-        evidenceKind: isDirectEquity && uploadMode === "historical"
-          ? "DIRECT_EQUITY_CHECKPOINT"
-          : null,
         sourceName: uploadMode === "historical"
           ? `${portfolioName || "Direct Equity"} - Historical ${uploadedFileType} Snapshot`
           : portfolioName
@@ -393,7 +384,6 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/portfolios"] });
       queryClient.invalidateQueries({ queryKey: ["gains-summary"] });
-      queryClient.invalidateQueries({ queryKey: ["direct-equity-reconciliation", savedPortfolioId] });
       if (uploadMode === "current") setSelectedSnapshotId(null);
       toast({
         title: uploadMode === "historical" ? "Historical snapshot saved" : "Snapshot imported successfully",
@@ -436,7 +426,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
     : filteredHoldings;
   const directPortfolioCards = Array.from(
     (consolidatedHoldings || []).reduce((groups: Map<string, any>, holding: any) => {
-      const label = holding.scopeLabel || holding.entityName || (holding.entityId ? "Owner unavailable" : "Owner unassigned");
+      const label = holding.scopeLabel || holding.entityName || "Unassigned";
       const current = groups.get(label) || {
         label,
         holdings: 0,
@@ -508,20 +498,20 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
           </h2>
           <p className="text-muted-foreground">
             {portfolioMeta?.manager ? `${portfolioMeta.manager} — ` : ""}
-            {isDirectEquity ? "Keep Direct Stocks current from transaction evidence, then verify against dated holdings." : "Upload your equity register and browse holdings."}
+            Upload your equity register and browse holdings.
             {portfolioCurrency !== "INR" && <span className="ml-1 text-xs opacity-70">({portfolioCurrency})</span>}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.xls,.pdf,.png,.jpg,.jpeg,.webp" multiple className="hidden" onChange={handleFileUpload} data-testid="input-file-upload" />
-          {portfolioId && !isPMS && !isDirectEquity && (
+          {portfolioId && !isPMS && (
             <ManualTradeDialog
               portfolios={[{ id: portfolioId, name: (portfolioMeta as any)?.name || "Direct Equity" }]}
               nameLabel="Stock name"
               testIdPrefix="de-trade"
             />
           )}
-          {portfolioId && !isPMS && !isDirectEquity && (
+          {portfolioId && !isPMS && (
             <Button variant="outline" onClick={() => {
               setPendingContractNoteFile(null);
               setShowContractNote(true);
@@ -529,7 +519,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
               Import Contract Note
             </Button>
           )}
-          {!isDirectEquity && (
+          {isDirectEquity && (
             <Button
               variant="outline"
               onClick={() => startSnapshotUpload("historical")}
@@ -542,85 +532,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                 : "Upload Historical Snapshot"}
             </Button>
           )}
-          {!isDirectEquity && <Button onClick={() => startSnapshotUpload("current")} disabled={uploading} data-testid="button-upload-snapshot">
+          <Button onClick={() => startSnapshotUpload("current")} disabled={uploading} data-testid="button-upload-snapshot">
             <Upload className="mr-2 h-4 w-4" /> {uploading ? "Uploading..." : "Import Snapshot"}
-          </Button>}
+          </Button>
         </div>
       </div>
-
-      {isDirectEquity && (
-        <Card className="border-primary/25" data-testid="card-direct-equity-workflow">
-          <CardHeader>
-            <CardTitle className="text-xl">Keep Direct Stocks reconciled</CardTitle>
-            <CardDescription>
-              Existing reconciled holdings remain the protected baseline. Record actual trades from contract notes; occasionally upload a dated holdings statement as a checkpoint. The app compares the evidence and never invents missing trades.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-lg border bg-primary/5 p-4 space-y-3">
-              <div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5 text-primary" /> Ongoing activity</div>
-              <p className="text-sm text-muted-foreground">Import each broker contract note after trading. Review its dated transactions before they join the ledger.</p>
-              <Button className="w-full" disabled={!portfolioId} onClick={() => {
-                setPendingContractNoteFile(null);
-                setShowContractNote(true);
-              }} data-testid="button-import-contract-note">
-                Import contract note
-              </Button>
-            </div>
-            <div className="rounded-lg border p-4 space-y-3">
-              <div className="flex items-center gap-2 font-semibold"><CalendarPlus className="size-5" /> Occasional checkpoint</div>
-              <p className="text-sm text-muted-foreground">Upload the broker's holdings statement and confirm its explicit as-of date. This adds evidence; it does not rewrite the baseline.</p>
-              <Button variant="outline" className="w-full" onClick={() => startSnapshotUpload("historical")} disabled={uploading} data-testid="button-upload-historical-snapshot">
-                <Upload className="mr-2 size-4" /> {uploading ? "Uploading..." : "Upload dated holdings statement"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {isDirectEquity && activeSnapshotId && (
-        <Card data-testid="card-direct-equity-reconciliation">
-          <CardHeader className="pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-lg">Evidence & reconciliation</CardTitle>
-              {loadingReconciliation ? <Badge variant="outline">Checking…</Badge> : reconciliation?.status === "RECONCILED" ? (
-                <Badge className="bg-emerald-600"><CheckCircle className="mr-1 size-3.5" /> Reconciled</Badge>
-              ) : reconciliation?.status === "DISCREPANCIES" ? (
-                <Badge variant="destructive"><AlertTriangle className="mr-1 size-3.5" /> Discrepancies</Badge>
-              ) : (
-                <Badge variant="outline"><AlertTriangle className="mr-1 size-3.5" /> Evidence needed</Badge>
-              )}
-            </div>
-            <CardDescription>
-              {reconciliation?.reason || (reconciliation?.baseline && reconciliation?.checkpoint
-                ? `Baseline ${formatAssetDate(reconciliation.baseline.asOfDate)} + ${reconciliation.evidence.acceptedTradeCount} accepted trade${reconciliation.evidence.acceptedTradeCount === 1 ? "" : "s"} → checkpoint ${formatAssetDate(reconciliation.checkpoint.asOfDate)}.`
-                : "Checking dated statement and ledger evidence.")}
-            </CardDescription>
-          </CardHeader>
-          {!!(reconciliation?.discrepancies?.length || reconciliation?.valuationDifferences?.length || reconciliation?.unresolvedEvidence?.length || reconciliation?.unresolvedOwnership?.length) && (
-            <CardContent className="space-y-2">
-              {reconciliation.discrepancies.slice(0, 8).map((row: any) => (
-                <div key={row.key} className="flex flex-wrap justify-between gap-2 rounded-md border p-2 text-sm">
-                  <span>{row.name} <span className="text-muted-foreground">· {row.entityId ? row.entityName || "Owner unavailable" : "Owner unassigned"} · {row.identifier}</span></span>
-                  <span className="font-mono">expected {formatNumberOnly(row.expectedQuantity)} · statement {formatNumberOnly(row.actualQuantity)} · Δ {formatNumberOnly(row.quantityDifference)}</span>
-                </div>
-              ))}
-              {!!reconciliation.valuationDifferences?.length && reconciliation.valuationDifferences.slice(0, 8).map((row: any) => (
-                <div key={`value-${row.key}`} className="flex flex-wrap justify-between gap-2 rounded-md border p-2 text-sm">
-                  <span>{row.name} <span className="text-muted-foreground">· {row.identifier}</span></span>
-                  <span className="font-mono">expected value {formatNumberOnly(row.expectedValueAtCheckpointPrice)} · statement {formatNumberOnly(row.actualValue)} · Δ {formatNumberOnly(row.valueDifference)}</span>
-                </div>
-              ))}
-              {!!reconciliation?.unresolvedEvidence?.length && (
-                <p className="text-xs text-muted-foreground">Evidence needed: {reconciliation.unresolvedEvidence.length} row{reconciliation.unresolvedEvidence.length === 1 ? "" : "s"} lack authoritative security identity (an ISIN, ticker, or confirmed explicit mapping).</p>
-              )}
-              {!!reconciliation?.unresolvedOwnership?.length && (
-                <p className="text-xs text-muted-foreground">Ownership warning: {reconciliation.unresolvedOwnership.length} row{reconciliation.unresolvedOwnership.length === 1 ? "" : "s"} have no owner entity ID.</p>
-              )}
-            </CardContent>
-          )}
-        </Card>
-      )}
 
       {isDirectEquity && !isSubPortfolio && (
         <div className="flex items-center gap-3 flex-wrap">
@@ -714,15 +630,9 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                           <CheckCircle className="h-4 w-4 mr-2" /> {backfillDatesMut.isPending ? "Restoring dates..." : "Restore missing dates"}
                         </DropdownMenuItem>
                       )}
-                      {isDirectEquity || isPMS ? (
-                        <DropdownMenuItem disabled title="Evidence is append-only; add a dated correction instead." data-testid="button-delete-snapshot-protected">
-                          <Trash2 className="h-4 w-4 mr-2" /> Evidence is protected — add correction
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
-                          <Trash2 className="h-4 w-4 mr-2" /> Delete snapshot
-                        </DropdownMenuItem>
-                      )}
+                      <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setConfirmDeleteSnapshot(true)} data-testid="button-delete-snapshot">
+                        <Trash2 className="h-4 w-4 mr-2" /> Delete snapshot
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </>

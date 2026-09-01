@@ -41,41 +41,6 @@ async function apply() {
     `);
     console.log("[rls] SQL helper functions: OK");
 
-    // Backfill newly added nullable ownership columns before RLS is enabled.
-    // Keep the physical columns nullable: Replit Publish adds columns before
-    // this backfill runs, so making them NOT NULL in the development database
-    // would generate a destructive production migration for a populated table.
-    // Consistency triggers below reject null ownership on every new row.
-    const pmsBackfill = await client.query(`
-      UPDATE pms_cash_flows flow
-      SET tenant_id = portfolio.tenant_id,
-          entity_id = portfolio.entity_id,
-          fund_group_key = upper(trim(portfolio.name)),
-          type = CASE flow.type
-            WHEN 'INVESTMENT' THEN 'CONTRIBUTION'
-            WHEN 'DISTRIBUTION' THEN 'CAPITAL_DISTRIBUTION'
-            ELSE flow.type
-          END,
-          currency = coalesce(nullif(upper(portfolio.currency), ''), 'INR'),
-          source_type = coalesce(flow.source_type, 'MANUAL'),
-          entry_kind = coalesce(flow.entry_kind, 'ORIGINAL')
-      FROM portfolios portfolio
-      WHERE flow.portfolio_id = portfolio.id
-        AND (flow.tenant_id IS NULL OR flow.fund_group_key IS NULL
-          OR flow.type IN ('INVESTMENT', 'DISTRIBUTION'))
-    `);
-    const unmappedPmsFlows = await client.query(`
-      SELECT count(*)::integer AS count
-      FROM pms_cash_flows
-      WHERE tenant_id IS NULL OR fund_group_key IS NULL
-    `);
-    if (Number(unmappedPmsFlows.rows[0]?.count ?? 0) > 0) {
-      throw new Error(
-        `PMS ledger ownership backfill left ${unmappedPmsFlows.rows[0].count} unmapped row(s); refusing to enable tenant RLS`,
-      );
-    }
-    console.log(`[rls] PMS ledger ownership backfilled: ${pmsBackfill.rowCount ?? 0} row(s)`);
-
     // Every MF snapshot writer participates in one tenant-scoped transaction
     // lock, including older code paths that do not explicitly call a lock
     // helper. Reconciliation acquires the same lock before freshness reads.
@@ -592,7 +557,7 @@ async function apply() {
     console.log("[rls] holding_corrections: SELECT+INSERT policies applied, RLS enabled and forced");
 
     // ── reconciliation source ledgers (append-only) ────────────────────────
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       for (const operation of ["select", "insert", "update", "delete"]) {
         await client.query(`DROP POLICY IF EXISTS ${table}_${operation}_policy ON ${table}`);
       }
@@ -622,7 +587,7 @@ async function apply() {
     await client.query(`GRANT reconciliation_ledger_runtime TO CURRENT_USER`);
     await client.query(`GRANT USAGE ON SCHEMA public TO reconciliation_ledger_runtime`);
     await client.query(`GRANT SELECT ON entities, portfolios, real_estate_properties, private_investments, private_equity_funds, insurance_policies, debt_funds, fixed_income_holdings, equity_line_holdings TO reconciliation_ledger_runtime`);
-    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations, pms_cash_flows TO reconciliation_ledger_runtime`);
+    await client.query(`GRANT SELECT, INSERT ON external_cash_events, property_capital_improvements, asset_valuation_observations TO reconciliation_ledger_runtime`);
     await client.query(`GRANT SELECT, INSERT, UPDATE ON instrument_identity_resolutions TO reconciliation_ledger_runtime`);
     await client.query(`
       CREATE OR REPLACE FUNCTION enforce_reconciliation_ledger_consistency()
@@ -635,7 +600,7 @@ async function apply() {
         -- Equity-line registers carry a tenant-scoped free-text owner rather
         -- than an entity FK. Their valuation rows legitimately have no
         -- entity_id and are validated against the authoritative parent below.
-        IF TG_TABLE_NAME NOT IN ('asset_valuation_observations', 'pms_cash_flows') OR NEW.entity_id IS NOT NULL THEN
+        IF TG_TABLE_NAME <> 'asset_valuation_observations' OR NEW.entity_id IS NOT NULL THEN
           IF NOT EXISTS (
             SELECT 1 FROM entities
             WHERE id = NEW.entity_id AND tenant_id = NEW.tenant_id
@@ -729,38 +694,11 @@ async function apply() {
             RAISE EXCEPTION 'Valuation correction parent and asset do not match' USING ERRCODE = '23514';
           END IF;
         END IF;
-
-        IF TG_TABLE_NAME = 'pms_cash_flows' THEN
-          IF NEW.tenant_id IS NULL OR NEW.portfolio_id IS NULL OR NEW.fund_group_key IS NULL THEN
-            RAISE EXCEPTION 'PMS flow tenant, portfolio, and fund group are required' USING ERRCODE = '23502';
-          END IF;
-          IF NEW.type NOT IN ('CONTRIBUTION', 'WITHDRAWAL', 'CAPITAL_DISTRIBUTION', 'TAX_PAYMENT') THEN
-            RAISE EXCEPTION 'PMS flow type must use a normalized ledger event type' USING ERRCODE = '23514';
-          END IF;
-          IF NOT EXISTS (
-            SELECT 1 FROM portfolios
-            WHERE id = NEW.portfolio_id
-              AND tenant_id = NEW.tenant_id
-              AND entity_id IS NOT DISTINCT FROM NEW.entity_id
-              AND type = 'PMS'
-          ) THEN
-            RAISE EXCEPTION 'PMS flow portfolio, entity, and tenant do not match' USING ERRCODE = '23514';
-          END IF;
-          IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM pms_cash_flows
-            WHERE id = NEW.supersedes_id
-              AND tenant_id = NEW.tenant_id
-              AND entity_id IS NOT DISTINCT FROM NEW.entity_id
-              AND portfolio_id = NEW.portfolio_id
-          ) THEN
-            RAISE EXCEPTION 'PMS correction parent and fund do not match' USING ERRCODE = '23514';
-          END IF;
-        END IF;
         RETURN NEW;
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_consistency ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_consistency BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_ledger_consistency()`);
     }
@@ -780,7 +718,7 @@ async function apply() {
       END
       $$;
     `);
-    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations", "pms_cash_flows"]) {
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
       await client.query(`DROP TRIGGER IF EXISTS ${table}_immutable ON ${table}`);
       await client.query(`CREATE TRIGGER ${table}_immutable BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION reject_reconciliation_ledger_mutation()`);
     }

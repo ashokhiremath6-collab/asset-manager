@@ -1,19 +1,5 @@
 export const DASHBOARD_TALLY_TOLERANCE_INR = 0.5;
 
-/** Current FX is not admissible evidence for a historical snapshot. */
-export function resolveDashboardFxRate(
-  currency: string,
-  historical: boolean,
-  currentRate?: number | null,
-  datedRate?: number | null,
-): number | null {
-  if (currency.toUpperCase() === "INR") return 1;
-  const candidate = historical ? datedRate : currentRate;
-  return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0
-    ? candidate
-    : null;
-}
-
 export type DashboardTallyStatus = "tallied" | "adjusted" | "review";
 
 export interface DashboardValuationContribution {
@@ -34,9 +20,6 @@ export interface DashboardValuationContribution {
   marketAdjustment: number;
   finalValue: number;
   rowCount: number;
-  /** Historical coverage is explicit; unavailable rows never contribute zero. */
-  availability?: "available" | "stale" | "unavailable";
-  unavailableReason?: string | null;
   notes?: string[];
   /** Final INR values allocated to owners; must sum to finalValue * fxRate. */
   entityValuesInr?: Record<string, number>;
@@ -52,100 +35,6 @@ export interface DashboardValuationContribution {
     priceDate?: string | null;
     valuationStale?: boolean;
   };
-}
-
-export type HistoricalContributionEvidence = {
-  amount: number;
-  currency: string;
-  fxRate: number;
-  valuationDate: string;
-  entityName: string;
-};
-
-/**
- * Apply eligible dated evidence without ever deleting a canonical dashboard
- * contribution. Missing evidence changes provenance, not inclusion: the
- * accepted scoped value is carried until a dated valuation can replace it.
- */
-export function applyHistoricalContributionEvidence(
-  contribution: DashboardValuationContribution,
-  asOf: string,
-  evidence?: HistoricalContributionEvidence | null,
-): DashboardValuationContribution {
-  if (!evidence) {
-    return {
-      ...contribution,
-      availability: "stale",
-      unavailableReason: `No independent dated valuation on or before ${asOf}; the canonical scoped value is carried/projected.`,
-      notes: [
-        ...(contribution.notes || []),
-        "Canonical dashboard contribution carried/projected; review provenance without suppressing the amount.",
-      ],
-    };
-  }
-  if (!Number.isFinite(evidence.amount) || !Number.isFinite(evidence.fxRate) || evidence.fxRate <= 0) {
-    throw new RangeError("Historical valuation evidence must contain finite amount and positive FX");
-  }
-  const valueInr = evidence.amount * evidence.fxRate;
-  return {
-    ...contribution,
-    currency: evidence.currency.toUpperCase(),
-    fxRate: evidence.fxRate,
-    statementDate: evidence.valuationDate,
-    rowTotal: evidence.amount,
-    sourceTotal: evidence.amount,
-    finalValue: evidence.amount,
-    marketAdjustment: 0,
-    availability: evidence.valuationDate === asOf ? "available" : "stale",
-    unavailableReason: null,
-    entityValuesInr: { [evidence.entityName]: valueInr },
-  };
-}
-
-/** Normalize an accepted dashboard carry to INR without labelling its FX as dated evidence. */
-export function carryHistoricalContributionInr(
-  contribution: DashboardValuationContribution,
-  asOf: string,
-  canonicalInrPerNative: number,
-): DashboardValuationContribution {
-  if (!Number.isFinite(canonicalInrPerNative) || canonicalInrPerNative <= 0) {
-    throw new RangeError("Canonical INR carry basis must be a positive finite number");
-  }
-  const scale = canonicalInrPerNative;
-  const entities = Object.fromEntries(Object.entries(contribution.entityValuesInr || {})
-    .map(([name, value]) => [name, value * scale]));
-  return {
-    ...contribution,
-    currency: "INR",
-    fxRate: 1,
-    statementTotal: contribution.statementTotal == null ? null : contribution.statementTotal * scale,
-    rowTotal: contribution.rowTotal * scale,
-    sourceTotal: contribution.sourceTotal * scale,
-    marketAdjustment: contribution.marketAdjustment * scale,
-    finalValue: contribution.finalValue * scale,
-    entityValuesInr: entities,
-    availability: "stale",
-    unavailableReason: `No dated ${contribution.currency}/INR FX evidence on or before ${asOf}; accepted canonical INR value carried/projected, not historical FX evidence.`,
-    notes: [...(contribution.notes || []), "Canonical INR carry; current conversion is not represented as dated FX evidence."],
-    portfolioGroup: contribution.portfolioGroup && {
-      ...contribution.portfolioGroup,
-      currency: "INR",
-      fxRate: 1,
-    },
-  };
-}
-
-/** Preserve restored full-sale transaction basis in a zero-header historical snapshot equation. */
-export function historicalSnapshotFinalValue(
-  sourceTotal: number,
-  preRepriceRowTotal: number,
-  repricedRowTotal: number,
-  restoredTransactionBasis = 0,
-  sourceExcludesRestoredRows = false,
-): number {
-  return sourceTotal
-    + (repricedRowTotal - preRepriceRowTotal)
-    + (sourceExcludesRestoredRows ? restoredTransactionBasis : 0);
 }
 
 export interface DashboardAccountTally extends DashboardValuationContribution {
@@ -172,7 +61,6 @@ export interface DashboardClassTally {
 }
 
 export interface DashboardPortfolioTally {
-  id: string;
   name: string;
   type: string;
   value: number;
@@ -184,8 +72,6 @@ export interface DashboardPortfolioTally {
   valuationSource?: "cached" | "statement" | "mixed";
   priceDate?: string | null;
   valuationStale?: boolean;
-  availability?: "available" | "stale" | "unavailable";
-  unavailableReason?: string | null;
 }
 
 export function dashboardTypeLabel(type: string, category?: string | null): string {
@@ -227,11 +113,10 @@ export function projectDashboardPortfolioBreakdown(
       market: contribution.currency === "INR" ? "India" : "International",
       fxRate: contribution.fxRate,
     };
-    const finalValueInr = money(contribution.finalValue) * money(contribution.fxRate);
+    const finalValueInr = money(contribution.finalValue) * (money(contribution.fxRate) || 1);
     const existing = groups.get(meta.key);
     if (!existing) {
       groups.set(meta.key, {
-        id: meta.key,
         name: meta.name,
         type: meta.type,
         value: meta.currency === contribution.currency
@@ -245,8 +130,6 @@ export function projectDashboardPortfolioBreakdown(
         valuationSource: meta.valuationSource,
         priceDate: meta.priceDate,
         valuationStale: meta.valuationStale,
-        availability: contribution.availability,
-        unavailableReason: contribution.unavailableReason,
       });
       continue;
     }
@@ -258,12 +141,6 @@ export function projectDashboardPortfolioBreakdown(
     if (existing.valuationSource !== meta.valuationSource) existing.valuationSource = undefined;
     if (existing.priceDate !== meta.priceDate) existing.priceDate = null;
     existing.valuationStale = !!existing.valuationStale || !!meta.valuationStale;
-    if (contribution.availability === "unavailable") {
-      existing.availability = "unavailable";
-      existing.unavailableReason = contribution.unavailableReason || existing.unavailableReason;
-    } else if (contribution.availability === "stale" && existing.availability !== "unavailable") {
-      existing.availability = "stale";
-    }
   }
   return Array.from(groups.values());
 }
@@ -278,9 +155,7 @@ export function buildDashboardTally(
   ).filter(([, count]) => count > 1).map(([id]) => id);
 
   const accounts: DashboardAccountTally[] = contributions.map((row) => {
-    // Zero is meaningful for an unavailable historical foreign-currency row.
-    // Never turn it into an implicit 1:1 INR conversion.
-    const fxRate = money(row.fxRate);
+    const fxRate = money(row.fxRate) || 1;
     const sourceValueInr = money(row.sourceTotal) * fxRate;
     const rowValueInr = money(row.rowTotal) * fxRate;
     const adjustmentInr = money(row.marketAdjustment) * fxRate;

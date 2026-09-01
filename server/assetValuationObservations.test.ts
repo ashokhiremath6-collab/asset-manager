@@ -42,41 +42,6 @@ test("current values and timestamps never become historical boundaries", () => {
   assert.match(row.reasons[0], /2026-03-31/);
 });
 
-test("an explicitly authorized cutover uses displayed value without changing purchase history", () => {
-  const row = datedValuationRow({
-    id: "a", name: "Liquid Fund", assetClass: "DEBT_FUND", currency: "INR",
-    entityId: "e", entityName: "Owner", currentValue: 125,
-  }, [], "2026-08-25", "2026-08-31", {
-    date: "2026-08-25",
-    carryUnchangedThroughDate: "2026-08-31",
-  });
-  assert.equal(row.status, "ok");
-  assert.equal(row.startValue, 125);
-  assert.equal(row.endValue, 125);
-  assert.equal(row.startValuationDate, "2026-08-25");
-  assert.equal(row.invested, 0);
-  assert.equal(row.withdrawn, 0);
-  assert.equal(row.gain, 0);
-});
-
-test("authorized cutover overrides older and closing-only observations without crashing", () => {
-  const row = datedValuationRow({
-    id: "a", name: "Liquid Fund", assetClass: "DEBT_FUND", currency: "INR",
-    entityId: "e", entityName: "Owner", currentValue: 125,
-  }, [
-    observation({ id: "old", valuationDate: "2026-08-20", amount: "90.00" }),
-    observation({ id: "close", valuationDate: "2026-08-31", amount: "140.00", externalInflows: "15.00" }),
-  ], "2026-08-25", "2026-08-31", {
-    date: "2026-08-25",
-    carryUnchangedThroughDate: "2026-08-31",
-  });
-  assert.equal(row.status, "ok");
-  assert.equal(row.startValue, 125);
-  assert.equal(row.endValue, 125);
-  assert.equal(row.invested, 0);
-  assert.equal(row.gain, 0);
-});
-
 test("an append-only correction replaces its parent without deleting evidence", () => {
   const original = observation({ id: "old", amount: "100.00" });
   const corrected = observation({ id: "new", amount: "110.00", entryKind: "CORRECTION", supersedesId: "old" });

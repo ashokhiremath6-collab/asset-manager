@@ -2,10 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildBoundaryValuation,
-  expectedMarketDateOnOrBefore,
   historicalHoldingValue,
-  historicalObservationNeedsRefresh,
-  historicalQuotePrice,
   isAcceptableQuoteCurrency,
   pickIsinSearchSymbols,
   type GainsHolding,
@@ -45,14 +42,6 @@ const allEntities = {
   entityIds: null,
   includeUnassigned: false,
 };
-
-test("historical stored observations refresh toward the selected market date", () => {
-  assert.equal(expectedMarketDateOnOrBefore("2026-08-26"), "2026-08-26");
-  assert.equal(expectedMarketDateOnOrBefore("2026-08-30"), "2026-08-28");
-  assert.equal(historicalObservationNeedsRefresh("2026-08-21", "2026-08-26"), true);
-  assert.equal(historicalObservationNeedsRefresh("2026-08-26", "2026-08-26"), false);
-  assert.equal(historicalObservationNeedsRefresh("2026-08-28", "2026-08-30"), false);
-});
 
 test("uses statement value when the snapshot exactly matches the requested date", async () => {
   let historicalCalls = 0;
@@ -396,16 +385,4 @@ test("isAcceptableQuoteCurrency rejects minor units and cross-currency listings"
   assert.equal(isAcceptableQuoteCurrency("GBp", "GBP"), false); // pence ≠ pounds (100x)
   assert.equal(isAcceptableQuoteCurrency("ZAc", "ZAR"), false);
   assert.equal(isAcceptableQuoteCurrency("USD", "INR"), false);
-});
-
-test("missing and zero historical closes are not converted into zero-valued holdings", () => {
-  assert.equal(historicalQuotePrice(null), null);
-  assert.equal(historicalQuotePrice(undefined), null);
-  assert.equal(historicalQuotePrice(""), null);
-  assert.equal(historicalQuotePrice(0), null);
-  assert.equal(historicalQuotePrice("0"), null);
-  assert.equal(historicalQuotePrice(-1), null);
-  assert.equal(historicalQuotePrice("not-a-price"), null);
-  assert.equal(historicalQuotePrice(447.25), 447.25);
-  assert.equal(historicalQuotePrice("447.25"), 447.25);
 });
