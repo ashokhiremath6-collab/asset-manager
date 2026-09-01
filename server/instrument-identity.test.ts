@@ -178,9 +178,18 @@ test("broker-disclosed aliases resolve only after independent public verificatio
   const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
   const aliases = [
     ["ANTELOPUS SELAN", "INE818A01017"],
+    ["BAJAJ CONSUMER", "INE933K01021"],
     ["BANCO PRODUCTS (INDIA) LTD.", "INE213C01025"],
+    ["BANSAL WIRES", "INE0B9K01025"],
+    ["COROMANDEL ENGINEERING COMPANY LTD.", "INE312J01012"],
     ["EIKO LIFESCIENCES LTD", "INE666Q01016"],
+    ["EXPO ENGINERRING AND PROJECTS", "INE561D01025"],
     ["FINO PAYTECH LIMITED", "INE511I01011"],
+    ["GREENPANEL", "INE08ZM01014"],
+    ["KOTHARI FERMENTATION", "INE991B01010"],
+    ["LEMONTREE HOTELS", "INE970X01018"],
+    ["NETWORK 18 MEDIA & INVESTMENT LTD.", "INE870H01013"],
+    ["PCBL LIMITED", "INE602A01031"],
     ["SEALMATIC INDIA LTD", "INE0O4601016"],
   ];
   const candidates = collectIdentityCandidates({
@@ -211,4 +220,40 @@ test("user-confirmed Banco India alias uses the publicly verified Banco Products
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].isin, "INE213C01025");
   assert.equal(candidates[0].evidenceKind, "PUBLIC_REFERENCE");
+});
+
+test("foreign listed shares resolve against their native investment currency", () => {
+  const foreign = { ...portfolio, id: "foreign-account", type: "FOREIGN_STOCKS", currency: "INR" };
+  const candidates = collectIdentityCandidates({
+    portfolios: [foreign],
+    snapshots: [{ id: "foreign-statement", portfolioId: foreign.id, asOfDate: "2026-08-13", createdAt: new Date() }],
+    holdings: new Map([["foreign-statement", [
+      { companyName: "ASML HOLDING N.V.", quantity: 1, currency: "INR", rawRowJson: { investmentCurrency: "USD" } },
+      { companyName: "IFAST CORP LTD", quantity: 1, currency: "INR", rawRowJson: { investmentCurrency: "SGD" } },
+      { companyName: "TAIWAN SEMICONDUCTOR MANUFACTURING COMPANY LTD.", quantity: 1, currency: "INR", rawRowJson: { investmentCurrency: "USD" } },
+    ]]]),
+    trades: [],
+  });
+  assert.deepEqual(
+    candidates.map((candidate) => [candidate.displayName, candidate.isin]),
+    [
+      ["ASML HOLDING N.V.", "USN070592100"],
+      ["IFAST CORP LTD", "SG1AF5000000"],
+      ["TAIWAN SEMICONDUCTOR MANUFACTURING COMPANY LTD.", "US8740391003"],
+    ],
+  );
+});
+
+test("foreign public references reject a missing or different investment currency", () => {
+  const foreign = { ...portfolio, id: "foreign-account", type: "FOREIGN_STOCKS", currency: "INR" };
+  const candidates = collectIdentityCandidates({
+    portfolios: [foreign],
+    snapshots: [{ id: "foreign-statement", portfolioId: foreign.id, asOfDate: "2026-08-13", createdAt: new Date() }],
+    holdings: new Map([["foreign-statement", [
+      { companyName: "ASML HOLDING N.V.", quantity: 1, currency: "INR", rawRowJson: { investmentCurrency: "EUR" } },
+      { companyName: "IFAST CORP LTD", quantity: 1, currency: "INR" },
+    ]]]),
+    trades: [],
+  });
+  assert.equal(candidates.length, 0);
 });

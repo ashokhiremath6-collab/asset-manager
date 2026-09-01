@@ -92,6 +92,12 @@ function canonicalKey(candidate: Pick<IdentityCandidate, "isin" | "schemeCode" |
   return null;
 }
 
+function investmentCurrency(rawRowJson: unknown): string | null {
+  if (!rawRowJson || typeof rawRowJson !== "object" || Array.isArray(rawRowJson)) return null;
+  const value = (rawRowJson as Record<string, unknown>).investmentCurrency;
+  return typeof value === "string" && value.trim() ? value.trim().toUpperCase() : null;
+}
+
 export function collectIdentityCandidates(input: {
   portfolios: GainsPortfolio[];
   snapshots: PeriodSnapshot[];
@@ -113,6 +119,7 @@ export function collectIdentityCandidates(input: {
         portfolio.type,
         holding.companyName,
         currency,
+        investmentCurrency(holding.rawRowJson),
       );
       const fields = publicReference ? {
         ...sourceFields,
