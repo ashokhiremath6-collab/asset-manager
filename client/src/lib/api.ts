@@ -236,7 +236,7 @@ export const api = {
   getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
     fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getDashboardBridge: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
-    const query = new URLSearchParams({ startDate, endDate });
+    const query = new URLSearchParams({ startDate, endDate, boundaryMode: "direct" });
     if (entityIds && entityIds.length) query.set("entityIds", entityIds.join(","));
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/bridge?${query.toString()}`);

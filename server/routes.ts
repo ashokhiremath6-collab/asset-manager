@@ -6888,7 +6888,21 @@ export async function registerRoutes(
           tx.select().from(debtFunds).where(eq(debtFunds.tenantId, tenantId)),
           tx.select().from(fixedIncomeHoldings).where(eq(fixedIncomeHoldings.tenantId, tenantId)),
         ]);
-        const eligible = ports.filter((p) =>
+        const directEquityIds = new Set(dedupePortfolioEntries(
+          ports
+            .filter((portfolio) => portfolio.type === "DIRECT_EQUITY")
+            .map((portfolio) => ({
+              portfolio,
+              latest: snaps
+                .filter((snapshot) => snapshot.portfolioId === portfolio.id)
+                .sort((a, b) =>
+                  parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate)
+                  || b.createdAt.getTime() - a.createdAt.getTime())[0] || null,
+            })),
+        ).map(({ portfolio }) => portfolio.id));
+        const reportPorts = ports.filter((portfolio) =>
+          portfolio.type !== "DIRECT_EQUITY" || directEquityIds.has(portfolio.id));
+        const eligible = reportPorts.filter((p) =>
           ["DIRECT_EQUITY", "MUTUAL_FUND", "FOREIGN_STOCKS"].includes(p.type));
         const selectedSnapshotIds = new Set<string>();
         for (const portfolio of eligible) {
@@ -6908,12 +6922,12 @@ export async function registerRoutes(
         await Promise.all(Array.from(selectedSnapshotIds).map(async (snapshotId) => {
           holdings.set(snapshotId, await storage.getHoldingsBySnapshot(snapshotId, tx));
         }));
-        const pmsPortfolioIds = ports.filter((portfolio) => portfolio.type === "PMS").map((portfolio) => portfolio.id);
+        const pmsPortfolioIds = reportPorts.filter((portfolio) => portfolio.type === "PMS").map((portfolio) => portfolio.id);
         const pmsFlowRows = pmsPortfolioIds.length
           ? await tx.select().from(pmsCashFlows).where(inArray(pmsCashFlows.portfolioId, pmsPortfolioIds))
           : [];
         return {
-          txns, entities, ports, snaps, promoterRows, iiflRows, legacyCashRows, shortTermFundRows,
+          txns, entities, ports: reportPorts, snaps, promoterRows, iiflRows, legacyCashRows, shortTermFundRows,
           bankAccounts, bankBalances, properties, privateInvestmentRows, privateEquityRows,
           insuranceRows, debtFundRows, fixedIncomeRows, holdings, pmsFlowRows,
         };
