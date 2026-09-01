@@ -319,7 +319,13 @@ export default function Dashboard() {
       As of
       <AssetDateInput
         value={asOfInput}
-        onValueChange={setAsOfInput}
+        onValueChange={(value) => {
+          setAsOfInput(value);
+          const iso = assetDateToIso(value);
+          if (iso && iso <= isoToday() && iso !== asOf) {
+            setDashboardAsOf(iso);
+          }
+        }}
         onBlur={() => {
           const iso = assetDateToIso(asOfInput);
           if (iso && iso <= isoToday()) setDashboardAsOf(iso);
