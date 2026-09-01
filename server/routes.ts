@@ -19390,6 +19390,11 @@ Respond with ONLY valid JSON:
             return new Map();
           });
         const navCount = navs.size;
+        await import("./public-instrument-identities")
+          .then(({ refreshPublicInstrumentIdentityMaster }) => refreshPublicInstrumentIdentityMaster(navs))
+          .catch((err: any) => {
+            console.error("[eod-market-data] Public identity master refresh failed:", err?.message || err);
+          });
 
         const allPortfolios = await storage.getPortfolios();
         const relevantSchemeCodes = new Set<string>();

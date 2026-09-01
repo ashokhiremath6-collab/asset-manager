@@ -125,6 +125,8 @@ export function collectIdentityCandidates(input: {
         ...sourceFields,
         isin: publicReference.isin || null,
         schemeCode: publicReference.schemeCode || null,
+        ticker: publicReference.ticker || null,
+        exchange: publicReference.exchange || null,
       } : sourceFields;
       if (!canonicalKey(fields)) continue;
       candidates.push({
@@ -155,6 +157,8 @@ export function collectIdentityCandidates(input: {
       ...sourceFields,
       isin: publicReference.isin || null,
       schemeCode: publicReference.schemeCode || null,
+      ticker: publicReference.ticker || null,
+      exchange: publicReference.exchange || null,
     } : sourceFields;
     if (!canonicalKey(fields)) continue;
     candidates.push({

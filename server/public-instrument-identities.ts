@@ -1,10 +1,24 @@
+import type { AmfiNavEntry } from "./mf-data";
+
 export type PublicInstrumentIdentity = {
   assetClass: "DIRECT_EQUITY" | "MUTUAL_FUND" | "FOREIGN_STOCKS";
   alias: string;
   isin?: string;
   schemeCode?: string;
+  ticker?: string;
+  exchange?: string;
   investmentCurrency?: string;
   sourceUrl: string;
+};
+
+export type PublicInstrumentIdentitySnapshot = {
+  fetchedAt: string;
+  references: PublicInstrumentIdentity[];
+};
+
+type PublicInstrumentIdentityPersistence = {
+  load: () => Promise<PublicInstrumentIdentitySnapshot | null | undefined>;
+  save: (snapshot: PublicInstrumentIdentitySnapshot) => Promise<void>;
 };
 
 const NSE_EQUITY_SOURCE = "https://archives.nseindia.com/content/equities/EQUITY_L.csv";
@@ -127,10 +141,170 @@ function aliasKey(value: string): string {
   return value.trim().toUpperCase().replace(/\s+/g, " ");
 }
 
-const referenceByKey = new Map(references.map((reference) => [
+const foundationalReferenceByKey = new Map(references.map((reference) => [
   [reference.assetClass, aliasKey(reference.alias)].join("\u0000"),
   reference,
 ]));
+let publicMasterPersistence: PublicInstrumentIdentityPersistence | null = null;
+let runtimeReferences: PublicInstrumentIdentity[] = [];
+let runtimeReferenceByKey = new Map<string, PublicInstrumentIdentity>();
+
+function referenceKey(reference: Pick<PublicInstrumentIdentity, "assetClass" | "alias">): string {
+  return [reference.assetClass, aliasKey(reference.alias)].join("\u0000");
+}
+
+function validReference(reference: PublicInstrumentIdentity): boolean {
+  if (!reference.alias?.trim() || !reference.sourceUrl?.trim()) return false;
+  if (!reference.isin && !reference.schemeCode && !reference.ticker) return false;
+  if (reference.isin && !/^[A-Z]{2}[A-Z0-9]{10}$/.test(reference.isin)) return false;
+  if (reference.schemeCode && !/^\d+$/.test(reference.schemeCode)) return false;
+  return true;
+}
+
+export function installPublicInstrumentIdentitySnapshot(
+  snapshot: PublicInstrumentIdentitySnapshot,
+): number {
+  const deduped = new Map<string, PublicInstrumentIdentity>();
+  for (const reference of snapshot.references || []) {
+    const normalized = {
+      ...reference,
+      alias: reference.alias.trim(),
+      isin: reference.isin?.trim().toUpperCase(),
+      schemeCode: reference.schemeCode?.trim(),
+      ticker: reference.ticker?.trim().toUpperCase(),
+      exchange: reference.exchange?.trim().toUpperCase(),
+      investmentCurrency: reference.investmentCurrency?.trim().toUpperCase(),
+    };
+    if (validReference(normalized)) deduped.set(referenceKey(normalized), normalized);
+  }
+  runtimeReferences = Array.from(deduped.values());
+  runtimeReferenceByKey = deduped;
+  return runtimeReferences.length;
+}
+
+export function setPublicInstrumentIdentityPersistence(
+  persistence: PublicInstrumentIdentityPersistence,
+): void {
+  publicMasterPersistence = persistence;
+}
+
+export async function loadPersistedPublicInstrumentIdentityMaster(): Promise<number> {
+  if (!publicMasterPersistence) return 0;
+  const snapshot = await publicMasterPersistence.load();
+  if (!snapshot?.references?.length) return 0;
+  const count = installPublicInstrumentIdentitySnapshot(snapshot);
+  console.log(`[instrument-identities] Loaded ${count} persisted public-master aliases`);
+  return count;
+}
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "\"") {
+      if (quoted && text[index + 1] === "\"") {
+        field += "\"";
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === "," && !quoted) {
+      row.push(field.trim());
+      field = "";
+    } else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && text[index + 1] === "\n") index += 1;
+      row.push(field.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += char;
+    }
+  }
+  row.push(field.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
+export function parseNseEquityIdentityMaster(text: string): PublicInstrumentIdentity[] {
+  const rows = parseCsvRows(text);
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((header) => aliasKey(header));
+  const nameIndex = headers.indexOf("NAME OF COMPANY");
+  const symbolIndex = headers.indexOf("SYMBOL");
+  const isinIndex = headers.indexOf("ISIN NUMBER");
+  if (nameIndex < 0 || symbolIndex < 0 || isinIndex < 0) return [];
+  return rows.slice(1).flatMap((row) => {
+    const alias = row[nameIndex]?.trim();
+    const ticker = row[symbolIndex]?.trim().toUpperCase();
+    const isin = row[isinIndex]?.trim().toUpperCase();
+    if (!alias || !ticker || !/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) return [];
+    return [{
+      assetClass: "DIRECT_EQUITY" as const,
+      alias,
+      isin,
+      ticker,
+      exchange: "NSE",
+      sourceUrl: NSE_EQUITY_SOURCE,
+    }];
+  });
+}
+
+export function buildAmfiIdentityMaster(
+  navs: Map<string, AmfiNavEntry>,
+): PublicInstrumentIdentity[] {
+  const result: PublicInstrumentIdentity[] = [];
+  for (const [schemeCode, entry] of Array.from(navs.entries())) {
+    const alias = entry.schemeName?.trim();
+    if (!alias || !/^\d+$/.test(schemeCode)) continue;
+    const upperName = alias.toUpperCase();
+    const hasUnambiguousPrimaryIsin = Boolean(entry.isinGrowth) && (
+      !entry.isinDiv
+      || /\b(GROWTH|CUMULATIVE)\b/.test(upperName)
+      || /\bETF\b/.test(upperName)
+    );
+    result.push({
+      assetClass: "MUTUAL_FUND",
+      alias,
+      isin: hasUnambiguousPrimaryIsin ? entry.isinGrowth || undefined : undefined,
+      schemeCode,
+      sourceUrl: AMFI_NAV_SOURCE,
+    });
+  }
+  return result;
+}
+
+export async function refreshPublicInstrumentIdentityMaster(
+  navs: Map<string, AmfiNavEntry>,
+): Promise<number> {
+  const previousNse = runtimeReferences.filter((reference) => reference.assetClass === "DIRECT_EQUITY");
+  const previousAmfi = runtimeReferences.filter((reference) => reference.assetClass === "MUTUAL_FUND");
+  const nextAmfi = buildAmfiIdentityMaster(navs);
+  let nextNse = previousNse;
+  try {
+    const response = await fetch(NSE_EQUITY_SOURCE, { signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`NSE equity master returned ${response.status}`);
+    const parsed = parseNseEquityIdentityMaster(await response.text());
+    if (parsed.length < 1_000) throw new Error(`NSE equity master contained only ${parsed.length} valid rows`);
+    nextNse = parsed;
+  } catch (error: any) {
+    console.warn("[instrument-identities] NSE master refresh failed; retaining last-known data:", error?.message || error);
+  }
+  const snapshot: PublicInstrumentIdentitySnapshot = {
+    fetchedAt: new Date().toISOString(),
+    references: [
+      ...(nextNse.length ? nextNse : previousNse),
+      ...(nextAmfi.length ? nextAmfi : previousAmfi),
+    ],
+  };
+  const count = installPublicInstrumentIdentitySnapshot(snapshot);
+  if (count > 0 && publicMasterPersistence) await publicMasterPersistence.save(snapshot);
+  console.log(`[instrument-identities] Refreshed ${count} public-master aliases`);
+  return count;
+}
 
 export function findPublicInstrumentIdentity(
   assetClass: string,
@@ -138,7 +312,8 @@ export function findPublicInstrumentIdentity(
   currency: string,
   investmentCurrency?: string | null,
 ): PublicInstrumentIdentity | null {
-  const reference = referenceByKey.get([assetClass, aliasKey(displayName)].join("\u0000")) || null;
+  const key = [assetClass, aliasKey(displayName)].join("\u0000");
+  const reference = foundationalReferenceByKey.get(key) || runtimeReferenceByKey.get(key) || null;
   if (!reference) return null;
   if (assetClass !== "FOREIGN_STOCKS") {
     return currency.toUpperCase() === "INR" ? reference : null;

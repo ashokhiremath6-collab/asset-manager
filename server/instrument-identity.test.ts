@@ -7,6 +7,12 @@ import {
   identityResolutionMap,
   normalizedInstrumentAlias,
 } from "./instrument-identity";
+import {
+  buildAmfiIdentityMaster,
+  findPublicInstrumentIdentity,
+  installPublicInstrumentIdentitySnapshot,
+  parseNseEquityIdentityMaster,
+} from "./public-instrument-identities";
 
 const portfolio = {
   id: "account-1",
@@ -14,6 +20,67 @@ const portfolio = {
   type: "MUTUAL_FUND",
   currency: "INR",
 };
+
+test("NSE public master parser preserves exact legal names, ticker, and ISIN", () => {
+  const parsed = parseNseEquityIdentityMaster([
+    "SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,ISIN NUMBER,FACE VALUE",
+    "EXAMPLE,\"Example Industries, Limited\",EQ,01-Jan-2020,10,1,INE000A01001,10",
+  ].join("\n"));
+  assert.deepEqual(parsed, [{
+    assetClass: "DIRECT_EQUITY",
+    alias: "Example Industries, Limited",
+    isin: "INE000A01001",
+    ticker: "EXAMPLE",
+    exchange: "NSE",
+    sourceUrl: "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+  }]);
+});
+
+test("persisted public masters resolve exact future aliases without request-time network access", () => {
+  const installed = installPublicInstrumentIdentitySnapshot({
+    fetchedAt: "2026-09-01T00:00:00.000Z",
+    references: [{
+      assetClass: "DIRECT_EQUITY",
+      alias: "Future Listed Company Ltd",
+      isin: "INE000A01001",
+      ticker: "FUTURE",
+      exchange: "NSE",
+      sourceUrl: "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+    }],
+  });
+  assert.equal(installed, 1);
+  assert.equal(
+    findPublicInstrumentIdentity("DIRECT_EQUITY", "Future Listed Company Ltd", "INR")?.isin,
+    "INE000A01001",
+  );
+});
+
+test("AMFI master builder retains scheme codes when an option has no unique ISIN", () => {
+  const refs = buildAmfiIdentityMaster(new Map([
+    ["100001", {
+      nav: 10,
+      date: "31-Aug-2026",
+      schemeName: "Example Fund - Direct Plan - Growth",
+      isinGrowth: "INF000000001",
+      isinDiv: null,
+    }],
+    ["100002", {
+      nav: 20,
+      date: "31-Aug-2026",
+      schemeName: "Legacy Fund - Regular Plan",
+      isinGrowth: null,
+      isinDiv: null,
+    }],
+  ]));
+  assert.deepEqual(refs.map((reference) => [
+    reference.alias,
+    reference.isin || null,
+    reference.schemeCode,
+  ]), [
+    ["Example Fund - Direct Plan - Growth", "INF000000001", "100001"],
+    ["Legacy Fund - Regular Plan", null, "100002"],
+  ]);
+});
 
 test("a later exact statement creates reusable evidence for the same account alias", () => {
   const holdings = new Map([

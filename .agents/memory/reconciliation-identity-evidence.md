@@ -26,3 +26,9 @@ Accepted provider prices are durable observations keyed by provider instrument, 
 **Why:** Historical reports must remain reproducible after restart or provider outage, and unit/currency normalization can create 100x valuation errors.
 
 **How to apply:** Read stored observations before live providers; persist every accepted historical or scheduled observation; reject incomplete, stale, wrong-currency, or minor-unit evidence.
+
+Indian public identity discovery uses a persisted last-known-good master built from AMFI plan records and the NSE equity security list. Static verified aliases remain foundational overrides for broker abbreviations and legacy names.
+
+**Why:** New listed instruments should resolve from authoritative public data without reconciliation making live network calls, while issuer outages or malformed feeds must not erase previously usable identities.
+
+**How to apply:** Refresh public masters only in the scheduled market-data job; validate feed size and identifiers before replacing the cache. Resolve explicit source IDs first, then foundational aliases, then exact master aliases. Preserve ambiguity rather than fuzzy-matching.
