@@ -6,6 +6,7 @@ import {
 import type { GainsHolding, GainsPortfolio } from "./historical-gains-valuation";
 import type { PeriodSnapshot } from "./period-performance";
 import type { TenantDbTx } from "./tenantContext";
+import { findPublicInstrumentIdentity } from "./public-instrument-identities";
 
 export type IdentityCandidate = {
   assetClass: "DIRECT_EQUITY" | "MUTUAL_FUND" | "FOREIGN_STOCKS";
@@ -17,7 +18,7 @@ export type IdentityCandidate = {
   ticker: string | null;
   schemeCode: string | null;
   exchange: string | null;
-  evidenceKind: "STATEMENT" | "TRADE";
+  evidenceKind: "STATEMENT" | "TRADE" | "PUBLIC_REFERENCE";
   evidenceId: string;
 };
 
@@ -106,17 +107,28 @@ export function collectIdentityCandidates(input: {
     const portfolio = snapshot?.portfolioId ? portfolioById.get(snapshot.portfolioId) : null;
     if (!portfolio || !supported.has(portfolio.type)) continue;
     for (const holding of holdings) {
-      const fields = exactFields(holding);
+      const sourceFields = exactFields(holding);
+      const currency = (holding.currency || portfolio.currency || "INR").toUpperCase();
+      const publicReference = canonicalKey(sourceFields) ? null : findPublicInstrumentIdentity(
+        portfolio.type,
+        holding.companyName,
+        currency,
+      );
+      const fields = publicReference ? {
+        ...sourceFields,
+        isin: publicReference.isin,
+        schemeCode: publicReference.schemeCode || null,
+      } : sourceFields;
       if (!canonicalKey(fields)) continue;
       candidates.push({
         assetClass: portfolio.type as IdentityCandidate["assetClass"],
         sourceScope: portfolio.id,
         aliasKey: normalizedInstrumentAlias(holding.companyName),
         displayName: holding.companyName,
-        currency: (holding.currency || portfolio.currency || "INR").toUpperCase(),
+        currency,
         ...fields,
-        evidenceKind: "STATEMENT",
-        evidenceId: snapshotId,
+        evidenceKind: publicReference ? "PUBLIC_REFERENCE" : "STATEMENT",
+        evidenceId: publicReference ? publicReference.sourceUrl : snapshotId,
       });
     }
   }
@@ -125,17 +137,28 @@ export function collectIdentityCandidates(input: {
     if (!trade.portfolioId || trade.needsReview) continue;
     const portfolio = portfolioById.get(trade.portfolioId);
     if (!portfolio || !supported.has(portfolio.type)) continue;
-    const fields = exactFields(trade);
+    const sourceFields = exactFields(trade);
+    const currency = (trade.currency || portfolio.currency || "INR").toUpperCase();
+    const publicReference = canonicalKey(sourceFields) ? null : findPublicInstrumentIdentity(
+      portfolio.type,
+      trade.name,
+      currency,
+    );
+    const fields = publicReference ? {
+      ...sourceFields,
+      isin: publicReference.isin,
+      schemeCode: publicReference.schemeCode || null,
+    } : sourceFields;
     if (!canonicalKey(fields)) continue;
     candidates.push({
       assetClass: portfolio.type as IdentityCandidate["assetClass"],
       sourceScope: portfolio.id,
       aliasKey: normalizedInstrumentAlias(trade.name),
       displayName: trade.name,
-      currency: (trade.currency || portfolio.currency || "INR").toUpperCase(),
+      currency,
       ...fields,
-      evidenceKind: "TRADE",
-      evidenceId: trade.id || `${trade.tradeDate}:${trade.name}`,
+      evidenceKind: publicReference ? "PUBLIC_REFERENCE" : "TRADE",
+      evidenceId: publicReference ? publicReference.sourceUrl : trade.id || `${trade.tradeDate}:${trade.name}`,
     });
   }
 
@@ -232,9 +255,21 @@ export async function persistExactIdentityCandidates(
 }
 
 export function identityResolutionMap(rows: InstrumentIdentityResolution[]) {
-  return new Map(rows.map((row) => [[
+  const resolutions = new Map(rows.map((row) => [[
     row.assetClass, row.sourceScope, row.aliasKey, row.currency,
   ].join("\u0000"), row]));
+  const byExactAlias = new Map<string, InstrumentIdentityResolution[]>();
+  for (const row of rows) {
+    if (row.status !== "CONFIRMED" || !normalizedIsin(row.isin)) continue;
+    const key = [row.assetClass, "*", row.aliasKey, row.currency].join("\u0000");
+    if (!byExactAlias.has(key)) byExactAlias.set(key, []);
+    byExactAlias.get(key)!.push(row);
+  }
+  for (const [key, matches] of byExactAlias) {
+    const isins = new Set(matches.map((row) => normalizedIsin(row.isin)).filter(Boolean));
+    if (isins.size === 1) resolutions.set(key, matches[0]);
+  }
+  return resolutions;
 }
 
 export function enrichHoldingIdentity(
@@ -249,7 +284,13 @@ export function enrichHoldingIdentity(
     normalizedInstrumentAlias(holding.companyName),
     (holding.currency || portfolio.currency || "INR").toUpperCase(),
   ].join("\u0000");
-  const resolution = resolutions.get(key);
+  const exactAliasKey = [
+    portfolio.type,
+    "*",
+    normalizedInstrumentAlias(holding.companyName),
+    (holding.currency || portfolio.currency || "INR").toUpperCase(),
+  ].join("\u0000");
+  const resolution = resolutions.get(key) || resolutions.get(exactAliasKey);
   if (!resolution || resolution.status !== "CONFIRMED") return holding;
   return {
     ...holding,

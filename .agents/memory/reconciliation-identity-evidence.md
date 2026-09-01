@@ -3,11 +3,11 @@ name: Reconciliation identity evidence
 description: Durable rules for instrument identity reuse and historical market-price evidence.
 ---
 
-Exact instrument aliases are scoped to the tenant, asset class, source account, normalized alias, and currency. Automatic evidence may confirm an alias only when exact identifiers agree. Existing exact evidence must participate in later conflict checks; a new conflicting identifier makes the alias ambiguous rather than silently replacing the old identity. User-confirmed mappings take precedence.
+Exact instrument aliases are stored per tenant, asset class, source account, normalized alias, and currency. A confirmed ISIN may also be reused across accounts inside the same tenant only when the normalized alias, asset class, and currency match exactly and every confirmed source agrees on that ISIN. Automatic evidence may confirm an alias only when exact identifiers agree. Existing exact evidence must participate in later conflict checks; a new conflicting identifier makes the alias ambiguous rather than silently replacing the old identity. User-confirmed mappings take precedence.
 
-**Why:** Imported names are not globally unique, and report requests can load different subsets of statement history. Treating each request as the whole evidence set can silently remap an older holding or race concurrent discovery.
+**Why:** Imported names are not globally unique, but account-only reuse leaves the same exact security unnecessarily unidentified in another account. Tenant-wide reuse is safe only for one agreed ISIN; treating each request as the whole evidence set can otherwise silently remap an older holding or race concurrent discovery.
 
-**How to apply:** Reuse mappings only within their source account and currency, serialize automatic discovery per tenant, retain conflicting evidence, and never rewrite imported rows.
+**How to apply:** Prefer the source-account mapping. Fall back across accounts only for one agreed ISIN with an exact alias, asset-class, and currency match. Serialize automatic discovery per tenant, retain conflicts, never fuzzy-match names, and never rewrite imported rows. Public references must retain their source URL.
 
 Accepted provider prices are durable observations keyed by provider instrument, actual provider market date, and native currency. Mixed-case minor units such as GBp must not be normalized into major currencies.
 
