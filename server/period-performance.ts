@@ -52,7 +52,6 @@ export interface PeriodTradeTxn {
   ticker?: string | null;
   isin?: string | null;
   assetType?: string | null;
-  quantity?: number | null;
   amount?: number | null;
   charges?: number | null;
   currency?: string | null;
@@ -60,7 +59,6 @@ export interface PeriodTradeTxn {
   switchLinkState?: "NOT_APPLICABLE" | "UNLINKED" | "LINKED" | null;
   /** Non-null on appended undo rows (inverse action, negated amount). */
   reversalOfTransactionId?: string | null;
-  needsReview?: boolean | null;
 }
 
 export interface PeriodPmsCashFlow {
@@ -119,44 +117,13 @@ const TRADE_ASSET_CLASS: Record<string, string> = {
   foreign_stock: "FOREIGN_STOCKS",
 };
 
-function identityOf(row: {
-  isin?: string | null;
-  ticker?: string | null;
-  schemeCode?: string | null;
-  name?: string;
-  companyName?: string;
-}): string {
+function identityOf(row: { isin?: string | null; ticker?: string | null; name?: string; companyName?: string }): string {
   const isin = (row.isin || "").trim().toUpperCase();
   if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) return `isin:${isin}`;
-  const schemeCode = (row.schemeCode || "").trim();
-  if (/^\d+$/.test(schemeCode)) return `scheme:${schemeCode}`;
   const ticker = (row.ticker || "").trim().toUpperCase();
   if (ticker) return `ticker:${ticker}`;
   const name = ((row as any).companyName || row.name || "").trim().toUpperCase().replace(/\s+/g, " ");
   return `name:${name}`;
-}
-
-function exactIdentityOf(row: {
-  isin?: string | null;
-  ticker?: string | null;
-  schemeCode?: string | null;
-  rawRowJson?: unknown;
-}): string | null {
-  const raw = row.rawRowJson && typeof row.rawRowJson === "object"
-    ? row.rawRowJson as Record<string, unknown>
-    : null;
-  const rawIsin = row.isin ?? raw?.isin;
-  const isin = (typeof rawIsin === "string" ? rawIsin : "").trim().toUpperCase();
-  if (/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) return `isin:${isin}`;
-  const rawScheme = row.schemeCode ?? raw?.schemeCode ?? raw?.scheme_code;
-  const schemeCode = rawScheme == null ? "" : String(rawScheme).trim();
-  if (/^\d+$/.test(schemeCode)) return `scheme:${schemeCode}`;
-  const ticker = (row.ticker || "").trim().toUpperCase();
-  return ticker ? `ticker:${ticker}` : null;
-}
-
-function normalizedHoldingName(row: { name?: string; companyName?: string }): string {
-  return (row.companyName || row.name || "").trim().toUpperCase().replace(/\s+/g, " ");
 }
 
 function currencyOf(portfolio: GainsPortfolio, holding?: GainsHolding | null): string {
@@ -336,31 +303,27 @@ export async function buildPeriodPerformanceReport(
       };
     }
     const snapshotDate = parseSnapshotAsOf(snapshot.asOfDate)!;
-    const snapshotIsRecent = snapshotDate >= addDaysIso(boundary, -maxSnapshotAgeDays);
+    if (snapshotDate < addDaysIso(boundary, -maxSnapshotAgeDays)) {
+      return {
+        status: "failed",
+        reason: `${portfolio.name}: latest statement (${snapshotDate}) is more than ${maxSnapshotAgeDays} days before ${boundary}`,
+      };
+    }
     const holdings = (await getHoldings(snapshot.id)).filter((h) =>
       matchesEntity(h.entityId ?? portfolio.entityId, null) && h.quantity > 0);
-    // Older statement quantities remain useful when exact identifiers let us
-    // apply every intervening ledger quantity deterministically. Name-only,
-    // review-required, wrong-currency, or quantity-less activity is not enough
-    // evidence and leaves the position explicitly unavailable.
-    const tradedAfter = new Map<string, { name: string; entityIds: Set<string | null>; txns: PeriodTradeTxn[] }>();
-    const ambiguousTradesByName = new Map<string, PeriodTradeTxn[]>();
+    // A recorded trade between the statement date and the boundary means the
+    // statement quantity is stale for that identity. An entity-tagged trade
+    // only stales that entity's position; an untagged trade could belong to
+    // any owner of the identity, so it stales every variant (null = wildcard).
+    const tradedAfter = new Map<string, { name: string; entityIds: Set<string | null> }>();
     for (const txn of scopedTxns) {
       if (txn.portfolioId !== portfolio.id) continue;
       const iso = isoTradeDate(txn.tradeDate) || "";
       if (iso > snapshotDate && iso <= boundary) {
-        const exactIdentity = exactIdentityOf(txn);
-        if (!exactIdentity) {
-          const name = normalizedHoldingName(txn);
-          if (!ambiguousTradesByName.has(name)) ambiguousTradesByName.set(name, []);
-          ambiguousTradesByName.get(name)!.push(txn);
-          continue;
-        }
-        const entry = tradedAfter.get(exactIdentity) ??
-          { name: txn.name, entityIds: new Set<string | null>(), txns: [] };
+        const identity = identityOf(txn);
+        const entry = tradedAfter.get(identity) ?? { name: txn.name, entityIds: new Set<string | null>() };
         entry.entityIds.add(txn.entityId ?? null);
-        entry.txns.push(txn);
-        tradedAfter.set(exactIdentity, entry);
+        tradedAfter.set(identity, entry);
       }
     }
     const values = new Map<string, BoundaryHoldingValue>();
@@ -369,83 +332,26 @@ export async function buildPeriodPerformanceReport(
     const failed = new Map<string, string>();
     for (const holding of holdings) {
       const identity = identityOf(holding);
-      const exactIdentity = exactIdentityOf(holding);
       const holdingEntityId = holding.entityId ?? portfolio.entityId ?? null;
       const bkey = boundaryKeyOf(holdingEntityId, identity);
       names.set(bkey, holding.companyName);
       currencies.set(bkey, currencyOf(portfolio, holding));
-      const traded = exactIdentity ? tradedAfter.get(exactIdentity) : undefined;
-      const ambiguousNameTrades = ambiguousTradesByName.get(normalizedHoldingName(holding)) || [];
-      if (ambiguousNameTrades.length > 0) {
-        failed.set(bkey, `${holding.companyName}: activity after the ${snapshotDate} statement lacks an exact identifier; quantity at ${boundary} cannot be reconciled`);
-        continue;
-      }
-      if (!exactIdentity && !snapshotIsRecent) {
-        failed.set(bkey, `${holding.companyName}: the ${snapshotDate} statement is older than ${maxSnapshotAgeDays} days and has no exact identifier for repricing`);
-        continue;
-      }
-      let boundaryQuantity = holding.quantity;
+      const traded = tradedAfter.get(identity);
       if (traded && (traded.entityIds.has(null) || traded.entityIds.has(holdingEntityId))) {
-        const sameIdentityHoldings = holdings.filter((candidate) =>
-          exactIdentityOf(candidate) === exactIdentity &&
-          (candidate.entityId ?? portfolio.entityId ?? null) === holdingEntityId);
-        if (sameIdentityHoldings.length > 1) {
-          failed.set(bkey, `${holding.companyName}: multiple statement lots share this identifier; intervening trade quantities cannot be allocated safely`);
-          continue;
-        }
-        if (traded.entityIds.has(null) && holdings.some((candidate) =>
-          exactIdentityOf(candidate) === exactIdentity &&
-          (candidate.entityId ?? portfolio.entityId ?? null) !== holdingEntityId)) {
-          failed.set(bkey, `${holding.companyName}: an intervening trade has no entity attribution while multiple entities hold this identifier`);
-          continue;
-        }
-        let quantityEvidenceComplete = true;
-        for (const txn of traded.txns) {
-          if (txn.entityId && txn.entityId !== holdingEntityId) continue;
-          const txnCurrency = (txn.currency || portfolio.currency || "INR").toUpperCase();
-          if (txnCurrency !== currencyOf(portfolio, holding) || txn.needsReview) {
-            quantityEvidenceComplete = false;
-            break;
-          }
-          const action = txn.action.toUpperCase();
-          if (action === "DIVIDEND") continue;
-          if (txn.quantity == null || !Number.isFinite(txn.quantity) ||
-            (!txn.reversalOfTransactionId && txn.quantity < 0) ||
-            (txn.reversalOfTransactionId && (
-              txn.amount == null || !Number.isFinite(txn.amount) || txn.amount >= 0
-            ))) {
-            quantityEvidenceComplete = false;
-            break;
-          }
-          const quantity = txn.reversalOfTransactionId ? Math.abs(txn.quantity) : txn.quantity;
-          if (action === "BUY" || action === "SWITCH_IN") boundaryQuantity += quantity;
-          else if (action === "SELL" || action === "SWITCH_OUT") boundaryQuantity -= quantity;
-          else {
-            quantityEvidenceComplete = false;
-            break;
-          }
-        }
-        if (!quantityEvidenceComplete || boundaryQuantity < -1e-9) {
-          failed.set(bkey, `${holding.companyName}: intervening trade activity has incomplete or inconsistent quantity evidence`);
-          continue;
-        }
-        if (Math.abs(boundaryQuantity) < 1e-9) boundaryQuantity = 0;
+        failed.set(bkey, `${holding.companyName}: traded after the ${snapshotDate} statement; value at ${boundary} is unknown`);
+        continue;
       }
       let value: number | null = null;
       let valuationDate: string | null = null;
-      if (boundaryQuantity === 0) {
-        value = 0;
-        valuationDate = boundary;
-      } else if (snapshotDate === boundary && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
+      if (snapshotDate === boundary && holding.currentValue != null && Number.isFinite(holding.currentValue)) {
         value = holding.currentValue;
         valuationDate = snapshotDate;
       } else {
-        const historical = await valueHolding(portfolio, { ...holding, quantity: boundaryQuantity }, boundary);
+        const historical = await valueHolding(portfolio, holding, boundary);
         if (historical) {
           value = historical.marketValue;
           valuationDate = historical.priceDate;
-        } else if (snapshotIsRecent && boundaryQuantity === holding.quantity &&
-          holding.currentValue != null && Number.isFinite(holding.currentValue)) {
+        } else if (holding.currentValue != null && Number.isFinite(holding.currentValue)) {
           // No market price resolved (for example a name-only statement row),
           // but the statement itself is inside the staleness window — its
           // stated value is exactly as fresh as a price on the same date.

@@ -216,7 +216,6 @@ function DocumentPanel({
   onChanged: () => void;
   toast: ReturnType<typeof useToast>["toast"];
 }) {
-  const propertyDocumentMaxBytes = 50 * 1024 * 1024;
   const emptyForm = { category: "", sellerId: "property", title: "", documentDate: "", notes: "" };
   const [form, setForm] = useState(emptyForm);
   const [file, setFile] = useState<File | null>(null);
@@ -231,7 +230,6 @@ function DocumentPanel({
   const mutation = useMutation({
     mutationFn: async () => {
       if (!editingId && !file) throw new Error("Choose a PDF or image");
-      if (file && file.size > propertyDocumentMaxBytes) throw new Error("Property document must not exceed 50 MB");
       if (!form.category) throw new Error("Choose a document type");
       const body = new FormData();
       body.append("category", form.category);
@@ -406,24 +404,11 @@ function DocumentPanel({
                     <Input
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
-                      onChange={(e) => {
-                        const selected = e.target.files?.[0] || null;
-                        if (selected && selected.size > propertyDocumentMaxBytes) {
-                          e.target.value = "";
-                          setFile(null);
-                          toast({
-                            title: "File is too large",
-                            description: "Property documents can be up to 50 MB.",
-                            variant: "destructive",
-                          });
-                          return;
-                        }
-                        setFile(selected);
-                      }}
+                      onChange={(e) => setFile(e.target.files?.[0] || null)}
                       data-testid="input-document-file"
                     />
                   </Field>
-                  <p className="text-xs text-muted-foreground">PDF, JPEG, PNG, or WebP · maximum 50 MB</p>
+                  <p className="text-xs text-muted-foreground">PDF, JPEG, PNG, or WebP · maximum 10 MB</p>
                 </div>
               )}
               <div className="flex items-center justify-between border-t pt-3">

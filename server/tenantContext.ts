@@ -211,28 +211,6 @@ export async function withBankCashTenantDbContext<T>(
   });
 }
 
-/** Run reconciliation-ledger reads/writes as a non-BYPASSRLS runtime role. */
-export async function withReconciliationLedgerTenantDbContext<T>(
-  userId: string,
-  tenantId: string,
-  callback: (tx: TenantDbTx) => Promise<T>,
-): Promise<T> {
-  return withTenantDbContext(userId, tenantId, async (tx) => {
-    const result = await tx.execute(sql`
-      SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'reconciliation_ledger_runtime') AS role_exists,
-        current_role_status.rolsuper AS is_superuser,
-        current_role_status.rolbypassrls AS bypasses_rls
-      FROM pg_roles current_role_status WHERE current_role_status.rolname = current_user
-    `);
-    const status = result.rows[0] as { role_exists?: boolean; is_superuser?: boolean; bypasses_rls?: boolean } | undefined;
-    if (status?.role_exists) await tx.execute(sql`SET LOCAL ROLE reconciliation_ledger_runtime`);
-    else if (!status || status.is_superuser || status.bypasses_rls) {
-      throw new Error("Reconciliation ledger database isolation is not configured for this environment");
-    }
-    return callback(tx);
-  });
-}
-
 /**
  * Check that the authenticated user has at least `minRole` in `tenantId`.
  * Sends a 403 and returns false if the check fails.

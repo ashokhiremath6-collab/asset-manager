@@ -11,7 +11,6 @@ import {
   jsonb,
   uniqueIndex,
   index,
-  check,
   customType,
 } from "drizzle-orm/pg-core";
 
@@ -121,11 +120,6 @@ export const portfolios = pgTable("portfolios", {
   currency: text("currency"),
   /** Free-text investment/purchase date shown & editable in the chevron tables. */
   purchaseDate: text("purchase_date"),
-  // Acquisition evidence for owned Art (and harmlessly available to other
-  // Alternatives); market valuation remains a separate dated snapshot.
-  acquisitionCost: real("acquisition_cost"),
-  acquisitionDate: text("acquisition_date"),
-  provenance: text("provenance"),
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -1083,95 +1077,6 @@ export const realEstateProperties = pgTable("real_estate_properties", {
 export const insertRealEstatePropertySchema = createInsertSchema(realEstateProperties).omit({ id: true, createdAt: true, updatedAt: true });
 export type RealEstateProperty = typeof realEstateProperties.$inferSelect;
 export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySchema>;
-
-// Immutable source ledgers used by net-worth reconciliation. Originals are
-// never edited or deleted; corrections/reversals append another row and point
-// to the row they supersede. Parent/tenant/entity consistency is additionally
-// enforced by database triggers installed by applyRlsPolicies.ts.
-export const externalCashEvents = pgTable("external_cash_events", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-  entityId: varchar("entity_id").notNull().references(() => entities.id, { onDelete: "restrict" }),
-  eventType: text("event_type").notNull(), // FRESH_INFUSION | HOUSEHOLD_SPENDING | TAX | OTHER_INFLOW | OTHER_OUTFLOW
-  eventDate: text("event_date").notNull(), // ISO YYYY-MM-DD
-  periodMonth: text("period_month"), // YYYY-MM, required for HOUSEHOLD_SPENDING
-  taxYear: text("tax_year"), // required for TAX; e.g. 2025-26
-  amount: real("amount").notNull(),
-  currency: text("currency").notNull(),
-  category: text("category"),
-  notes: text("notes"),
-  evidenceReference: text("evidence_reference"),
-  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
-  sourceFingerprint: text("source_fingerprint"),
-  entryKind: text("entry_kind").notNull().default("ORIGINAL"), // ORIGINAL | CORRECTION | REVERSAL
-  supersedesId: varchar("supersedes_id"),
-  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-}, (t) => [
-  index("idx_external_cash_events_scope_date").on(t.tenantId, t.entityId, t.eventDate),
-  index("idx_external_cash_events_supersedes").on(t.supersedesId),
-  uniqueIndex("uq_external_cash_events_supersedes").on(t.supersedesId),
-  uniqueIndex("uq_external_cash_events_monthly_spending")
-    .on(t.tenantId, t.entityId, t.currency, t.periodMonth)
-    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.eventType} = 'HOUSEHOLD_SPENDING'`),
-  uniqueIndex("uq_external_cash_events_original_fingerprint")
-    .on(t.tenantId, t.sourceFingerprint)
-    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.sourceFingerprint} IS NOT NULL`),
-  check("external_cash_events_type_check", sql`${t.eventType} IN ('FRESH_INFUSION','HOUSEHOLD_SPENDING','TAX','OTHER_INFLOW','OTHER_OUTFLOW')`),
-  check("external_cash_events_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
-  check("external_cash_events_positive_amount", sql`${t.amount} > 0`),
-  check("external_cash_events_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
-  check("external_cash_events_date_check", sql`${t.eventDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
-  check("external_cash_events_month_check", sql`${t.periodMonth} IS NULL OR ${t.periodMonth} ~ '^[0-9]{4}-[0-9]{2}$'`),
-  check("external_cash_events_spending_month_check", sql`(${t.eventType} <> 'HOUSEHOLD_SPENDING') OR (${t.periodMonth} IS NOT NULL AND ${t.periodMonth} = substring(${t.eventDate} from 1 for 7))`),
-  check("external_cash_events_tax_year_check", sql`(${t.eventType} <> 'TAX') OR (${t.taxYear} IS NOT NULL AND ${t.taxYear} ~ '^[0-9]{4}(-[0-9]{2})?$')`),
-  check("external_cash_events_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
-  check("external_cash_events_fingerprint_check", sql`(${t.entryKind} <> 'ORIGINAL') OR (${t.sourceFingerprint} IS NOT NULL)`),
-]);
-
-export const insertExternalCashEventSchema = createInsertSchema(externalCashEvents)
-  .omit({ id: true, createdAt: true })
-  .superRefine((value, context) => {
-    if (value.eventType === "TAX" && !value.taxYear) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["taxYear"], message: "taxYear is required for tax events" });
-    }
-    if (value.entryKind === "ORIGINAL" && !value.sourceFingerprint) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["sourceFingerprint"], message: "Original events require a source fingerprint" });
-    }
-  });
-export type ExternalCashEvent = typeof externalCashEvents.$inferSelect;
-export type InsertExternalCashEvent = z.infer<typeof insertExternalCashEventSchema>;
-
-export const propertyCapitalImprovements = pgTable("property_capital_improvements", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
-  entityId: varchar("entity_id").notNull().references(() => entities.id, { onDelete: "restrict" }),
-  propertyId: varchar("property_id").notNull().references(() => realEstateProperties.id, { onDelete: "restrict" }),
-  improvementDate: text("improvement_date").notNull(),
-  amount: real("amount").notNull(),
-  currency: text("currency").notNull(),
-  description: text("description").notNull(),
-  notes: text("notes"),
-  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
-  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
-  supersedesId: varchar("supersedes_id"),
-  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-}, (t) => [
-  index("idx_property_improvements_scope_date").on(t.tenantId, t.entityId, t.improvementDate),
-  index("idx_property_improvements_property").on(t.propertyId),
-  index("idx_property_improvements_supersedes").on(t.supersedesId),
-  uniqueIndex("uq_property_improvements_supersedes").on(t.supersedesId),
-  check("property_improvements_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
-  check("property_improvements_positive_amount", sql`${t.amount} > 0`),
-  check("property_improvements_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
-  check("property_improvements_date_check", sql`${t.improvementDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
-  check("property_improvements_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
-]);
-
-export const insertPropertyCapitalImprovementSchema = createInsertSchema(propertyCapitalImprovements).omit({ id: true, createdAt: true });
-export type PropertyCapitalImprovement = typeof propertyCapitalImprovements.$inferSelect;
-export type InsertPropertyCapitalImprovement = z.infer<typeof insertPropertyCapitalImprovementSchema>;
 
 export const realEstateSellers = pgTable("real_estate_sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
