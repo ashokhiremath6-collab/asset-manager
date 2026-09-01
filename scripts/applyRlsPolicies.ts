@@ -556,6 +556,69 @@ async function apply() {
     await client.query(`ALTER TABLE holding_corrections FORCE ROW LEVEL SECURITY`);
     console.log("[rls] holding_corrections: SELECT+INSERT policies applied, RLS enabled and forced");
 
+    // Preserve tenant isolation for source-evidence tables retained across the
+    // application rollback. The restored UI does not write these tables, but
+    // publishing must neither drop their policies nor disable their RLS.
+    await client.query(`DROP POLICY IF EXISTS pms_cash_flows_select_policy ON pms_cash_flows`);
+    await client.query(`DROP POLICY IF EXISTS pms_cash_flows_insert_policy ON pms_cash_flows`);
+    await client.query(`
+      CREATE POLICY pms_cash_flows_select_policy ON pms_cash_flows
+        FOR SELECT USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY pms_cash_flows_insert_policy ON pms_cash_flows
+        FOR INSERT WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND actor_user_id = current_app_user_id()
+        )
+    `);
+    await client.query(`ALTER TABLE pms_cash_flows ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE pms_cash_flows FORCE ROW LEVEL SECURITY`);
+
+    for (const table of ["external_cash_events", "property_capital_improvements", "asset_valuation_observations"]) {
+      await client.query(`DROP POLICY IF EXISTS ${table}_select_policy ON ${table}`);
+      await client.query(`DROP POLICY IF EXISTS ${table}_insert_policy ON ${table}`);
+      await client.query(`
+        CREATE POLICY ${table}_select_policy ON ${table}
+          FOR SELECT USING (tenant_id = current_app_tenant_id())
+      `);
+      await client.query(`
+        CREATE POLICY ${table}_insert_policy ON ${table}
+          FOR INSERT WITH CHECK (
+            tenant_id = current_app_tenant_id()
+            AND actor_user_id = current_app_user_id()
+          )
+      `);
+      await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      await client.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+    }
+
+    await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_select_policy ON instrument_identity_resolutions`);
+    await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_insert_policy ON instrument_identity_resolutions`);
+    await client.query(`DROP POLICY IF EXISTS instrument_identity_resolutions_update_policy ON instrument_identity_resolutions`);
+    await client.query(`
+      CREATE POLICY instrument_identity_resolutions_select_policy ON instrument_identity_resolutions
+        FOR SELECT USING (tenant_id = current_app_tenant_id())
+    `);
+    await client.query(`
+      CREATE POLICY instrument_identity_resolutions_insert_policy ON instrument_identity_resolutions
+        FOR INSERT WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND actor_user_id = current_app_user_id()
+        )
+    `);
+    await client.query(`
+      CREATE POLICY instrument_identity_resolutions_update_policy ON instrument_identity_resolutions
+        FOR UPDATE USING (tenant_id = current_app_tenant_id())
+        WITH CHECK (
+          tenant_id = current_app_tenant_id()
+          AND actor_user_id = current_app_user_id()
+        )
+    `);
+    await client.query(`ALTER TABLE instrument_identity_resolutions ENABLE ROW LEVEL SECURITY`);
+    await client.query(`ALTER TABLE instrument_identity_resolutions FORCE ROW LEVEL SECURITY`);
+    console.log("[rls] retained reconciliation evidence tables: tenant policies applied");
+
     await client.query("COMMIT");
     console.log("[rls] All RLS policies applied successfully.");
   } catch (e: any) {

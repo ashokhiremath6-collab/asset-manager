@@ -11,6 +11,7 @@ import {
   jsonb,
   uniqueIndex,
   index,
+  check,
   customType,
 } from "drizzle-orm/pg-core";
 
@@ -120,6 +121,11 @@ export const portfolios = pgTable("portfolios", {
   currency: text("currency"),
   /** Free-text investment/purchase date shown & editable in the chevron tables. */
   purchaseDate: text("purchase_date"),
+  // Retained schema evidence fields. The restored application does not depend
+  // on them, but production data created by later versions must not be dropped.
+  acquisitionCost: real("acquisition_cost"),
+  acquisitionDate: text("acquisition_date"),
+  provenance: text("provenance"),
   entityId: varchar("entity_id").references(() => entities.id),
   userId: varchar("user_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -140,6 +146,7 @@ export const snapshots = pgTable("snapshots", {
   portfolioId: varchar("portfolio_id"),
   asOfDate: text("as_of_date").notNull(),
   sourceName: text("source_name"),
+  evidenceKind: text("evidence_kind"),
   totalValue: real("total_value"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Stated period returns (%) from the PMS statement — if present, used in the
@@ -701,7 +708,31 @@ export const pmsCashFlows = pgTable("pms_cash_flows", {
   financialYear: text("financial_year"),
   description: text("description"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+  tenantId: varchar("tenant_id").references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
+  fundGroupKey: text("fund_group_key"),
+  currency: text("currency").notNull().default("INR"),
+  sourceType: text("source_type").notNull().default("MANUAL"),
+  evidenceReference: text("evidence_reference"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  evidenceIdentity: text("evidence_identity"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").references(() => users.id, { onDelete: "restrict" }),
+}, (t) => [
+  index("idx_pms_flows_tenant_fund_date").on(t.tenantId, t.entityId, t.portfolioId, t.date),
+  uniqueIndex("uq_pms_flows_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_pms_flows_evidence")
+    .on(t.tenantId, sql`COALESCE(${t.entityId}, '')`, t.fundGroupKey, t.evidenceIdentity)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.evidenceIdentity} IS NOT NULL`),
+  check("pms_flows_date_check", sql`${t.date} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("pms_flows_amount_check", sql`${t.amount} > 0`),
+  check("pms_flows_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("pms_flows_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("pms_flows_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  check("pms_flows_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
+  check("pms_flows_type_check", sql`${t.type} IN ('CONTRIBUTION','WITHDRAWAL','CAPITAL_DISTRIBUTION','TAX_PAYMENT','INVESTMENT','DISTRIBUTION')`),
+]);
 
 export const insertPmsCashFlowSchema = createInsertSchema(pmsCashFlows).omit({ id: true, createdAt: true });
 export type PmsCashFlow = typeof pmsCashFlows.$inferSelect;
@@ -1077,6 +1108,189 @@ export const realEstateProperties = pgTable("real_estate_properties", {
 export const insertRealEstatePropertySchema = createInsertSchema(realEstateProperties).omit({ id: true, createdAt: true, updatedAt: true });
 export type RealEstateProperty = typeof realEstateProperties.$inferSelect;
 export type InsertRealEstateProperty = z.infer<typeof insertRealEstatePropertySchema>;
+
+// Retained append-only source-ledger schemas. These declarations protect
+// production evidence created by later versions even though the restored Reco
+// implementation does not currently expose their write APIs.
+export const externalCashEvents = pgTable("external_cash_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").notNull().references(() => entities.id, { onDelete: "restrict" }),
+  eventType: text("event_type").notNull(),
+  eventDate: text("event_date").notNull(),
+  periodMonth: text("period_month"),
+  taxYear: text("tax_year"),
+  amount: real("amount").notNull(),
+  currency: text("currency").notNull(),
+  category: text("category"),
+  notes: text("notes"),
+  evidenceReference: text("evidence_reference"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  sourceFingerprint: text("source_fingerprint"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_external_cash_events_scope_date").on(t.tenantId, t.entityId, t.eventDate),
+  index("idx_external_cash_events_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_external_cash_events_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_external_cash_events_monthly_spending")
+    .on(t.tenantId, t.entityId, t.currency, t.periodMonth)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.eventType} = 'HOUSEHOLD_SPENDING'`),
+  uniqueIndex("uq_external_cash_events_original_fingerprint")
+    .on(t.tenantId, t.sourceFingerprint)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.sourceFingerprint} IS NOT NULL`),
+  check("external_cash_events_type_check", sql`${t.eventType} IN ('FRESH_INFUSION','HOUSEHOLD_SPENDING','TAX','OTHER_INFLOW','OTHER_OUTFLOW')`),
+  check("external_cash_events_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("external_cash_events_positive_amount", sql`${t.amount} > 0`),
+  check("external_cash_events_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("external_cash_events_date_check", sql`${t.eventDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("external_cash_events_month_check", sql`${t.periodMonth} IS NULL OR ${t.periodMonth} ~ '^[0-9]{4}-[0-9]{2}$'`),
+  check("external_cash_events_spending_month_check", sql`(${t.eventType} <> 'HOUSEHOLD_SPENDING') OR (${t.periodMonth} IS NOT NULL AND ${t.periodMonth} = substring(${t.eventDate} from 1 for 7))`),
+  check("external_cash_events_tax_year_check", sql`(${t.eventType} <> 'TAX') OR (${t.taxYear} IS NOT NULL AND ${t.taxYear} ~ '^[0-9]{4}(-[0-9]{2})?$')`),
+  check("external_cash_events_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+  check("external_cash_events_fingerprint_check", sql`(${t.entryKind} <> 'ORIGINAL') OR (${t.sourceFingerprint} IS NOT NULL)`),
+]);
+
+export const insertExternalCashEventSchema = createInsertSchema(externalCashEvents)
+  .omit({ id: true, createdAt: true })
+  .superRefine((value, context) => {
+    if (value.eventType === "TAX" && !value.taxYear) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["taxYear"], message: "taxYear is required for tax events" });
+    }
+    if (value.entryKind === "ORIGINAL" && !value.sourceFingerprint) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["sourceFingerprint"], message: "Original events require a source fingerprint" });
+    }
+  });
+export type ExternalCashEvent = typeof externalCashEvents.$inferSelect;
+export type InsertExternalCashEvent = z.infer<typeof insertExternalCashEventSchema>;
+
+export const propertyCapitalImprovements = pgTable("property_capital_improvements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").notNull().references(() => entities.id, { onDelete: "restrict" }),
+  propertyId: varchar("property_id").notNull().references(() => realEstateProperties.id, { onDelete: "restrict" }),
+  improvementDate: text("improvement_date").notNull(),
+  amount: real("amount").notNull(),
+  currency: text("currency").notNull(),
+  description: text("description").notNull(),
+  notes: text("notes"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_property_improvements_scope_date").on(t.tenantId, t.entityId, t.improvementDate),
+  index("idx_property_improvements_property").on(t.propertyId),
+  index("idx_property_improvements_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_property_improvements_supersedes").on(t.supersedesId),
+  check("property_improvements_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("property_improvements_positive_amount", sql`${t.amount} > 0`),
+  check("property_improvements_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("property_improvements_date_check", sql`${t.improvementDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("property_improvements_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+]);
+export const insertPropertyCapitalImprovementSchema = createInsertSchema(propertyCapitalImprovements).omit({ id: true, createdAt: true });
+export type PropertyCapitalImprovement = typeof propertyCapitalImprovements.$inferSelect;
+export type InsertPropertyCapitalImprovement = z.infer<typeof insertPropertyCapitalImprovementSchema>;
+
+export const assetValuationObservations = pgTable("asset_valuation_observations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  entityId: varchar("entity_id").references(() => entities.id, { onDelete: "restrict" }),
+  assetClass: text("asset_class").notNull(),
+  assetId: varchar("asset_id").notNull(),
+  assetName: text("asset_name").notNull(),
+  valuationDate: text("valuation_date").notNull(),
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  externalInflows: numeric("external_inflows", { precision: 15, scale: 2 }).notNull().default("0"),
+  externalOutflows: numeric("external_outflows", { precision: 15, scale: 2 }).notNull().default("0"),
+  currency: text("currency").notNull(),
+  sourceType: text("source_type").notNull(),
+  evidenceReference: text("evidence_reference"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  sourceFingerprint: text("source_fingerprint"),
+  entryKind: text("entry_kind").notNull().default("ORIGINAL"),
+  supersedesId: varchar("supersedes_id"),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_asset_valuations_boundary").on(t.tenantId, t.assetClass, t.assetId, t.currency, t.valuationDate),
+  index("idx_asset_valuations_entity").on(t.tenantId, t.entityId, t.valuationDate),
+  uniqueIndex("uq_asset_valuations_supersedes").on(t.supersedesId),
+  uniqueIndex("uq_asset_valuations_source_fingerprint")
+    .on(t.tenantId, t.sourceFingerprint)
+    .where(sql`${t.entryKind} = 'ORIGINAL' AND ${t.sourceFingerprint} IS NOT NULL`),
+  check("asset_valuations_class_check", sql`${t.assetClass} IN ('REAL_ESTATE','PRIVATE_INVESTMENT','PRIVATE_EQUITY','INSURANCE_INVESTMENT','DEBT_FUND','FIXED_INCOME','PROMOTER','IIFL','LEGACY_BANK_CASH','SHORT_TERM_FUNDS')`),
+  check("asset_valuations_source_check", sql`${t.sourceType} IN ('MANUAL','STATEMENT','IMPORT')`),
+  check("asset_valuations_kind_check", sql`${t.entryKind} IN ('ORIGINAL','CORRECTION','REVERSAL')`),
+  check("asset_valuations_amount_check", sql`${t.amount} >= 0`),
+  check("asset_valuations_flows_check", sql`${t.externalInflows} >= 0 AND ${t.externalOutflows} >= 0`),
+  check("asset_valuations_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("asset_valuations_date_check", sql`${t.valuationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("asset_valuations_parent_check", sql`(${t.entryKind} = 'ORIGINAL' AND ${t.supersedesId} IS NULL) OR (${t.entryKind} <> 'ORIGINAL' AND ${t.supersedesId} IS NOT NULL)`),
+]);
+export const insertAssetValuationObservationSchema = createInsertSchema(assetValuationObservations).omit({ id: true, createdAt: true });
+export type AssetValuationObservation = typeof assetValuationObservations.$inferSelect;
+export type InsertAssetValuationObservation = z.infer<typeof insertAssetValuationObservationSchema>;
+
+export const instrumentIdentityResolutions = pgTable("instrument_identity_resolutions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tenantId: varchar("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  assetClass: text("asset_class").notNull(),
+  sourceScope: text("source_scope").notNull(),
+  aliasKey: text("alias_key").notNull(),
+  displayName: text("display_name").notNull(),
+  currency: text("currency").notNull(),
+  isin: text("isin"),
+  ticker: text("ticker"),
+  schemeCode: text("scheme_code"),
+  exchange: text("exchange"),
+  status: text("status").notNull().default("CONFIRMED"),
+  resolutionSource: text("resolution_source").notNull().default("AUTO_EXACT"),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_instrument_identity_alias").on(t.tenantId, t.assetClass, t.sourceScope, t.aliasKey, t.currency),
+  index("idx_instrument_identity_scope").on(t.tenantId, t.assetClass, t.sourceScope),
+  index("idx_instrument_identity_isin").on(t.tenantId, t.isin),
+  check("instrument_identity_class_check", sql`${t.assetClass} IN ('DIRECT_EQUITY','MUTUAL_FUND','FOREIGN_STOCKS')`),
+  check("instrument_identity_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("instrument_identity_status_check", sql`${t.status} IN ('CONFIRMED','AMBIGUOUS')`),
+  check("instrument_identity_source_check", sql`${t.resolutionSource} IN ('AUTO_EXACT','USER_CONFIRMED')`),
+  check("instrument_identity_exact_check", sql`${t.status} <> 'CONFIRMED' OR ${t.isin} IS NOT NULL OR ${t.ticker} IS NOT NULL OR ${t.schemeCode} IS NOT NULL`),
+]);
+export const insertInstrumentIdentityResolutionSchema = createInsertSchema(instrumentIdentityResolutions).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type InstrumentIdentityResolution = typeof instrumentIdentityResolutions.$inferSelect;
+export type InsertInstrumentIdentityResolution = z.infer<typeof insertInstrumentIdentityResolutionSchema>;
+
+export const instrumentPriceObservations = pgTable("instrument_price_observations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  provider: text("provider").notNull(),
+  providerInstrumentKey: text("provider_instrument_key").notNull(),
+  observationDate: text("observation_date").notNull(),
+  unitPrice: numeric("unit_price", { precision: 18, scale: 6 }).notNull(),
+  currency: text("currency").notNull(),
+  evidenceMetadata: jsonb("evidence_metadata").$type<Record<string, unknown> | null>(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_instrument_price_observation").on(t.provider, t.providerInstrumentKey, t.observationDate, t.currency),
+  index("idx_instrument_price_boundary").on(t.provider, t.providerInstrumentKey, t.currency, t.observationDate),
+  check("instrument_price_provider_check", sql`${t.provider} IN ('YAHOO','AMFI')`),
+  check("instrument_price_date_check", sql`${t.observationDate} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`),
+  check("instrument_price_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+  check("instrument_price_positive_check", sql`${t.unitPrice} > 0`),
+]);
+export type InstrumentPriceObservation = typeof instrumentPriceObservations.$inferSelect;
 
 export const realEstateSellers = pgTable("real_estate_sellers", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
