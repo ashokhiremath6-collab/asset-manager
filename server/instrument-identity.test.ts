@@ -244,6 +244,33 @@ test("foreign listed shares resolve against their native investment currency", (
   );
 });
 
+test("user-provided foreign fund share classes resolve after issuer verification", () => {
+  const foreign = { ...portfolio, id: "foreign-funds", type: "FOREIGN_STOCKS", currency: "INR" };
+  const aliases = [
+    ["AMOVA SINGAPORE DIVIDEND EQUITY FUND", "SG9999003826", "SGD"],
+    ["BGF WORLD TECHNOLOGY FUND- A2", "LU0056508442", "USD"],
+    ["INVESCO QQQ TRUST SERIES 1 ETF", "US46090E1038", "USD"],
+    ["JUPITER GOLD & SILVER FUND L USD ACC", "IE00BYVJR809", "USD"],
+    ["NINETY ONE GSF GLOBAL GOLD FUND", "LU0345780281", "USD"],
+    ["PICTET CH PRECIOUS METALS FUND – PHYSICAL GOLD", "CH0104850497", "USD"],
+  ];
+  const candidates = collectIdentityCandidates({
+    portfolios: [foreign],
+    snapshots: [{ id: "fund-statement", portfolioId: foreign.id, asOfDate: "2026-08-13", createdAt: new Date() }],
+    holdings: new Map([["fund-statement", aliases.map(([companyName, , currency]) => ({
+      companyName,
+      quantity: 1,
+      currency: "INR",
+      rawRowJson: { investmentCurrency: currency },
+    }))]]),
+    trades: [],
+  });
+  assert.deepEqual(
+    candidates.map((candidate) => [candidate.displayName, candidate.isin]),
+    aliases.map(([name, isin]) => [name, isin]),
+  );
+});
+
 test("foreign public references reject a missing or different investment currency", () => {
   const foreign = { ...portfolio, id: "foreign-account", type: "FOREIGN_STOCKS", currency: "INR" };
   const candidates = collectIdentityCandidates({
