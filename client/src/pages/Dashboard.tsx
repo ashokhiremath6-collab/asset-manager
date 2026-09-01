@@ -381,7 +381,6 @@ export default function Dashboard() {
     return rows.map((asset) => asset.assetClass === "Direct Equity" && asset.currency === "INR"
       ? {
           ...asset,
-          knownClosing: currentDirectEquity,
           knownCurrentValue: currentDirectEquity,
         }
       : asset);
@@ -595,7 +594,9 @@ export default function Dashboard() {
                         const displayedOpening = isCurrentDirectEquity && !asset.complete
                           ? null
                           : asset.knownOpening !== undefined ? asset.knownOpening : asset.startValue;
-                       const displayedClosing = asset.knownClosing !== undefined ? asset.knownClosing : asset.endValue;
+                        const displayedClosing = isCurrentDirectEquity && !asset.complete
+                          ? null
+                          : asset.knownClosing !== undefined ? asset.knownClosing : asset.endValue;
                         const displayedGain = asset.complete ? asset.gain : null;
                        const displayedRecordCount = asset.recordCount ?? (asset.investmentCount + asset.excludedCount);
                        return <div key={`${asset.assetClass}-${asset.currency}`} className="overflow-hidden rounded-lg border border-border/80 bg-background transition-colors hover:border-primary/30">
