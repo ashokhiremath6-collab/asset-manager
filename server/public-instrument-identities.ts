@@ -8,10 +8,18 @@ export type PublicInstrumentIdentity = {
 
 const NSE_EQUITY_SOURCE = "https://archives.nseindia.com/content/equities/EQUITY_L.csv";
 const AMFI_NAV_SOURCE = "https://portal.amfiindia.com/spages/NAVAll.txt";
+const ANTELOPUS_SOURCE = "https://www.geojit.com/equity-detail/antelopus-selan-energy-ltd/530075/4822";
+const BANCO_PRODUCTS_SOURCE = "https://www.arihantcapital.com/company-information/company-information/991";
+const EIKO_SOURCE = "https://www.eikolifesciences.com/html/corporate_governance_report/Integrated%20Corporate%20Governance%20Report-%2031.03.2025.html";
+const FINO_PAYTECH_SOURCE = "https://unlistedshares.co.in/FINO%20PAYTECH";
+const SEALMATIC_SOURCE = "https://economictimes.indiatimes.com/sealmatic-india-ltd/infocompanylisting/companyid-2105454.cms";
 
 const references: PublicInstrumentIdentity[] = [
   { assetClass: "DIRECT_EQUITY", alias: "AEROFLEX INDUSTRIES LTD", isin: "INE024001021", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "ANTELOPUS SELAN", isin: "INE818A01017", sourceUrl: ANTELOPUS_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "ANTELOPUS SELAN TECHNOLOGY LTD", isin: "INE818A01017", sourceUrl: ANTELOPUS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "ARTEMIS MEDICARE SERVICES LTD.", isin: "INE025R01021", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "BANCO PRODUCTS (INDIA) LTD.", isin: "INE213C01025", sourceUrl: BANCO_PRODUCTS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "BHARTI AIRTEL LTD.", isin: "INE397D01024", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "BOROSIL LTD", isin: "INE02PY01013", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "CHOLAMANDALAM FINANCIAL HOLDINGS LTD.", isin: "INE149A01033", sourceUrl: NSE_EQUITY_SOURCE },
@@ -19,10 +27,12 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "DIRECT_EQUITY", alias: "CORDS CABLE INDUSTRIES LTD.", isin: "INE792I01017", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "DR AGARWALS EYE HOSPITAL LTD.", isin: "INE934C01018", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "ELECTROTHERM (INDIA) LTD.", isin: "INE822G01016", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "EIKO LIFESCIENCES LTD", isin: "INE666Q01016", sourceUrl: EIKO_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "ENTERO HEALTHCARE SOLUTIONS LTD", isin: "INE010601016", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "EXCEL INDUSTRIES", isin: "INE369A01029", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "EXCEL INDUSTRIES LTD.", isin: "INE369A01029", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "FAZE THREE LTD.", isin: "INE963C01033", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "FINO PAYTECH LIMITED", isin: "INE511I01011", sourceUrl: FINO_PAYTECH_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "GMR AIRPORTS LIMITED", isin: "INE776C01039", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "GREENPANEL INDUSTRIES LTD.", isin: "INE08ZM01014", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "HEG LTD.", isin: "INE545A01024", sourceUrl: NSE_EQUITY_SOURCE },
@@ -38,6 +48,8 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "DIRECT_EQUITY", alias: "PATEL ENGINEERING LTD.", isin: "INE244B01030", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "PERMANENT MAGNETS", isin: "INE418E01018", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "SG MART LTD", isin: "INE385F01024", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "SEALMATIC", isin: "INE0O4601016", sourceUrl: SEALMATIC_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "SEALMATIC INDIA LTD", isin: "INE0O4601016", sourceUrl: SEALMATIC_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "SHIVALIK BIMETAL CONTROLS LTD.", isin: "INE386D01027", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "SIEMENS LTD.", isin: "INE003A01024", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "SWIGGY LTD", isin: "INE00H001014", sourceUrl: NSE_EQUITY_SOURCE },

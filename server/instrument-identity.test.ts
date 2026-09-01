@@ -173,3 +173,40 @@ test("public evidence requires an exact alias and INR asset-class match", () => 
   });
   assert.equal(candidates.length, 0);
 });
+
+test("broker-disclosed aliases resolve only after independent public verification", () => {
+  const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
+  const aliases = [
+    ["ANTELOPUS SELAN", "INE818A01017"],
+    ["BANCO PRODUCTS (INDIA) LTD.", "INE213C01025"],
+    ["EIKO LIFESCIENCES LTD", "INE666Q01016"],
+    ["FINO PAYTECH LIMITED", "INE511I01011"],
+    ["SEALMATIC INDIA LTD", "INE0O4601016"],
+  ];
+  const candidates = collectIdentityCandidates({
+    portfolios: [equity],
+    snapshots: [{ id: "statement", portfolioId: equity.id, asOfDate: "2026-09-01", createdAt: new Date() }],
+    holdings: new Map([["statement", aliases.map(([companyName]) => ({
+      companyName,
+      quantity: 1,
+      currency: "INR",
+    }))]]),
+    trades: [],
+  });
+  assert.deepEqual(
+    candidates.map((candidate) => [candidate.displayName, candidate.isin]),
+    aliases,
+  );
+  assert.ok(candidates.every((candidate) => candidate.evidenceKind === "PUBLIC_REFERENCE"));
+});
+
+test("ambiguous Banco India shorthand is not assigned an ISIN", () => {
+  const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
+  const candidates = collectIdentityCandidates({
+    portfolios: [equity],
+    snapshots: [{ id: "statement", portfolioId: equity.id, asOfDate: "2026-09-01", createdAt: new Date() }],
+    holdings: new Map([["statement", [{ companyName: "BANCO INDIA", quantity: 1, currency: "INR" }]]]),
+    trades: [],
+  });
+  assert.equal(candidates.length, 0);
+});
