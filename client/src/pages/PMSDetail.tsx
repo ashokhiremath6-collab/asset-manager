@@ -64,13 +64,7 @@ export default function PMSDetail() {
         </Link>
         <div className="flex items-center gap-2">
           <AddPmsCorpusDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
-          <AddPmsStatementDialog
-            portfolioId={portfolioId}
-            fundName={portfolio.name}
-            currency={portfolio.currency || "INR"}
-            defaultOpen={new URLSearchParams(window.location.search).get("upload") === "1"}
-            requiredAsOfDate={new URLSearchParams(window.location.search).get("asOfDate")}
-          />
+          <AddPmsStatementDialog portfolioId={portfolioId} fundName={portfolio.name} currency={portfolio.currency || "INR"} />
           <Button
             variant={showPerformance ? "default" : "outline"}
             size="sm"
@@ -627,16 +621,15 @@ function MetricTile({ label, value, sub, className, highlight }: {
   );
 }
 
-function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = false, requiredAsOfDate = null }: { portfolioId: string; fundName: string; currency: string; defaultOpen?: boolean; requiredAsOfDate?: string | null }) {
+function AddPmsStatementDialog({ portfolioId, fundName, currency }: { portfolioId: string; fundName: string; currency: string }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [verifiedSetupDate, setVerifiedSetupDate] = useState(false);
   const [parseWarning, setParseWarning] = useState<{ type: "wrong_doc" | "partial"; message: string } | null>(null);
-  const [form, setForm] = useState({ asOfDate: requiredAsOfDate || "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
+  const [form, setForm] = useState({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
   const [capitalFlows, setCapitalFlows] = useState<ExtractedCapitalFlow[]>([]);
   const [flowsSelected, setFlowsSelected] = useState<boolean[]>([]);
 
@@ -645,10 +638,9 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
   const reset = () => {
     setFileName(null);
     setUploadedFile(null);
-    setVerifiedSetupDate(false);
     setParsing(false);
     setParseWarning(null);
-    setForm({ asOfDate: requiredAsOfDate || "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
+    setForm({ asOfDate: "", invested: "", currentValue: "", irrPct: "", r1m: "", r3m: "", r1y: "", r3y: "", r5y: "", rSI: "" });
     setCapitalFlows([]);
     setFlowsSelected([]);
   };
@@ -669,22 +661,10 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
         // Leave form blank — there's no useful data to extract from these docs
         return;
       }
-      const extractedDate = assetDateToIso(r.asOfDate || "");
-      if (requiredAsOfDate) {
-        if (!extractedDate) {
-          setParseWarning({ type: "wrong_doc", message: `The statement date could not be verified. Bridge setup needs a statement explicitly dated ${formatAssetDate(requiredAsOfDate)}.` });
-          return;
-        }
-        if (extractedDate !== requiredAsOfDate) {
-          setParseWarning({ type: "wrong_doc", message: `This statement is dated ${formatAssetDate(extractedDate)}. Bridge setup needs the statement dated ${formatAssetDate(requiredAsOfDate)}.` });
-          return;
-        }
-        setVerifiedSetupDate(true);
-      }
 
       // Always populate form with whatever was extracted
       setForm({
-        asOfDate: requiredAsOfDate || r.asOfDate || "",
+        asOfDate: r.asOfDate || "",
         invested: r.invested != null ? String(r.invested) : "",
         currentValue: r.currentValue != null ? String(r.currentValue) : "",
         irrPct: r.irrPct != null ? String(r.irrPct) : "",
@@ -745,8 +725,7 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing && parseWarning?.type !== "wrong_doc"
-    && (!requiredAsOfDate || (!!uploadedFile && verifiedSetupDate));
+  const canSave = form.currentValue !== "" && Number(form.currentValue) > 0 && !!assetDateToIso(form.asOfDate) && !parsing && parseWarning?.type !== "wrong_doc";
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -763,7 +742,6 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
           <p className="text-xs text-muted-foreground">
             Upload the {fundName} statement (PDF or screenshot). We'll pull the headline figures — review and edit before saving. This feeds the Performance Scorecard.
           </p>
-          {requiredAsOfDate && <p className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-xs font-medium">Bridge setup requires the statement dated {formatAssetDate(requiredAsOfDate)}.</p>}
 
           <label
             className="flex flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-4 py-6 text-center cursor-pointer hover:bg-muted/50 transition-colors"
@@ -808,7 +786,6 @@ function AddPmsStatementDialog({ portfolioId, fundName, currency, defaultOpen = 
                 placeholder="DD-MM-YY"
                 value={assetDateInputValue(form.asOfDate)}
                 onChange={(e) => setForm({ ...form, asOfDate: e.target.value })}
-                disabled={!!requiredAsOfDate}
                 data-testid="input-pms-asofdate"
               />
             </div>

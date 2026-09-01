@@ -251,33 +251,10 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
         load: () => storage.getAppSetting<Record<string, any>>("amfi_nav_all_cache"),
         save: (data) => storage.setAppSetting("amfi_nav_all_cache", data),
       });
-      const {
-        loadPersistedPublicInstrumentIdentityMaster,
-        setPublicInstrumentIdentityPersistence,
-      } = await import("./public-instrument-identities");
-      setPublicInstrumentIdentityPersistence({
-        load: () => storage.getAppSetting("public_instrument_identity_master"),
-        save: (snapshot) => storage.setAppSetting("public_instrument_identity_master", snapshot),
-      });
     }
     const loadPersistedAmfiNavs = async (): Promise<void> => {
       const { fetchAmfiCurrentNavs } = await import("./mf-data");
-      const {
-        loadPersistedPublicInstrumentIdentityMaster,
-        refreshPublicInstrumentIdentityMaster,
-      } = await import("./public-instrument-identities");
-      const [navs, publicMasterCount] = await Promise.all([
-        fetchAmfiCurrentNavs().catch(() => new Map()),
-        loadPersistedPublicInstrumentIdentityMaster().catch((error: any) => {
-          console.warn("[instrument-identities] Failed to load persisted public master:", error?.message || error);
-          return 0;
-        }),
-      ]);
-      if (publicMasterCount === 0 && navs.size > 0) {
-        await refreshPublicInstrumentIdentityMaster(navs).catch((error: any) => {
-          console.warn("[instrument-identities] Initial public-master bootstrap failed:", error?.message || error);
-        });
-      }
+      await fetchAmfiCurrentNavs().catch(() => new Map());
     };
     loadPersistedAmfiNavs().catch(() => {});
   } catch (err) {

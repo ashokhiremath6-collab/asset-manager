@@ -1,78 +1,14 @@
 import type { PeriodAggregateRow, PeriodInvestmentRow } from "./period-report";
-import { sumMoney } from "./fixed-money";
-import { buildCoverageIssues, type CoverageIssue } from "./coverage-issues";
 
 export const DASHBOARD_ASSET_CLASS_LABELS: Record<string, string> = {
   DIRECT_EQUITY: "Direct Equity",
   MUTUAL_FUND: "Mutual Funds",
   FOREIGN_STOCKS: "LRS",
   PMS: "PMS",
-  PROMOTER: "Promoter Investments",
-  IIFL: "IIFL",
   PROMOTER_IIFL_EQUITY_LINES: "Promoter / IIFL",
   BANK_CASH: "Bank Cash",
   REAL_ESTATE: "Real Estate",
-  PRIVATE_INVESTMENT: "Private Investments",
-  PRIVATE_EQUITY: "Private Equity",
-  INSURANCE_INVESTMENT: "Insurance Investments",
-  DEBT_FUND: "Debt Funds",
-  FIXED_INCOME: "Fixed Income",
-  LEGACY_BANK_CASH: "Bank Cash — legacy records",
-  SHORT_TERM_FUNDS: "Short Term Funds",
 };
-
-const ALTERNATIVE_CATEGORY_LABELS: Record<string, string> = {
-  ART: "Art",
-  COMMODITY: "Commodity",
-  DEBENTURES: "Debentures",
-  INVITS: "InvITs",
-  JEWELLERY: "Jewellery",
-  UNCATEGORIZED: "Uncategorized",
-};
-
-export function canonicalDashboardAssetClass(assetClass: string): string {
-  if (!assetClass.startsWith("ALTERNATIVES::")) return assetClass;
-  const category = assetClass.slice("ALTERNATIVES::".length).trim().replace(/\s+/g, " ").toUpperCase();
-  return `ALTERNATIVES::${category || "UNCATEGORIZED"}`;
-}
-
-export function dashboardAssetClassLabel(assetClass: string): string {
-  const canonical = canonicalDashboardAssetClass(assetClass);
-  if (DASHBOARD_ASSET_CLASS_LABELS[canonical]) return DASHBOARD_ASSET_CLASS_LABELS[canonical];
-  if (canonical.startsWith("ALTERNATIVES::")) {
-    const category = canonical.slice("ALTERNATIVES::".length);
-    const label = ALTERNATIVE_CATEGORY_LABELS[category]
-      || category.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
-    return `Alternatives — ${label}`;
-  }
-  return canonical;
-}
-
-export function unsupportedCurrentAssetClasses(
-  sources: Array<{ assetClass: string; count: number }>,
-): Array<{ assetClass: string; reason: string }> {
-  return sources
-    .filter((source) => source.count > 0)
-    .map((source) => ({
-      assetClass: source.assetClass,
-      reason: `${source.count} current holding${source.count === 1 ? "" : "s"} exist, but no dated opening and closing valuation history is stored for this range.`,
-    }));
-}
-
-export function unsupportedPortfolioClosingEvidence(
-  closing: { totalValue: number | null; valuationDate: string | null } | null,
-) {
-  const hasDatedClosing = !!closing?.valuationDate
-    && closing.totalValue != null
-    && Number.isFinite(closing.totalValue);
-  return {
-    endValue: hasDatedClosing ? closing!.totalValue : null,
-    endValuationDate: hasDatedClosing ? closing!.valuationDate : null,
-    reason: hasDatedClosing
-      ? "A dated closing value is available, but an exact dated opening valuation is not available for this range."
-      : "No exact dated opening or closing valuation is available for this range.",
-  };
-}
 
 export type DashboardBridgeInput = {
   startDate: string;
@@ -83,7 +19,6 @@ export type DashboardBridgeInput = {
   totals: PeriodAggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
-  issues?: CoverageIssue[];
   externalCashEvents?: DashboardCashEvent[];
   propertyImprovements?: DashboardPropertyImprovement[];
   supplementalRows?: PeriodInvestmentRow[];
@@ -116,34 +51,20 @@ export function effectiveAppendOnlyRows<T extends { id: string; supersedesId: st
 }
 
 export function buildDashboardBridge(report: DashboardBridgeInput) {
-  const investments = [...report.investments, ...(report.supplementalRows || [])]
-    .map((row) => ({ ...row, assetClass: canonicalDashboardAssetClass(row.assetClass) }));
+  const investments = [...report.investments, ...(report.supplementalRows || [])];
   const supplemented = (report.supplementalRows || []).length > 0;
   const aggregateBy = (rows: PeriodInvestmentRow[], assetClass: string, currency: string): PeriodAggregateRow => {
     const ok = rows.filter((row) => row.status === "ok");
-    const knownOpeningRows = rows.filter((row) => row.startValue != null);
-    const knownClosingRows = rows.filter((row) => row.endValue != null);
-    const knownCurrentRows = rows.filter((row) => row.knownCurrentValue != null);
     return {
       assetClass, currency,
-      startValue: sumMoney(ok.map((row) => row.startValue)),
-      endValue: sumMoney(ok.map((row) => row.endValue)),
-      invested: sumMoney(ok.map((row) => row.invested)),
-      withdrawn: sumMoney(ok.map((row) => row.withdrawn)),
-      gain: sumMoney(ok.map((row) => row.gain)),
+      startValue: ok.reduce((sum, row) => sum + (row.startValue || 0), 0),
+      endValue: ok.reduce((sum, row) => sum + (row.endValue || 0), 0),
+      invested: ok.reduce((sum, row) => sum + row.invested, 0),
+      withdrawn: ok.reduce((sum, row) => sum + row.withdrawn, 0),
+      gain: ok.reduce((sum, row) => sum + (row.gain || 0), 0),
       irrPct: null, investmentCount: ok.length,
       excludedCount: rows.length - ok.length,
       complete: rows.length > 0 && ok.length === rows.length,
-      recordCount: rows.length,
-      knownOpening: knownOpeningRows.length
-        ? sumMoney(knownOpeningRows.map((row) => row.startValue))
-        : null,
-      knownClosing: knownClosingRows.length
-        ? sumMoney(knownClosingRows.map((row) => row.endValue))
-        : null,
-      knownCurrentValue: knownCurrentRows.length
-        ? sumMoney(knownCurrentRows.map((row) => row.knownCurrentValue))
-        : null,
     };
   };
   const supplementedAssetClasses = supplemented
@@ -160,7 +81,6 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
   const currencies = new Set([
     ...supplementedTotals.map((row) => row.currency),
     ...(report.externalCashEvents || []).map((row) => row.currency),
-    ...(report.excludedAssetClasses.length > 0 ? ["INR"] : []),
   ]);
   const currencyTotals = Array.from(currencies).map((currency) => {
     const row = supplementedTotals.find((total) => total.currency === currency);
@@ -178,8 +98,6 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     const taxes = sumEventType(cashEvents, "TAX");
     const otherInflows = sumEventType(cashEvents, "OTHER_INFLOW");
     const otherOutflows = sumEventType(cashEvents, "OTHER_OUTFLOW");
-    const coveredOpening = row?.startValue ?? null;
-    const coveredClosing = row?.endValue ?? null;
     return {
       ...(row || {
         assetClass: "ALL", currency, startValue: null, endValue: null,
@@ -196,16 +114,6 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       taxes,
       otherInflows,
       otherOutflows,
-      // Keep auditable known subtotals available even when another holding
-      // makes the full currency reconciliation incomplete. Consumers must
-      // label these as covered/partial, never as complete net worth.
-      coveredOpening,
-      coveredClosing,
-      coveredNetChange: coveredOpening != null && coveredClosing != null
-        ? coveredClosing - coveredOpening
-        : null,
-      coveredInformationalPurchases: row?.invested ?? 0,
-      coveredInformationalSales: row?.withdrawn ?? 0,
       // External ledgers, rather than security trades, define the aggregate
       // bridge. This residual guarantees the disclosed accounting identity.
       changeInValue: complete
@@ -226,21 +134,15 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   const assetClasses: Array<Record<string, any>> = supplementedAssetClasses.map((aggregate) => ({
     ...aggregate,
-    assetClassKey: aggregate.assetClass,
-    assetClass: dashboardAssetClassLabel(aggregate.assetClass),
+    assetClass: DASHBOARD_ASSET_CLASS_LABELS[aggregate.assetClass] || aggregate.assetClass,
     opening: aggregate.startValue,
     closing: aggregate.endValue,
-    totalDelta: aggregate.complete ? aggregate.endValue - aggregate.startValue : null,
-      recordCount: aggregate.recordCount ?? aggregate.investmentCount + aggregate.excludedCount,
-      knownOpening: aggregate.knownOpening !== undefined ? aggregate.knownOpening : aggregate.startValue,
-      knownClosing: aggregate.knownClosing !== undefined ? aggregate.knownClosing : aggregate.endValue,
-      knownCurrentValue: aggregate.knownCurrentValue ?? null,
+    totalDelta: aggregate.endValue - aggregate.startValue,
     details: investments
       .filter((row) => row.assetClass === aggregate.assetClass && row.currency === aggregate.currency)
       .map((row) => ({
         ...row,
-        assetClassKey: row.assetClass,
-        assetClass: dashboardAssetClassLabel(row.assetClass),
+        assetClass: DASHBOARD_ASSET_CLASS_LABELS[row.assetClass] || row.assetClass,
         opening: row.startValue,
         closing: row.endValue,
       })),
@@ -248,7 +150,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
 
   for (const excluded of report.excludedAssetClasses) {
     assetClasses.push({
-      assetClass: dashboardAssetClassLabel(excluded.assetClass),
+      assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
       currency: "INR",
       startValue: null,
       endValue: null,
@@ -265,7 +167,7 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
       details: [{
         key: `excluded:${excluded.assetClass}`,
         name: "Historical bridge unavailable",
-        assetClass: dashboardAssetClassLabel(excluded.assetClass),
+        assetClass: DASHBOARD_ASSET_CLASS_LABELS[excluded.assetClass] || excluded.assetClass,
         currency: "INR",
         entityId: null,
         entityName: null,
@@ -302,7 +204,6 @@ export function buildDashboardBridge(report: DashboardBridgeInput) {
     },
     accountingEquation: "opening + freshInfusions + otherInflows - householdSpending - taxes - otherOutflows + changeInValue = closing" as const,
     warnings,
-    issues: buildCoverageIssues(investments, report.excludedAssetClasses),
     excludedAssetClasses: report.excludedAssetClasses,
     storagePolicy: "computed-on-demand" as const,
   };

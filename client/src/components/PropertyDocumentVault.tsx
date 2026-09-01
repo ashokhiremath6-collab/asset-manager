@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, Check, Download, FileText, FolderOpen, MoreVertical, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Check, Download, FileText, FolderOpen, Pencil, Plus, Trash2, Upload, UserRound } from "lucide-react";
 import type { RealEstateDocument, RealEstateProperty, RealEstateSeller } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +9,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { formatAssetDate } from "@shared/asset-date";
 
@@ -169,30 +168,19 @@ function SellerPanel({
                     </div>
                     <div className="text-xs text-muted-foreground">{documentCounts.get(seller.id) || 0} linked document(s)</div>
                   </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Seller actions" aria-label={`Actions for ${seller.sellerName}`}>
-                        <MoreVertical className="h-3.5 w-3.5" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => {
-                        setEditingId(seller.id);
-                        setForm({
-                          sellerName: seller.sellerName,
-                          acquisitionDate: seller.acquisitionDate || "",
-                          consideration: seller.consideration == null ? "" : String(seller.consideration),
-                          shareOrArea: seller.shareOrArea || "",
-                          notes: seller.notes || "",
-                        });
-                      }}>
-                        <Pencil className="h-3.5 w-3.5 mr-2" /> Edit seller
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => deleteSeller(seller)}>
-                        <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete seller
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <div className="flex">
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => {
+                      setEditingId(seller.id);
+                      setForm({
+                        sellerName: seller.sellerName,
+                        acquisitionDate: seller.acquisitionDate || "",
+                        consideration: seller.consideration == null ? "" : String(seller.consideration),
+                        shareOrArea: seller.shareOrArea || "",
+                        notes: seller.notes || "",
+                      });
+                    }}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteSeller(seller)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -479,32 +467,19 @@ function DocumentPanel({
                   <div className="flex shrink-0">
                     <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}`} target="_blank" rel="noreferrer" title="View"><FileText className="h-3.5 w-3.5" /></a></Button>
                     <Button asChild variant="ghost" size="icon" className="h-8 w-8"><a href={`/api/real-estate/${propertyId}/documents/${document.id}?download=true`} title="Download"><Download className="h-3.5 w-3.5" /></a></Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8" title="Document actions" aria-label={`Actions for ${document.title || document.fileName}`}>
-                          <MoreVertical className="h-3.5 w-3.5" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => {
-                          setEditingId(document.id);
-                          setStep(1);
-                          setFile(null);
-                          setForm({
-                            category: document.category,
-                            sellerId: document.sellerId || "property",
-                            title: document.title || "",
-                            documentDate: document.documentDate || "",
-                            notes: document.notes || "",
-                          });
-                        }}>
-                          <Pencil className="h-3.5 w-3.5 mr-2" /> Edit document
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => deleteDocument(document)}>
-                          <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete document
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit" onClick={() => {
+                      setEditingId(document.id);
+                      setStep(1);
+                      setFile(null);
+                      setForm({
+                        category: document.category,
+                        sellerId: document.sellerId || "property",
+                        title: document.title || "",
+                        documentDate: document.documentDate || "",
+                        notes: document.notes || "",
+                      });
+                    }}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" title="Delete" onClick={() => deleteDocument(document)}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
                 </div>
               ))}

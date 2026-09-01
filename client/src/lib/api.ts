@@ -37,15 +37,6 @@ export type BankCashAccount = {
     createdAt: string;
   }>;
 };
-export type BankBridgeSetupAccount = BankCashAccount & {
-  openingDate: string;
-  openingCovered: boolean;
-  boundaryBalance: null | {
-    balanceDate: string;
-    latestBalance: string;
-    source: string;
-  };
-};
 export type BankCashAccountInput = {
   entityId: string;
   bankName: string;
@@ -143,8 +134,6 @@ export type ExternalCashEvent = {
   entityName?: string | null;
   eventDate: string;
   amount: number;
-  externalInflows: number;
-  externalOutflows: number;
   currency: string;
   type: ExternalCashEventType;
   month?: string | null;
@@ -193,22 +182,10 @@ export type PropertyImprovementInput = {
   description: string;
   notes?: string | null;
 };
-export type AssetValuationInput = {
-  assetClass: string;
-  assetId: string;
-  valuationDate: string;
-  amount: number;
-  currency: string;
-  evidenceReference?: string | null;
-};
 
 export const api = {
   // Bank & cash account register
   getBankCash: () => fetchAPI("/bank-cash"),
-  getBankBridgeSetup: (openingDate: string) =>
-    fetchAPI(`/bank-cash/bridge-setup?openingDate=${encodeURIComponent(openingDate)}`) as Promise<BankBridgeSetupAccount[]>,
-  createBankOpeningBalance: (id: string, data: { openingDate: string; balanceDate: string; latestBalance: string }) =>
-    fetchAPI(`/bank-cash/${encodeURIComponent(id)}/opening-balance`, { method: "POST", body: JSON.stringify(data) }),
   getBankCashAccount: (id: string) => fetchAPI(`/bank-cash/${encodeURIComponent(id)}`),
   createBankCash: (data: BankCashAccountInput) =>
     fetchAPI("/bank-cash", { method: "POST", body: JSON.stringify(data) }),
@@ -236,7 +213,7 @@ export const api = {
   getDashboard: (entityIds?: string[] | null, includeUnassigned?: boolean) =>
     fetchAPI(`/dashboard${entityIds && entityIds.length ? `?entityIds=${encodeURIComponent(entityIds.join(","))}${includeUnassigned ? "&includeUnassigned=1" : ""}` : ""}`),
   getDashboardBridge: (startDate: string, endDate: string, entityIds?: string[] | null, includeUnassigned?: boolean) => {
-    const query = new URLSearchParams({ startDate, endDate, boundaryMode: "direct" });
+    const query = new URLSearchParams({ startDate, endDate });
     if (entityIds && entityIds.length) query.set("entityIds", entityIds.join(","));
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/bridge?${query.toString()}`);
@@ -247,14 +224,6 @@ export const api = {
     if (includeUnassigned) query.set("includeUnassigned", "1");
     return fetchAPI(`/dashboard/activity?${query.toString()}`);
   },
-  getAssetValuations: (assetClass: string, assetId: string) =>
-    fetchAPI(`/asset-valuations?assetClass=${encodeURIComponent(assetClass)}&assetId=${encodeURIComponent(assetId)}`),
-  createAssetValuation: (data: AssetValuationInput) =>
-    fetchAPI("/asset-valuations", { method: "POST", body: JSON.stringify(data) }),
-  correctAssetValuation: (id: string, data: AssetValuationInput) =>
-    fetchAPI(`/asset-valuations/${encodeURIComponent(id)}/corrections`, { method: "POST", body: JSON.stringify(data) }),
-  reverseAssetValuation: (id: string) =>
-    fetchAPI(`/asset-valuations/${encodeURIComponent(id)}/reversals`, { method: "POST", body: "{}" }),
 
   // Permanent, auditable external-flow source records
   getExternalCashEvents: (params?: { startDate?: string; endDate?: string; entityIds?: string[] | null }) => {
@@ -317,7 +286,6 @@ export const api = {
   getPortfolioSnapshots: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/snapshots`),
   getPortfolioSummary: (portfolioId: string) => fetchAPI(`/portfolios/${portfolioId}/summary`),
   getPmsSummary: () => fetchAPI("/portfolios/pms-summary"),
-  getPmsList: () => fetchAPI("/portfolios/pms-list"),
   uploadPmsWealthRegister: async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

@@ -35,28 +35,6 @@ test("date inputs format known values but preserve partial invalid text", () => 
   assert.equal(assetDateInputValue(""), "");
 });
 
-test("reconciliation dates preserve raw text while editing and normalize at blur", () => {
-  const source = readFileSync("client/src/pages/Dashboard.tsx", "utf8");
-  assert.match(
-    source,
-    /<AssetDateInput[\s\S]{0,160}aria-label="Bridge start date"[\s\S]{0,160}value=\{draftRange\.startDate\}/,
-  );
-  assert.match(
-    source,
-    /<AssetDateInput[\s\S]{0,160}aria-label="Bridge end date"[\s\S]{0,160}value=\{draftRange\.endDate\}/,
-  );
-  assert.equal(assetDateToIso("27-08-26"), "2026-08-27");
-});
-
-test("September bridge keeps bank and delayed PMS evidence dates separate", () => {
-  const source = readFileSync("client/src/pages/Dashboard.tsx", "utf8");
-  assert.match(source, /const setupStartDate = "2026-09-01"/);
-  assert.match(source, /const setupPmsStatementDate = "2026-07-31"/);
-  assert.match(source, /statementDates \|\| \[\]\)\.includes\(setupPmsStatementDate\)/);
-  assert.match(source, /asOfDate=\$\{encodeURIComponent\(setupPmsStatementDate\)\}/);
-  assert.match(source, /60-day PMS tolerance/);
-});
-
 test("future-date validation compares canonical values", () => {
   assert.equal(isFutureAssetDate("23-08-26", "2026-08-22"), true);
   assert.equal(isFutureAssetDate("22-08-26", "2026-08-22"), false);

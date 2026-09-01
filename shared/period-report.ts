@@ -4,17 +4,8 @@
  * totals recompute from exactly the visible rows with identical math.
  */
 import { calculateXIRR } from "./xirr";
-import type { CoverageIssue } from "./coverage-issues";
 
 export interface PeriodCashFlow { date: string; amount: number }
-
-export interface PeriodBoundaryEvidence {
-  requestedDate: string;
-  sourceDate: string | null;
-  sourceName: string;
-  sourceId?: string | null;
-  method: "EXACT_STATEMENT" | "REPRICED_STATEMENT" | "CARRIED_STATEMENT" | "DATED_OBSERVATION" | "UNAVAILABLE";
-}
 
 export interface PeriodInvestmentRow {
   key: string;
@@ -29,18 +20,11 @@ export interface PeriodInvestmentRow {
   accountName: string | null;
   status: "ok" | "unavailable";
   reasons: string[];
-  /** Machine-readable coverage failures. Detailed prose remains for audit drill-down. */
-  issues?: CoverageIssue[];
   startValue: number | null;
   endValue: number | null;
-  /** Latest stored value when its valuation date is unknown; never a period boundary. */
-  knownCurrentValue?: number | null;
   /** Actual dates the boundary values are as of (statement or price date). */
   startValuationDate: string | null;
   endValuationDate: string | null;
-  /** Auditable record of what source was actually read at each boundary. */
-  openingEvidence?: PeriodBoundaryEvidence;
-  closingEvidence?: PeriodBoundaryEvidence;
   invested: number;   // money put in during the period
   withdrawn: number;  // money taken out during the period
   gain: number | null;
@@ -60,12 +44,6 @@ export interface PeriodAggregateRow {
   investmentCount: number;
   excludedCount: number;
   complete: boolean;
-  /** All returned source records, including rows with incomplete boundaries. */
-  recordCount?: number;
-  /** Auditable boundary subtotals even when the class is incomplete. */
-  knownOpening?: number | null;
-  knownClosing?: number | null;
-  knownCurrentValue?: number | null;
 }
 
 /**

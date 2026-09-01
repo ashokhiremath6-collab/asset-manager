@@ -9,7 +9,6 @@ import {
   type PeriodAggregateRow as AggregateRow,
   type PeriodInvestmentRow as InvestmentRow,
 } from "@shared/period-report";
-import type { CoverageIssue } from "@shared/coverage-issues";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +47,6 @@ interface PeriodReport {
   totals: AggregateRow[];
   excludedAssetClasses: Array<{ assetClass: string; reason: string }>;
   warnings: string[];
-  issues: CoverageIssue[];
 }
 
 interface CoverageWindow {
@@ -522,33 +520,21 @@ export default function PeriodPerformance() {
               )}
             </div>
 
-            {(report.issues?.length > 0 || report.warnings.length > 0 || report.excludedAssetClasses.length > 0) && (
+            {(report.warnings.length > 0 || report.excludedAssetClasses.length > 0) && (
               <Alert data-testid="alert-coverage">
                 <Info className="h-4 w-4" />
-                <AlertTitle>Coverage actions</AlertTitle>
+                <AlertTitle>Coverage notes</AlertTitle>
                 <AlertDescription>
-                  {report.issues?.length ? (
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      {report.issues.map((issue) => (
-                        <div key={`${issue.code}-${issue.assetClass}-${issue.boundary}`} className="rounded-md border bg-background/70 px-3 py-2 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <strong>{issue.summary}</strong>
-                            {issue.assetClass ? <Badge variant="outline">{TYPE_LABELS[issue.assetClass] || issue.assetClass}</Badge> : null}
-                          </div>
-                          <p className="mt-1 text-muted-foreground">
-                            Open the affected asset class or investment rows for the exact records and source evidence.
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <ul className="list-disc pl-4 space-y-1 mt-1 text-xs">
-                      {report.excludedAssetClasses.map((item) => (
-                        <li key={item.assetClass}><strong>{TYPE_LABELS[item.assetClass] || item.assetClass}:</strong> {item.reason}</li>
-                      ))}
-                      {report.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-                    </ul>
-                  )}
+                  <ul className="list-disc pl-4 space-y-1 mt-1 text-xs">
+                    {report.excludedAssetClasses.map((item) => (
+                      <li key={item.assetClass}>
+                        <strong>{TYPE_LABELS[item.assetClass] || item.assetClass}:</strong> {item.reason}
+                      </li>
+                    ))}
+                    {report.warnings.map((warning, index) => (
+                      <li key={index}>{warning}</li>
+                    ))}
+                  </ul>
                 </AlertDescription>
               </Alert>
             )}
@@ -750,22 +736,6 @@ export default function PeriodPerformance() {
                                 {row.entityName ? <> · {row.entityName}</> : null}
                                 {row.accountName && row.accountName !== row.name ? <> · {row.accountName}</> : null}
                               </div>
-                              {(row.openingEvidence || row.closingEvidence) && (
-                                <div className="text-xs text-muted-foreground mt-1" data-testid={`evidence-${row.key}`}>
-                                  {row.openingEvidence && (
-                                    <div>
-                                      Opening read: {row.openingEvidence.sourceName} · {formatAssetDate(row.openingEvidence.sourceDate || row.openingEvidence.requestedDate)}
-                                      {row.openingEvidence.method !== "EXACT_STATEMENT" ? " · not an exact-boundary statement" : ""}
-                                    </div>
-                                  )}
-                                  {row.closingEvidence && (
-                                    <div>
-                                      Closing read: {row.closingEvidence.sourceName} · {formatAssetDate(row.closingEvidence.sourceDate || row.closingEvidence.requestedDate)}
-                                      {row.closingEvidence.method !== "EXACT_STATEMENT" ? " · not an exact-boundary statement" : ""}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
                               {row.status === "unavailable" && (
                                 <Tooltip>
                                   <TooltipTrigger asChild>
