@@ -50,3 +50,4 @@
 - [Private investment unit pricing](private-investment-unit-pricing.md) — complete unit pairs own totals; zero is meaningful; manual provenance prevents import overwrites.
 - [Dashboard projections](dashboard-projections.md) — bridge/feed stay read-time projections; exact boundaries and native-currency separation outrank forced reconciliation.
 - [Rollback schema safety](rollback-schema-safety.md) — rolling back app behavior must retain newer production schema declarations and RLS; never approve destructive publish diffs.
+- [Autoscale startup safety](autoscale-startup-safety.md) — never run schema/RLS setup in production start; open the web port immediately or cold starts fail health checks.
