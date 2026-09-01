@@ -19,6 +19,7 @@ const references: PublicInstrumentIdentity[] = [
   { assetClass: "DIRECT_EQUITY", alias: "ANTELOPUS SELAN", isin: "INE818A01017", sourceUrl: ANTELOPUS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "ANTELOPUS SELAN TECHNOLOGY LTD", isin: "INE818A01017", sourceUrl: ANTELOPUS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "ARTEMIS MEDICARE SERVICES LTD.", isin: "INE025R01021", sourceUrl: NSE_EQUITY_SOURCE },
+  { assetClass: "DIRECT_EQUITY", alias: "BANCO INDIA", isin: "INE213C01025", sourceUrl: BANCO_PRODUCTS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "BANCO PRODUCTS (INDIA) LTD.", isin: "INE213C01025", sourceUrl: BANCO_PRODUCTS_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "BHARTI AIRTEL LTD.", isin: "INE397D01024", sourceUrl: NSE_EQUITY_SOURCE },
   { assetClass: "DIRECT_EQUITY", alias: "BOROSIL LTD", isin: "INE02PY01013", sourceUrl: NSE_EQUITY_SOURCE },

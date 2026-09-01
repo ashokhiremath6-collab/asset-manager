@@ -200,7 +200,7 @@ test("broker-disclosed aliases resolve only after independent public verificatio
   assert.ok(candidates.every((candidate) => candidate.evidenceKind === "PUBLIC_REFERENCE"));
 });
 
-test("ambiguous Banco India shorthand is not assigned an ISIN", () => {
+test("user-confirmed Banco India alias uses the publicly verified Banco Products ISIN", () => {
   const equity = { ...portfolio, id: "equity-account", type: "DIRECT_EQUITY" };
   const candidates = collectIdentityCandidates({
     portfolios: [equity],
@@ -208,5 +208,7 @@ test("ambiguous Banco India shorthand is not assigned an ISIN", () => {
     holdings: new Map([["statement", [{ companyName: "BANCO INDIA", quantity: 1, currency: "INR" }]]]),
     trades: [],
   });
-  assert.equal(candidates.length, 0);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].isin, "INE213C01025");
+  assert.equal(candidates[0].evidenceKind, "PUBLIC_REFERENCE");
 });
