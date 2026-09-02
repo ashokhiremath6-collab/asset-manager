@@ -37,6 +37,8 @@ const NON_LIVE_PRICED_INSTRUMENT = [
   /\b(?:bank cash|savings)\b/i,
   /\bdbs[- ]bank\b/i,
   /\b(?:bond|debenture|fixed income)\b/i,
+  /\bk us equities fund(?:-|\s)*ii\b/i,
+  /\bsilverdale fund vcc\b/i,
   /\bexport import bank\b.*\d+(?:\.\d+)?\s*%/i,
   /\b(?:equity linked note|fixed coupon note|eln)\b/i,
   /\b(?:coupon rate|maturity date)\b/i,

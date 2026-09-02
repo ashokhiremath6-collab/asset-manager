@@ -107,7 +107,11 @@ test("excludes LRS cash, bonds, and equity-linked notes from live pricing", () =
   );
   assert.equal(
     isLiveQuoteEligibleHolding({ companyName: "Silverdale Fund VCC", quantity: 1 }, "FOREIGN_STOCKS"),
-    true,
+    false,
+  );
+  assert.equal(
+    isLiveQuoteEligibleHolding({ companyName: "K US EQUITIES FUND-II", quantity: 1 }, "FOREIGN_STOCKS"),
+    false,
   );
   assert.equal(
     isLiveQuoteEligibleHolding({ companyName: "Invesco NASDAQ 100 ETF", quantity: 1 }, "FOREIGN_STOCKS"),
