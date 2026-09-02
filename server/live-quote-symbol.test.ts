@@ -32,6 +32,22 @@ test("resolves known listed aliases used by direct-equity imports", () => {
   assert.equal(resolveQuoteSymbol({ companyName: "Ihkal Ltd" }, map, "India"), "HIKAL.NS");
 });
 
+test("resolves audited production Indian holdings to exact exchange symbols", () => {
+  const companyTickers = buildCompanyTickerMap([]);
+  const cases = [
+    ["Adani Ports And Spec", "INE742F01042", "ADANIPORTS.NS"],
+    ["Excel Industries Ltd.", null, "EXCELINDUS.NS"],
+    ["Sealmatic India Ltd", null, "543782.BO"],
+    ["Oil and Natural Gas", "INE213A01029", "ONGC.NS"],
+    ["Tata Motors Pass Veh", "INE155A01022", "TMPV.NS"],
+    ["Jyoti Structures Ltd.", null, "JYOTISTRUC.NS"],
+  ] as const;
+  for (const [companyName, isin, expected] of cases) {
+    assert.equal(resolveQuoteSymbol({ companyName, isin }, companyTickers, "India"), expected);
+  }
+  assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, companyTickers, "India"), undefined);
+});
+
 test("resolves exact international mutual-fund share classes", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(

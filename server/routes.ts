@@ -1,6 +1,8 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { resolveActiveTenantId, checkTenantRole, hasRole, assertRecordBelongsToTenant, withBankCashTenantDbContext, withTenantDbContext } from "./tenantContext";
 import { requireSystemAdmin, checkSystemAdmin } from "./adminGuard";
+import { bootstrapCanonicalData } from "./canonical-bootstrap";
+import { retainDailyQuoteProvenance, type DailyQuote } from "./daily-quote";
 import {
   insertSifMasterSchema,
   insertSifNavHistorySchema,
@@ -420,7 +422,6 @@ async function parseEquityBucketFile(
   })).filter((r) => r.name);
 }
 
-type DailyQuote = { price: number; currency: string | null };
 type PersistedDailyQuotes = {
   resolverVersion?: number;
   marketDate?: string | null;
@@ -434,7 +435,7 @@ type PersistedDailyQuotes = {
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
 const LIVE_QUOTE_RESOLVER_VERSION = 6;
 const LIVE_QUOTE_RELOAD_MS = 10_000;
-const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
+const liveQuoteCache = new Map<string, DailyQuote & { ts: number }>();
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
 let lastPersistedLiveQuoteLoadAt = 0;
@@ -472,8 +473,7 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       for (const [symbol, quote] of Object.entries(parsed.quotes || {})) {
         if (quote?.price > 0) {
           liveQuoteCache.set(symbol, {
-            price: quote.price,
-            currency: quote.currency || null,
+            ...retainDailyQuoteProvenance(quote),
             ts: Number.isFinite(ts) ? ts : row.updatedAt.getTime(),
           });
         }
@@ -497,7 +497,7 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuo
   const prices: Record<string, DailyQuote> = {};
   for (const s of Array.from(new Set(symbols))) {
     const cached = liveQuoteCache.get(s);
-    if (cached) prices[s] = { price: cached.price, currency: cached.currency };
+    if (cached) prices[s] = retainDailyQuoteProvenance(cached);
   }
   return prices;
 }
@@ -534,15 +534,43 @@ async function getClosingExchangeRate(from: string, to: string): Promise<number>
   return fallback[`${source}${target}`] || 1;
 }
 
-async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
+export async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, DailyQuote>> {
   const prices: Record<string, DailyQuote> = {};
   const unique = Array.from(new Set(symbols));
   const batchSize = 25;
   for (let i = 0; i < unique.length; i += batchSize) {
     const batch = unique.slice(i, i + batchSize);
+    const indianSymbols = batch.filter((symbol) => /\.(?:NS|BO)$/i.test(symbol));
+    // Screener is the primary source for Indian listed securities. This avoids
+    // stale or incorrect Yahoo records for some BSE/SME securities while still
+    // keeping every page request on the persisted database snapshot.
+    for (let j = 0; j < indianSymbols.length; j += 5) {
+      await Promise.all(indianSymbols.slice(j, j + 5).map(async (symbol) => {
+        try {
+          const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
+          const screener = await getScreenerData(screenerTicker, {
+            forceRefresh: true,
+            timeoutMs: 8_000,
+          });
+          if (screener.currentPrice && screener.currentPrice > 0) {
+            prices[symbol] = {
+              price: screener.currentPrice,
+              currency: "INR",
+              source: "screener",
+              observedAt: new Date().toISOString(),
+            };
+          }
+        } catch (err: any) {
+          console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
+        }
+      }));
+    }
+
+    const yahooBatch = batch.filter((symbol) => !prices[symbol]);
+    if (yahooBatch.length === 0) continue;
     try {
       const quotes: any = await Promise.race([
-        yahooFinanceRoutes.quote(batch, {}, { validateResult: false }),
+        yahooFinanceRoutes.quote(yahooBatch, {}, { validateResult: false }),
         new Promise((_, reject) => setTimeout(() => reject(new Error("quote batch timeout")), 12000)),
       ]);
       const list = Array.isArray(quotes) ? quotes : [quotes];
@@ -554,29 +582,18 @@ async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, Dai
         const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
         if (q?.symbol && price && price > 0 && isFresh) {
           const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
-          prices[q.symbol] = { price, currency };
+          prices[q.symbol] = {
+            price,
+            currency,
+            source: "yahoo",
+            observedAt: Number.isFinite(marketTime) ? new Date(marketTime).toISOString() : undefined,
+          };
         } else if (q?.symbol && price && price > 0 && !isFresh) {
           console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
         }
       }
-      // Yahoo occasionally keeps a renamed Indian security under an obsolete
-      // quote (for example Expo / BSE 526614). For Indian symbols that remain
-      // missing after the batch, use the current price shown on Screener.
-      const indianFallbacks = batch.filter(
-        (symbol) => /\.(?:NS|BO)$/i.test(symbol) && !prices[symbol],
-      );
-      for (let j = 0; j < indianFallbacks.length; j += 5) {
-        await Promise.all(indianFallbacks.slice(j, j + 5).map(async (symbol) => {
-          const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
-          const screener = await getScreenerData(screenerTicker);
-          if (screener.currentPrice && screener.currentPrice > 0) {
-            prices[symbol] = { price: screener.currentPrice, currency: "INR" };
-            console.log(`[eod-market-data] Screener fallback priced ${symbol}`);
-          }
-        }));
-      }
     } catch (err: any) {
-      console.error(`[eod-market-data] Closing quote batch failed (${batch.length} symbols): ${err?.message || err}`);
+      console.error(`[eod-market-data] Yahoo quote batch failed (${yahooBatch.length} symbols): ${err?.message || err}`);
     }
   }
   return prices;
@@ -676,7 +693,7 @@ async function saveClosingQuoteSnapshot(
 ): Promise<void> {
   const quotes: Record<string, DailyQuote> = {};
   liveQuoteCache.forEach((quote, symbol) => {
-    quotes[symbol] = { price: quote.price, currency: quote.currency };
+    quotes[symbol] = retainDailyQuoteProvenance(quote);
   });
   const payload: PersistedDailyQuotes = {
     resolverVersion: LIVE_QUOTE_RESOLVER_VERSION,
@@ -2333,6 +2350,27 @@ export async function registerRoutes(
   app.get("/api/admin/users", requireSystemAdmin, async (req: Request, res: Response) => {
     const allUsers = await storage.listAllUsers();
     res.json(allUsers.map(u => ({ id: u.id, username: u.username, email: u.email ?? null })));
+  });
+
+  app.post("/api/admin/bootstrap-canonical-data", requireSystemAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await bootstrapCanonicalData();
+      res.json({ message: "Canonical data bootstrap completed", ...result });
+    } catch (err: any) {
+      console.error("[admin] Canonical data bootstrap error:", err);
+      res.status(500).json({ message: "Canonical data bootstrap failed", error: err.message });
+    }
+  });
+
+  app.post("/api/admin/refresh-closing-quotes", requireSystemAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await refreshClosingQuoteSnapshot();
+      await saveClosingQuoteSnapshot(getMarketClock().dateKey, result.fetched === result.expected, false);
+      res.json({ message: "Closing quote snapshot refreshed", ...result });
+    } catch (err: any) {
+      console.error("[admin] Closing quote refresh error:", err);
+      res.status(500).json({ message: "Closing quote refresh failed", error: err.message });
+    }
   });
 
   // Refresh PMS industry data: re-seeds scheme catalog AND fetches live APMI industry stats

@@ -782,9 +782,12 @@ function extractListItems(html: string, sectionClass: string): string[] {
   return items;
 }
 
-export async function getScreenerData(screenerTicker: string): Promise<ScreenerData> {
+export async function getScreenerData(
+  screenerTicker: string,
+  options: { forceRefresh?: boolean; timeoutMs?: number } = {},
+): Promise<ScreenerData> {
   const cached = screenerCache[screenerTicker];
-  if (cached && Date.now() - cached.ts < SCREENER_CACHE_TTL) {
+  if (!options.forceRefresh && cached && Date.now() - cached.ts < SCREENER_CACHE_TTL) {
     return cached.data;
   }
 
@@ -795,12 +798,15 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
     debtToEquity: null, revenueGrowth: null, pros: [], cons: [],
   };
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 15_000);
   try {
     const fetchPage = async (url: string): Promise<string> => {
       await new Promise(r => setTimeout(r, Math.random() * 500 + 200));
       const res = await fetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
         redirect: 'follow',
+        signal: controller.signal,
       });
       return res.ok ? await res.text() : '';
     };
@@ -876,6 +882,8 @@ export async function getScreenerData(screenerTicker: string): Promise<ScreenerD
   } catch (err: any) {
     console.error(`[screener] Error fetching ${screenerTicker}:`, err.message);
     return emptyResult;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

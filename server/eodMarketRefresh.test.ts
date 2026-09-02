@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import { getMarketClock, shouldRunEndOfDayRefresh } from "./eod-market-refresh";
+import { retainDailyQuoteProvenance } from "./daily-quote";
 
 test("end-of-day market refresh waits until 4:15 PM IST", () => {
   const justBefore = new Date("2026-08-24T10:44:00.000Z");
@@ -24,6 +25,20 @@ test("end-of-day market refresh does not run on weekends", () => {
 
   assert.equal(shouldRunEndOfDayRefresh(saturdayAfterCutoff, "2026-08-21"), false);
   assert.equal(shouldRunEndOfDayRefresh(sundayAfterCutoff, "2026-08-21"), false);
+});
+
+test("persisted quotes retain provider provenance", () => {
+  assert.deepEqual(retainDailyQuoteProvenance({
+    price: 385,
+    currency: "INR",
+    source: "screener",
+    observedAt: "2026-09-02T10:45:00.000Z",
+  }), {
+    price: 385,
+    currency: "INR",
+    source: "screener",
+    observedAt: "2026-09-02T10:45:00.000Z",
+  });
 });
 
 test("normal holdings endpoints do not call external market-data providers", () => {
@@ -51,6 +66,10 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "startEndOfDayScheduler(async () =>",
     "return httpServer",
   );
+  const quoteCollector = between(
+    "async function fetchClosingQuotes",
+    "async function refreshClosingQuoteSnapshot",
+  );
 
   for (const block of [performanceRoute, classificationRoute, pageQuoteReader]) {
     assert.doesNotMatch(block, /yahooFinanceRoutes|resolveYahooTicker|getMultipleStockMetrics|getMultipleStockProfiles|calculateMfPerformance|fetchGrowwFundDetails/);
@@ -70,4 +89,12 @@ test("normal holdings endpoints do not call external market-data providers", () 
     "Fetched closing quotes must be persisted before slower downstream refreshes",
   );
   assert.match(scheduledRefresh, /quoteResult\.ok/);
+  assert.ok(
+    quoteCollector.indexOf("getScreenerData") < quoteCollector.indexOf("yahooFinanceRoutes.quote"),
+    "Indian listed quotes must prefer Screener before Yahoo fallback",
+  );
+  assert.match(quoteCollector, /const yahooBatch = batch\.filter\(/);
+  assert.match(quoteCollector, /forceRefresh:\s*true/);
+  assert.match(quoteCollector, /timeoutMs:\s*8_000/);
+  assert.doesNotMatch(pageQuoteReader, /getScreenerData|searchScreenerSlug/);
 });

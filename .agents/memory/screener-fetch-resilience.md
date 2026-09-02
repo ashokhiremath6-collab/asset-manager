@@ -9,3 +9,9 @@ External data-source single-fetch failures must NOT surface to the user as a def
 **Why:** ANTELOPUS (a real, fully-populated company) intermittently showed "Company Not Found" on /forecast. Root cause: getScreenerHistoricals fetched the page with no retry; a single Screener rate-limit (429) or connect-timeout returned empty HTML, which the route reported as company-not-found. The slug resolution and parsing were fine — only the network call was flaky. This environment exhibits frequent external-API flakiness (mfapi.in connect-timeouts appear in boot logs too).
 
 **How to apply:** Any new external-fetch helper whose empty result is interpreted downstream as "does not exist" needs the same transient-retry/definitive-404 distinction.
+
+End-of-day quote collection must bypass research-page caches, use a bounded request time, and retain provider plus observation time in the persisted quote.
+
+**Why:** A cached intraday research response can otherwise be mislabeled as the closing price, and provider provenance disappears after restart unless it is serialized with the quote.
+
+**How to apply:** Screener may be primary for approved Indian listed identities, with Yahoo as failure fallback; normal page requests must continue reading only the persisted snapshot.
