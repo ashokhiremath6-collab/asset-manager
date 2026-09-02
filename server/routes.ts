@@ -433,10 +433,18 @@ const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
+let initialCompanySeedPromise: Promise<void> | null = null;
 let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
+
+function ensureInitialCompaniesSeeded(): Promise<void> {
+  if (!initialCompanySeedPromise) {
+    initialCompanySeedPromise = seedCompaniesFromHoldings();
+  }
+  return initialCompanySeedPromise;
+}
 
 async function loadPersistedLiveQuotes(): Promise<void> {
   if (liveQuoteCacheLoaded && Date.now() - lastPersistedLiveQuoteLoadAt < LIVE_QUOTE_RELOAD_MS) return;
@@ -572,6 +580,9 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
 }> {
   await loadPersistedLiveQuotes();
+  // Holdings without an explicit ticker depend on the company directory.
+  // Share the initial seed promise so quote collection cannot race ahead of it.
+  await ensureInitialCompaniesSeeded();
   const [portfolios, companies, promoterRows, iiflRows] = await Promise.all([
     storage.getPortfolios(),
     storage.getCompanies(),
@@ -2048,7 +2059,7 @@ export async function registerRoutes(
   storage.backfillEntityTenantIds()
     .then((n) => { if (n > 0) console.log(`[seed] Backfilled tenant_id for ${n} orphan entities`); })
     .catch((err) => console.error("[seed] entity tenant backfill error:", err.message));
-  seedCompaniesFromHoldings().then(() =>
+  ensureInitialCompaniesSeeded().then(() =>
     fixGarbledEquityHoldingNames().catch((err) => {
       console.error("[seed] fixGarbledNames error:", err.message);
     })

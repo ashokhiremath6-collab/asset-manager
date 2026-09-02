@@ -3,8 +3,8 @@ name: Quote cache propagation
 description: Durable rules for persisted market-price caches across autoscale instances and Indian security resolution.
 ---
 
-Treat quote collection and quote consumption as separate failure points. A successful durable refresh is not immediately visible on every autoscale instance if each process retains its own in-memory copy.
+Treat quote collection and quote consumption as separate failure points. A successful durable refresh is not immediately visible on every autoscale instance if each process retains its own in-memory copy. Quote collection must also wait for holdings-derived company ticker seeding.
 
-**Why:** A production screenshot taken seconds after a cache rebuild showed a mixture of old and new pricing because the serving instance still held the previous cache. Several Indian rows also relied on company-name aliases despite carrying authoritative ISINs.
+**Why:** A production screenshot taken seconds after a cache rebuild showed a mixture of old and new pricing because the serving instance still held the previous cache. The refresh also raced ahead of company seeding, omitting valid Indian symbols whose holdings had no explicit ticker. Several rows carried authoritative ISINs that were not yet mapped.
 
-**How to apply:** Keep cross-instance reload latency short, force a cache rebuild when resolver semantics change, and prefer verified ticker/ISIN mappings over imported company names. Diagnose collection and row overlay separately.
+**How to apply:** Keep cross-instance reload latency short, await company seeding before collecting symbols, force a rebuild when resolver semantics change, and prefer verified ticker/ISIN mappings over imported names. Diagnose collection and overlay separately.
