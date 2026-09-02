@@ -41,6 +41,10 @@ test("security-master backfill is idempotent and persists ISIN and aliases", asy
     assert.equal(rejected.securityId, null, "an ambiguous ticker must not be auto-assigned");
     const [verified] = await tx.select().from(securityMaster).where(eq(securityMaster.normalizedIsin, "US02079K3059"));
     assert.equal(verified.providerTicker, "GOOGL", "curated ISIN is persisted by the trusted seed");
+    const [polarRx] = await tx.select().from(securityMaster).where(eq(securityMaster.normalizedIsin, "IE0003BWGFN3"));
+    assert.equal(polarRx.canonicalName, "Polar Capital Artificial Intelligence Fund RX Acc");
+    assert.equal(polarRx.currency, "USD");
+    assert.equal(polarRx.providerTicker, null, "a different Polar share class must not be substituted");
 
     const [unknownHolding] = await tx.insert(equityHoldings).values({
       snapshotId: snapshot.id,

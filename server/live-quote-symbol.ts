@@ -1,9 +1,12 @@
 import { toYahooTicker } from "./financial-data";
 
 export type ListedSecurityReference = {
-  ticker: string;
+  ticker?: string;
   isin?: string;
   names: string[];
+  exchange?: string;
+  market?: string;
+  currency?: string;
 };
 
 // Public exchange identifiers for owned securities whose imported register
@@ -53,6 +56,16 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "0P00017J97", isin: "IE00BYVJR809", names: ["Jupiter Gold & Silver Fund L USD Acc", "Jupiter Gold & Silver Fund"] },
   { ticker: "0P00009X62", isin: "LU0345780281", names: ["Ninety One GSF Global Gold Fund"] },
   { ticker: "0P0000OOF7", isin: "CH0104850497", names: ["Pictet CH Precious Metals Fund Physical Gold", "Pictet CH Precious Metals Fund – Physical Gold"] },
+  {
+    isin: "IE0003BWGFN3",
+    names: [
+      "Polar Capital Artificial Intelligence Fund RX Acc",
+      "Polar Capital Artificial Intelligence Fund USD Accumulating RX",
+    ],
+    exchange: "Fund",
+    market: "Ireland",
+    currency: "USD",
+  },
 ];
 
 const NON_LIVE_PRICED_INSTRUMENT = [
@@ -138,6 +151,7 @@ export function buildCompanyTickerMap(companies: any[]): Record<string, string> 
   // Verified public references are authoritative over an imported company
   // alias, which may itself contain a transposed name or obsolete ticker.
   for (const reference of LISTED_SECURITY_REFERENCES) {
+    if (!reference.ticker) continue;
     for (const name of reference.names) {
       const key = normalizeQuoteCompanyName(name);
       ambiguous.delete(key);
