@@ -53,6 +53,7 @@ import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
+import { buildCompanyTickerMap, resolveQuoteSymbol } from "./live-quote-symbol";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -417,6 +418,7 @@ async function parseEquityBucketFile(
 
 type DailyQuote = { price: number; currency: string | null };
 type PersistedDailyQuotes = {
+  resolverVersion?: number;
   marketDate?: string | null;
   attemptedMarketDate?: string | null;
   completedMarketDate?: string | null;
@@ -426,22 +428,27 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
+const LIVE_QUOTE_RESOLVER_VERSION = 2;
+const LIVE_QUOTE_RELOAD_MS = 60_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
+let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
 
 async function loadPersistedLiveQuotes(): Promise<void> {
-  if (liveQuoteCacheLoaded) return;
+  if (liveQuoteCacheLoaded && Date.now() - lastPersistedLiveQuoteLoadAt < LIVE_QUOTE_RELOAD_MS) return;
   if (liveQuoteCacheLoadPromise) return liveQuoteCacheLoadPromise;
   liveQuoteCacheLoadPromise = (async () => {
     try {
       const row = await storage.getSystemCache(LIVE_QUOTE_DB_CACHE_KEY);
       if (!row) return;
       const parsed = JSON.parse(row.value) as PersistedDailyQuotes;
-      lastMarketRefreshDate = parsed.attemptedMarketDate || parsed.marketDate || null;
+      lastMarketRefreshDate = parsed.resolverVersion === LIVE_QUOTE_RESOLVER_VERSION
+        ? parsed.attemptedMarketDate || parsed.marketDate || null
+        : null;
       lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
       lastCompletedNavDate = parsed.navCompletedMarketDate || null;
       const ts = parsed.refreshedAt ? Date.parse(parsed.refreshedAt) : row.updatedAt.getTime();
@@ -459,6 +466,7 @@ async function loadPersistedLiveQuotes(): Promise<void> {
       console.warn("[eod-market-data] Could not load persisted quotes:", err?.message || err);
     } finally {
       liveQuoteCacheLoaded = true;
+      lastPersistedLiveQuoteLoadAt = Date.now();
       liveQuoteCacheLoadPromise = null;
     }
   })();
@@ -543,7 +551,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
     .map(async (portfolio: any) => {
       const snapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const latest = snapshots[0];
+      const latest = sortSnapshotsByStatementDate(snapshots)[0];
       if (!latest) return;
       const holdings = await storage.getHoldingsBySnapshot(latest.id);
       for (const holding of holdings) {
@@ -605,6 +613,7 @@ async function saveClosingQuoteSnapshot(
     quotes[symbol] = { price: quote.price, currency: quote.currency };
   });
   const payload: PersistedDailyQuotes = {
+    resolverVersion: LIVE_QUOTE_RESOLVER_VERSION,
     attemptedMarketDate: marketDate,
     completedMarketDate: quoteCompleted ? marketDate : lastCompletedQuoteDate,
     navCompletedMarketDate: navCompleted ? marketDate : lastCompletedNavDate,
@@ -616,41 +625,6 @@ async function saveClosingQuoteSnapshot(
   if (quoteCompleted) lastCompletedQuoteDate = marketDate;
   if (navCompleted) lastCompletedNavDate = marketDate;
 }
-// Most register-imported equity holdings carry no ticker; the companies
-// reference table (filled by the classification pipeline) usually has one.
-// Build a normalized-name → ticker map so live pricing can fall back to it.
-// Collision-safe: if two different companies collapse to the same key with
-// different tickers, that key is dropped — a wrong-company live price is far
-// worse than falling back to the stored statement value.
-function buildCompanyTickerMap(companies: any[]): Record<string, string> {
-  const map: Record<string, string> = {};
-  const ambiguous = new Set<string>();
-  const add = (key: string, ticker: string) => {
-    if (ambiguous.has(key)) return;
-    if (map[key] && map[key] !== ticker) { delete map[key]; ambiguous.add(key); return; }
-    map[key] = ticker;
-  };
-  for (const c of companies) {
-    if (!c?.ticker || !c?.name) continue;
-    add(c.name.toLowerCase(), c.ticker);
-    const norm = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
-    if (norm !== c.name.toLowerCase()) add(norm, c.ticker);
-  }
-  return map;
-}
-// Resolves the Yahoo quote symbol for a holding: own ticker first, then the
-// companies-table ticker; bare Indian tickers get the .NS suffix. Returns
-// undefined for unlisted/unresolvable holdings.
-function resolveQuoteSymbol(h: any, companyTickers: Record<string, string>, portfolioMarket?: string | null): string | undefined {
-  let raw: string | null = h.ticker || null;
-  if (!raw && h.companyName) {
-    raw = companyTickers[h.companyName.toLowerCase()] ||
-      companyTickers[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()] || null;
-  }
-  if (!raw || raw.toUpperCase().includes("-UNLISTED")) return undefined;
-  return toYahooTicker(raw, h.market || portfolioMarket || null);
-}
-
 // Quote is only safe to apply when its currency matches the portfolio's
 // display currency (unknown quote currency is rejected for non-INR portfolios;
 // Indian NSE/BSE quotes are INR so a missing currency field defaults to INR).
@@ -2506,7 +2480,7 @@ export async function registerRoutes(
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
       for (const fp of foreignPortfolios) {
         const snaps = await storage.getSnapshotsByPortfolio(fp.id);
-        const latest = snaps[0];
+        const latest = sortSnapshotsByStatementDate(snaps)[0];
         if (!latest) continue;
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
         const symByHolding = new Map<string, string>();
@@ -18270,7 +18244,9 @@ Respond with ONLY valid JSON:
         if (persisted) {
           try {
             const parsed = JSON.parse(persisted.value) as PersistedDailyQuotes;
-            lastMarketRefreshDate = parsed.attemptedMarketDate || parsed.marketDate || null;
+            lastMarketRefreshDate = parsed.resolverVersion === LIVE_QUOTE_RESOLVER_VERSION
+              ? parsed.attemptedMarketDate || parsed.marketDate || null
+              : null;
             lastCompletedQuoteDate = parsed.completedMarketDate || parsed.marketDate || null;
             lastCompletedNavDate = parsed.navCompletedMarketDate || null;
           } catch { /* malformed cache is replaced by this run */ }
