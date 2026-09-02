@@ -526,6 +526,22 @@ async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, Dai
           console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
         }
       }
+      // Yahoo occasionally keeps a renamed Indian security under an obsolete
+      // quote (for example Expo / BSE 526614). For Indian symbols that remain
+      // missing after the batch, use the current price shown on Screener.
+      const indianFallbacks = batch.filter(
+        (symbol) => /\.(?:NS|BO)$/i.test(symbol) && !prices[symbol],
+      );
+      for (let j = 0; j < indianFallbacks.length; j += 5) {
+        await Promise.all(indianFallbacks.slice(j, j + 5).map(async (symbol) => {
+          const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
+          const screener = await getScreenerData(screenerTicker);
+          if (screener.currentPrice && screener.currentPrice > 0) {
+            prices[symbol] = { price: screener.currentPrice, currency: "INR" };
+            console.log(`[eod-market-data] Screener fallback priced ${symbol}`);
+          }
+        }));
+      }
     } catch (err: any) {
       console.error(`[eod-market-data] Closing quote batch failed (${batch.length} symbols): ${err?.message || err}`);
     }
