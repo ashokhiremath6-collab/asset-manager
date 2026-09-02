@@ -53,7 +53,7 @@ import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
-import { buildCompanyTickerMap, resolveQuoteSymbol } from "./live-quote-symbol";
+import { buildCompanyTickerMap, convertQuotePrice, isLiveQuoteEligibleHolding, resolveQuoteSymbol } from "./live-quote-symbol";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -428,7 +428,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 2;
+const LIVE_QUOTE_RESOLVER_VERSION = 3;
 const LIVE_QUOTE_RELOAD_MS = 60_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -515,9 +515,15 @@ async function fetchClosingQuotes(symbols: string[]): Promise<Record<string, Dai
       const list = Array.isArray(quotes) ? quotes : [quotes];
       for (const q of list) {
         const price = q?.regularMarketPrice;
-        if (q?.symbol && price && price > 0) {
+        const marketTime = q?.regularMarketTime instanceof Date
+          ? q.regularMarketTime.getTime()
+          : Date.parse(q?.regularMarketTime || "");
+        const isFresh = Number.isFinite(marketTime) && Date.now() - marketTime <= 7 * 24 * 60 * 60 * 1000;
+        if (q?.symbol && price && price > 0 && isFresh) {
           const currency = typeof q.currency === "string" ? q.currency.toUpperCase() : null;
           prices[q.symbol] = { price, currency };
+        } else if (q?.symbol && price && price > 0 && !isFresh) {
+          console.warn(`[eod-market-data] Ignoring stale quote for ${q.symbol}`);
         }
       }
     } catch (err: any) {
@@ -546,6 +552,11 @@ async function refreshClosingQuoteSnapshot(): Promise<{
     const currency = (portfolio.currency || "INR").toUpperCase();
     if (currency !== "INR") symbolSet.add(`${currency}INR=X`);
   }
+  if (portfolios.some((portfolio: any) => portfolio.type === "FOREIGN_STOCKS")) {
+    for (const currency of ["USD", "SGD", "EUR", "GBP"]) {
+      symbolSet.add(`${currency}INR=X`);
+    }
+  }
 
   await Promise.all(portfolios
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
@@ -555,7 +566,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
       if (!latest) return;
       const holdings = await storage.getHoldingsBySnapshot(latest.id);
       for (const holding of holdings) {
-        if ((holding.quantity || 0) <= 0) continue;
+        if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
         const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
         if (symbol) symbolSet.add(symbol);
       }
@@ -632,10 +643,10 @@ function usableQuotePrice(
   q: { price: number; currency: string | null } | undefined,
   portfolioCurrency: string | null | undefined,
 ): number | undefined {
-  if (!q) return undefined;
-  const pc = (portfolioCurrency || "INR").toUpperCase();
-  const qc = q.currency || "INR";
-  return qc === pc ? q.price : undefined;
+  return convertQuotePrice(q, portfolioCurrency, (symbol) => {
+    const cached = liveQuoteCache.get(symbol);
+    return cached ? { price: cached.price, currency: cached.currency } : undefined;
+  });
 }
 
 // Parses snapshot as-of dates like "01-Jul-2026" into epoch ms (0 if unparseable).
@@ -2485,12 +2496,7 @@ export async function registerRoutes(
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
-          if ((h.quantity || 0) <= 0) continue;
-          // Strict currency semantics: the snapshot total is in the portfolio's
-          // display currency, so only holdings denominated in that same currency
-          // may contribute a live delta. Others keep stored values.
-          const hCur = (h.currency || fp.currency || "INR").toUpperCase();
-          if (hCur !== (fp.currency || "INR").toUpperCase()) continue;
+          if (!isLiveQuoteEligibleHolding(h, fp.type)) continue;
           const sym = resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
           if (sym) symByHolding.set(h.id, sym);
         }
@@ -2560,7 +2566,7 @@ export async function registerRoutes(
         const holdings = await storage.getHoldingsBySnapshot(latest.id);
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
-          if ((h.quantity || 0) <= 0) continue;
+          if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
           const sym = resolveQuoteSymbol(h, lrsCompanyTickers, p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
@@ -4800,7 +4806,7 @@ export async function registerRoutes(
     const holdingSymbol = new Map<string, string>();
     if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
       for (const h of holdings as any[]) {
-        if ((h.quantity || 0) <= 0) continue;
+        if (!isLiveQuoteEligibleHolding(h, portfolio.type)) continue;
         const sym = resolveQuoteSymbol(h, companyTickers, portfolio.market);
         if (sym) holdingSymbol.set(h.id, sym);
       }
@@ -8270,7 +8276,9 @@ export async function registerRoutes(
     phase("bulk_load");
     const dashCompanyTickers = buildCompanyTickerMap(dashboardCompanies);
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
-      (h.quantity || 0) > 0 ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market) : undefined;
+      isLiveQuoteEligibleHolding(h, portfolio?.type)
+        ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market)
+        : undefined;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     const livePortfolioGroups = new Map<string, any[]>();
     for (const portfolio of dashboardPortfolios) {
@@ -17663,7 +17671,7 @@ Respond with ONLY valid JSON:
         const p = selected.portfolio;
         const hlds = selected.holdings;
         for (const h of hlds) {
-          if ((h.quantity || 0) <= 0) continue;
+          if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
           const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
           if (sym) familyLiveSymbolSet.add(sym);
         }
@@ -17731,7 +17739,7 @@ Respond with ONLY valid JSON:
             let pricedHoldings = 0;
             const cachedDates: string[] = [];
             for (const h of hlds) {
-              if ((h.quantity || 0) <= 0) continue;
+              if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
               eligibleHoldings++;
               const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
               const livePrice = sym ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined;

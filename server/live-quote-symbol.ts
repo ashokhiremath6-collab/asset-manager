@@ -1,11 +1,41 @@
 import { toYahooTicker } from "./financial-data";
 
-const KNOWN_LISTED_NAME_ALIASES: Record<string, string> = {
-  "banco india": "BANCOINDIA.NS",
-  "bansal wires": "BANSALWIRE.NS",
-  "cholamandalam investment and finance company": "CHOLAFIN.NS",
-  "lemontree hotels": "LEMONTREE.NS",
+type ListedSecurityReference = {
+  ticker: string;
+  isin?: string;
+  names: string[];
 };
+
+// Public exchange identifiers for owned securities whose imported register
+// labels differ from their listed names. ISIN is preferred whenever the source
+// row contains it; names remain useful for older Wealth Register rows that do not.
+const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
+  { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
+  { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
+  { ticker: "CHOLAFIN.NS", isin: "INE121A01024", names: ["Cholamandalam Investment & Finance Company", "Cholamandalam Investment and Finance Company"] },
+  { ticker: "526614.BO", isin: "INE561D01025", names: ["Expo Engineering and Projects", "Expo Enginerring and Projects", "Expo Gas Containers"] },
+  { ticker: "LEMONTREE.NS", isin: "INE970X01018", names: ["Lemontree Hotels", "Lemon Tree Hotels"] },
+  { ticker: "GOOGL", isin: "US02079K3059", names: ["Alphabet Inc Class A", "Alphabet Class A"] },
+  { ticker: "CRWD", isin: "US22788C1053", names: ["Crowdstrike Holdings Inc Ordinary Shares Class A", "CrowdStrike Holdings Class A"] },
+  { ticker: "AIY.SI", isin: "SG1AF5000000", names: ["IFAST Corp Ltd", "iFAST Corporation"] },
+  { ticker: "IREN", isin: "AU0000185993", names: ["Iren Limited", "IREN Ltd"] },
+  { ticker: "META", isin: "US30303M1027", names: ["Meta Platforms Inc", "Meta Platforms Class A"] },
+  { ticker: "NVDA", isin: "US67066G1040", names: ["NVIDIA Corporation", "NVIDIA Corp"] },
+  { ticker: "ANTELOPUS.NS", isin: "INE818A01017", names: ["Selan Exploration Technology Ltd", "Selan Exploration", "Antelopus Selan Energy"] },
+  { ticker: "TSM", isin: "US8740391003", names: ["Taiwan Semiconductor Manufacturing Company Ltd", "TSMC ADR"] },
+  { ticker: "QQQ", isin: "US46090E1038", names: ["Invesco QQQ Trust Series 1 ETF", "Invesco QQQ Trust"] },
+  { ticker: "QQQM", isin: "US46138G6492", names: ["Invesco NASDAQ 100 ETF"] },
+  { ticker: "VWRA.L", isin: "IE00BK5BQT80", names: ["Vanguard FTSE All-World UCITS ETF"] },
+];
+
+const NON_LIVE_PRICED_INSTRUMENT = [
+  /\b(?:bank cash|savings)\b/i,
+  /\bdbs[- ]bank\b/i,
+  /\b(?:bond|debenture|fixed income)\b/i,
+  /\bexport import bank\b.*\d+(?:\.\d+)?\s*%/i,
+  /\b(?:equity linked note|fixed coupon note|eln)\b/i,
+  /\b(?:coupon rate|maturity date)\b/i,
+];
 
 export function normalizeQuoteCompanyName(value: string): string {
   return value
@@ -17,9 +47,48 @@ export function normalizeQuoteCompanyName(value: string): string {
     .trim();
 }
 
+function compactName(value: string): string {
+  return normalizeQuoteCompanyName(value).replace(/[^a-z0-9]/g, "");
+}
+
+function editDistance(left: string, right: string): number {
+  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i++) {
+    let diagonal = previous[0];
+    previous[0] = i;
+    for (let j = 1; j <= right.length; j++) {
+      const above = previous[j];
+      previous[j] = Math.min(
+        previous[j] + 1,
+        previous[j - 1] + 1,
+        diagonal + (left[i - 1] === right[j - 1] ? 0 : 1),
+      );
+      diagonal = above;
+    }
+  }
+  return previous[right.length];
+}
+
+function nameSimilarity(left: string, right: string): number {
+  const a = compactName(left);
+  const b = compactName(right);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  return 1 - editDistance(a, b) / Math.max(a.length, b.length);
+}
+
+export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string | null): boolean {
+  if ((holding?.quantity || 0) <= 0) return false;
+  if (holding?.ticker?.toUpperCase?.().includes("-UNLISTED")) return false;
+  if (portfolioType !== "FOREIGN_STOCKS") return true;
+  const name = String(holding?.companyName || "");
+  if (/\bfund\b/i.test(name) && !/\betf\b/i.test(name)) return false;
+  return !NON_LIVE_PRICED_INSTRUMENT.some((pattern) => pattern.test(name));
+}
+
 // Build a collision-safe normalized-name → ticker map. Imported register names
 // often differ slightly from exchange names, so known high-confidence aliases
-// are included without fuzzy matching.
+// and public security references are included.
 export function buildCompanyTickerMap(companies: any[]): Record<string, string> {
   const map: Record<string, string> = {};
   const ambiguous = new Set<string>();
@@ -37,10 +106,29 @@ export function buildCompanyTickerMap(companies: any[]): Record<string, string> 
   for (const company of companies) {
     if (company?.ticker && company?.name) add(company.name, company.ticker);
   }
-  for (const [name, ticker] of Object.entries(KNOWN_LISTED_NAME_ALIASES)) {
-    if (!ambiguous.has(normalizeQuoteCompanyName(name))) add(name, ticker);
+  for (const reference of LISTED_SECURITY_REFERENCES) {
+    for (const name of reference.names) add(name, reference.ticker);
   }
   return map;
+}
+
+function resolveTickerByIsin(isin: unknown): string | null {
+  if (typeof isin !== "string") return null;
+  const normalized = isin.replace(/\s+/g, "").toUpperCase();
+  return LISTED_SECURITY_REFERENCES.find((reference) => reference.isin === normalized)?.ticker || null;
+}
+
+function fuzzyResolveTicker(name: string, companyTickers: Record<string, string>): string | null {
+  const normalized = normalizeQuoteCompanyName(name);
+  if (normalized.length < 7) return null;
+  const candidates = Object.entries(companyTickers)
+    .map(([candidate, ticker]) => ({ ticker, score: nameSimilarity(normalized, candidate) }))
+    .sort((left, right) => right.score - left.score);
+  const best = candidates[0];
+  const runnerUp = candidates.find((candidate) => candidate.ticker !== best?.ticker);
+  if (!best || best.score < 0.78) return null;
+  if (best.score < 0.92 && runnerUp && best.score - runnerUp.score < 0.06) return null;
+  return best.ticker;
 }
 
 export function resolveQuoteSymbol(
@@ -49,9 +137,27 @@ export function resolveQuoteSymbol(
   portfolioMarket?: string | null,
 ): string | undefined {
   let raw: string | null = holding.ticker || null;
+  if (!raw) raw = resolveTickerByIsin(holding.isin);
   if (!raw && holding.companyName) {
-    raw = companyTickers[normalizeQuoteCompanyName(holding.companyName)] || null;
+    raw = companyTickers[normalizeQuoteCompanyName(holding.companyName)] ||
+      fuzzyResolveTicker(holding.companyName, companyTickers);
   }
   if (!raw || raw.toUpperCase().includes("-UNLISTED")) return undefined;
   return toYahooTicker(raw, holding.market || portfolioMarket || null);
+}
+
+export function convertQuotePrice(
+  quote: { price: number; currency: string | null } | undefined,
+  targetCurrency: string | null | undefined,
+  getFxQuote: (symbol: string) => { price: number; currency: string | null } | undefined,
+): number | undefined {
+  if (!quote?.price || quote.price <= 0) return undefined;
+  const source = (quote.currency || "INR").toUpperCase();
+  const target = (targetCurrency || "INR").toUpperCase();
+  if (source === target) return quote.price;
+  const direct = getFxQuote(`${source}${target}=X`);
+  if (direct?.price && direct.price > 0) return quote.price * direct.price;
+  const inverse = getFxQuote(`${target}${source}=X`);
+  if (inverse?.price && inverse.price > 0) return quote.price / inverse.price;
+  return undefined;
 }
