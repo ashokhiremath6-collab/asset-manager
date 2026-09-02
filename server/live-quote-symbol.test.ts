@@ -83,6 +83,17 @@ test("resolves a public ISIN before using the holding name", () => {
     resolveQuoteSymbol({ companyName: "Misspelled Security", isin: "US22788C1053" }, map, "United States"),
     "CRWD",
   );
+  const indianIsins: Array<[string, string]> = [
+    ["INE238A01034", "AXISBANK.NS"],
+    ["INE296A01032", "BAJFINANCE.NS"],
+    ["INE918I01026", "BAJAJFINSV.NS"],
+    ["INE090A01021", "ICICIBANK.NS"],
+    ["INE095A01012", "INDUSINDBK.NS"],
+    ["INE721A01047", "SHRIRAMFIN.NS"],
+  ];
+  for (const [isin, symbol] of indianIsins) {
+    assert.equal(resolveQuoteSymbol({ companyName: "Imported Name", isin }, map, "India"), symbol);
+  }
 });
 
 test("uses tolerant fuzzy matching for a unique minor name mismatch", () => {
