@@ -38,6 +38,26 @@ function validDate(value: unknown): string | null {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === s ? s : null;
 }
 
+function normalizeCurrency(value: unknown): string | null {
+  const raw = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!raw) return null;
+  const aliases: Record<string, string> = {
+    "INDIAN RUPEE": "INR",
+    "INDIAN RUPEES": "INR",
+    "RUPEE": "INR",
+    "RUPEES": "INR",
+    "RS": "INR",
+    "US DOLLAR": "USD",
+    "US DOLLARS": "USD",
+    "SINGAPORE DOLLAR": "SGD",
+    "SINGAPORE DOLLARS": "SGD",
+    "POUND STERLING": "GBP",
+    "EURO": "EUR",
+    "EUROS": "EUR",
+  };
+  return aliases[raw] || (/^[A-Z]{3}$/.test(raw) ? raw : null);
+}
+
 export function normalizeBankStatementExtraction(raw: any): BankStatementParseResult {
   const warnings: string[] = [];
   const value = (v: unknown) => typeof v === "string" && v.trim() ? v.trim() : null;
@@ -51,7 +71,7 @@ export function normalizeBankStatementExtraction(raw: any): BankStatementParseRe
     accountNumber: value(raw?.accountNumber),
     crn: value(raw?.crn),
     accountType: value(raw?.accountType),
-    currency: value(raw?.currency)?.toUpperCase() || null,
+    currency: normalizeCurrency(raw?.currency),
     statementStartDate: validDate(raw?.statementStartDate),
     statementEndDate: validDate(raw?.statementEndDate),
     balanceDate: validDate(raw?.balanceDate),
@@ -59,6 +79,7 @@ export function normalizeBankStatementExtraction(raw: any): BankStatementParseRe
     documentType: value(raw?.documentType),
   };
   if (raw?.latestBalance != null && extracted.latestBalance == null) warnings.push("Closing balance could not be validated.");
+  if (raw?.currency != null && extracted.currency == null) warnings.push("Currency could not be validated; enter its three-letter code.");
   if (!extracted.balanceDate) warnings.push("Balance date was not found; review before confirming.");
   if (!extracted.accountNumber && !extracted.crn) warnings.push("No exact account identifier was found; a new account may be required.");
   return { extracted, warnings };

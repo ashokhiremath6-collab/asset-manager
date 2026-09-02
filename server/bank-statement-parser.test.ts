@@ -23,3 +23,14 @@ test("bank statement extraction preserves signed balance and rejects non-ISO dat
   const impossible = normalizeBankStatementExtraction({ balanceDate: "2026-02-30", latestBalance: 100 });
   assert.equal(impossible.extracted.balanceDate, null);
 });
+
+test("bank statement extraction normalizes printed currency names to ISO codes", () => {
+  assert.equal(
+    normalizeBankStatementExtraction({ currency: "INDIAN RUPEE" }).extracted.currency,
+    "INR",
+  );
+  assert.equal(
+    normalizeBankStatementExtraction({ currency: "Singapore Dollars" }).extracted.currency,
+    "SGD",
+  );
+});
