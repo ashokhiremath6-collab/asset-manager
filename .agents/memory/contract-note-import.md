@@ -9,6 +9,12 @@ The browser may select row IDs and confirm review, but it must never submit auth
 
 **How to apply:** Resolve selected rows and parsed header metadata from the server session at import time. Preserve one ledger row per source fill, including raw evidence and broker IDs.
 
+The import mode is also server-session authority. `HISTORY_ONLY` preserves the same source evidence and canonical tenant entity identity as a normal import, but neither import nor reversal may write holdings or snapshots.
+
+**Why:** Older notes are valid history, but applying them after current statements are loaded double-counts positions; a browser-controlled mode could bypass the intended accounting treatment.
+
+**How to apply:** Bind mode at parse time, persist it on the import and ledger rows, keep deduplication shared across modes, and allow only one append-only reversal chain per import.
+
 Holding mutation may match only exact ISIN, then exact exchange + symbol + series. Names are evidence, never an automatic mutation key. Entity selection is an exact boundary; blank means unassigned only.
 
 **Why:** Same-name securities and family members can otherwise be silently merged into the wrong position.

@@ -66,13 +66,13 @@ const seedHolding = () =>
     marketPrice: 60, currentValue: 6000, purchaseDate: "2024-03-15", irr: 12.5,
   }).returning().then((r) => r[0]);
 
-const runImport = (trades: any[]) =>
+const runImport = (trades: any[], entryMode: "APPLIED" | "HISTORY_ONLY" = "APPLIED") =>
   withTenantDbContext(userId, tenantId, (tx) =>
     applyContractNoteImportToPortfolio(tx as any, {
       tenantId, userId, broker: "TestBroker", noteNumber: nextNote(),
       tradeDate: "2026-08-10",
       portfolio: { id: portfolioId, name: `${TAG} Direct Equity`, type: "DIRECT_EQUITY", currency: "INR" },
-      entityName: null, trades,
+      entityName: null, trades, entryMode,
     }));
 
 /**
@@ -146,6 +146,56 @@ test("BUY clones snapshot and updates cloned holding with weighted-avg cost; see
   const ledger = await db.select().from(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0].portfolioId, portfolioId);
+});
+
+test("history-only import and undo preserve the exact holding snapshot and totals", async () => {
+  await wipe();
+  await seedHolding();
+  const beforeSnapshots = await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId));
+  const beforeHoldings = await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId));
+
+  const { noteImportId, results } = await runImport([
+    { name: `${TAG} Older Buy Ltd`, symbol: "OLD", isin: "INE002A01034", exchange: "NSE", series: "EQ", action: "BUY", quantity: 25, price: 40, netAmount: 1005, charges: 5 },
+    { name: `${TAG} Historical Exit Ltd`, symbol: "EXIT", isin: "INE003A01032", exchange: "NSE", series: "EQ", action: "SELL", quantity: 10, price: 90, netAmount: 894, charges: 6 },
+  ], "HISTORY_ONLY");
+
+  assert.deepEqual(results.map((row) => row.applied), ["recorded", "recorded"]);
+  assert.deepEqual(
+    await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)),
+    beforeSnapshots,
+    "history-only import must not create or mutate a snapshot",
+  );
+  assert.deepEqual(
+    await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId)),
+    beforeHoldings,
+    "history-only import must not create, update, or remove holdings",
+  );
+
+  const forwardLedger = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.contractNoteImportId, noteImportId));
+  assert.equal(forwardLedger.length, 2);
+  assert.ok(forwardLedger.every((row) => row.entryMode === "HISTORY_ONLY"));
+  assert.equal(forwardLedger.find((row) => row.action === "BUY")?.charges, 5);
+  assert.equal(forwardLedger.find((row) => row.action === "SELL")?.realizedGain, null);
+
+  await withTenantDbContext(userId, tenantId, (tx) =>
+    undoContractNoteImport(tx as any, { tenantId, noteId: noteImportId }));
+
+  assert.deepEqual(
+    await db.select().from(snapshots).where(eq(snapshots.portfolioId, portfolioId)),
+    beforeSnapshots,
+    "undoing history must not create a reversal snapshot",
+  );
+  assert.deepEqual(
+    await db.select().from(equityHoldings).where(eq(equityHoldings.snapshotId, snapshotId)),
+    beforeHoldings,
+    "undoing history must remain balance-neutral",
+  );
+  const allLedger = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(allLedger.length, 4);
+  assert.ok(allLedger.every((row) => row.entryMode === "HISTORY_ONLY"));
+  assert.equal(allLedger.filter((row) => row.reversalOfTransactionId).length, 2);
 });
 
 test("BUY of a new stock creates a holding; SELL full-exit removes it; undo restores (append-only)", async () => {

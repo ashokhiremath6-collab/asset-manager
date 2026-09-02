@@ -158,6 +158,7 @@ type ContractNoteParseSession = {
   tenantId: string;
   userId: string;
   destinationLabel: string;
+  entryMode: "APPLIED" | "HISTORY_ONLY";
   expiresAt: number;
   result: import("./contract-note-parser").ContractNoteParseResult;
 };
@@ -6672,6 +6673,14 @@ export async function registerRoutes(
       const file = req.file;
       if (!file) return res.status(400).json({ message: "No file uploaded" });
       if (!await unlockReqPdfs(req, res, tenantId)) return;
+      const entryMode = req.body?.entryMode === "HISTORY_ONLY"
+        ? "HISTORY_ONLY"
+        : req.body?.entryMode === "APPLIED"
+          ? "APPLIED"
+          : null;
+      if (!entryMode) {
+        return res.status(400).json({ message: "Choose how this contract note should be recorded." });
+      }
 
       const requestedBucket = req.body?.bucket === "PROMOTER" || req.body?.bucket === "IIFL"
         ? req.body.bucket
@@ -6725,9 +6734,10 @@ export async function registerRoutes(
         tenantId,
         userId: getUserId(req),
         destinationLabel,
+        entryMode,
         result,
       });
-      res.json({ ...result, alreadyImported, parseSessionId });
+      res.json({ ...result, alreadyImported, parseSessionId, entryMode });
     } catch (err: any) {
       if (err?.code === "PASSWORD_REQUIRED") {
         return res.status(400).json({ message: err.message, code: "PASSWORD_REQUIRED" });
@@ -6898,6 +6908,7 @@ export async function registerRoutes(
           applyContractNoteImportToPortfolio(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
             portfolio, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
+            entryMode: session.entryMode,
             legacyHoldingLinks: Object.fromEntries(
               holdingLinks.map((link) => [link.rowId, link.holdingId]),
             ),
@@ -6907,6 +6918,7 @@ export async function registerRoutes(
           applyContractNoteImport(tx, {
             tenantId, userId, broker, noteNumber: effectiveNoteNumber, tradeDate: effectiveTradeDate,
             bucket: bucket!, entityName: authoritativeEntityName, trades: authoritativeTrades, sourceMeta,
+            entryMode: session.entryMode,
           }));
       }
 
@@ -6917,6 +6929,7 @@ export async function registerRoutes(
         ok: true,
         imported: outcome.results.length,
         duplicatesSkipped: outcome.duplicatesSkipped || 0,
+        entryMode: session.entryMode,
         results: outcome.results,
       });
     } catch (err: any) {
@@ -6980,7 +6993,7 @@ export async function registerRoutes(
       const outcome = await withTenantDbContext(userId, tenantId, (tx) =>
         undoContractNoteImport(tx, { tenantId, noteId }));
 
-      res.json({ ok: true, reversed: outcome.reversed });
+      res.json({ ok: true, reversed: outcome.reversed, entryMode: outcome.entryMode });
     } catch (err: any) {
       if (err?.statusCode) return res.status(err.statusCode).json({ message: err.message });
       console.error("[contract-note-undo] Error:", err);

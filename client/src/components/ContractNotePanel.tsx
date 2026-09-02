@@ -105,6 +105,7 @@ type RecentContractNote = {
   tradeDate: string;
   bucket: string;
   entityName: string | null;
+  entryMode: "APPLIED" | "HISTORY_ONLY";
   tradesCount: number;
   createdAt: string;
   reversed?: boolean;
@@ -139,7 +140,12 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
       return data;
     },
     onSuccess: (data) => {
-      toast({ title: "Reversal recorded", description: `Added ${data.reversed} compensating trade${data.reversed === 1 ? "" : "s"} and restored current holdings.` });
+      toast({
+        title: "Reversal recorded",
+        description: data.entryMode === "HISTORY_ONLY"
+          ? `Added ${data.reversed} compensating historical trade${data.reversed === 1 ? "" : "s"}. Current holdings were not changed.`
+          : `Added ${data.reversed} compensating trade${data.reversed === 1 ? "" : "s"} and restored current holdings.`,
+      });
       queryClient.invalidateQueries({ queryKey: [recentKey] });
       for (const k of invalidateKeys) queryClient.invalidateQueries({ queryKey: [k] });
       queryClient.invalidateQueries({ queryKey: ["/api/trade-transactions"] });
@@ -167,6 +173,7 @@ export function RecentContractNotes({ target, invalidateKeys = [] }: { target: C
               <div className="text-muted-foreground">
                 {n.tradesCount} trade{n.tradesCount === 1 ? "" : "s"}
                 {n.entityName ? ` · ${n.entityName}` : ""}
+                {n.entryMode === "HISTORY_ONLY" ? " · Historical only" : " · Balance applied"}
                 {n.reversed ? " · Reversed" : ""}
               </div>
             </div>
@@ -203,6 +210,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
   const [password, setPassword] = useState("");
+  const [entryMode, setEntryMode] = useState<"APPLIED" | "HISTORY_ONLY">("APPLIED");
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [parsed, setParsed] = useState<ContractNoteParse | null>(null);
@@ -214,12 +222,17 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
   const [holdingLinks, setHoldingLinks] = useState<Record<string, string>>({});
   const entitySelectionTouched = useRef(false);
   const lastInitialFile = useRef<File | null>(null);
+  const latestFile = useRef<File | null>(null);
   const { data: entities = [] } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["entities"],
     queryFn: async () => { const r = await fetch("/api/entities", { credentials: "include" }); return r.json(); },
   });
 
-  const parseFile = async (file: File) => {
+  const parseFile = async (
+    file: File,
+    selectedEntryMode: "APPLIED" | "HISTORY_ONLY" = entryMode,
+  ) => {
+    latestFile.current = file;
     setFileName(file.name);
     setParsing(true);
     setParsed(null);
@@ -231,6 +244,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       const fd = new FormData();
       fd.append("file", file);
       if (password) fd.append("password", password);
+      fd.append("entryMode", selectedEntryMode);
       if ("bucket" in target) fd.append("bucket", target.bucket);
       else fd.append("portfolioId", target.portfolioId);
       const res = await fetch("/api/contract-notes/parse", { method: "POST", body: fd });
@@ -337,10 +351,12 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
       }
       if (!res.ok) throw new Error(data.message || "Import failed");
       toast({
-        title: `Imported ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
+        title: `${data.entryMode === "HISTORY_ONLY" ? "Recorded" : "Imported"} ${data.imported} trade${data.imported === 1 ? "" : "s"}`,
         description: data.duplicatesSkipped
           ? `${data.duplicatesSkipped} duplicate fill${data.duplicatesSkipped === 1 ? " was" : "s were"} skipped.`
-          : "Ledger updated and a new holdings snapshot was created.",
+          : data.entryMode === "HISTORY_ONLY"
+            ? "Historical ledger updated. Current units, cost and valuation were not changed."
+            : "Ledger updated and a new holdings snapshot was created.",
       });
       onDone();
     } catch (err: any) {
@@ -360,7 +376,7 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <Label>Contract note file</Label>
           <input ref={fileRef} type="file" accept=".pdf,.csv,.xls,.xlsx" onChange={handleFile} className="hidden" data-testid="input-contract-note-file" />
@@ -373,6 +389,31 @@ export function ContractNotePanel({ target, invalidateKeys = [], onDone, initial
           <Label>PDF password (if protected)</Label>
           <Input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Usually your PAN" data-testid="input-contract-note-password" />
         </div>
+        <div className="space-y-1.5">
+          <Label>How should these trades be recorded?</Label>
+          <Select
+            value={entryMode}
+            onValueChange={(value) => {
+              const nextMode = value as "APPLIED" | "HISTORY_ONLY";
+              setEntryMode(nextMode);
+              if (latestFile.current) void parseFile(latestFile.current, nextMode);
+            }}
+            disabled={parsing}
+          >
+            <SelectTrigger data-testid="select-contract-note-entry-mode">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="APPLIED">Apply to current balance</SelectItem>
+              <SelectItem value="HISTORY_ONLY">Historical record only</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        {entryMode === "HISTORY_ONLY"
+          ? "Historical record only adds audited BUY/SELL rows. It never changes current units, cost, value or snapshots."
+          : "Apply to current balance records the trades and creates the updated holdings snapshot."}
       </div>
 
       {parsed && parsed.trades.length > 0 && (

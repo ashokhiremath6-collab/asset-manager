@@ -15,12 +15,12 @@ import { db } from "./db";
 import { withTenantDbContext } from "./tenantContext";
 import { applyContractNoteImport, undoContractNoteImport } from "./contractNotes";
 import {
-  users, tenants, tenantMembers, equityLineHoldings, tradeTransactions, contractNoteImports,
+  users, tenants, tenantMembers, entities, equityLineHoldings, tradeTransactions, contractNoteImports,
 } from "@shared/schema";
 import { and, eq } from "drizzle-orm";
 
 const TAG = `cn-undo-test-${Date.now()}`;
-let userId: string, tenantId: string;
+let userId: string, tenantId: string, entityId: string;
 let seq = 0;
 const nextNote = () => `${TAG}-N${++seq}`;
 
@@ -30,12 +30,15 @@ before(async () => {
   const [t] = await db.insert(tenants).values({ name: TAG, slug: TAG }).returning();
   tenantId = t.id;
   await db.insert(tenantMembers).values({ tenantId, userId, role: "owner", status: "active" });
+  const [entity] = await db.insert(entities).values({ name: "Ravi", userId, tenantId }).returning();
+  entityId = entity.id;
 });
 
 after(async () => {
   await db.delete(tradeTransactions).where(eq(tradeTransactions.tenantId, tenantId));
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
+  await db.delete(entities).where(eq(entities.id, entityId));
   await db.delete(tenantMembers).where(eq(tenantMembers.tenantId, tenantId));
   await db.delete(tenants).where(eq(tenants.id, tenantId));
   await db.delete(users).where(eq(users.id, userId));
@@ -88,6 +91,48 @@ const wipe = async () => {
   await db.delete(contractNoteImports).where(eq(contractNoteImports.tenantId, tenantId));
   await db.delete(equityLineHoldings).where(eq(equityLineHoldings.tenantId, tenantId));
 };
+
+test("bucket history keeps canonical owner identity and simultaneous undo creates one reversal", async () => {
+  await wipe();
+  await seedHolding();
+  const beforeHoldings = await holdings();
+  const { noteImportId } = await runImport([
+    {
+      name: `${TAG} Old Purchase Ltd`,
+      symbol: "OLD",
+      isin: "INE004A01030",
+      exchange: "NSE",
+      series: "EQ",
+      action: "BUY",
+      quantity: 15,
+      price: 80,
+      netAmount: 1204,
+      charges: 4,
+    },
+  ], { entryMode: "HISTORY_ONLY" });
+
+  assert.deepEqual(await holdings(), beforeHoldings, "bucket history must not mutate current holdings");
+  const [forward] = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.contractNoteImportId, noteImportId));
+  assert.equal(forward.entryMode, "HISTORY_ONLY");
+  assert.equal(forward.entityId, entityId);
+  assert.equal(forward.entityName, "Ravi");
+
+  const attempts = await Promise.allSettled([runUndo(noteImportId), runUndo(noteImportId)]);
+  assert.equal(attempts.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(attempts.filter((result) => result.status === "rejected").length, 1);
+  assert.deepEqual(await holdings(), beforeHoldings, "history undo must remain balance-neutral");
+
+  const reversals = await db.select().from(contractNoteImports).where(and(
+    eq(contractNoteImports.tenantId, tenantId),
+    eq(contractNoteImports.reversalOfImportId, noteImportId),
+  ));
+  assert.equal(reversals.length, 1, "only one reversal chain may be recorded");
+  const allLedger = await db.select().from(tradeTransactions)
+    .where(eq(tradeTransactions.tenantId, tenantId));
+  assert.equal(allLedger.length, 2, "one forward row and one inverse row");
+  assert.ok(allLedger.every((row) => row.entryMode === "HISTORY_ONLY"));
+});
 
 test("full-exit SELL undo restores the exact original holding row (append-only)", async () => {
   await wipe();

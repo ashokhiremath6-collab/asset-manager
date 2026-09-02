@@ -58,6 +58,70 @@ export type ImportSourceMeta = {
   identityDate?: string | null;
 };
 
+export type ContractNoteEntryMode = "APPLIED" | "HISTORY_ONLY";
+
+async function recordHistoryOnlyContractNoteTrades(tx: any, args: {
+  tenantId: string;
+  noteImportId: string;
+  destinationKey: string;
+  fingerprintDate: string;
+  tradeDate: string;
+  trades: ContractNoteTrade[];
+  portfolioId: string | null;
+  portfolioName: string;
+  portfolioType: string;
+  entityId: string | null;
+  entityName: string | null;
+  currency: string;
+  sourceMeta: ImportSourceMeta;
+}): Promise<any[]> {
+  const ledgerRows = args.trades.map((trade) => ({
+    tenantId: args.tenantId,
+    portfolioId: args.portfolioId,
+    portfolioName: args.portfolioName,
+    portfolioType: args.portfolioType,
+    entityId: args.entityId,
+    entityName: args.entityName,
+    originalEntityName: trade.originalEntityName ?? null,
+    action: trade.action,
+    name: trade.name,
+    ticker: trade.symbol || null,
+    isin: trade.isin || null,
+    exchange: trade.exchange || null,
+    series: trade.series || null,
+    brokerTradeId: trade.tradeId || trade.brokerTradeId || null,
+    brokerOrderId: trade.orderId || trade.brokerOrderId || null,
+    assetType: "equity",
+    quantity: trade.quantity,
+    price: trade.price,
+    amount: trade.netAmount,
+    charges: trade.charges ?? null,
+    avgCostAtSale: null,
+    realizedGain: null,
+    currency: args.currency,
+    tradeDate: args.tradeDate,
+    rawSourceText: trade.rawSourceText ?? null,
+    rawIdentifiers: trade.rawIdentifiers ?? null,
+    confidence: trade.confidence ?? null,
+    needsReview: trade.needsReview ?? false,
+    reviewReasons: trade.reviewReasons ?? null,
+    destinationKey: args.destinationKey,
+    rowFingerprint: makeRowFingerprint(args.destinationKey, trade, args.fingerprintDate),
+    sourceFileHash: args.sourceMeta.sourceFileHash ?? null,
+    parserVersion: args.sourceMeta.parserVersion ?? null,
+    contractNoteImportId: args.noteImportId,
+    entryMode: "HISTORY_ONLY",
+  }));
+  if (ledgerRows.length > 0) {
+    await tx.insert(tradeTransactions).values(ledgerRows);
+  }
+  return args.trades.map((trade) => ({
+    name: trade.name,
+    action: trade.action,
+    applied: "recorded",
+  }));
+}
+
 const bucketLabels: Record<string, string> = {
   PROMOTER: "Promoter Stocks", IIFL: "IIFL Stocks", CASH: "Bank & Cash", STF: "Short Term Funds",
 };
@@ -443,9 +507,11 @@ export async function applyContractNoteImport(tx: any, args: {
   entityName?: string | null;
   trades: ContractNoteTrade[];
   sourceMeta?: ImportSourceMeta;
+  entryMode?: ContractNoteEntryMode;
 }): Promise<{ noteImportId: string; results: any[]; duplicatesSkipped: number }> {
   const { tenantId, userId, broker, noteNumber, tradeDate, bucket, entityName, trades } = args;
   const sourceMeta = args.sourceMeta ?? {};
+  const entryMode = args.entryMode ?? "APPLIED";
   const fingerprintDate = sourceMeta.identityDate || tradeDate;
 
   await acquireBucketLock(tx, tenantId, bucket);
@@ -474,6 +540,7 @@ export async function applyContractNoteImport(tx: any, args: {
       tradeDate,
       bucket,
       entityName: entityName || null,
+      entryMode,
       tradesCount: newTrades.length,
       destinationKey,
       importFingerprint,
@@ -490,6 +557,32 @@ export async function applyContractNoteImport(tx: any, args: {
       throw httpError("This contract note has already been imported.", 409);
     }
     throw e;
+  }
+
+  if (entryMode === "HISTORY_ONLY") {
+    const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
+    const selectedEntity = entityName
+      ? tenantEntities.find((entity: any) => entity.name === entityName)
+      : undefined;
+    if (entityName && !selectedEntity) {
+      throw httpError(`Unknown family member "${entityName}".`, 400);
+    }
+    const results = await recordHistoryOnlyContractNoteTrades(tx, {
+      tenantId,
+      noteImportId,
+      destinationKey,
+      fingerprintDate,
+      tradeDate,
+      trades: newTrades,
+      portfolioId: null,
+      portfolioName: bucketLabels[bucket] || bucket,
+      portfolioType: "DIRECT_EQUITY",
+      entityId: selectedEntity?.id || null,
+      entityName: selectedEntity?.name || null,
+      currency: "INR",
+      sourceMeta,
+    });
+    return { noteImportId, results, duplicatesSkipped: duplicateFingerprints.length };
   }
 
   const held = await tx.select().from(equityLineHoldings)
@@ -685,10 +778,12 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
   entityName?: string | null;
   trades: ContractNoteTrade[];
   sourceMeta?: ImportSourceMeta;
+  entryMode?: ContractNoteEntryMode;
   legacyHoldingLinks?: Record<string, string>;
 }): Promise<{ noteImportId: string; results: any[]; duplicatesSkipped: number }> {
   const { tenantId, userId, broker, noteNumber, tradeDate, portfolio, entityName, trades } = args;
   const sourceMeta = args.sourceMeta ?? {};
+  const entryMode = args.entryMode ?? "APPLIED";
   const fingerprintDate = sourceMeta.identityDate || tradeDate;
 
   await acquireContractNotePortfolioLock(tx, tenantId, portfolio.id);
@@ -716,6 +811,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       bucket: "PORTFOLIO",
       portfolioId: portfolio.id,
       entityName: entityName || null,
+      entryMode,
       tradesCount: newTrades.length,
       destinationKey,
       importFingerprint,
@@ -732,6 +828,34 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
       throw httpError("This contract note has already been imported.", 409);
     }
     throw e;
+  }
+
+  if (entryMode === "HISTORY_ONLY") {
+    const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
+    const selectedEntity = entityName
+      ? tenantEntities.find((entity: any) => entity.name === entityName)
+      : portfolio.entityId
+        ? tenantEntities.find((entity: any) => entity.id === portfolio.entityId)
+        : undefined;
+    if (entityName && !selectedEntity) {
+      throw httpError(`Unknown family member "${entityName}".`, 400);
+    }
+    const results = await recordHistoryOnlyContractNoteTrades(tx, {
+      tenantId,
+      noteImportId,
+      destinationKey,
+      fingerprintDate,
+      tradeDate,
+      trades: newTrades,
+      portfolioId: portfolio.id,
+      portfolioName: portfolio.name,
+      portfolioType: portfolio.type,
+      entityId: selectedEntity?.id || portfolio.entityId || null,
+      entityName: selectedEntity?.name || null,
+      currency: portfolio.currency || "INR",
+      sourceMeta,
+    });
+    return { noteImportId, results, duplicatesSkipped: duplicateFingerprints.length };
   }
 
   // ── Clone the latest snapshot (NEVER mutate it) ──────────────────────────
@@ -1111,7 +1235,7 @@ export async function applyContractNoteImportToPortfolio(tx: any, args: {
 export async function undoContractNoteImport(tx: any, args: {
   tenantId: string;
   noteId: string;
-}): Promise<{ reversed: number }> {
+}): Promise<{ reversed: number; entryMode: ContractNoteEntryMode }> {
   const { tenantId, noteId } = args;
 
   const [note] = await tx.select().from(contractNoteImports).where(and(
@@ -1119,8 +1243,18 @@ export async function undoContractNoteImport(tx: any, args: {
     eq(contractNoteImports.tenantId, tenantId),
   ));
   if (!note) throw httpError("Contract note import not found.", 404);
+  const historyOnly = note.entryMode === "HISTORY_ONLY";
 
-  // Block if already reversed.
+  // Serialize with imports BEFORE reading ledger rows.
+  const isPortfolioNote = note.bucket === "PORTFOLIO" && note.portfolioId;
+  if (isPortfolioNote) {
+    await acquirePortfolioWriteLock(tx, tenantId, note.portfolioId);
+  } else {
+    await acquireBucketLock(tx, tenantId, note.bucket);
+  }
+
+  // This check must happen after the book lock. Otherwise two simultaneous
+  // undo requests can both pass the check and append duplicate reversals.
   const [existingReversal] = await tx.select({ id: contractNoteImports.id })
     .from(contractNoteImports)
     .where(and(
@@ -1129,14 +1263,6 @@ export async function undoContractNoteImport(tx: any, args: {
     ));
   if (existingReversal) {
     throw httpError("This import has already been reversed.", 409);
-  }
-
-  // Serialize with imports BEFORE reading ledger rows.
-  const isPortfolioNote = note.bucket === "PORTFOLIO" && note.portfolioId;
-  if (isPortfolioNote) {
-    await acquirePortfolioWriteLock(tx, tenantId, note.portfolioId);
-  } else {
-    await acquireBucketLock(tx, tenantId, note.bucket);
   }
 
   const ledgerRows = await tx.select().from(tradeTransactions).where(and(
@@ -1167,7 +1293,7 @@ export async function undoContractNoteImport(tx: any, args: {
 
   // Legacy path: notes imported before this system existed lack undoState /
   // destinationKey. Provide a clear error rather than silent data corruption.
-  if (forwardRows.length === 0 && !undoState) {
+  if (!historyOnly && forwardRows.length === 0 && !undoState) {
     throw httpError(
       "This note was imported before undo was supported — its holding changes weren't recorded. " +
       "Please adjust the holdings and delete the ledger entries manually.",
@@ -1177,36 +1303,36 @@ export async function undoContractNoteImport(tx: any, args: {
 
   // Ambiguity guard: any later trade on the same stock in the same book
   // means the current holding state may no longer derive from this note alone.
-  const noteNames = new Set(forwardRows.map((r: any) => norm(r.name)));
-  const allTrades = await tx.select().from(tradeTransactions)
-    .where(eq(tradeTransactions.tenantId, tenantId));
-  const noteCreatedMs = new Date(note.createdAt).getTime();
-  const bucketLabel = bucketLabels[note.bucket];
-  const blockers = allTrades.filter((r: any) => {
-    // Reversal rows are OK — they are part of the undo chain, not new activity.
-    if (r.reversalOfTransactionId != null) return false;
-    if (r.contractNoteImportId === noteId) return false;
-    // Only trades on the SAME book can make this undo ambiguous.
-    if (isPortfolioNote) {
-      if (r.portfolioId !== note.portfolioId) return false;
-    } else {
-      if (r.portfolioId != null) return false;
-      if (bucketLabel && r.portfolioName && r.portfolioName !== bucketLabel && r.portfolioName !== note.bucket) return false;
+  if (!historyOnly) {
+    const noteNames = new Set(forwardRows.map((r: any) => norm(r.name)));
+    const allTrades = await tx.select().from(tradeTransactions)
+      .where(eq(tradeTransactions.tenantId, tenantId));
+    const noteCreatedMs = new Date(note.createdAt).getTime();
+    const bucketLabel = bucketLabels[note.bucket];
+    const blockers = allTrades.filter((r: any) => {
+      if (r.reversalOfTransactionId != null) return false;
+      if (r.contractNoteImportId === noteId) return false;
+      if (isPortfolioNote) {
+        if (r.portfolioId !== note.portfolioId) return false;
+      } else {
+        if (r.portfolioId != null) return false;
+        if (bucketLabel && r.portfolioName && r.portfolioName !== bucketLabel && r.portfolioName !== note.bucket) return false;
+      }
+      if (!noteNames.has(norm(r.name))) return false;
+      if (r.tradeDate > note.tradeDate) return true;
+      return new Date(r.createdAt).getTime() > noteCreatedMs;
+    });
+    if (blockers.length > 0) {
+      const names = Array.from(new Set(blockers.map((r: any) => r.name))).slice(0, 5);
+      throw httpError(
+        `Cannot undo: later trades exist on ${names.join(", ")} — reversing this note would corrupt ` +
+        `those positions. Delete or undo the newer trades first.`,
+        409,
+      );
     }
-    if (!noteNames.has(norm(r.name))) return false;
-    if (r.tradeDate > note.tradeDate) return true;
-    return new Date(r.createdAt).getTime() > noteCreatedMs;
-  });
-  if (blockers.length > 0) {
-    const names = Array.from(new Set(blockers.map((r: any) => r.name))).slice(0, 5);
-    throw httpError(
-      `Cannot undo: later trades exist on ${names.join(", ")} — reversing this note would corrupt ` +
-      `those positions. Delete or undo the newer trades first.`,
-      409,
-    );
   }
 
-  if (isPortfolioNote && undoState?.snapshot?.id) {
+  if (!historyOnly && isPortfolioNote && undoState?.snapshot?.id) {
     const latestSnapshot = await getLatestPortfolioSnapshot(tx, note.portfolioId);
     if (!latestSnapshot) {
       throw httpError("Cannot reverse this import because the portfolio no longer has a current snapshot.", 409);
@@ -1255,6 +1381,7 @@ export async function undoContractNoteImport(tx: any, args: {
     bucket: note.bucket,
     portfolioId: note.portfolioId ?? null,
     entityName: note.entityName,
+    entryMode: note.entryMode,
     tradesCount: forwardRows.length,
     destinationKey: reversalDestKey,
     importFingerprint: reversalImportFingerprint,
@@ -1309,11 +1436,14 @@ export async function undoContractNoteImport(tx: any, args: {
       reversalOfTransactionId: orig.id,
       reversalReason: `Undo of import ${noteId}`,
       contractNoteImportId: reversalImport.id,
+      entryMode: orig.entryMode ?? note.entryMode ?? "APPLIED",
     }, tx);
   }
 
   // ── Restore holdings / snapshots ─────────────────────────────────────────
-  if (isPortfolioNote) {
+  if (historyOnly) {
+    // Historical records are ledger-only; reversing them must remain ledger-only.
+  } else if (isPortfolioNote) {
     if (!undoState) {
       throw httpError(
         "This note was imported before immutable reversal snapshots were supported. " +
@@ -1446,5 +1576,8 @@ export async function undoContractNoteImport(tx: any, args: {
     }
   }
 
-  return { reversed: forwardRows.length };
+  return {
+    reversed: forwardRows.length,
+    entryMode: historyOnly ? "HISTORY_ONLY" : "APPLIED",
+  };
 }

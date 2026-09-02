@@ -1694,6 +1694,7 @@ export const contractNoteImports = pgTable("contract_note_imports", {
   portfolioId: varchar("portfolio_id").references(() => portfolios.id, { onDelete: "set null" }),
   // Family member the trades were applied under (used for entity-aware undo).
   entityName: text("entity_name"),
+  entryMode: text("entry_mode").notNull().default("APPLIED"), // APPLIED | HISTORY_ONLY
   tradesCount: integer("trades_count").notNull().default(0),
   sourceFileHash: text("source_file_hash"),
   parserVersion: text("parser_version"),
@@ -1716,6 +1717,9 @@ export const contractNoteImports = pgTable("contract_note_imports", {
 }, (t) => [
   index("idx_contract_note_imports_tenant_id").on(t.tenantId),
   index("idx_contract_note_imports_reversal").on(t.reversalOfImportId),
+  uniqueIndex("uq_contract_note_imports_single_reversal")
+    .on(t.tenantId, t.reversalOfImportId)
+    .where(sql`${t.reversalOfImportId} is not null`),
   uniqueIndex("uq_contract_note_imports_destination_fingerprint").on(t.tenantId, t.destinationKey, t.importFingerprint),
 ]);
 
