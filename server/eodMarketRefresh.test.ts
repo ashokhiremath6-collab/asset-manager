@@ -96,5 +96,7 @@ test("normal holdings endpoints do not call external market-data providers", () 
   assert.match(quoteCollector, /const yahooBatch = batch\.filter\(/);
   assert.match(quoteCollector, /forceRefresh:\s*true/);
   assert.match(quoteCollector, /timeoutMs:\s*8_000/);
+  assert.match(quoteCollector, /attempt < 2/);
+  assert.match(quoteCollector, /indianSymbols\.slice\(j, j \+ 3\)/);
   assert.doesNotMatch(pageQuoteReader, /getScreenerData|searchScreenerSlug/);
 });

@@ -48,6 +48,49 @@ test("resolves audited production Indian holdings to exact exchange symbols", ()
   assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, companyTickers, "India"), undefined);
 });
 
+test("every stale listed name from the production screenshots resolves deterministically", () => {
+  const companyTickers = buildCompanyTickerMap([]);
+  const cases: Array<[string, string]> = [
+    ["Adani Ports And Spec", "ADANIPORTS.NS"],
+    ["Antelopus Selan", "ANTELOPUS.NS"],
+    ["Artemis Medicare Services Ltd.", "ARTEMISMED.NS"],
+    ["Bajaj Auto Ltd", "BAJAJ-AUTO.NS"],
+    ["Bajaj Consumer", "BAJAJCON.NS"],
+    ["Coal India Ltd", "COALINDIA.NS"],
+    ["Coromandel Engineering Company Ltd.", "COROENGG.BO"],
+    ["Eicher Motors Ltd.", "EICHERMOT.NS"],
+    ["Excel Industries", "EXCELINDUS.NS"],
+    ["Excel Industries Ltd.", "EXCELINDUS.NS"],
+    ["Grasim Industries Ltd", "GRASIM.NS"],
+    ["Greenpanel", "GREENPANEL.NS"],
+    ["Greenpanel Industries Ltd.", "GREENPANEL.NS"],
+    ["Hcl Technologies Ltd", "HCLTECH.NS"],
+    ["Hindalco Industries", "HINDALCO.NS"],
+    ["Hindustan Unilever Ltd", "HINDUNILVR.NS"],
+    ["ITC Ltd.", "ITC.NS"],
+    ["Kothari Fermentation", "507474.BO"],
+    ["NTPC Ltd", "NTPC.NS"],
+    ["Oil and Natural Gas", "ONGC.NS"],
+    ["Permanent Magnets", "PERMAGN.BO"],
+    ["Power Grid Corporati", "POWERGRID.NS"],
+    ["Sealmatic", "543782.BO"],
+    ["Sealmatic India Ltd", "543782.BO"],
+    ["Tata Consumer Products", "TATACONSUM.NS"],
+    ["Tata Motors Pass Veh", "TMPV.NS"],
+    ["Tata Steel Ltd", "TATASTEEL.NS"],
+    ["Tech Mahindra Ltd", "TECHM.NS"],
+    ["Titan Company Limited", "TITAN.NS"],
+    ["Trent Ltd", "TRENT.NS"],
+    ["Ultratech Cement Ltd", "ULTRACEMCO.NS"],
+    ["Varroc Engineering Ltd.", "VARROC.NS"],
+    ["Wipro Ltd.", "WIPRO.NS"],
+  ];
+  for (const [companyName, expected] of cases) {
+    assert.equal(resolveQuoteSymbol({ companyName }, companyTickers, "India"), expected, companyName);
+  }
+  assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, companyTickers, "India"), undefined);
+});
+
 test("resolves exact international mutual-fund share classes", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(

@@ -191,8 +191,16 @@ export async function syncSecurityMaster(client: DbClient = db): Promise<Securit
       const verifiedExactIsin = candidate.source === "verified_reference"
         && Boolean(isin)
         && security.normalizedIsin === isin;
+      const verifiedExactAlias = candidate.source === "verified_reference"
+        && byAlias.get(normalizeQuoteCompanyName(candidate.name))?.id === security.id;
       if (isin && !security.normalizedIsin) updates.normalizedIsin = isin;
-      if (ticker && (!security.providerTicker || (verifiedExactIsin && security.providerTicker !== ticker))) {
+      if (
+        ticker
+        && (
+          !security.providerTicker
+          || ((verifiedExactIsin || verifiedExactAlias) && security.providerTicker !== ticker)
+        )
+      ) {
         updates.providerTicker = ticker;
       }
       if (!security.exchange && (candidate.exchange || inferred.exchange)) updates.exchange = candidate.exchange || inferred.exchange;

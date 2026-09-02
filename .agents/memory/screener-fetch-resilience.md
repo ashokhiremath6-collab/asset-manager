@@ -15,3 +15,9 @@ End-of-day quote collection must bypass research-page caches, use a bounded requ
 **Why:** A cached intraday research response can otherwise be mislabeled as the closing price, and provider provenance disappears after restart unless it is serialized with the quote.
 
 **How to apply:** Screener may be primary for approved Indian listed identities, with Yahoo as failure fallback; normal page requests must continue reading only the persisted snapshot.
+
+For some BSE securities, alpha and numeric quote identifiers are not interchangeable across providers. Kothari Fermentation and Sealmatic showed materially stale Yahoo prices under numeric BSE records while Screener's numeric slugs were current.
+
+**Why:** Treating provider aliases as equivalent can silently persist a plausible but wrong valuation.
+
+**How to apply:** Verify both identity and current price when selecting a BSE identifier. Prefer the exact Screener slug for Screener-primary collection, even when it is numeric, and retain the provider provenance.

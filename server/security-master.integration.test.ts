@@ -56,6 +56,15 @@ test("security-master backfill is idempotent and persists ISIN and aliases", asy
     assert.equal(correctedSiemens.providerTicker, "SIEMENS.NS");
     assert.equal(correctedSiemens.source, "verified_reference");
 
+    const [coromandel] = await tx.select().from(securityMaster)
+      .where(eq(securityMaster.providerTicker, "COROENGG.BO"));
+    await tx.update(securityMaster).set({ providerTicker: "COROENGG.NS" })
+      .where(eq(securityMaster.id, coromandel.id));
+    await syncSecurityMaster(tx);
+    const [correctedCoromandel] = await tx.select().from(securityMaster)
+      .where(eq(securityMaster.id, coromandel.id));
+    assert.equal(correctedCoromandel.providerTicker, "COROENGG.BO");
+
     const [unknownHolding] = await tx.insert(equityHoldings).values({
       snapshotId: snapshot.id,
       companyName: `${tag} Tenant-only Unknown`,

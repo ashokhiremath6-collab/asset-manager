@@ -544,21 +544,25 @@ export async function fetchClosingQuotes(symbols: string[]): Promise<Record<stri
     // Screener is the primary source for Indian listed securities. This avoids
     // stale or incorrect Yahoo records for some BSE/SME securities while still
     // keeping every page request on the persisted database snapshot.
-    for (let j = 0; j < indianSymbols.length; j += 5) {
-      await Promise.all(indianSymbols.slice(j, j + 5).map(async (symbol) => {
+    for (let j = 0; j < indianSymbols.length; j += 3) {
+      await Promise.all(indianSymbols.slice(j, j + 3).map(async (symbol) => {
         try {
           const screenerTicker = symbol.replace(/\.(?:NS|BO)$/i, "");
-          const screener = await getScreenerData(screenerTicker, {
-            forceRefresh: true,
-            timeoutMs: 8_000,
-          });
-          if (screener.currentPrice && screener.currentPrice > 0) {
-            prices[symbol] = {
-              price: screener.currentPrice,
-              currency: "INR",
-              source: "screener",
-              observedAt: new Date().toISOString(),
-            };
+          for (let attempt = 0; attempt < 2 && !prices[symbol]; attempt++) {
+            const screener = await getScreenerData(screenerTicker, {
+              forceRefresh: true,
+              timeoutMs: 8_000,
+            });
+            if (screener.currentPrice && screener.currentPrice > 0) {
+              prices[symbol] = {
+                price: screener.currentPrice,
+                currency: "INR",
+                source: "screener",
+                observedAt: new Date().toISOString(),
+              };
+            } else if (attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
           }
         } catch (err: any) {
           console.warn(`[eod-market-data] Screener quote failed for ${symbol}: ${err?.message || err}`);
@@ -2364,9 +2368,10 @@ export async function registerRoutes(
 
   app.post("/api/admin/refresh-closing-quotes", requireSystemAdmin, async (_req: Request, res: Response) => {
     try {
+      const bootstrap = await bootstrapCanonicalData();
       const result = await refreshClosingQuoteSnapshot();
       await saveClosingQuoteSnapshot(getMarketClock().dateKey, result.fetched === result.expected, false);
-      res.json({ message: "Closing quote snapshot refreshed", ...result });
+      res.json({ message: "Canonical identities and closing quote snapshot refreshed", bootstrap, ...result });
     } catch (err: any) {
       console.error("[admin] Closing quote refresh error:", err);
       res.status(500).json({ message: "Closing quote refresh failed", error: err.message });

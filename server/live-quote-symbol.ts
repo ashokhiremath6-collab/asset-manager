@@ -48,7 +48,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "BAJAJ-AUTO.NS", isin: "INE917I01010", names: ["Bajaj Auto", "Bajaj Auto Ltd"] },
   { ticker: "BAJAJCON.NS", names: ["Bajaj Consumer", "Bajaj Consumer Care"] },
   { ticker: "COALINDIA.NS", isin: "INE522F01014", names: ["Coal India", "Coal India Ltd"] },
-  { ticker: "COROENGG.NS", names: ["Coromandel Engineering Company", "Coromandel Engineering Company Ltd"] },
+  { ticker: "COROENGG.BO", names: ["Coromandel Engineering Company", "Coromandel Engineering Company Ltd"] },
   { ticker: "EICHERMOT.NS", isin: "INE066A01021", names: ["Eicher Motors", "Eicher Motors Ltd"] },
   { ticker: "EXCELINDUS.NS", names: ["Excel Industries", "Excel Industries Ltd"] },
   { ticker: "GRASIM.NS", isin: "INE047A01021", names: ["Grasim Industries", "Grasim Industries Ltd"] },
