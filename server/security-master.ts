@@ -188,12 +188,21 @@ export async function syncSecurityMaster(client: DbClient = db): Promise<Securit
       if (ticker) tickerBuckets.set(ticker, [...(tickerBuckets.get(ticker) || []), security]);
     } else {
       const updates: Partial<typeof securityMaster.$inferInsert> = {};
+      const verifiedExactIsin = candidate.source === "verified_reference"
+        && Boolean(isin)
+        && security.normalizedIsin === isin;
       if (isin && !security.normalizedIsin) updates.normalizedIsin = isin;
-      if (ticker && !security.providerTicker) updates.providerTicker = ticker;
+      if (ticker && (!security.providerTicker || (verifiedExactIsin && security.providerTicker !== ticker))) {
+        updates.providerTicker = ticker;
+      }
       if (!security.exchange && (candidate.exchange || inferred.exchange)) updates.exchange = candidate.exchange || inferred.exchange;
       if (!security.market && (candidate.market || inferred.market)) updates.market = candidate.market || inferred.market;
       if (!security.currency && (candidate.currency || inferred.currency)) updates.currency = candidate.currency || inferred.currency;
       if (status === "listed" && security.status !== "listed") updates.status = "listed";
+      if (verifiedExactIsin && security.source !== candidate.source) {
+        updates.source = candidate.source;
+        updates.provenance = candidate.provenance || null;
+      }
       if (Object.keys(updates).length) {
         updates.updatedAt = new Date();
         [security] = await client.update(securityMaster).set(updates).where(eq(securityMaster.id, security.id)).returning();

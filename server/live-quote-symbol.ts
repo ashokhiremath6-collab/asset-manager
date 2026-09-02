@@ -1,4 +1,5 @@
 import { toYahooTicker } from "./financial-data";
+import { NIFTY_100_REFERENCES } from "./nifty100-reference";
 
 export type ListedSecurityReference = {
   ticker?: string;
@@ -13,6 +14,7 @@ export type ListedSecurityReference = {
 // labels differ from their listed names. ISIN is preferred whenever the source
 // row contains it; names remain useful for older Wealth Register rows that do not.
 export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
+  ...NIFTY_100_REFERENCES,
   { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
   { ticker: "AXISBANK.NS", isin: "INE238A01034", names: ["Axis Bank"] },

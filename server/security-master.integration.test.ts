@@ -46,6 +46,16 @@ test("security-master backfill is idempotent and persists ISIN and aliases", asy
     assert.equal(polarRx.currency, "USD");
     assert.equal(polarRx.providerTicker, null, "a different Polar share class must not be substituted");
 
+    const [siemens] = await tx.select().from(securityMaster).where(eq(securityMaster.normalizedIsin, "INE003A01024"));
+    await tx.update(securityMaster).set({
+      providerTicker: "SIEMENS",
+      source: "trusted_ticker_map",
+    }).where(eq(securityMaster.id, siemens.id));
+    await syncSecurityMaster(tx);
+    const [correctedSiemens] = await tx.select().from(securityMaster).where(eq(securityMaster.id, siemens.id));
+    assert.equal(correctedSiemens.providerTicker, "SIEMENS.NS");
+    assert.equal(correctedSiemens.source, "verified_reference");
+
     const [unknownHolding] = await tx.insert(equityHoldings).values({
       snapshotId: snapshot.id,
       companyName: `${tag} Tenant-only Unknown`,
