@@ -428,7 +428,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 5;
+const LIVE_QUOTE_RESOLVER_VERSION = 6;
 const LIVE_QUOTE_RELOAD_MS = 60_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -572,9 +572,10 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   equityUpdates: Array<{ id: string; marketPrice: number; currentValue: number }>;
 }> {
   await loadPersistedLiveQuotes();
-  const [portfolios, companies, promoterRows, iiflRows] = await Promise.all([
+  const [portfolios, companies, directEquityRows, promoterRows, iiflRows] = await Promise.all([
     storage.getPortfolios(),
     storage.getCompanies(),
+    storage.getEquityLineHoldings("DIRECT_EQUITY"),
     storage.getEquityLineHoldings("PROMOTER"),
     storage.getEquityLineHoldings("IIFL"),
   ]);
@@ -609,7 +610,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
       }
     }));
 
-  const equityRows = [...promoterRows, ...iiflRows];
+  const equityRows = [...directEquityRows, ...promoterRows, ...iiflRows];
   const equityRowSymbols = new Map<string, string>();
   for (const row of equityRows) {
     if (!row.quantity || row.quantity <= 0) continue;
