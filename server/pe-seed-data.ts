@@ -44,6 +44,10 @@ const PE_SEED_DATA = [
   { fundName: "Paragon Partners Growth Fund II", fundManager: "Paragon Partners", category: "Mid-Market PE", strategy: "Mid-Market Growth", vintageYear: 2020, fundSizeCr: 1200, deployedCr: 1000, realizedValueCr: 400, unrealizedValueCr: 1500, tvpiGross: 2.05, tvpiNet: 1.90, dpiNet: 0.40, rvpiNet: 1.50, irrGross: 32.0, irrNet: 28.0, moic: 2.05, pmeAlpha: 15.5, benchmark: "NIFTY 500 TRI", currency: "INR", status: "Active", sebiCategory: "Category II AIF", numPortfolioCompanies: 5, numExits: 1, inceptionDate: "2020-06-01", source: "Industry Reports", asOfDate: "2025-09-30" },
 ];
 
+export function getPeBootstrapRows() {
+  return PE_SEED_DATA;
+}
+
 export async function seedPeIndustryFunds() {
   const existing = await storage.getPeIndustryFunds();
   if (existing.length === 0) {

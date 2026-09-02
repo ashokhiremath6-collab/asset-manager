@@ -302,7 +302,7 @@ const PMS_SEED_DATA = [
   { strategyName: "ACE Midcap Strategy", managerName: "ICICI Prudential AMC", category: "Small & Mid Cap", aumCr: 680, return1m: -4.80, return3m: -6.20, return6m: -3.40, return1y: 4.60, return2y: 14.20, return3y: 28.51, return5y: 24.60, returnSI: 22.40, alpha1y: -2.73, alphaSI: 8.80, beta1y: 0.98, sd1y: 17.60, sharpe1y: -0.04, infoRatioSI: 0.50, relativeAlpha1y: 4.60, pctPositiveMonths: 56.0, consistencyRatio: 54.0, inceptionDate: "2018-02-01", source: "Public PMS Disclosures", asOfDate: "2025-12-31" , benchmark: "Nifty Smallcap 250 TRI", minInvestmentLacs: 50, feeStructure: "2.5% fixed" },
 ];
 
-export async function seedPmsIndustrySchemes() {
+export function getPmsBootstrapRows() {
   console.log(`[PMS Validation] Running consistency checks on ${PMS_SEED_DATA.length} schemes...`);
   const { valid, warnings } = validateAllPmsData(PMS_SEED_DATA);
 
@@ -321,17 +321,20 @@ export async function seedPmsIndustrySchemes() {
   }
 
   if (valid.length === 0) {
-    console.error(`[seed] No valid PMS schemes to seed after validation.`);
-    return;
+    throw new Error("No valid PMS schemes available for canonical bootstrap");
   }
 
-  const enriched = valid.map((s: any) => ({
+  return valid.map((s: any) => ({
     ...s,
     fundManagerPerson: getFundManagerPerson(s.managerName, s.strategyName) || null,
   }));
+}
+
+export async function seedPmsIndustrySchemes() {
+  const enriched = getPmsBootstrapRows();
   await storage.bulkUpsertPmsIndustrySchemes(enriched as any[]);
 
-  const validNames = valid.map((s: any) => s.strategyName);
+  const validNames = enriched.map((s: any) => s.strategyName);
   const { db: dbInstance } = await import("./db");
   const { pmsIndustrySchemes } = await import("@shared/schema");
   const { notInArray } = await import("drizzle-orm");
@@ -342,5 +345,5 @@ export async function seedPmsIndustrySchemes() {
     console.log(`[seed] Removed ${staleRows.length} stale PMS schemes: ${staleRows.map(r => r.name).join(", ")}`);
   }
 
-  console.log(`[seed] PMS industry schemes synced (${valid.length} valid of ${PMS_SEED_DATA.length} total)`);
+  console.log(`[seed] PMS industry schemes synced (${enriched.length} valid of ${PMS_SEED_DATA.length} total)`);
 }

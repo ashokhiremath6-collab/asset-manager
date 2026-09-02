@@ -47,17 +47,15 @@ import { persistBankStatementConfirmation } from "./bank-cash-store";
 import { annotateHoldings, classifyImportedHolding } from "./asset-classifier";
 import { acquirePortfolioWriteLock } from "./portfolio-write-lock";
 import { sortSnapshotsByStatementDate } from "@shared/snapshot-date";
-import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable, fixGarbledEquityHoldingNames } from "./seed-entities";
+import { seedEntities, seedCompaniesFromHoldings, seedDefaultPortfolios, isNonResearchable } from "./seed-entities";
 import { seedPmsIndustrySchemes } from "./pms-seed-data";
 import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
-import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
 import { convertQuotePrice, isLiveQuoteEligibleHolding, quoteSymbolForProviderTicker } from "./live-quote-symbol";
 import {
   loadSecurityQuoteResolver,
   resolveSecurityFromDatabase,
-  syncSecurityMaster,
   type SecurityQuoteResolver,
 } from "./security-master";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
@@ -439,39 +437,10 @@ const LIVE_QUOTE_RELOAD_MS = 10_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
-let initialCompanySeedPromise: Promise<void> | null = null;
-let initialSecurityMasterPromise: Promise<void> | null = null;
-let securityMasterSyncPromise: ReturnType<typeof syncSecurityMaster> | null = null;
 let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
 let lastCompletedNavDate: string | null = null;
-
-function ensureInitialCompaniesSeeded(): Promise<void> {
-  if (!initialCompanySeedPromise) {
-    initialCompanySeedPromise = seedCompaniesFromHoldings();
-  }
-  return initialCompanySeedPromise;
-}
-
-function ensureInitialSecurityMasterSynced(): Promise<void> {
-  if (!initialSecurityMasterPromise) {
-    initialSecurityMasterPromise = (async () => {
-      const audit = await runSecurityMasterSync();
-      console.log(`[security-master] sync ${JSON.stringify(audit)}`);
-    })();
-  }
-  return initialSecurityMasterPromise;
-}
-
-function runSecurityMasterSync(): ReturnType<typeof syncSecurityMaster> {
-  if (!securityMasterSyncPromise) {
-    securityMasterSyncPromise = syncSecurityMaster().finally(() => {
-      securityMasterSyncPromise = null;
-    });
-  }
-  return securityMasterSyncPromise;
-}
 
 function resolveDatabaseFirstQuoteSymbol(
   holding: any,
@@ -622,7 +591,6 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   await loadPersistedLiveQuotes();
   // Holdings without an explicit ticker depend on the company directory.
   // Share the initial seed promise so quote collection cannot race ahead of it.
-  await ensureInitialSecurityMasterSynced();
   const [portfolios, promoterRows, iiflRows, securityResolver] = await Promise.all([
     storage.getPortfolios(),
     storage.getEquityLineHoldings("PROMOTER"),
@@ -2098,31 +2066,6 @@ export async function registerRoutes(
   storage.backfillEntityTenantIds()
     .then((n) => { if (n > 0) console.log(`[seed] Backfilled tenant_id for ${n} orphan entities`); })
     .catch((err) => console.error("[seed] entity tenant backfill error:", err.message));
-  ensureInitialCompaniesSeeded().then(() =>
-    fixGarbledEquityHoldingNames().catch((err) => {
-      console.error("[seed] fixGarbledNames error:", err.message);
-    })
-  ).catch((err) => {
-    console.error("[seed] Background seeding error:", err.message);
-  });
-  // Historical linking is intentionally deferred until the listener is
-  // available: route registration must not wait for a full holdings scan.
-  const startSecurityMasterSync = () => {
-    void ensureInitialSecurityMasterSynced().catch((err) =>
-      console.error("[security-master] background sync error:", err.message),
-    );
-  };
-  if (httpServer.listening) {
-    setImmediate(startSecurityMasterSync);
-  } else {
-    httpServer.once("listening", startSecurityMasterSync);
-  }
-  seedPmsIndustrySchemes().catch((err) => {
-    console.error("[seed] PMS industry schemes seeding error:", err.message);
-  });
-  seedPeIndustryFunds().catch((err) => {
-    console.error("[seed] PE industry funds seeding error:", err.message);
-  });
   seedFamilyGroups().catch((err) => {
     console.error("[seed] Family groups seeding error:", err.message);
   });
