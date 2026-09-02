@@ -164,6 +164,48 @@ export type Snapshot = typeof snapshots.$inferSelect;
 export type InsertSnapshot = z.infer<typeof insertSnapshotSchema>;
 
 // ─── Equity Holdings Snapshot ───────────────────────────
+// Global, provider-neutral identity for securities. Imported identifiers remain
+// on holding rows; this nullable relationship is an additive resolution layer.
+export const securityMaster = pgTable("security_master", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  canonicalName: text("canonical_name").notNull(),
+  normalizedIsin: text("normalized_isin"),
+  providerTicker: text("provider_ticker"),
+  exchange: text("exchange"),
+  market: text("market"),
+  currency: text("currency"),
+  status: text("status").notNull().default("unresolved"),
+  source: text("source").notNull(),
+  provenance: jsonb("provenance"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_security_master_normalized_isin")
+    .on(t.normalizedIsin)
+    .where(sql`${t.normalizedIsin} is not null`),
+  index("idx_security_master_provider_ticker").on(t.providerTicker),
+  check("security_master_status_check", sql`${t.status} in ('listed', 'private', 'unresolved')`),
+]);
+
+export const securityAliases = pgTable("security_aliases", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  securityId: varchar("security_id").notNull().references(() => securityMaster.id, { onDelete: "cascade" }),
+  alias: text("alias").notNull(),
+  normalizedAlias: text("normalized_alias").notNull(),
+  source: text("source").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  uniqueIndex("uq_security_aliases_normalized").on(t.normalizedAlias),
+  index("idx_security_aliases_security_id").on(t.securityId),
+]);
+
+export const insertSecurityMasterSchema = createInsertSchema(securityMaster).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertSecurityAliasSchema = createInsertSchema(securityAliases).omit({ id: true, createdAt: true });
+export type SecurityMaster = typeof securityMaster.$inferSelect;
+export type InsertSecurityMaster = z.infer<typeof insertSecurityMasterSchema>;
+export type SecurityAlias = typeof securityAliases.$inferSelect;
+export type InsertSecurityAlias = z.infer<typeof insertSecurityAliasSchema>;
+
 export const equityHoldings = pgTable("equity_holdings", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   snapshotId: varchar("snapshot_id").notNull().references(() => snapshots.id),
@@ -190,7 +232,10 @@ export const equityHoldings = pgTable("equity_holdings", {
   needsReview: boolean("needs_review").default(false).notNull(),
   rawHoldingText: text("raw_holding_text"),
   rawRowJson: jsonb("raw_row_json"),
-});
+  securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "set null" }),
+}, (t) => [
+  index("idx_equity_holdings_security_id").on(t.securityId),
+]);
 
 export const insertEquityHoldingSchema = createInsertSchema(equityHoldings).omit({ id: true });
 export type EquityHolding = typeof equityHoldings.$inferSelect;
@@ -1368,9 +1413,11 @@ export const equityLineHoldings = pgTable("equity_line_holdings", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   tenantId: varchar("tenant_id").references(() => tenants.id),
+  securityId: varchar("security_id").references(() => securityMaster.id, { onDelete: "set null" }),
 }, (t) => [
   index("idx_equity_line_tenant_id").on(t.tenantId),
   index("idx_equity_line_tenant_bucket").on(t.tenantId, t.bucket),
+  index("idx_equity_line_security_id").on(t.securityId),
 ]);
 
 export const insertEquityLineHoldingSchema = createInsertSchema(equityLineHoldings).omit({ id: true, createdAt: true, updatedAt: true });

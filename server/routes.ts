@@ -53,7 +53,13 @@ import { fetchApmiIndustryStats, refreshApmiStats } from "./apmi-data";
 import { seedPeIndustryFunds } from "./pe-seed-data";
 import { seedFamilyGroups } from "./seed-family-groups";
 import { getStockMetrics, getStockNews, getCompanyNews, getMultipleStockMetrics, getMultipleStockProfiles, searchYahooFinance, getSectorPE, getScreenerData, getScreenerPeers, getYahooPeers, resolveYahooTicker, classifyMarketCap, detectMarket, isIndianTicker, getExchangeRate, getScreenerHistoricals, getYahooHistoricals, computeStockForecast, searchScreenerSlug, getScreenerConcalls, fetchForensicData, getScreenerShareholding, INDIA_LONG_RUN_EPS_CAGR, US_LONG_RUN_EPS_CAGR, ASIA_LONG_RUN_EPS_CAGR, type ScreenerPeer, type ScreenerHistoricals, type StockForecast, type AnalystForecast, type ScreenerShareholding, toYahooTicker } from "./financial-data";
-import { buildCompanyTickerMap, convertQuotePrice, isLiveQuoteEligibleHolding, resolveQuoteSymbol } from "./live-quote-symbol";
+import { convertQuotePrice, isLiveQuoteEligibleHolding, quoteSymbolForProviderTicker } from "./live-quote-symbol";
+import {
+  loadSecurityQuoteResolver,
+  resolveSecurityFromDatabase,
+  syncSecurityMaster,
+  type SecurityQuoteResolver,
+} from "./security-master";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -434,6 +440,8 @@ const liveQuoteCache = new Map<string, { price: number; currency: string | null;
 let liveQuoteCacheLoaded = false;
 let liveQuoteCacheLoadPromise: Promise<void> | null = null;
 let initialCompanySeedPromise: Promise<void> | null = null;
+let initialSecurityMasterPromise: Promise<void> | null = null;
+let securityMasterSyncPromise: ReturnType<typeof syncSecurityMaster> | null = null;
 let lastPersistedLiveQuoteLoadAt = 0;
 let lastMarketRefreshDate: string | null = null;
 let lastCompletedQuoteDate: string | null = null;
@@ -444,6 +452,38 @@ function ensureInitialCompaniesSeeded(): Promise<void> {
     initialCompanySeedPromise = seedCompaniesFromHoldings();
   }
   return initialCompanySeedPromise;
+}
+
+function ensureInitialSecurityMasterSynced(): Promise<void> {
+  if (!initialSecurityMasterPromise) {
+    initialSecurityMasterPromise = (async () => {
+      const audit = await runSecurityMasterSync();
+      console.log(`[security-master] sync ${JSON.stringify(audit)}`);
+    })();
+  }
+  return initialSecurityMasterPromise;
+}
+
+function runSecurityMasterSync(): ReturnType<typeof syncSecurityMaster> {
+  if (!securityMasterSyncPromise) {
+    securityMasterSyncPromise = syncSecurityMaster().finally(() => {
+      securityMasterSyncPromise = null;
+    });
+  }
+  return securityMasterSyncPromise;
+}
+
+function resolveDatabaseFirstQuoteSymbol(
+  holding: any,
+  resolver: SecurityQuoteResolver,
+  market?: string | null,
+): string | undefined {
+  const security = resolveSecurityFromDatabase(holding, resolver);
+  if (security) {
+    if (security.status !== "listed" || !security.providerTicker) return undefined;
+    return quoteSymbolForProviderTicker(security.providerTicker, security.market || market);
+  }
+  return undefined;
 }
 
 async function loadPersistedLiveQuotes(): Promise<void> {
@@ -582,14 +622,13 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   await loadPersistedLiveQuotes();
   // Holdings without an explicit ticker depend on the company directory.
   // Share the initial seed promise so quote collection cannot race ahead of it.
-  await ensureInitialCompaniesSeeded();
-  const [portfolios, companies, promoterRows, iiflRows] = await Promise.all([
+  await ensureInitialSecurityMasterSynced();
+  const [portfolios, promoterRows, iiflRows, securityResolver] = await Promise.all([
     storage.getPortfolios(),
-    storage.getCompanies(),
     storage.getEquityLineHoldings("PROMOTER"),
     storage.getEquityLineHoldings("IIFL"),
+    loadSecurityQuoteResolver(),
   ]);
-  const companyTickers = buildCompanyTickerMap(companies);
   const symbolSet = new Set<string>();
   for (const portfolio of portfolios) {
     const currency = (portfolio.currency || "INR").toUpperCase();
@@ -614,7 +653,7 @@ async function refreshClosingQuoteSnapshot(): Promise<{
       for (const holdings of holdingsBySnapshot) {
         for (const holding of holdings) {
           if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
-          const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
+          const symbol = resolveDatabaseFirstQuoteSymbol(holding, securityResolver, portfolio.market);
           if (symbol) symbolSet.add(symbol);
         }
       }
@@ -624,9 +663,9 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   const equityRowSymbols = new Map<string, string>();
   for (const row of equityRows) {
     if (!row.quantity || row.quantity <= 0) continue;
-    const symbol = resolveQuoteSymbol(
+    const symbol = resolveDatabaseFirstQuoteSymbol(
       { ...row, companyName: row.name, market: "India" },
-      companyTickers,
+      securityResolver,
       "India",
     );
     if (symbol) {
@@ -2066,6 +2105,18 @@ export async function registerRoutes(
   ).catch((err) => {
     console.error("[seed] Background seeding error:", err.message);
   });
+  // Historical linking is intentionally deferred until the listener is
+  // available: route registration must not wait for a full holdings scan.
+  const startSecurityMasterSync = () => {
+    void ensureInitialSecurityMasterSynced().catch((err) =>
+      console.error("[security-master] background sync error:", err.message),
+    );
+  };
+  if (httpServer.listening) {
+    setImmediate(startSecurityMasterSync);
+  } else {
+    httpServer.once("listening", startSecurityMasterSync);
+  }
   seedPmsIndustrySchemes().catch((err) => {
     console.error("[seed] PMS industry schemes seeding error:", err.message);
   });
@@ -2533,7 +2584,7 @@ export async function registerRoutes(
         !fsIds || (entityId ? fsIds.has(entityId) : fsIncludeUnassigned);
       const foreignPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name) && fsMatches(p.entityId));
-      const fsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+      const fsSecurityResolver = await loadSecurityQuoteResolver();
       // Gather every portfolio's latest holdings first, then fetch ALL live
       // quotes in one batch — no per-portfolio Yahoo calls.
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
@@ -2544,7 +2595,7 @@ export async function registerRoutes(
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (!isLiveQuoteEligibleHolding(h, fp.type)) continue;
-          const sym = resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
+          const sym = resolveDatabaseFirstQuoteSymbol(h, fsSecurityResolver, fp.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
@@ -2597,7 +2648,7 @@ export async function registerRoutes(
       };
       const lrsPortfolios = allPortfolios.filter((p: any) =>
         p.type === "FOREIGN_STOCKS" && !isConsolidated(p.name));
-      const lrsCompanyTickers = buildCompanyTickerMap(await storage.getCompanies());
+      const lrsSecurityResolver = await loadSecurityQuoteResolver();
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
       const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
@@ -2607,7 +2658,7 @@ export async function registerRoutes(
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
-          const sym = resolveQuoteSymbol(h, lrsCompanyTickers, p.market);
+          const sym = resolveDatabaseFirstQuoteSymbol(h, lrsSecurityResolver, p.market);
           if (sym) symByHolding.set(h.id, sym);
         }
         return { p, latest, holdings, symByHolding };
@@ -4837,17 +4888,19 @@ export async function registerRoutes(
       tenantId,
       tx => overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
     );
-    const allCompanies = await storage.getCompanies();
+    const [securityResolver, allCompanies] = await Promise.all([
+      loadSecurityQuoteResolver(),
+      storage.getCompanies(),
+    ]);
     // Live repricing for listed equities: same Yahoo batch-quote overlay the
-    // dashboard uses (24h cache). Holdings without their own ticker fall back
-    // to the companies-table ticker. Unpriced holdings keep stored values.
-    const companyTickers = buildCompanyTickerMap(allCompanies);
+    // dashboard uses (24h cache). Only approved database identities price;
+    // unresolved rows retain their stored statement values.
     let liveQuotes: Record<string, { price: number; currency: string | null }> = {};
     const holdingSymbol = new Map<string, string>();
     if (portfolio && ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type)) {
       for (const h of holdings as any[]) {
         if (!isLiveQuoteEligibleHolding(h, portfolio.type)) continue;
-        const sym = resolveQuoteSymbol(h, companyTickers, portfolio.market);
+        const sym = resolveDatabaseFirstQuoteSymbol(h, securityResolver, portfolio.market);
         if (sym) holdingSymbol.set(h.id, sym);
       }
       const symbols = Array.from(new Set(holdingSymbol.values()));
@@ -8281,7 +8334,6 @@ export async function registerRoutes(
     // equity holdings can be batch re-priced from persisted closing quotes.
     const LIVE_PRICED_TYPES = new Set(["DIRECT_EQUITY", "FOREIGN_STOCKS"]);
     const [
-      dashboardCompanies,
       snapshotEntriesByPortfolio,
       rawPiInvestments,
       rawPeFunds,
@@ -8296,8 +8348,8 @@ export async function registerRoutes(
       decisions,
       watchlistItems,
       themes,
+      dashboardSecurityResolver,
     ] = await Promise.all([
-      storage.getCompanies(),
       loadDashboardSnapshotEntries(dashboardPortfolios.map(p => p.id)),
       storage.getPrivateInvestments(undefined, tenantId),
       storage.getPrivateEquityFunds(undefined, tenantId),
@@ -8312,12 +8364,12 @@ export async function registerRoutes(
       storage.getDecisions(undefined, tenantId),
       storage.getWatchlist(undefined, tenantId),
       storage.getThemes(undefined, tenantId),
+      loadSecurityQuoteResolver(),
     ]);
     phase("bulk_load");
-    const dashCompanyTickers = buildCompanyTickerMap(dashboardCompanies);
     const holdingQuoteSymbol = (h: any, portfolio: any): string | undefined =>
       isLiveQuoteEligibleHolding(h, portfolio?.type)
-        ? resolveQuoteSymbol(h, dashCompanyTickers, portfolio?.market)
+        ? resolveDatabaseFirstQuoteSymbol(h, dashboardSecurityResolver, portfolio?.market)
         : undefined;
     const portfolioEntriesRaw: { portfolio: any; latest: any; holdings: any[] }[] = [];
     const livePortfolioGroups = new Map<string, any[]>();
@@ -17667,9 +17719,7 @@ Respond with ONLY valid JSON:
       // ── Persisted quote overlay for DIRECT_EQUITY / FOREIGN_STOCKS ──
       // Read every symbol from the end-of-day cache in one batch. This never
       // contacts Yahoo during family-summary navigation.
-      const familySummaryCompanyTickers = allPortfolios.some((p) => HOLDING_ENTITY_TYPES.has(p.type))
-        ? buildCompanyTickerMap(await storage.getCompanies())
-        : {} as Record<string, string>;
+      const familySecurityResolver = await loadSecurityQuoteResolver();
       const familyHoldingGroups = new Map<string, any[]>();
       for (const p of allPortfolios) {
         if (!HOLDING_ENTITY_TYPES.has(p.type)) continue;
@@ -17712,7 +17762,7 @@ Respond with ONLY valid JSON:
         const hlds = selected.holdings;
         for (const h of hlds) {
           if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
-          const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+          const sym = resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market);
           if (sym) familyLiveSymbolSet.add(sym);
         }
       }
@@ -17781,7 +17831,7 @@ Respond with ONLY valid JSON:
             for (const h of hlds) {
               if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
               eligibleHoldings++;
-              const sym = resolveQuoteSymbol(h, familySummaryCompanyTickers, p.market);
+              const sym = resolveDatabaseFirstQuoteSymbol(h, familySecurityResolver, p.market);
               const livePrice = sym ? usableQuotePrice(familyQuoteMap[sym], p.currency) : undefined;
               if (livePrice && livePrice > 0) {
                 h.currentValue = Math.round(livePrice * h.quantity * 100) / 100;

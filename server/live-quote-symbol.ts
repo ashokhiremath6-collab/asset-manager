@@ -1,6 +1,6 @@
 import { toYahooTicker } from "./financial-data";
 
-type ListedSecurityReference = {
+export type ListedSecurityReference = {
   ticker: string;
   isin?: string;
   names: string[];
@@ -9,7 +9,7 @@ type ListedSecurityReference = {
 // Public exchange identifiers for owned securities whose imported register
 // labels differ from their listed names. ISIN is preferred whenever the source
 // row contains it; names remain useful for older Wealth Register rows that do not.
-const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
+export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "BANCOINDIA.NS", isin: "INE213C01025", names: ["Banco India", "Banco Products India"] },
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
   { ticker: "AXISBANK.NS", isin: "INE238A01034", names: ["Axis Bank"] },
@@ -23,6 +23,20 @@ const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "INDUSINDBK.NS", isin: "INE095A01012", names: ["IndusInd Bank"] },
   { ticker: "LEMONTREE.NS", isin: "INE970X01018", names: ["Lemontree Hotels", "Lemon Tree Hotels"] },
   { ticker: "SHRIRAMFIN.NS", isin: "INE721A01047", names: ["Shriram Finance"] },
+  { ticker: "BEL.NS", isin: "INE263A01024", names: ["Bharat Electronics", "Bharat Electronics Ltd"] },
+  { ticker: "BHARTIARTL.NS", isin: "INE397D01024", names: ["Bharti Airtel", "Bharti Airtel Ltd"] },
+  { ticker: "CORDSCABLE.NS", names: ["Cords Cable", "Cords Cable Industries"] },
+  { ticker: "FAZE3Q.NS", names: ["Faze Three", "Faze Three Ltd"] },
+  { ticker: "HEG.NS", names: ["HEG", "HEG Ltd"] },
+  { ticker: "HCC.NS", names: ["Hindustan Construction Company", "Hindustan Construction Company Ltd"] },
+  { ticker: "KSB.NS", names: ["KSB", "KSB Ltd"] },
+  { ticker: "KSR.NS", names: ["KSR Footwear", "KSR Footwear Ltd"] },
+  { ticker: "SBCL.NS", names: ["Shivalik Bimetal Controls", "Shivalik Bimetal Controls Ltd"] },
+  { ticker: "SWIGGY.NS", names: ["Swiggy", "Swiggy Ltd"] },
+  { ticker: "TATAPOWER.NS", names: ["Tata Power", "Tata Power Company"] },
+  { ticker: "TITAN.NS", isin: "INE280A01028", names: ["Titan", "Titan Company"] },
+  { ticker: "TRENT.NS", isin: "INE849A01020", names: ["Trent", "Trent Ltd"] },
+  { ticker: "ENTERO.NS", names: ["Entero Healthcare", "Entero Healthcare Solutions"] },
   { ticker: "GOOGL", isin: "US02079K3059", names: ["Alphabet Inc Class A", "Alphabet Class A"] },
   { ticker: "CRWD", isin: "US22788C1053", names: ["Crowdstrike Holdings Inc Ordinary Shares Class A", "CrowdStrike Holdings Class A"] },
   { ticker: "AIY.SI", isin: "SG1AF5000000", names: ["IFAST Corp Ltd", "iFAST Corporation"] },
@@ -94,6 +108,7 @@ function nameSimilarity(left: string, right: string): number {
 
 export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string | null): boolean {
   if ((holding?.quantity || 0) <= 0) return false;
+  if (holding?.securityStatus && holding.securityStatus !== "listed") return false;
   if (holding?.ticker?.toUpperCase?.().includes("-UNLISTED")) return false;
   if (portfolioType !== "FOREIGN_STOCKS") return true;
   const name = String(holding?.companyName || "");
@@ -164,6 +179,13 @@ export function resolveQuoteSymbol(
   }
   if (!raw || raw.toUpperCase().includes("-UNLISTED")) return undefined;
   return toYahooTicker(raw, holding.market || portfolioMarket || null);
+}
+
+// Database-first consumers already have an approved provider ticker and must
+// not run the legacy name/ISIN/fuzzy resolver.
+export function quoteSymbolForProviderTicker(ticker: string, market?: string | null): string | undefined {
+  if (!ticker || ticker.toUpperCase().includes("-UNLISTED")) return undefined;
+  return toYahooTicker(ticker, market || null);
 }
 
 export function convertQuotePrice(
