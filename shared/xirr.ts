@@ -1,7 +1,7 @@
 /**
- * XIRR (money-weighted annualized return) via Newton-Raphson with guess
- * fallbacks. Shared between the server report builders and the client, so
- * drill-down aggregates recomputed in the browser match the server exactly.
+ * XIRR (money-weighted annualized return) via Newton-Raphson with a robust
+ * bracketed fallback. Shared between the server report builders and the
+ * client, so drill-down aggregates match the server exactly.
  */
 export type XirrCashFlow = { date: Date; amount: number };
 
@@ -32,12 +32,17 @@ function xnpvDerivative(rate: number, cashFlows: XirrCashFlow[]): number {
 
 export function calculateXIRR(cashFlows: XirrCashFlow[], guess: number = 0.1, maxIter: number = 200, tol: number = 1e-7): number | null {
   if (cashFlows.length < 2) return null;
+  if (cashFlows.some(cf =>
+    !Number.isFinite(cf.amount) ||
+    !(cf.date instanceof Date) ||
+    !Number.isFinite(cf.date.getTime()))) return null;
 
   const hasPositive = cashFlows.some(cf => cf.amount > 0);
   const hasNegative = cashFlows.some(cf => cf.amount < 0);
   if (!hasPositive || !hasNegative) return null;
 
   const sorted = [...cashFlows].sort((a, b) => a.date.getTime() - b.date.getTime());
+  if (sorted[0].date.getTime() === sorted[sorted.length - 1].date.getTime()) return null;
 
   let rate = guess;
   for (let i = 0; i < maxIter; i++) {
@@ -51,9 +56,10 @@ export function calculateXIRR(cashFlows: XirrCashFlow[], guess: number = 0.1, ma
 
     const newRate = rate - npv / deriv;
     if (Math.abs(newRate - rate) < tol) {
-      if (newRate < -1) return null;
-      return newRate;
+      if (newRate > -1 && Number.isFinite(newRate)) return newRate;
+      break;
     }
+    if (!Number.isFinite(newRate)) break;
     rate = newRate;
 
     if (rate < -0.99) rate = -0.5;
@@ -71,6 +77,61 @@ export function calculateXIRR(cashFlows: XirrCashFlow[], guess: number = 0.1, ma
       rate = newRate;
       if (rate < -0.99) break;
       if (rate > 10) break;
+    }
+  }
+
+  // Newton-Raphson is fragile for recent holdings: an ordinary short-period
+  // loss can annualize very close to -100%, while a gain can exceed 1,000%.
+  // Search in log(1 + rate) space so every rate representable by a finite
+  // JavaScript number remains reachable, then bisect a sign-changing bracket.
+  // For unconventional cash flows, the caller's guess retains its traditional
+  // role: Newton attempts it first; the bracket fallback favors the nearest
+  // detected root only after those attempts fail.
+  const minLogRate = Math.log(Number.EPSILON);
+  const maxLogRate = Math.log(Number.MAX_VALUE);
+  const scanSteps = 4096;
+  const guessLogRate = Math.log1p(Math.max(guess, -0.999999999999));
+  const brackets: Array<{ low: number; high: number }> = [];
+  let previousLog: number | null = null;
+  let previousNpv: number | null = null;
+
+  for (let i = 0; i <= scanSteps; i++) {
+    const logRate = minLogRate + ((maxLogRate - minLogRate) * i) / scanSteps;
+    const npv = xnpv(Math.expm1(logRate), sorted);
+    if (!Number.isFinite(npv)) {
+      previousLog = null;
+      previousNpv = null;
+      continue;
+    }
+    if (npv === 0) return Math.expm1(logRate);
+    if (previousLog != null && previousNpv != null && Math.sign(previousNpv) !== Math.sign(npv)) {
+      brackets.push({ low: previousLog, high: logRate });
+    }
+    previousLog = logRate;
+    previousNpv = npv;
+  }
+
+  brackets.sort((a, b) =>
+    Math.abs((a.low + a.high) / 2 - guessLogRate) -
+    Math.abs((b.low + b.high) / 2 - guessLogRate));
+
+  for (const bracket of brackets) {
+    let low = bracket.low;
+    let high = bracket.high;
+    let lowNpv = xnpv(Math.expm1(low), sorted);
+    for (let i = 0; i < Math.max(maxIter, 256); i++) {
+      const midpoint = (low + high) / 2;
+      const midpointNpv = xnpv(Math.expm1(midpoint), sorted);
+      if (!Number.isFinite(midpointNpv)) break;
+      if (midpointNpv === 0 || high - low < 1e-13) {
+        return Math.expm1(midpoint);
+      }
+      if (Math.sign(lowNpv) === Math.sign(midpointNpv)) {
+        low = midpoint;
+        lowNpv = midpointNpv;
+      } else {
+        high = midpoint;
+      }
     }
   }
 
