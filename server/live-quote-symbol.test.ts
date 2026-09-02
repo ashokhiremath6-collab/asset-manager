@@ -29,6 +29,7 @@ test("resolves known listed aliases used by direct-equity imports", () => {
     resolveQuoteSymbol({ companyName: "Expo Enginerring and Projects" }, map, "India"),
     "526614.BO",
   );
+  assert.equal(resolveQuoteSymbol({ companyName: "Ihkal Ltd" }, map, "India"), "HIKAL.NS");
 });
 
 test("resolves exact international mutual-fund share classes", () => {
@@ -69,6 +70,11 @@ test("company-table matches are normalized and ambiguous matches are rejected", 
   ]);
   assert.equal(resolveQuoteSymbol({ companyName: "Example Industries Ltd." }, map, "India"), "EXAMPLE.NS");
   assert.equal(resolveQuoteSymbol({ companyName: "Conflict" }, map, "India"), undefined);
+});
+
+test("verified public references override an incorrect imported company alias", () => {
+  const map = buildCompanyTickerMap([{ name: "Ihkal Ltd", ticker: "IHKAL.BO" }]);
+  assert.equal(resolveQuoteSymbol({ companyName: "Ihkal Ltd" }, map, "India"), "HIKAL.NS");
 });
 
 test("resolves a public ISIN before using the holding name", () => {

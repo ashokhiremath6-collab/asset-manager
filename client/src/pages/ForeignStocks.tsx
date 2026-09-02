@@ -110,7 +110,7 @@ export default function ForeignStocks() {
       quantity: h.quantity ?? null,
       avgCost: h.avgCost ?? null,
       marketPrice: h.marketPrice ?? null,
-      priceDate: h.asOfDate ?? null,
+      priceDate: h.livePriced ? "Live" : (h.asOfDate ?? null),
       purchaseDate: h.purchaseDate ?? null,
       purchaseValue: h.purchaseValue ?? null,
       currentValue: h.currentValue ?? null,

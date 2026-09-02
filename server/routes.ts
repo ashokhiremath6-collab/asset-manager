@@ -428,7 +428,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 3;
+const LIVE_QUOTE_RESOLVER_VERSION = 4;
 const LIVE_QUOTE_RELOAD_MS = 60_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -483,6 +483,22 @@ async function getLiveQuotes(symbols: string[]): Promise<Record<string, DailyQuo
     if (cached) prices[s] = { price: cached.price, currency: cached.currency };
   }
   return prices;
+}
+
+async function loadCurrentPortfolioHoldingsAcrossOwners(portfolio: any): Promise<{
+  latest: any;
+  holdings: any[];
+  partial?: boolean;
+} | null> {
+  const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+  const entries = await Promise.all(portfolioSnapshots.map(async (snapshot: any) => ({
+    latest: snapshot,
+    holdings: (await storage.getHoldingsBySnapshot(snapshot.id)).map((holding: any) => ({
+      ...holding,
+      __snapshotAsOfDate: snapshot.asOfDate || null,
+    })),
+  })));
+  return selectDashboardSnapshotForScope(portfolio, entries, null, false);
 }
 
 async function getClosingExchangeRate(from: string, to: string): Promise<number> {
@@ -577,11 +593,9 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   await Promise.all(portfolios
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
     .map(async (portfolio: any) => {
-      const snapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
-      const latest = sortSnapshotsByStatementDate(snapshots)[0];
-      if (!latest) return;
-      const holdings = await storage.getHoldingsBySnapshot(latest.id);
-      for (const holding of holdings) {
+      const current = await loadCurrentPortfolioHoldingsAcrossOwners(portfolio);
+      if (!current) return;
+      for (const holding of current.holdings) {
         if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
         const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
         if (symbol) symbolSet.add(symbol);
@@ -2506,17 +2520,17 @@ export async function registerRoutes(
       // quotes in one batch — no per-portfolio Yahoo calls.
       const fsData: Array<{ fp: any; total: number; holdings: any[]; symByHolding: Map<string, string> }> = [];
       for (const fp of foreignPortfolios) {
-        const snaps = await storage.getSnapshotsByPortfolio(fp.id);
-        const latest = sortSnapshotsByStatementDate(snaps)[0];
-        if (!latest) continue;
-        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const current = await loadCurrentPortfolioHoldingsAcrossOwners(fp);
+        if (!current) continue;
+        const { latest, holdings } = current;
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (!isLiveQuoteEligibleHolding(h, fp.type)) continue;
           const sym = resolveQuoteSymbol(h, fsCompanyTickers, fp.market);
           if (sym) symByHolding.set(h.id, sym);
         }
-        fsData.push({ fp, total: latest.totalValue || 0, holdings, symByHolding });
+        const holdingTotal = holdings.reduce((sum: number, holding: any) => sum + (holding.currentValue || 0), 0);
+        fsData.push({ fp, total: current.partial ? holdingTotal : (latest.totalValue || holdingTotal), holdings, symByHolding });
       }
       const fsAllSymbols = Array.from(new Set(fsData.flatMap((d) => Array.from(d.symByHolding.values()))));
       const fsQuotes = fsAllSymbols.length > 0 ? await getLiveQuotes(fsAllSymbols) : {};
@@ -2569,17 +2583,9 @@ export async function registerRoutes(
       const rows: any[] = [];
       // Phase 1: gather latest holdings per portfolio and resolve quote symbols.
       const lrsData = (await Promise.all(lrsPortfolios.map(async (p: any) => {
-        const snaps = await storage.getSnapshotsByPortfolio(p.id);
-        const sortedSnaps = [...snaps].sort((a: any, b: any) => {
-          const d = parseSnapshotDateMs(b.asOfDate) - parseSnapshotDateMs(a.asOfDate);
-          if (d !== 0) return d;
-          const ac = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const bc = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return bc - ac;
-        });
-        const latest = sortedSnaps[0];
-        if (!latest) return null;
-        const holdings = await storage.getHoldingsBySnapshot(latest.id);
+        const current = await loadCurrentPortfolioHoldingsAcrossOwners(p);
+        if (!current) return null;
+        const { latest, holdings } = current;
         const symByHolding = new Map<string, string>();
         for (const h of holdings as any[]) {
           if (!isLiveQuoteEligibleHolding(h, p.type)) continue;
@@ -2628,7 +2634,7 @@ export async function registerRoutes(
                   }
                   return null;
                 })() : null),
-            asOfDate: latest.asOfDate || null,
+            asOfDate: h.__snapshotAsOfDate || latest.asOfDate || null,
           });
         }
       }

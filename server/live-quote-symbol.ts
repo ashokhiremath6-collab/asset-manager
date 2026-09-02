@@ -14,6 +14,7 @@ const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "BANSALWIRE.NS", isin: "INE0B9K01025", names: ["Bansal Wires", "Bansal Wire Industries"] },
   { ticker: "CHOLAFIN.NS", isin: "INE121A01024", names: ["Cholamandalam Investment & Finance Company", "Cholamandalam Investment and Finance Company"] },
   { ticker: "526614.BO", isin: "INE561D01025", names: ["Expo Engineering and Projects", "Expo Enginerring and Projects", "Expo Gas Containers"] },
+  { ticker: "HIKAL.NS", isin: "INE475B01022", names: ["Hikal Ltd", "Ihkal Ltd"] },
   { ticker: "LEMONTREE.NS", isin: "INE970X01018", names: ["Lemontree Hotels", "Lemon Tree Hotels"] },
   { ticker: "GOOGL", isin: "US02079K3059", names: ["Alphabet Inc Class A", "Alphabet Class A"] },
   { ticker: "CRWD", isin: "US22788C1053", names: ["Crowdstrike Holdings Inc Ordinary Shares Class A", "CrowdStrike Holdings Class A"] },
@@ -112,8 +113,14 @@ export function buildCompanyTickerMap(companies: any[]): Record<string, string> 
   for (const company of companies) {
     if (company?.ticker && company?.name) add(company.name, company.ticker);
   }
+  // Verified public references are authoritative over an imported company
+  // alias, which may itself contain a transposed name or obsolete ticker.
   for (const reference of LISTED_SECURITY_REFERENCES) {
-    for (const name of reference.names) add(name, reference.ticker);
+    for (const name of reference.names) {
+      const key = normalizeQuoteCompanyName(name);
+      ambiguous.delete(key);
+      map[key] = reference.ticker;
+    }
   }
   return map;
 }
