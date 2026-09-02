@@ -29,6 +29,7 @@ import {
 import { assetDateInputValue, formatAssetDate } from "@shared/asset-date";
 import { filterSnapshotsForEntityScope } from "@/lib/snapshot-scope";
 import { selectNewestDirectEquityHoldings } from "@/lib/direct-equity-consolidation";
+import { selectHoldingXirr } from "@/lib/holding-xirr-display";
 
 function computeAnnualizedIRR(purchaseValue: number | null, currentValue: number | null, purchaseDate: string | null): number | null {
   if (!purchaseValue || !currentValue || !purchaseDate || purchaseValue <= 0) return null;
@@ -702,7 +703,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                       subLabel: [h.scopeLabel || h.entityName, h.portfolioName].filter(Boolean).join(" · ") || null,
                       groupId: h.sector || "Other",
                       groupLabel: h.sector || "Other",
-                      irr: h.irr ?? computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
+                      irr: selectHoldingXirr(
+                        !!h.livePriced,
+                        h.irr,
+                        computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
+                      ),
                       quantity: h.companyName?.toLowerCase() === "cash" ? null : h.quantity ?? null,
                       avgCost: h.avgCost ?? null,
                       marketPrice: h.marketPrice ?? null,
@@ -856,9 +861,11 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                                   <TableCell className="text-right font-mono text-xs">
                                     {(() => {
                                       if (isCash) return "—";
-                                      const irr = (h.irr !== null && h.irr !== undefined)
-                                        ? h.irr
-                                        : computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate);
+                                      const irr = selectHoldingXirr(
+                                        !!h.livePriced,
+                                        h.irr,
+                                        computeAnnualizedIRR(h.purchaseValue, h.currentValue, h.purchaseDate),
+                                      );
                                       if (irr === null || irr === undefined) return <span className="text-muted-foreground text-xs">—</span>;
                                       return (
                                         <span className={`font-semibold ${irr >= 0 ? "text-emerald-700 dark:text-emerald-600" : "text-red-600 dark:text-red-400"}`}>

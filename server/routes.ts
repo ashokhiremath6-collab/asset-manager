@@ -107,6 +107,7 @@ import {
 import { searchMutualFunds, fetchNavHistory, calculateMfPerformance, searchAndMatchScheme, calculateMfComparison, findPurchaseDateFromScheme, findNavOnDate, calculateReturnSinceInceptionAsync, calculateBenchmarkReturns, suggestPeerFunds, fetchGrowwFundDetails, fetchMarketTopFunds, fetchMfHoldings, extractAmcIdentifier, seedBenchmarkCache, getCurrentBenchmarkData, fetchAmfiCurrentNavs, fetchAmfiSchemeMaster, getAmfiLatestNav, type BenchmarkReturns } from "./mf-data";
 import { buildScorecard, invalidateScorecardCache } from "./scorecard";
 import { computePmsCorpusXirrPct } from "./pms-corpus";
+import { computeLiveHoldingMetrics } from "./live-holding-metrics";
 import { canLegacyDirectHoldingUpdate, overlayHoldingRows, overlayHoldingRowSets, registerHoldingCorrectionRoutes } from "./holding-corrections";
 import { DashboardResponseCache, dashboardScopeKey } from "./dashboard-response-cache";
 import { stfTradeIdentityLockKey } from "./stf-trade";
@@ -4918,17 +4919,21 @@ export async function registerRoutes(
       // Overlay live price when available; fall back to stored values.
       const sym = holdingSymbol.get(h.id);
       const livePrice = sym ? usableQuotePrice(liveQuotes[sym], portfolio?.currency) : undefined;
-      const currentValue = livePrice && (h.quantity || 0) > 0
-        ? Math.round(livePrice * h.quantity * 100) / 100
-        : h.currentValue;
+      const liveMetrics = livePrice && (h.quantity || 0) > 0
+        ? computeLiveHoldingMetrics({
+            quantity: h.quantity,
+            livePrice,
+            purchaseValue: h.purchaseValue,
+          })
+        : null;
+      const currentValue = liveMetrics?.currentValue ?? h.currentValue;
       return {
         ...h,
-        irr,
+        irr: liveMetrics ? liveMetrics.irr : irr,
         marketPrice: livePrice ?? h.marketPrice,
         currentValue,
-        gainValue: livePrice && currentValue != null && h.purchaseValue != null
-          ? currentValue - h.purchaseValue
-          : h.gainValue,
+        gainValue: liveMetrics ? liveMetrics.gainValue : h.gainValue,
+        gainPct: liveMetrics ? liveMetrics.gainPct : h.gainPct,
         livePriced: !!livePrice,
         sector: match?.sector || null,
         entityName: h.entityId ? (entityMap[h.entityId] || null) : null,
