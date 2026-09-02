@@ -26,6 +26,11 @@ const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "QQQ", isin: "US46090E1038", names: ["Invesco QQQ Trust Series 1 ETF", "Invesco QQQ Trust"] },
   { ticker: "QQQM", isin: "US46138G6492", names: ["Invesco NASDAQ 100 ETF"] },
   { ticker: "VWRA.L", isin: "IE00BK5BQT80", names: ["Vanguard FTSE All-World UCITS ETF"] },
+  { ticker: "0P00006O9U.SI", isin: "SG9999003826", names: ["Amova Singapore Dividend Equity Fund"] },
+  { ticker: "LU0056508442-USD.LU", isin: "LU0056508442", names: ["BGF World Technology Fund A2", "BGF World Technology Fund- A2"] },
+  { ticker: "0P00017J97", isin: "IE00BYVJR809", names: ["Jupiter Gold & Silver Fund L USD Acc", "Jupiter Gold & Silver Fund"] },
+  { ticker: "0P00009X62", isin: "LU0345780281", names: ["Ninety One GSF Global Gold Fund"] },
+  { ticker: "0P0000OOF7", isin: "CH0104850497", names: ["Pictet CH Precious Metals Fund Physical Gold", "Pictet CH Precious Metals Fund – Physical Gold"] },
 ];
 
 const NON_LIVE_PRICED_INSTRUMENT = [
@@ -82,7 +87,6 @@ export function isLiveQuoteEligibleHolding(holding: any, portfolioType?: string 
   if (holding?.ticker?.toUpperCase?.().includes("-UNLISTED")) return false;
   if (portfolioType !== "FOREIGN_STOCKS") return true;
   const name = String(holding?.companyName || "");
-  if (/\bfund\b/i.test(name) && !/\betf\b/i.test(name)) return false;
   return !NON_LIVE_PRICED_INSTRUMENT.some((pattern) => pattern.test(name));
 }
 

@@ -31,6 +31,30 @@ test("resolves known listed aliases used by direct-equity imports", () => {
   );
 });
 
+test("resolves exact international mutual-fund share classes", () => {
+  const map = buildCompanyTickerMap([]);
+  assert.equal(
+    resolveQuoteSymbol({ companyName: "Amova Singapore Dividend Equity Fund", isin: "SG9999003826" }, map, "Global"),
+    "0P00006O9U.SI",
+  );
+  assert.equal(
+    resolveQuoteSymbol({ companyName: "BGF World Technology Fund- A2", isin: "LU0056508442" }, map, "Global"),
+    "LU0056508442-USD.LU",
+  );
+  assert.equal(
+    resolveQuoteSymbol({ companyName: "Jupiter Gold & Silver Fund L USD Acc", isin: "IE00BYVJR809" }, map, "Global"),
+    "0P00017J97",
+  );
+  assert.equal(
+    resolveQuoteSymbol({ companyName: "Ninety One GSF Global Gold Fund", isin: "LU0345780281" }, map, "Global"),
+    "0P00009X62",
+  );
+  assert.equal(
+    resolveQuoteSymbol({ companyName: "Pictet CH Precious Metals Fund – Physical Gold", isin: "CH0104850497" }, map, "Global"),
+    "0P0000OOF7",
+  );
+});
+
 test("does not invent symbols for private or unresolved holdings", () => {
   const map = buildCompanyTickerMap([]);
   assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, map, "India"), undefined);
@@ -83,7 +107,7 @@ test("excludes LRS cash, bonds, and equity-linked notes from live pricing", () =
   );
   assert.equal(
     isLiveQuoteEligibleHolding({ companyName: "Silverdale Fund VCC", quantity: 1 }, "FOREIGN_STOCKS"),
-    false,
+    true,
   );
   assert.equal(
     isLiveQuoteEligibleHolding({ companyName: "Invesco NASDAQ 100 ETF", quantity: 1 }, "FOREIGN_STOCKS"),
