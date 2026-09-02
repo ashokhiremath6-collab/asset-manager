@@ -4,11 +4,11 @@ description: Decisions for the trade_transactions buy/sell ledger and realised g
 ---
 - Realised gain is captured at sell time from avg cost BEFORE the holding is reduced/deleted; sell price falls back to market price if not given.
 - Trade dates are stored in **IST** — Indian FY (Apr–Mar) grouping breaks with UTC around Apr 1.
-- Deleting a ledger row is record-only; it never reverses the holding change. UI warns accordingly.
+- Share-history rows are explicitly `HISTORY_ONLY`: create, correction, and reversal append audit rows but never mutate current holdings or snapshot totals. Future completed trades entered on that screen use the same record-only rule.
 - **Why:** ledger must survive full exits; snapshots lose sold holdings entirely.
 - New tenant-owned tables need both an RLS policy block in the rls script AND their routes wrapped in the tenant DB context, or writes fail / reads go empty once RLS is enforced.
 - The whole manual trade (snapshot selection/creation, holding mutation, snapshot total, ledger insert) runs in one tenant-context transaction so any failure rolls back the entire trade.
 - For multi-owner registers, manual trades target the newest statement containing the requested holding/owner, not the portfolio's globally newest snapshot. **Why:** owners can have independently dated snapshots; a global pick hides other owners from the sell picker and writes changes outside their displayed register.
 - Short Term Funds trades update their equity-line holding and append the permanent ledger row in one tenant transaction. All request forms for one owner+fund share a canonical advisory lock; holding identity, name, and owner are server-authoritative.
 - Manual buy/sell must recompute the holding's `irr` (open-position XIRR via `computeOpenPositionIrr` in server/xirr.ts) — the imported statement IRR is stale once quantities change; null clears it so the client CAGR fallback applies. Same-day positions return null (annualized intraday is noise). Purchase dates are ISO or "dd-MMM-yyyy" — normalize explicitly, never `new Date(raw)` (Safari rejects dd-MMM-yyyy).
-- Ledger edits are record-only too (PATCH recomputes amount + SELL realizedGain from immutable avgCostAtSale); contract-note-imported rows are locked from record-only edit/delete — undo the import instead. All ledger route storage calls must pass the withTenantDbContext tx or RLS makes them read/write nothing.
+- Corrections remain append-only. `HISTORY_ONLY` corrections bypass balance effects; `APPLIED` corrections reverse and replace their holding effect. All ledger storage calls must use the tenant DB context or RLS makes them read/write nothing.

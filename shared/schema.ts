@@ -1631,6 +1631,10 @@ export const tradeTransactions = pgTable("trade_transactions", {
   currency: text("currency").default("INR"),
   tradeDate: text("trade_date").notNull(), // ISO YYYY-MM-DD
   notes: text("notes"),
+  // HISTORY_ONLY rows document share history but never mutate current
+  // snapshot holdings. APPLIED rows retain the existing balance-changing
+  // behavior used by contract notes and post-statement manual trades.
+  entryMode: text("entry_mode").notNull().default("APPLIED"), // APPLIED | HISTORY_ONLY
   // Switches may be saved as a single, explicitly unlinked leg and paired
   // later.  A linked pair always has exactly two rows sharing switchPairId.
   switchPairId: varchar("switch_pair_id"),

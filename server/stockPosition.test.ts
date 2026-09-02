@@ -4,6 +4,7 @@ import {
   stockTradeMatchesPosition,
   validateStockTradeDraft,
 } from "../client/src/lib/stock-position";
+import { historyOnlyCorrectionErrors } from "./trade-history";
 
 const position = {
   holdingId: "holding-new",
@@ -85,4 +86,29 @@ test("batch draft validation requires a dated positive quantity and price", () =
       "Use a valid trade date that is not in the future.",
     ],
   );
+});
+
+test("history-only corrections cannot change locked identity or transaction semantics", () => {
+  assert.deepEqual(
+    historyOnlyCorrectionErrors({
+      action: "BUY",
+      tradeDate: "2026-09-02",
+      quantity: 25,
+      price: 101.5,
+      notes: "Corrected broker entry",
+    }),
+    {},
+  );
+  const errors = historyOnlyCorrectionErrors({
+    action: "SWITCH_OUT",
+    entityId: "another-owner",
+    name: "Another stock",
+    price: 0,
+    amount: 1000,
+  });
+  assert.equal(errors.action, "Share history action must be BUY or SELL");
+  assert.equal(errors.entityId, "This field is locked to the selected stock position");
+  assert.equal(errors.name, "This field is locked to the selected stock position");
+  assert.equal(errors.amount, "This field is locked to the selected stock position");
+  assert.equal(errors.price, "Price must be a positive number");
 });

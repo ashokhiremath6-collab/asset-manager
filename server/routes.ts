@@ -93,6 +93,7 @@ import { buildPeriodPerformanceReport, computePeriodCoverage } from "./period-pe
 import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dashboard-bridge";
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
+import { historyOnlyCorrectionErrors } from "./trade-history";
 import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
@@ -5595,6 +5596,126 @@ export async function registerRoutes(
   });
 
   // ─── Trade Transactions (permanent buy/sell ledger) ────────────────
+  app.post("/api/portfolios/:portfolioId/snapshots/:snapshotId/holdings/:holdingId/history-transactions", async (req: Request, res: Response) => {
+    const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
+    if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
+    const portfolioId = param(req, "portfolioId");
+    const snapshotId = param(req, "snapshotId");
+    const holdingId = param(req, "holdingId");
+    const rows = Array.isArray(req.body?.transactions) ? req.body.transactions : [];
+    if (rows.length === 0) {
+      res.status(400).json({ message: "At least one transaction is required" });
+      return;
+    }
+    if (rows.length > 250) {
+      res.status(400).json({ message: "A batch can contain at most 250 transactions" });
+      return;
+    }
+
+    const todayIsoIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const normalized: Array<{
+      index: number;
+      action: "BUY" | "SELL";
+      quantity: number;
+      price: number;
+      amount: number;
+      tradeDate: string;
+      notes: string | null;
+    }> = [];
+    for (let index = 0; index < rows.length; index++) {
+      const input = rows[index];
+      const action = normalizeFundTransactionAction(input?.action);
+      const quantity = Number(input?.quantity);
+      const price = Number(input?.price);
+      const tradeDate = input?.tradeDate;
+      if (action !== "BUY" && action !== "SELL") {
+        res.status(400).json({ message: `transactions[${index}]: action must be BUY or SELL`, row: index });
+        return;
+      }
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        res.status(400).json({ message: `transactions[${index}]: quantity must be a positive number`, row: index });
+        return;
+      }
+      if (!Number.isFinite(price) || price <= 0) {
+        res.status(400).json({ message: `transactions[${index}]: price must be a positive number`, row: index });
+        return;
+      }
+      if (typeof tradeDate !== "string" || !isValidIso(tradeDate) || tradeDate > todayIsoIst) {
+        res.status(400).json({ message: `transactions[${index}]: tradeDate must be a valid date no later than today`, row: index });
+        return;
+      }
+      normalized.push({
+        index,
+        action,
+        quantity,
+        price,
+        amount: quantity * price,
+        tradeDate,
+        notes: typeof input.notes === "string" ? input.notes.trim() || null : null,
+      });
+    }
+    normalized.sort((a, b) => a.tradeDate.localeCompare(b.tradeDate) || a.index - b.index);
+
+    try {
+      const created = await withTenantDbContext(getUserId(req), tenantId, async (tx) => {
+        const portfolio = await storage.getPortfolioForTenant(portfolioId, tenantId, tx);
+        if (!portfolio) throw new LedgerCorrectionError(404, "Portfolio not found");
+        if (portfolio.type !== "DIRECT_EQUITY") {
+          throw new LedgerCorrectionError(400, "Share history is only available for Direct Equity portfolios");
+        }
+        const snapshot = await storage.getSnapshot(snapshotId);
+        if (!snapshot || snapshot.portfolioId !== portfolio.id) {
+          throw new LedgerCorrectionError(409, "Snapshot does not belong to the selected portfolio");
+        }
+        const holdings = await storage.getHoldingsBySnapshot(snapshot.id, tx);
+        const holding = holdings.find(candidate => candidate.id === holdingId);
+        if (!holding) {
+          throw new LedgerCorrectionError(409, "Holding does not belong to the selected snapshot");
+        }
+        const entityId = holding.entityId || portfolio.entityId || null;
+        const tenantEntities = await storage.getEntities(undefined, tenantId, tx);
+        const entityName = entityId ? tenantEntities.find(entity => entity.id === entityId)?.name || null : null;
+
+        const results = [];
+        for (const row of normalized) {
+          results.push(await storage.createTradeTransaction({
+            tenantId,
+            portfolioId: portfolio.id,
+            portfolioName: portfolio.name,
+            portfolioType: portfolio.type,
+            entityId,
+            entityName,
+            action: row.action,
+            name: holding.companyName,
+            ticker: holding.ticker || null,
+            isin: holding.isin || null,
+            exchange: holding.exchange || null,
+            series: holding.series || null,
+            assetType: "equity",
+            quantity: row.quantity,
+            price: row.price,
+            amount: row.amount,
+            currency: holding.currency || portfolio.currency || "INR",
+            tradeDate: row.tradeDate,
+            notes: row.notes,
+            entryMode: "HISTORY_ONLY",
+            switchLinkState: "NOT_APPLICABLE",
+            appliedSnapshotId: snapshot.id,
+            appliedHoldingId: holding.id,
+          }, tx));
+        }
+        return results;
+      });
+      res.json({ ok: true, transactions: created });
+    } catch (error) {
+      if (error instanceof LedgerCorrectionError) {
+        res.status(error.status).json({ message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
   app.get("/api/trade-transactions", async (req: Request, res: Response) => {
     const tenantId = await resolveActiveTenantId(req, res); if (!tenantId) return;
     if (!await checkTenantRole(req, res, tenantId, "analyst")) return;
@@ -5698,6 +5819,12 @@ export async function registerRoutes(
     row: any,
     multiplier: 1 | -1,
   ): Promise<{ snapshotId: string | null; holdingId: string | null }> => {
+    if (row.entryMode === "HISTORY_ONLY") {
+      return {
+        snapshotId: row.appliedSnapshotId || null,
+        holdingId: row.appliedHoldingId || null,
+      };
+    }
     const action = normalizeFundTransactionAction(row.action);
     if (!action) throw new LedgerCorrectionError(400, `Unsupported transaction type '${row.action}'`);
     if (action === "DIVIDEND") return { snapshotId: row.appliedSnapshotId || null, holdingId: row.appliedHoldingId || null };
@@ -5902,6 +6029,9 @@ export async function registerRoutes(
       const { tradeDate, quantity, price, amount, entityId, notes, name, action: rawAction, switchPairId } = req.body || {};
       const patch: Record<string, any> = {};
       const fields: Record<string, string> = {};
+      if (row.entryMode === "HISTORY_ONLY") {
+        Object.assign(fields, historyOnlyCorrectionErrors(req.body || {}));
+      }
 
       if (tradeDate !== undefined) {
         if (typeof tradeDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
