@@ -19,6 +19,7 @@ import {
   pmsCashFlows,
   snapshots,
   equityHoldings,
+  tradeTransactions,
 } from "@shared/schema";
 import { z as sifZ } from "zod";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -94,6 +95,11 @@ import { buildDashboardBridge, DASHBOARD_ASSET_CLASS_LABELS } from "@shared/dash
 import { currentIstIsoDate } from "@shared/ist-date";
 import { findUniqueContractNoteEntityName } from "@shared/contract-note-entity";
 import { historyOnlyCorrectionErrors } from "./trade-history";
+import {
+  buildHoldingLedgerCashFlows,
+  holdingCashFlowIdentityKey,
+  tradeCashFlowIdentityKey,
+} from "./holding-xirr-cashflows";
 import {
   calculatePrivateInvestmentMetrics,
   isManualPrivateInvestmentSource,
@@ -4872,10 +4878,21 @@ export async function registerRoutes(
     if (!portfolio) { res.status(404).json({ message: "Portfolio not found" }); return; }
     if (!assertRecordBelongsToTenant(portfolio, tenantId, res)) return;
     const sourceHoldings = await storage.getHoldingsBySnapshot(snapId);
-    const holdings = await withTenantDbContext(
+    const { holdings, ledgerTransactions } = await withTenantDbContext(
       (req.user as any).id,
       tenantId,
-      tx => overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
+      async tx => {
+        const [overlaid, ledger] = await Promise.all([
+          overlayHoldingRows(tx, tenantId, "equity_holding", sourceHoldings),
+          portfolio.type === "DIRECT_EQUITY"
+            ? tx.select().from(tradeTransactions).where(and(
+                eq(tradeTransactions.tenantId, tenantId),
+                eq(tradeTransactions.portfolioId, portfolio.id),
+              ))
+            : Promise.resolve([]),
+        ]);
+        return { holdings: overlaid, ledgerTransactions: ledger };
+      },
     );
     const [securityResolver, allCompanies] = await Promise.all([
       loadSecurityQuoteResolver(),
@@ -4904,6 +4921,23 @@ export async function registerRoutes(
       const norm = c.name.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim();
       if (!companyMap[norm]) companyMap[norm] = c;
     }
+    const holdingIdentityCounts = new Map<string, number>();
+    for (const holding of holdings as any[]) {
+      const key = holdingCashFlowIdentityKey(holding);
+      holdingIdentityCounts.set(key, (holdingIdentityCounts.get(key) || 0) + 1);
+    }
+    const ledgerByHoldingId = new Map<string, any[]>();
+    const ledgerByIdentity = new Map<string, any[]>();
+    for (const transaction of ledgerTransactions) {
+      if (transaction.appliedHoldingId) {
+        const exactRows = ledgerByHoldingId.get(transaction.appliedHoldingId) || [];
+        exactRows.push(transaction);
+        ledgerByHoldingId.set(transaction.appliedHoldingId, exactRows);
+      }
+      const identityRows = ledgerByIdentity.get(tradeCashFlowIdentityKey(transaction)) || [];
+      identityRows.push(transaction);
+      ledgerByIdentity.set(tradeCashFlowIdentityKey(transaction), identityRows);
+    }
     const enriched = holdings.map((h: any) => {
       const match = companyMap[h.companyName.toLowerCase()] ||
         companyMap[h.companyName.toLowerCase().replace(/\s+(ltd\.?|limited|pvt\.?|private)$/gi, "").trim()];
@@ -4921,11 +4955,32 @@ export async function registerRoutes(
       // Overlay live price when available; fall back to stored values.
       const sym = holdingSymbol.get(h.id);
       const livePrice = sym ? usableQuotePrice(liveQuotes[sym], portfolio?.currency) : undefined;
+      const identityKey = holdingCashFlowIdentityKey(h);
+      const exactLedgerRows = ledgerByHoldingId.get(h.id) || [];
+      const allowIdentityMatch = holdingIdentityCounts.get(identityKey) === 1;
+      const identityLedgerRows = allowIdentityMatch
+        ? ledgerByIdentity.get(identityKey) || []
+        : [];
+      const exactIds = new Set(exactLedgerRows.map((row) => row.id));
+      const ledgerCashFlows = portfolio.type === "DIRECT_EQUITY"
+        ? buildHoldingLedgerCashFlows({
+            holding: h,
+            portfolioId: portfolio.id,
+            transactions: [
+              ...exactLedgerRows,
+              ...identityLedgerRows.filter((row) => !exactIds.has(row.id)),
+            ],
+            allowIdentityMatch,
+          })
+        : null;
       const liveMetrics = livePrice && (h.quantity || 0) > 0
         ? computeLiveHoldingMetrics({
             quantity: h.quantity,
             livePrice,
             purchaseValue: h.purchaseValue,
+            purchaseDate: h.purchaseDate,
+            cashFlows: ledgerCashFlows,
+            terminalDate: currentIstIsoDate(),
           })
         : null;
       const currentValue = liveMetrics?.currentValue ?? h.currentValue;

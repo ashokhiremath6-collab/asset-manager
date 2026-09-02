@@ -7,6 +7,6 @@ description: Traps around snapshots.as_of_date text format and holding-level sta
 - Per-fund displayed IRR = value-weighted mean of `equity_holdings.irr` (weight = currentValue), falling back to snapshot `rSI`. Same recipe on pms-list, alternatives-list, and scorecard — keep in lockstep.
 - Statement values can be strings with annotations (`"260.10 *"`, `"24.93%"`); parse return columns with `parseLenientNumber` (server/excel-parser.ts), not `typeof === "number"` checks.
 - `equity_holdings.raw_row_json` preserves every original Excel column — when the parser starts capturing a new column, old rows can be backfilled at read time from raw_row_json instead of forcing re-imports (done for IRR in /api/snapshots/:id/holdings).
-- A live terminal price invalidates statement-as-of XIRR. Recompute live value/gain/gain% together, but show XIRR unavailable unless complete dated cash flows support it; never infer it from aggregate basis plus one purchase date.
+- A live terminal price invalidates statement-as-of XIRR. Prefer quantity-reconciled active ledger flows; when unavailable, a holding row's valid dated acquisition value may serve as the opening flow. No usable date means unavailable.
 
-**Why:** lexical date compare silently picked the wrong "latest" snapshot; the register's "IRR %" column was dropped for months because of a strict numeric check. Fresh values mixed with stale or incomplete cash flows produced plausible but false XIRR.
+**Why:** lexical date compare silently picked the wrong "latest" snapshot; the register's "IRR %" column was dropped for months because of a strict numeric check. Fresh prices require a matching terminal valuation, while users still need row-level XIRR for dated acquisition lots before their full ledger is entered.

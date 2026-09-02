@@ -1,0 +1,143 @@
+import type { XirrCashFlow } from "@shared/xirr";
+
+type HoldingIdentity = {
+  id: string;
+  companyName?: string | null;
+  ticker?: string | null;
+  isin?: string | null;
+  entityId?: string | null;
+  quantity?: number | null;
+};
+
+type LedgerTrade = {
+  id?: string;
+  appliedHoldingId?: string | null;
+  portfolioId?: string | null;
+  entityId?: string | null;
+  name?: string | null;
+  ticker?: string | null;
+  isin?: string | null;
+  action?: string | null;
+  quantity?: number | null;
+  price?: number | null;
+  amount?: number | null;
+  tradeDate?: string | null;
+  entryMode?: string | null;
+  sourceFileHash?: string | null;
+  brokerTradeId?: string | null;
+  brokerOrderId?: string | null;
+  reversalOfTransactionId?: string | null;
+  correctionOfTransactionId?: string | null;
+};
+
+const normalize = (value?: string | null) =>
+  (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export function holdingCashFlowIdentityKey(holding: HoldingIdentity): string {
+  const owner = holding.entityId || "unassigned";
+  if (holding.isin) return `${owner}:isin:${normalize(holding.isin)}`;
+  if (holding.ticker) return `${owner}:ticker:${normalize(holding.ticker)}`;
+  return `${owner}:name:${normalize(holding.companyName)}`;
+}
+
+export function tradeCashFlowIdentityKey(trade: LedgerTrade): string {
+  const owner = trade.entityId || "unassigned";
+  if (trade.isin) return `${owner}:isin:${normalize(trade.isin)}`;
+  if (trade.ticker) return `${owner}:ticker:${normalize(trade.ticker)}`;
+  return `${owner}:name:${normalize(trade.name)}`;
+}
+
+function matchesHolding(
+  trade: LedgerTrade,
+  holding: HoldingIdentity,
+  portfolioId: string,
+  allowIdentityMatch: boolean,
+): boolean {
+  if (trade.portfolioId !== portfolioId) return false;
+  if ((holding.entityId || null) !== (trade.entityId || null)) return false;
+  if (trade.appliedHoldingId === holding.id) return true;
+  if (!allowIdentityMatch) return false;
+  if (holding.isin && trade.isin) return normalize(holding.isin) === normalize(trade.isin);
+  if (holding.ticker && trade.ticker) return normalize(holding.ticker) === normalize(trade.ticker);
+  return normalize(holding.companyName) === normalize(trade.name);
+}
+
+function strongSourceKey(trade: LedgerTrade): string | null {
+  const source = normalize(trade.sourceFileHash);
+  const fill = normalize(trade.brokerTradeId);
+  if (source && fill) return `file-fill:${source}:${fill}`;
+  const order = normalize(trade.brokerOrderId);
+  if (source && order && trade.tradeDate && trade.action && trade.quantity != null && trade.price != null) {
+    return `file-order:${source}:${order}:${trade.tradeDate}:${trade.action}:${trade.quantity}:${trade.price}`;
+  }
+  return null;
+}
+
+export function buildHoldingLedgerCashFlows(opts: {
+  holding: HoldingIdentity;
+  portfolioId: string;
+  transactions: LedgerTrade[];
+  allowIdentityMatch: boolean;
+}): XirrCashFlow[] | null {
+  const supersededIds = new Set(
+    opts.transactions.flatMap((trade) => [
+      trade.reversalOfTransactionId,
+      trade.correctionOfTransactionId,
+    ]).filter((id): id is string => !!id),
+  );
+  const activeTransactions = opts.transactions.filter((trade) =>
+    !trade.reversalOfTransactionId &&
+    (!trade.id || !supersededIds.has(trade.id)));
+  const candidates = activeTransactions
+    .filter((trade) => trade.action === "BUY" || trade.action === "SELL")
+    .filter((trade) => matchesHolding(trade, opts.holding, opts.portfolioId, opts.allowIdentityMatch))
+    .sort((a, b) => {
+      if (a.entryMode === b.entryMode) return 0;
+      return a.entryMode === "APPLIED" ? -1 : 1;
+    });
+
+  const seenSources = new Set<string>();
+  const rows = candidates.filter((trade) => {
+    const sourceKey = strongSourceKey(trade);
+    if (!sourceKey) return true;
+    if (seenSources.has(sourceKey)) return false;
+    seenSources.add(sourceKey);
+    return true;
+  });
+
+  let netQuantity = 0;
+  const cashFlows: XirrCashFlow[] = [];
+  for (const row of rows) {
+    const quantity = Number(row.quantity);
+    const rawAmount = row.amount != null
+      ? Number(row.amount)
+      : quantity * Number(row.price);
+    if (
+      !row.tradeDate ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate) ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isFinite(rawAmount) ||
+      rawAmount === 0
+    ) {
+      return null;
+    }
+    const date = new Date(`${row.tradeDate}T00:00:00.000Z`);
+    const [year, month, day] = row.tradeDate.split("-").map(Number);
+    if (
+      !Number.isFinite(date.getTime()) ||
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) return null;
+    const isBuy = row.action === "BUY";
+    netQuantity += isBuy ? quantity : -quantity;
+    cashFlows.push({ date, amount: isBuy ? -Math.abs(rawAmount) : Math.abs(rawAmount) });
+  }
+
+  if (cashFlows.length === 0 || !cashFlows.some((flow) => flow.amount < 0)) return null;
+  const currentQuantity = Number(opts.holding.quantity || 0);
+  const tolerance = Math.max(1e-6, Math.abs(currentQuantity) * 1e-5);
+  if (Math.abs(netQuantity - currentQuantity) > tolerance) return null;
+  return cashFlows;
+}
