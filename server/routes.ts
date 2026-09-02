@@ -428,7 +428,7 @@ type PersistedDailyQuotes = {
 };
 
 const LIVE_QUOTE_DB_CACHE_KEY = "daily_market_close_quotes";
-const LIVE_QUOTE_RESOLVER_VERSION = 4;
+const LIVE_QUOTE_RESOLVER_VERSION = 5;
 const LIVE_QUOTE_RELOAD_MS = 60_000;
 const liveQuoteCache = new Map<string, { price: number; currency: string | null; ts: number }>();
 let liveQuoteCacheLoaded = false;
@@ -593,12 +593,19 @@ async function refreshClosingQuoteSnapshot(): Promise<{
   await Promise.all(portfolios
     .filter((portfolio: any) => ["DIRECT_EQUITY", "FOREIGN_STOCKS"].includes(portfolio.type))
     .map(async (portfolio: any) => {
-      const current = await loadCurrentPortfolioHoldingsAcrossOwners(portfolio);
-      if (!current) return;
-      for (const holding of current.holdings) {
-        if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
-        const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
-        if (symbol) symbolSet.add(symbol);
+      // Quote availability is independent of ownership and display scope.
+      // Collect every eligible security present in the portfolio's snapshots;
+      // routes decide later which current rows each user is allowed to see.
+      const portfolioSnapshots = await storage.getSnapshotsByPortfolio(portfolio.id);
+      const holdingsBySnapshot = await Promise.all(
+        portfolioSnapshots.map((snapshot: any) => storage.getHoldingsBySnapshot(snapshot.id)),
+      );
+      for (const holdings of holdingsBySnapshot) {
+        for (const holding of holdings) {
+          if (!isLiveQuoteEligibleHolding(holding, portfolio.type)) continue;
+          const symbol = resolveQuoteSymbol(holding, companyTickers, portfolio.market);
+          if (symbol) symbolSet.add(symbol);
+        }
       }
     }));
 
