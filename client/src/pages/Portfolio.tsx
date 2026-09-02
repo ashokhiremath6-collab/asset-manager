@@ -724,7 +724,7 @@ export default function Portfolio({ portfolioId: propPortfolioId, portfolioName,
                         : null,
                       onClick: (h.companyName?.toLowerCase() === "cash" || /\baif\b/i.test(h.companyName || "") || /\bwealth[- ]?bank\b/i.test(h.companyName || ""))
                         ? undefined
-                        : () => navigate(`/research?company=${encodeURIComponent(h.companyName)}${h.ticker ? `&ticker=${encodeURIComponent(h.ticker)}` : ""}${h.companyId ? `&id=${encodeURIComponent(h.companyId)}` : ""}&from=${encodeURIComponent(currentPath)}`),
+                        : () => navigate(`/portfolio/stock/${encodeURIComponent(h.portfolioId || portfolioId)}/${encodeURIComponent(h.snapshotId || activeSnapshotId)}/${encodeURIComponent(h.id)}`),
                     }))}
                   />
                 </CardContent>

@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/Dashboard";
 import Portfolio from "@/pages/Portfolio";
+import StockPosition from "@/pages/StockPosition";
 import Alternatives from "@/pages/Alternatives";
 import PMS from "@/pages/PMS";
 import PMSDetail from "@/pages/PMSDetail";
@@ -76,6 +77,7 @@ function Router() {
     <SidebarLayout>
       <Switch>
         <Route path="/" component={Dashboard} />
+        <Route path="/portfolio/stock/:portfolioId/:snapshotId/:holdingId" component={StockPosition} />
         <Route path="/portfolio">{() => <Portfolio />}</Route>
         <Route path="/alternatives" component={Alternatives} />
         <Route path="/pms" component={PMS} />
