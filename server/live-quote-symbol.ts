@@ -35,6 +35,8 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "HEG.NS", names: ["HEG", "HEG Ltd"] },
   { ticker: "HCC.NS", names: ["Hindustan Construction Company", "Hindustan Construction Company Ltd"] },
   { ticker: "KSB.NS", names: ["KSB", "KSB Ltd"] },
+  { ticker: "KPIGREEN.NS", isin: "INE542W01025", names: ["KPI Green Energy", "KPI Green Energy Limited"] },
+  { ticker: "KPEL.NS", isin: "INE127T01021", names: ["K P Energy Ltd", "K.P. Energy Limited", "K P Energy Limited"] },
   { ticker: "KSR.NS", names: ["KSR Footwear", "KSR Footwear Ltd"] },
   { ticker: "SBCL.NS", names: ["Shivalik Bimetal Controls", "Shivalik Bimetal Controls Ltd"] },
   { ticker: "SWIGGY.NS", names: ["Swiggy", "Swiggy Ltd"] },
@@ -58,6 +60,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "HINDUNILVR.NS", isin: "INE030A01027", names: ["Hindustan Unilever", "Hindustan Unilever Ltd"] },
   { ticker: "ITC.NS", isin: "INE154A01025", names: ["ITC", "ITC Ltd"] },
   { ticker: "507474.BO", names: ["Kothari Fermentation", "Kothari Fermentation and Biochem"] },
+  { ticker: "CENLUB.BO", isin: "INE627F01011", names: ["Cenlub Industries Ltd", "Cenlub Industries Limited"] },
   { ticker: "NTPC.NS", isin: "INE733E01010", names: ["NTPC", "NTPC Ltd"] },
   { ticker: "ONGC.NS", isin: "INE213A01029", names: ["Oil and Natural Gas", "Oil and Natural Gas Corporation"] },
   { ticker: "PERMAGN.BO", names: ["Permanent Magnets", "Permanent Magnets Ltd"] },
@@ -72,6 +75,7 @@ export const LISTED_SECURITY_REFERENCES: ListedSecurityReference[] = [
   { ticker: "VARROC.NS", names: ["Varroc Engineering", "Varroc Engineering Ltd"] },
   { ticker: "WIPRO.NS", isin: "INE075A01022", names: ["Wipro", "Wipro Ltd"] },
   { ticker: "JYOTISTRUC.NS", names: ["Jyoti Structures", "Jyoti Structures Ltd"] },
+  { ticker: "MEESHO.NS", isin: "INE0VDM01015", names: ["Meesho", "Meesho Limited"] },
   {
     ticker: "ANTELOPUS.NS",
     isin: "INE818A01017",
@@ -129,6 +133,41 @@ export function normalizeQuoteCompanyName(value: string): string {
     .replace(/\s+(ltd|limited|pvt|private)\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Exact, source-controlled fallback for deployments where a newly approved
+// reference has not yet been persisted by the explicit canonical bootstrap.
+// This deliberately excludes fuzzy matching and tenant-imported company data.
+export function resolveVerifiedQuoteSymbol(holding: any): string | undefined {
+  const isin = typeof holding?.isin === "string"
+    ? holding.isin.replace(/[^a-z0-9]/gi, "").toUpperCase()
+    : "";
+  if (isin) {
+    const byIsin = LISTED_SECURITY_REFERENCES.find(
+      (reference) => reference.isin === isin && reference.ticker,
+    );
+    if (byIsin?.ticker) return byIsin.ticker;
+  }
+
+  const ticker = typeof holding?.ticker === "string" ? holding.ticker.trim().toUpperCase() : "";
+  if (ticker) {
+    const byTicker = LISTED_SECURITY_REFERENCES.find(
+      (reference) => reference.ticker?.toUpperCase() === ticker,
+    );
+    if (byTicker?.ticker) return byTicker.ticker;
+  }
+
+  const name = holding?.companyName || holding?.name;
+  if (typeof name !== "string") return undefined;
+  const normalizedName = normalizeQuoteCompanyName(name);
+  const matches = new Set(
+    LISTED_SECURITY_REFERENCES
+      .filter((reference) => reference.ticker && reference.names.some(
+        (alias) => normalizeQuoteCompanyName(alias) === normalizedName,
+      ))
+      .map((reference) => reference.ticker!),
+  );
+  return matches.size === 1 ? Array.from(matches)[0] : undefined;
 }
 
 function compactName(value: string): string {

@@ -6,6 +6,7 @@ import {
   isLiveQuoteEligibleHolding,
   normalizeQuoteCompanyName,
   resolveQuoteSymbol,
+  resolveVerifiedQuoteSymbol,
 } from "./live-quote-symbol";
 
 test("normalizes common imported company-name variations", () => {
@@ -68,7 +69,11 @@ test("every stale listed name from the production screenshots resolves determini
     ["Hindalco Industries", "HINDALCO.NS"],
     ["Hindustan Unilever Ltd", "HINDUNILVR.NS"],
     ["ITC Ltd.", "ITC.NS"],
+    ["K P Energy Ltd.", "KPEL.NS"],
+    ["KPI Green Energy", "KPIGREEN.NS"],
     ["Kothari Fermentation", "507474.BO"],
+    ["Cenlub Industries Ltd", "CENLUB.BO"],
+    ["Meesho", "MEESHO.NS"],
     ["NTPC Ltd", "NTPC.NS"],
     ["Oil and Natural Gas", "ONGC.NS"],
     ["Permanent Magnets", "PERMAGN.BO"],
@@ -89,6 +94,20 @@ test("every stale listed name from the production screenshots resolves determini
     assert.equal(resolveQuoteSymbol({ companyName }, companyTickers, "India"), expected, companyName);
   }
   assert.equal(resolveQuoteSymbol({ companyName: "Jagruti Rehab Centre" }, companyTickers, "India"), undefined);
+});
+
+test("new verified holdings resolve exactly before canonical database bootstrap", () => {
+  const cases = [
+    [{ companyName: "KPI Green Energy" }, "KPIGREEN.NS"],
+    [{ companyName: "K P Energy Ltd." }, "KPEL.NS"],
+    [{ companyName: "Cenlub Industries Ltd" }, "CENLUB.BO"],
+    [{ companyName: "Meesho" }, "MEESHO.NS"],
+    [{ companyName: "Wrong Name", isin: "INE0VDM01015" }, "MEESHO.NS"],
+  ] as const;
+  for (const [holding, expected] of cases) {
+    assert.equal(resolveVerifiedQuoteSymbol(holding), expected);
+  }
+  assert.equal(resolveVerifiedQuoteSymbol({ companyName: "Unknown Asset" }), undefined);
 });
 
 test("resolves exact international mutual-fund share classes", () => {
@@ -149,6 +168,10 @@ test("resolves a public ISIN before using the holding name", () => {
     ["INE090A01021", "ICICIBANK.NS"],
     ["INE095A01012", "INDUSINDBK.NS"],
     ["INE721A01047", "SHRIRAMFIN.NS"],
+    ["INE542W01025", "KPIGREEN.NS"],
+    ["INE127T01021", "KPEL.NS"],
+    ["INE627F01011", "CENLUB.BO"],
+    ["INE0VDM01015", "MEESHO.NS"],
   ];
   for (const [isin, symbol] of indianIsins) {
     assert.equal(resolveQuoteSymbol({ companyName: "Imported Name", isin }, map, "India"), symbol);

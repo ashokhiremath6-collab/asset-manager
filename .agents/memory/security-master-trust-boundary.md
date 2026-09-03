@@ -14,3 +14,9 @@ Official exchange/index constituent files are approved curated sources. On an ex
 **Why:** ISIN is the durable security identity, while old seed maps may omit exchange suffixes or retain obsolete provider forms.
 
 **How to apply:** Validate row count and uniqueness before bootstrap, preserve the official source snapshot date, and require a second bootstrap run to make zero changes.
+
+New source-controlled verified references must be usable by quote collection even before the explicit canonical bootstrap has persisted them. The pre-bootstrap fallback may use only exact approved ISINs, tickers, or unique normalized aliases; never fuzzy or tenant-imported names.
+
+**Why:** autoscale startup must not mutate canonical data, but waiting for a manual bootstrap can otherwise leave newly approved holdings permanently absent from the persisted closing-price snapshot.
+
+**How to apply:** keep the persisted database identity first and authoritative, especially for private/unlisted status. Use the verified-reference fallback only when no database identity resolves, and bump the quote-resolver cache version when the approved symbol set changes.
