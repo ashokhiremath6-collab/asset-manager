@@ -3753,7 +3753,7 @@ export async function registerRoutes(
       const userId = getUserId(req);
       const file = req.file;
       if (!file) { res.status(400).json({ message: "No file uploaded" }); return; }
-      const pdf = isPdfUpload(file);
+      const pdf = isPdfUpload(file.originalname, file.mimetype);
       const result = pdf
         ? await tryParseWealthRegisterPdf(file.buffer)
         : tryParseWealthRegister(file.buffer);

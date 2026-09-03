@@ -26,8 +26,11 @@ function runQpdf(args: string[]): Promise<{ code: number; stderr: string }> {
   });
 }
 
-export function isPdfUpload(originalname?: string, mimetype?: string): boolean {
-  return !!(originalname?.toLowerCase().endsWith(".pdf") || mimetype === "application/pdf");
+export function isPdfUpload(originalname?: unknown, mimetype?: unknown): boolean {
+  return (
+    (typeof originalname === "string" && originalname.toLowerCase().endsWith(".pdf")) ||
+    mimetype === "application/pdf"
+  );
 }
 
 /**
