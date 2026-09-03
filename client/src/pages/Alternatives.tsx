@@ -81,6 +81,7 @@ export default function Alternatives() {
 
   // Upload statement dialog
   const [statementAlt, setStatementAlt] = useState<AltItem | null>(null);
+  const [incomeAlt, setIncomeAlt] = useState<AltItem | null>(null);
 
   // Add dialog
   const [showCreate, setShowCreate] = useState(false);
@@ -536,7 +537,12 @@ export default function Alternatives() {
                 gainPct: null,
                 currency: alt.currency,
                 entityName: alt.entityName || null,
-                detailActions: [{ label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } }],
+                detailActions: [
+                  ...(alt.category?.toLowerCase() === "invits"
+                    ? [{ label: "Record income", onClick: () => setIncomeAlt(alt) }]
+                    : []),
+                  { label: "Open fund page", onClick: () => { window.location.href = `/pms/${alt.id}`; } },
+                ],
               }))}
             />
           </CardContent>
@@ -622,6 +628,18 @@ export default function Alternatives() {
                       <td className="pr-3 py-3" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                            <span className="text-[11px] text-muted-foreground">Constituent source required</span>
+                          {alt.category?.toLowerCase() === "invits" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 gap-1 px-2 text-xs"
+                              onClick={() => setIncomeAlt(alt)}
+                              data-testid={`button-record-income-alternative-${alt.id}`}
+                            >
+                              <Plus className="size-3" /> Income
+                            </Button>
+                          )}
                           <button
                             onClick={e => { e.stopPropagation(); setStatementAlt(alt); }}
                             className="p-1.5 rounded text-emerald-500 hover:bg-emerald-500/10 transition-colors"
@@ -752,6 +770,7 @@ export default function Alternatives() {
         alt={statementAlt}
         onClose={() => setStatementAlt(null)}
       />
+      <IncomeDistributionDialog alt={incomeAlt} onClose={() => setIncomeAlt(null)} />
 
       {/* Edit Entity Dialog */}
       <Dialog open={!!editEntityAlt} onOpenChange={open => { if (!open) setEditEntityAlt(null); }}>
@@ -790,6 +809,110 @@ export default function Alternatives() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function IncomeDistributionDialog({ alt, onClose }: { alt: AltItem | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({
+    date: new Date().toISOString().split("T")[0],
+    amount: "",
+    description: "",
+  });
+
+  const resetAndClose = () => {
+    setForm({ date: new Date().toISOString().split("T")[0], amount: "", description: "" });
+    onClose();
+  };
+
+  const mutation = useMutation({
+    mutationFn: () => api.createPmsCashFlow(alt!.id, {
+      date: assetDateToIso(form.date)!,
+      amount: Number(form.amount),
+      type: "DISTRIBUTION",
+      financialYear: null,
+      description: form.description.trim() || null,
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["pms-cash-flows", alt?.id] });
+      queryClient.invalidateQueries({ queryKey: ["pms-real-irr", alt?.id] });
+      toast({ title: "Income recorded", description: `${alt?.name} income was added to its cash-flow history.` });
+      resetAndClose();
+    },
+    onError: (err: any) => toast({
+      title: "Could not record income",
+      description: err.message || "Please check the details and try again.",
+      variant: "destructive",
+    }),
+  });
+
+  const sym = alt?.currency === "INR" ? "₹"
+    : alt?.currency === "USD" ? "$"
+    : alt?.currency === "EUR" ? "€"
+      : alt?.currency === "GBP" ? "£"
+        : alt?.currency || "₹";
+  const canSave = !!assetDateToIso(form.date)
+    && Number.isFinite(Number(form.amount))
+    && Number(form.amount) > 0
+    && !mutation.isPending;
+
+  return (
+    <Dialog open={!!alt} onOpenChange={(open) => { if (!open) resetAndClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Record Income — {alt?.name}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Record an InvIT distribution, dividend, or other income receipt. It will appear in this investment's cash-flow history.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="invit-income-date">Date</Label>
+              <Input
+                id="invit-income-date"
+                type="text"
+                placeholder="DD-MM-YY"
+                value={assetDateInputValue(form.date)}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                data-testid="input-invit-income-date"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="invit-income-amount">Amount ({sym})</Label>
+              <Input
+                id="invit-income-amount"
+                type="number"
+                min="0"
+                step="any"
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                data-testid="input-invit-income-amount"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="invit-income-description">Description (optional)</Label>
+            <Input
+              id="invit-income-description"
+              placeholder="e.g. Q2 distribution"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              data-testid="input-invit-income-description"
+            />
+          </div>
+          <Button
+            className="w-full"
+            disabled={!canSave}
+            onClick={() => mutation.mutate()}
+            data-testid="button-save-invit-income"
+          >
+            {mutation.isPending ? "Saving…" : "Save Income"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

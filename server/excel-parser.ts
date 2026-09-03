@@ -82,11 +82,11 @@ const MF_HEADER_KEYWORDS = [
   "Invested",
 ];
 
-function normalizeHeader(h: string): string {
-  return h.toLowerCase().replace(/[^a-z0-9]/g, "");
+function normalizeHeader(h: unknown): string {
+  return String(h ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function findCol(headers: string[], ...patterns: string[]): number {
+function findCol(headers: unknown[], ...patterns: string[]): number {
   for (const pat of patterns) {
     const idx = headers.findIndex((h) => h && normalizeHeader(h).includes(pat));
     if (idx >= 0) return idx;
@@ -94,10 +94,10 @@ function findCol(headers: string[], ...patterns: string[]): number {
   return -1;
 }
 
-function findColExact(headers: string[], ...patterns: string[]): number {
+function findColExact(headers: unknown[], ...patterns: string[]): number {
   for (const pat of patterns) {
     const idx = headers.findIndex(
-      (h) => h && h.toLowerCase().includes(pat.toLowerCase())
+      (h) => String(h ?? "").toLowerCase().includes(pat.toLowerCase())
     );
     if (idx >= 0) return idx;
   }
