@@ -150,24 +150,24 @@ function AssetBreakdownList({ assets, total, privacyMode }: { assets: AssetEntry
   );
 }
 
-function fmtIrr(irr: number | null): string {
-  if (irr == null) return "—";
-  return `${irr >= 0 ? "+" : ""}${irr.toFixed(2)}%`;
+function fmtXirr(xirr: number | null): string {
+  const value = xirr ?? 0;
+  return `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
-function groupWeightedIrr(rows: PortfolioRow[]): number | null {
+function groupWeightedXirr(rows: PortfolioRow[]): number {
   const weighted = rows.filter((r) => r.irr != null && r.currentValue > 0);
-  if (!weighted.length) return null;
+  if (!weighted.length) return 0;
   const totalVal = weighted.reduce((s, r) => s + r.currentValue, 0);
-  if (totalVal === 0) return null;
+  if (totalVal === 0) return 0;
   return weighted.reduce((s, r) => s + r.irr! * r.currentValue, 0) / totalVal;
 }
 
-function IrrCell({ irr }: { irr: number | null }) {
-  if (irr == null) return <span className="text-muted-foreground">—</span>;
+function XirrCell({ xirr }: { xirr: number | null }) {
+  const value = xirr ?? 0;
   return (
-    <span className={cn("font-mono font-medium", irr >= 0 ? "text-emerald-500" : "text-red-500")}>
-      {fmtIrr(irr)}
+    <span className={cn("font-mono font-medium", value >= 0 ? "text-emerald-500" : "text-red-500")}>
+      {fmtXirr(value)}
     </span>
   );
 }
@@ -200,7 +200,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
           <tr className="border-b border-border bg-muted/30">
             <th className="text-left px-4 py-2.5 font-medium text-muted-foreground w-[38%]">Portfolio / Asset</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Current Value</th>
-            <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">Return %</th>
+            <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">XIRR</th>
             <th className="text-right px-4 py-2.5 font-medium text-muted-foreground">As Of</th>
           </tr>
         </thead>
@@ -209,7 +209,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
             const rows = byType.get(type)!;
             const isOpen = expanded.has(type);
             const groupTotal = rows.reduce((s, r) => s + r.currentValue, 0);
-            const groupIrr = groupWeightedIrr(rows);
+            const groupXirr = groupWeightedXirr(rows);
             const label = rows[0].typeLabel;
             const color = ASSET_COLORS[type] ?? "#6b7280";
             const hasSubs = rows.length > 1;
@@ -244,7 +244,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                   <td className="text-right px-4 py-2.5">
                     <PrivateSpan className="font-mono font-semibold" privacyMode={privacyMode}><AmountWithTooltip value={groupTotal} /></PrivateSpan>
                   </td>
-                  <td className="text-right px-4 py-2.5"><IrrCell irr={groupIrr} /></td>
+                  <td className="text-right px-4 py-2.5"><XirrCell xirr={groupXirr} /></td>
                   <td className="text-right px-4 py-2.5 text-muted-foreground">
                     {!hasSubs ? (
                       <div>
@@ -270,7 +270,7 @@ function PortfolioTable({ portfolios, privacyMode }: { portfolios: PortfolioRow[
                     <td className="text-right px-4 py-2">
                       <PrivateSpan className="font-mono text-foreground/80" privacyMode={privacyMode}><AmountWithTooltip value={p.currentValue} /></PrivateSpan>
                     </td>
-                    <td className="text-right px-4 py-2"><IrrCell irr={p.irr} /></td>
+                    <td className="text-right px-4 py-2"><XirrCell xirr={p.irr} /></td>
                     <td className="text-right px-4 py-2 text-muted-foreground">
                       <div>{p.snapshotDate ?? "—"}</div>
                       <ValuationSourceLabel source={p.valuationSource} priceDate={p.priceDate} stale={p.valuationStale} className="mt-0.5" />

@@ -18133,7 +18133,7 @@ Respond with ONLY valid JSON:
       // rSI from snapshots is only reliable as a percentage-return for certain portfolio types.
       // PRIVATE_INVESTMENT snapshots may store MOIC-derived figures; PRIVATE_EQUITY similarly unreliable.
       // Also cap any value outside ±500% as clearly erroneous.
-      const SNAPSHOT_IRR_TYPES = new Set(["DIRECT_EQUITY", "MUTUAL_FUND", "PMS", "FOREIGN_STOCKS", "MANUAL_PORTFOLIO"]);
+      const SNAPSHOT_IRR_TYPES = new Set(["DIRECT_EQUITY", "MUTUAL_FUND", "PMS", "FOREIGN_STOCKS", "MANUAL_PORTFOLIO", "ALTERNATIVES"]);
       const safeSnapshotIrr = (type: string, rSI: number | null | undefined): number | null => {
         if (!SNAPSHOT_IRR_TYPES.has(type)) return null;
         if (rSI == null) return null;
@@ -18660,7 +18660,24 @@ Respond with ONLY valid JSON:
         // Promoter / IIFL / STF are equity-line rows. Bank Cash comes from the
         // canonical account register with entityId, with name fallback only for
         // genuinely unconverted legacy rows.
-        const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => ({ irr: h.irrPct, value: h.currentValue })));
+        const lineIrr = (rows: any[]) => weightedIrr(rows.map((h) => {
+          const currentValue = h.currentValue ?? 0;
+          if (h.irrPct != null) return { irr: h.irrPct, value: currentValue };
+          const purchaseValue = h.purchaseValue ?? 0;
+          if (purchaseValue <= 0 || currentValue <= 0) return { irr: null, value: currentValue };
+          if (h.purchaseDate) {
+            const purchasedAt = new Date(h.purchaseDate).getTime();
+            if (Number.isFinite(purchasedAt)) {
+              const years = (Date.now() - purchasedAt) / (365.25 * 24 * 60 * 60 * 1000);
+              if (years >= 0.1) {
+                const annualized = (Math.pow(currentValue / purchaseValue, 1 / years) - 1) * 100;
+                return { irr: Math.abs(annualized) <= IRR_SANITY_CAP ? annualized : null, value: currentValue };
+              }
+            }
+          }
+          const simpleReturn = ((currentValue - purchaseValue) / purchaseValue) * 100;
+          return { irr: Math.abs(simpleReturn) <= IRR_SANITY_CAP ? simpleReturn : null, value: currentValue };
+        }));
         distribute(promoterHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "PROMOTER", "Promoter Investments", "Promoter Investments", lineIrr);
         distribute(iiflHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
@@ -18668,7 +18685,7 @@ Respond with ONLY valid JSON:
         distribute(cashHoldings, (h: any) => h.entityId
           ? resolveGroupForEntity(h.entityId, ashokFallbackId)
           : resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
-          "BANK_CASH", "Bank & Cash", "Bank & Cash", () => null);
+          "BANK_CASH", "Bank & Cash", "Bank & Cash", () => 0);
         distribute(stfHoldings, (h: any) => resolveGroupForName(h.entityName), (h: any) => h.currentValue ?? 0,
           "SHORT_TERM_FUNDS", "Short Term Funds", "Short Term Funds", lineIrr);
 
@@ -18679,7 +18696,7 @@ Respond with ONLY valid JSON:
           "INSURANCE_INVESTMENT",
           "Insurance Investments",
           "Insurance Investments",
-          () => null,
+          () => 0,
         );
 
         // Real estate — entityId FK
