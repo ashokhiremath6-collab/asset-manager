@@ -20,3 +20,9 @@ New source-controlled verified references must be usable by quote collection eve
 **Why:** autoscale startup must not mutate canonical data, but waiting for a manual bootstrap can otherwise leave newly approved holdings permanently absent from the persisted closing-price snapshot.
 
 **How to apply:** keep the persisted database identity first and authoritative, especially for private/unlisted status. Use the verified-reference fallback only when no database identity resolves, and bump the quote-resolver cache version when the approved symbol set changes.
+
+Unidentified Indian listed holdings should be resolved automatically before the closing-price refresh by conservative agreement between independent public market sources. Fuzzy matching validates names; it must not invent tickers.
+
+**Why:** requiring source-code mappings for every newly listed or newly imported stock does not scale, while trusting one tenant-provided name as a global alias creates cross-tenant poisoning risk.
+
+**How to apply:** require high name agreement, exchange agreement, exact NSE base-symbol agreement (or validated BSE result), and runner-up separation. Promote only the corroborated ticker under the global identity lock; create no tenant-derived global alias, and link only unchanged triggering holding rows.

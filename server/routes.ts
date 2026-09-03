@@ -69,6 +69,7 @@ import {
   resolveSecurityFromDatabase,
   type SecurityQuoteResolver,
 } from "./security-master";
+import { discoverAndPersistUnresolvedIndianSecurities } from "./security-identity-discovery";
 import { computeAdvancedForecast, type Market } from "./forecastEngine";
 import { makeResolveGroupForEntity, makeResolveGroupForName, bucketRowsByGroup, makeFreeTextNameMatcher, normalizeEntityName, familyPortfolioSliceKey } from "./familySummaryBucketing";
 import { getScreenerTickerMap, getTickerSectorMap, getCompanyTickerMap } from "./seed-entities";
@@ -2431,9 +2432,10 @@ export async function registerRoutes(
   app.post("/api/admin/refresh-closing-quotes", requireSystemAdmin, async (_req: Request, res: Response) => {
     try {
       const bootstrap = await bootstrapCanonicalData();
+      const discovery = await discoverAndPersistUnresolvedIndianSecurities();
       const result = await refreshClosingQuoteSnapshot();
       await saveClosingQuoteSnapshot(getMarketClock().dateKey, result.fetched === result.expected, false);
-      res.json({ message: "Canonical identities and closing quote snapshot refreshed", bootstrap, ...result });
+      res.json({ message: "Canonical identities and closing quote snapshot refreshed", bootstrap, discovery, ...result });
     } catch (err: any) {
       console.error("[admin] Closing quote refresh error:", err);
       res.status(500).json({ message: "Closing quote refresh failed", error: err.message });
@@ -18841,6 +18843,13 @@ Respond with ONLY valid JSON:
         // crash or provider outage therefore cannot create a retry storm.
         await saveClosingQuoteSnapshot(marketDate, false, false);
 
+        const discovery = await discoverAndPersistUnresolvedIndianSecurities().catch((err: any) => {
+          console.error("[security-discovery] Automatic identity resolution failed:", err?.message || err);
+          return { attempted: 0, resolved: 0 };
+        });
+        if (discovery.attempted) {
+          console.log(`[security-discovery] resolved ${discovery.resolved}/${discovery.attempted} unresolved names`);
+        }
         const quoteResult = await refreshClosingQuoteSnapshot().catch((err: any) => {
           console.error("[eod-market-data] Quote refresh failed:", err?.message || err);
           return { ok: false as const, fetched: 0, expected: 0, equityUpdates: [] };
