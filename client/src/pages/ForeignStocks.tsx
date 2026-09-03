@@ -21,6 +21,7 @@ import { ManualTradeDialog } from "@/components/ManualTradeDialog";
 import { formatCurrency, type CurrencyCode } from "@/lib/utils";
 import { AmountWithTooltip } from "@/components/AmountWithTooltip";
 import { formatAssetDate } from "@shared/asset-date";
+import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 
 export default function ForeignStocks() {
   const { toast } = useToast();
@@ -257,6 +258,9 @@ export default function ForeignStocks() {
     if (wealthFileRef.current) wealthFileRef.current.value = "";
   }
 
+  const dbsStatementTotalsMatch = wealthParsed?.sourceKind !== "dbs-investment-statement" ||
+    dbsStatementReportingTotalsMatch(wealthParsed);
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -435,6 +439,11 @@ export default function ForeignStocks() {
                   {wealthParsed.errors.map((message: string) => <p key={message}>{message}</p>)}
                 </div>
               )}
+              {!dbsStatementTotalsMatch && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                  Import blocked: the displayed DBS section totals do not match the statement Total Asset. Nothing can be confirmed from this preview.
+                </div>
+              )}
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {wealthParsed.groups.map((g: any) => {
                   const groupKey = g.groupKey || g.subcategory;
@@ -546,7 +555,7 @@ export default function ForeignStocks() {
                 {wealthParsed.sourceKind === "dbs-investment-statement" && <Button variant="outline" disabled={wealthConfirming} onClick={recheckWealthReconciliation}>{wealthReconciliationChecked ? "Recheck reconciliation" : "Check reconciliation"}</Button>}
                 <Button
                   data-testid="button-confirm-wealth-import"
-                   disabled={wealthSelected.size === 0 || wealthConfirming ||
+                    disabled={!dbsStatementTotalsMatch || wealthSelected.size === 0 || wealthConfirming ||
                      (wealthParsed.sourceKind === "dbs-investment-statement" && !wealthReconciliationChecked) ||
                      wealthParsed.groups.some((g: any) =>
                      wealthSelected.has(g.groupKey || g.subcategory) &&
@@ -556,7 +565,7 @@ export default function ForeignStocks() {
                         (g.reconciliation?.status === "UNAVAILABLE" && !wealthUnavailableAcknowledgments.has(g.reconciliation.key)))}
                   onClick={handleWealthConfirm}
                 >
-                   {wealthConfirming ? "Importing..." : `Import ${wealthSelected.size} Section${wealthSelected.size !== 1 ? "s" : ""}`}
+                    {wealthConfirming ? "Importing..." : !dbsStatementTotalsMatch ? "Import blocked" : `Import ${wealthSelected.size} Section${wealthSelected.size !== 1 ? "s" : ""}`}
                 </Button>
               </DialogFooter>
             </div>

@@ -34,6 +34,7 @@ import { sendPasswordResetEmail } from "./email";
 import { parseExcelBuffer, parseLenientNumber } from "./excel-parser";
 import { tryParseWealthRegister, parseWealthRegisterPms, parseWealthRegisterRealEstate, parseWealthRegisterEquityBucket, parseWealthRegisterAlternatives, isLikelyNonHoldingText, looksLikeContractNoteSpreadsheet, type WealthRegisterResult, type WealthPmsMandate, type WealthAlternativeItem } from "./wealth-register-parser";
 import { tryParseWealthRegisterPdf } from "./wealth-register-pdf-parser";
+import { dbsStatementReportingTotalsMatch } from "@shared/dbs-statement-totals";
 import { convertDbsHoldingToInr, dbsStatementImportLockIdentity } from "./dbs-statement-import";
 import { reconcileDbsPreviewGroup } from "./dbs-lrs-preview-reconciliation";
 import { validateWealthRegisterParseSession, type WealthRegisterParseSession } from "./wealth-register-session";
@@ -3946,6 +3947,12 @@ export async function registerRoutes(
       }
       const preparedGroups: any[] = [];
       const isDbsStatement = validation.session.result.sourceKind === "dbs-investment-statement";
+      if (isDbsStatement && !dbsStatementReportingTotalsMatch(validation.session.result)) {
+        res.status(409).json({
+          message: "DBS section totals do not match the printed statement Total Asset. Nothing was imported; upload the statement again.",
+        });
+        return;
+      }
       const reviewedEntitySelections = entitySelections && typeof entitySelections === "object"
         ? entitySelections as Record<string, unknown>
         : {};
